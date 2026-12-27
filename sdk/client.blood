@@ -63,11 +63,14 @@ pub fn Client.is_public(c: Client) -> bool { c.account.is_none() }
 pub fn Client.is_secure(c: Client) -> bool { c.account.is_some() }
 pub fn Client.account(c: Client) -> Option<ClientAccount> { c.account.clone() }
 pub fn Client.public_only(c: Client) -> Client { Client.new(c.env) }
+priv fn validate_wallet_identity(wallet: Wallet) fails { Error } {
+    if wallet.kind != .Deposit && wallet.session_key { fail .Invalid("session key requires deposit wallet") }
+    if wallet.kind == .Eoa && !same_address(wallet.signer, wallet.funder) { fail .Invalid("EOA signer mismatch") }
+}
 /// Bind the credentials already established by a trusted host. Does not
 /// validate an API key over the network. Use begin_authentication for that.
 pub fn Client.with_account(c: Client, wallet: Wallet, credentials: Credentials) -> Client fails { Error } {
-    if wallet.kind != .Deposit && wallet.session_key { fail .Invalid("session key requires deposit wallet") }
-    if wallet.kind == .Eoa && !same_address(wallet.signer, wallet.funder) { fail .Invalid("EOA signer mismatch") }
+    validate_wallet_identity(wallet)?
     if credentials.key.expose().is_empty() || credentials.secret.expose().is_empty() || credentials.passphrase.expose().is_empty() {
         fail .Invalid("incomplete credentials")
     }

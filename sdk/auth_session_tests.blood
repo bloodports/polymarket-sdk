@@ -1,0 +1,62 @@
+namespace polymarket
+
+priv fn example_keys(encoded: str) -> Credentials {
+    Credentials {
+        key: std.Redacted.new("fixture"), secret: std.Redacted.new(encoded.clone()), passphrase: std.Redacted.new("mock"),
+    }
+}
+
+test "Blood HMAC accepts padded and unpadded secrets and rejects malformed material" {
+    let get = signing_input(1700000000, .Get, "/auth/api-keys", "")?
+    for k in ["dGVzdC1zZWNyZXQ=", "dGVzdC1zZWNyZXQ"] {
+        assert example_keys(k).hmac(get)?.eq_str("Gxzzyak5iW9YNMcgUjtCnGa5ycb3qyGjVZgL9RKgMjU=")
+    }
+    let raw = std.crypto.hmac_sha256(b"\xfb\xff", "sample")
+    for k in ["+/8=", "-_8=", "+/8", "-_8"] {
+        assert example_keys(k).hmac("sample")?.eq_str(std.enc.base64_str(raw, .Url))
+    }
+    for k in ["", "a", "AB==", "!", "AA\r\n", "AA=", "AA==="] {
+        assert (try example_keys(k).hmac(get)) is .Err(.Signing)
+    }
+}
+
+test "scoped credentials enforce wallet identity, expiry of access and atomic replacement" {
+    let keys = example_keys("dGVzdC1zZWNyZXQ=")
+    provide { BloodHmac(demo_wallet()?, .Some(keys)), Keys, KeyCommands, AttestStub, std.sys.Clock.Test } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        let c = Client.production()?
+        assert (try c.authenticate(5)) is .Err(.Invalid(_))
+        let result = c.authenticate()?
+        assert result.status == .Reused && result.client.is_secure()
+        assert (try CredentialStore.activate(example_keys("!"))) is .Err(.Signing)
+        let a = AccountSigner.authorize(1700000000, "1700000000GET/auth/api-keys")?
+        assert a.api_key.eq_str("fixture") && a.signature.eq_str("Gxzzyak5iW9YNMcgUjtCnGa5ycb3qyGjVZgL9RKgMjU=")
+        assert (try AccountSigner.authorize(1, "10GET/orders")) is .Err(.Signing)
+        end_authentication()?
+        assert CredentialStore.key().is_none() && AccountContext.current().is_none()
+        assert (try AccountSigner.authorize(7, "7GET/orders")) is .Err(.Signing)
+    }
+    let w = demo_wallet()?
+    w.session_key = true
+    provide { BloodHmac(w, .None), Keys, AttestStub, std.sys.Clock.Test } {
+        assert (try Client.production()?.authenticate()) is .Err(.Invalid(_))
+    }
+}
+
+priv layer TestL1Signer(valid: bool): TypedSigner {
+    fn sign_typed_data(signer: Address, typed_data: str) -> std.Redacted<str> fails { Error } {
+        let doc = document(typed_data)?
+        let msg = field(doc.root(), "message")?
+        if required(msg, "address")? != signer.text() || required(doc.root(), "primaryType")? != "ClobAuth" { fail .Signing }
+        std.Redacted.new(if valid { EVM_FIXTURE.clone() } else { "wrong" })
+    }
+}
+test "wallet attestation delegates to the owner and validates the returned signature shape" {
+    let msg = Attestation { address: demo_wallet()?.signer, chain_id: 137, timestamp_s: 7 }
+    provide { TestL1Signer(true), TypedAttestations } {
+        assert WalletSigner.attest(msg)?.eq_str(EVM_FIXTURE)
+    }
+    provide { TestL1Signer(false), TypedAttestations } {
+        assert (try WalletSigner.attest(msg)) is .Err(.Signing)
+    }
+}

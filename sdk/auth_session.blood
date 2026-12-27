@@ -1,0 +1,98 @@
+namespace polymarket
+
+/// Optional bridge to an external EIP-712 wallet. The SDK never loads a private key.
+pub layer TypedAttestations: WalletSigner needs { TypedSigner } {
+    fn attest(request: Attestation) -> std.Redacted<str> fails { Error } {
+        let sig = TypedSigner.sign_typed_data(request.address, request.typed_data())?
+        check_signature(sig)?
+        sig
+    }
+}
+
+/// Uses Blood's unaudited std.crypto. Prefer an independently reviewed provider
+/// for sensitive material. Accept standard and URL-safe keys with or without
+/// padding. Reject non-alphabet characters and ambiguous trailing bits.
+priv fn decoded_key(creds: Credentials) -> Vec<u8> fails { Error } {
+    let secret = creds.secret.expose()
+    if secret.is_empty() || creds.key.expose().is_empty() || creds.passphrase.expose().is_empty() { fail .Signing }
+    let standard = secret.contains("/") || secret.contains("+")
+    let alphabet: std.enc.Base64 = if secret.ends_with("=") {
+        if standard { .Standard } else { .Url }
+    } else {
+        if standard { .StandardNoPad } else { .UrlNoPad }
+    }
+    std.enc.base64_decode_vec(secret, alphabet) catch { _ => fail .Signing }
+}
+pub fn Credentials.hmac(creds: Credentials, input: str) -> std.Redacted<str> fails { Error } {
+    let key = decoded_key(creds)?
+    defer key.zeroize()
+    let tag = std.crypto.hmac_sha256(key.view_of(), input)
+    std.Redacted.new(std.enc.base64_str(tag, .Url))
+}
+
+/// One wallet per scope. The session owns no sockets. Close any subscriptions
+/// in their enclosing task scope before invalidating credentials. Already
+/// returned account snapshots are independent of later rotation.
+pub service AccountContext {
+    fn identity() -> Wallet
+    fn current() -> Option<Credentials>
+}
+
+priv fn new_session(initial: Option<Credentials>) -> std.sync.Mutex<Option<Credentials>> {
+    std.sync.Mutex.new<Option<Credentials>>(initial.clone())
+}
+priv fn clear_session(move state: std.sync.Mutex<Option<Credentials>>) {
+    let _ = std.sync.Mutex.into_inner<Option<Credentials>>(move state)
+}
+priv fn scoped_credentials(state: view std.sync.Mutex<Option<Credentials>>) -> Option<Credentials> {
+    std.sync.Mutex.with<Option<Credentials>, Option<Credentials>>(state, |mut keys: Option<Credentials>| -> Option<Credentials> {
+        keys.clone()
+    })
+}
+
+/// Experimental in-memory L2 store. Redaction does not guarantee erasure.
+/// Applications can supply their own AccountSigner and CredentialStore.
+pub layer BloodHmac(wallet: Wallet, initial: Option<Credentials>): AccountSigner, CredentialStore, AccountContext {
+    let state: std.sync.Mutex<Option<Credentials>> = new_session(initial)
+    defer clear_session(move state)
+    fn identity() -> Wallet { wallet.clone() }
+    fn current() -> Option<Credentials> { scoped_credentials(state) }
+    fn key() -> Option<std.Redacted<str>> {
+        let .Some(keys) = scoped_credentials(state) else { return .None }
+        .Some(keys.key.clone())
+    }
+    fn activate(value: Credentials) fails { Error } {
+        let decoded = decoded_key(value)?
+        decoded.zeroize()
+        std.sync.Mutex.with<Option<Credentials>, ()>(state, |mut keys: Option<Credentials>| {
+            keys = .Some(value.clone())
+        })
+    }
+    fn invalidate() {
+        std.sync.Mutex.with<Option<Credentials>, ()>(state, |mut keys: Option<Credentials>| {
+            keys = .None
+        })
+    }
+    fn authorize(timestamp_s: u64, payload: str) -> Authorization fails { Error } {
+        let .Some(keys) = scoped_credentials(state) else { fail .Signing }
+        let prefix = "$timestamp_s"
+        if !payload.starts_with(prefix) { fail .Signing }
+        let rest = payload[prefix.len()..payload.len()]
+        if !(rest.starts_with("GET/") || rest.starts_with("POST/") || rest.starts_with("DELETE/") || rest.starts_with("PATCH/")) { fail .Signing }
+        Authorization {
+            address: wallet.signer.clone(), api_key: keys.key.clone(), passphrase: keys.passphrase.clone(),
+            signature: keys.hmac(payload)?,
+        }
+    }
+}
+
+pub struct Authenticated { pub client: Client, pub status: Authentication }
+/// Verify an existing key or ask an external wallet for an L1 attestation.
+/// Pass a resolved wallet to the session. This call never deploys a wallet.
+pub fn Client.authenticate(c: Client, nonce: u64 = 0) -> Authenticated needs { AccountContext, CredentialStore, WalletSigner, KeyExchange, AccountSigner, AccountHttp, std.sys.Clock } fails { Error } {
+    let wallet = AccountContext.identity()
+    validate_wallet_identity(wallet)?
+    let status = begin_authentication(wallet, c.env.contracts.chain_id, nonce)?
+    let .Some(keys) = AccountContext.current() else { fail .Signing }
+    Authenticated { client: c.with_account(wallet, keys)?, status }
+}
