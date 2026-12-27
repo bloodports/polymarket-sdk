@@ -24,3 +24,9 @@ priv fn validate_range(start: Option<u64>, end: Option<u64>) fails { Error } {
 priv fn check_cursor(cursor: Option<str>) fails { Error } {
     if cursor is .Some(s) && s.is_empty() { fail .Invalid("empty cursor") }
 }
+pub fn Query.flag(mut q: Query, key: str, value: Option<bool>) {
+    if value is .Some(b) { q.add(key, if b { "true" } else { "false" }) }
+}
+pub fn Query.amount(mut q: Query, key: str, value: Option<Decimal>) {
+    if value is .Some(d) { q.add(key, d.text()) }
+}

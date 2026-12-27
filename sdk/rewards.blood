@@ -1,9 +1,19 @@
 namespace polymarket
 
+pub struct RewardToken { pub id: AssetId, pub label: str, pub price: Price }
+priv fn reward_token(n: std.json.DocNode) -> RewardToken fails { Error } {
+    RewardToken { id: asset(required(n, "token_id")?)?, label: required(n, "outcome")?, price: price(required(n, "price")?)? }
+}
 pub struct RewardRate {
+    pub id: Option<u64>, pub total: Option<Decimal>,
     pub asset: str, pub daily: Decimal, pub start: str, pub end: Option<str>,
 }
 pub struct Reward {
+    pub market_id: Option<str>, pub event_id: Option<str>, pub group_item: Option<str>, pub tokens: Vec<RewardToken>,
+    pub market_slug: Option<str>, pub event_slug: Option<str>, pub image: Option<str>, pub competitiveness: Option<Decimal>,
+    pub spread: Option<Decimal>, pub volume_24h: Option<Decimal>, pub change_24h: Option<SignedAmount>,
+    pub created_at: Option<str>, pub end_date: Option<str>, pub sponsors_count: Option<u64>,
+    pub daily_sponsored: Option<Decimal>, pub daily_native: Option<Decimal>,
     pub condition_id: ConditionId, pub question: Option<str>, pub minimum_size: Option<Decimal>,
     pub max_spread: Option<Decimal>, pub daily_total: Option<Decimal>, pub rates: Vec<RewardRate>,
 }
@@ -13,6 +23,7 @@ priv fn optional_amount(n: std.json.DocNode, key: str) -> Option<Decimal> fails 
 }
 priv fn reward_rate(n: std.json.DocNode) -> RewardRate fails { Error } {
     RewardRate {
+        id: optional_uint(n, "id")?, total: optional_amount(n, "total_rewards")?,
         asset: required(n, "asset_address")?, daily: amount(required(n, "rate_per_day")?)?,
         start: required(n, "start_date")?, end: optional(n, "end_date")?,
     }
@@ -22,36 +33,93 @@ priv fn reward(n: std.json.DocNode) -> Reward fails { Error } {
     if n.get("rewards_config") is .Some(a) && !a.is_null() {
         rates = collect(a, { row => try reward_rate(row) })?
     }
+    let tokens: Vec<RewardToken> = []
+    if n.get("tokens") is .Some(items) { tokens = collect(items, { t => try reward_token(t) })? }
     Reward {
+        market_id: optional(n, "market_id")?, event_id: optional(n, "event_id")?, group_item: optional(n, "group_item_title")?, tokens,
+        market_slug: optional(n, "market_slug")?, event_slug: optional(n, "event_slug")?, image: optional(n, "image")?,
+        competitiveness: optional_amount(n, "market_competitiveness")?, spread: optional_amount(n, "spread")?,
+        volume_24h: optional_amount(n, "volume_24hr")?, change_24h: optional_signed(n, "one_day_price_change")?,
+        created_at: optional(n, "created_at")?, end_date: nonempty(n, "end_date")?, sponsors_count: optional_uint(n, "sponsors_count")?,
+        daily_sponsored: optional_amount(n, "sponsored_daily_rate")?, daily_native: optional_amount(n, "native_daily_rate")?,
         condition_id: condition(required(n, "condition_id")?)?, question: optional(n, "question")?,
         minimum_size: optional_amount(n, "rewards_min_size")?, max_spread: optional_amount(n, "rewards_max_spread")?,
         daily_total: optional_amount(n, "total_daily_rate")?, rates,
     }
 }
 pub enum Rewards { Current, Market(ConditionId), Directory }
-pub fn rewards(source: Rewards, cursor: Option<str> = .None) -> Page<Reward> needs { Http } fails { Error } {
+pub fn rewards(source: Rewards, cursor: Option<str> = .None, sponsored: Option<bool> = .None) -> Page<Reward> needs { Http } fails { Error } {
+    clob_cursor(cursor)?
+    let p = Query {}
     let suffix = match source {
-        .Current => "current", .Market(id) => id.text(), .Directory => "multi",
+        .Current => "current", .Market(id) => id.text(),
+        .Directory => {
+            if sponsored.is_some() { fail .Invalid("sponsored directory filter") }
+            return reward_markets(cursor: cursor.clone())?
+        },
     }
-    let path = "/rewards/markets/$suffix"
-    if cursor is .Some(c) {
-        if c.is_empty() || c == "LTE=" { fail .Invalid("CLOB cursor") }
-        path.push("?next_cursor=${component(c)}")
-    }
-    let doc = document(fetch(.Clob, path)?)?
-    let n = doc.root()
-    let c = required(n, "next_cursor")?
-    Page {
-        items: collect(field(n, "data")?, { row => try reward(row) })?,
-        next: if c == "LTE=" { .None } else { .Some(c) },
+    p.flag("sponsored", sponsored)
+    p.maybe("next_cursor", cursor)
+    clob_page(fetch(.Clob, "/rewards/markets/$suffix${p.suffix()}")?, cursor, { n => try reward(n) })?
+}
+
+@derive(Copy, Eq)
+pub enum RewardSort {
+    MarketId, CreatedAt, Volume, Spread, Competitiveness, MaxSpread, MinSize, Question,
+    Change, DailyRate, Price, EndDate, StartDate, RewardEndDate,
+}
+pub fn RewardSort.wire(s: RewardSort) -> str {
+    match s {
+        .MarketId => "market_id", .CreatedAt => "created_at", .Volume => "volume_24hr", .Spread => "spread",
+        .Competitiveness => "competitiveness", .MaxSpread => "max_spread", .MinSize => "min_size", .Question => "question",
+        .Change => "one_day_price_change", .DailyRate => "rate_per_day", .Price => "price", .EndDate => "end_date",
+        .StartDate => "start_date", .RewardEndDate => "reward_end_date",
     }
 }
-pub struct Rebate { pub condition_id: ConditionId, pub maker: Address, pub date: str, pub usdc: Decimal }
+pub type RewardPageSize = u64 where self >= 1 && self <= 500
+pub struct RewardFilter {
+    pub text: Option<str> = .None, pub tags: Vec<str> = [], pub market_id: Option<u64> = .None,
+    pub event_ids: Vec<u64> = [], pub event_title: Option<str> = .None,
+    pub order_by: Option<RewardSort> = .None, pub direction: Option<Direction> = .None,
+    pub min_volume: Option<Decimal> = .None, pub max_volume: Option<Decimal> = .None,
+    pub min_spread: Option<Decimal> = .None, pub max_spread: Option<Decimal> = .None,
+    pub min_price: Option<Decimal> = .None, pub max_price: Option<Decimal> = .None,
+    pub limit: RewardPageSize = 100, pub cursor: Option<str> = .None,
+}
+pub fn reward_markets(q: RewardFilter = RewardFilter {}) -> Page<Reward> needs { Http } fails { Error } {
+    clob_cursor(q.cursor)?
+    let p = Query {}
+    p.maybe("q", q.text)
+    for tag in q.tags {
+        if tag.is_empty() { fail .Invalid("tag slug") }
+        p.add("tag_slug", tag)
+    }
+    if q.market_id == .Some(0) { fail .Invalid("market id") }
+    p.number("market_id", q.market_id)
+    for id in q.event_ids {
+        if id == 0 { fail .Invalid("event id") }
+        p.add("event_id", "$id")
+    }
+    p.maybe("event_title", q.event_title)
+    if q.order_by is .Some(s) { p.add("order_by", s.wire()) }
+    if q.direction is .Some(d) { p.add("position", d.wire()) }
+    p.amount("min_volume_24hr", q.min_volume)
+    p.amount("max_volume_24hr", q.max_volume)
+    p.amount("min_spread", q.min_spread)
+    p.amount("max_spread", q.max_spread)
+    p.amount("min_price", q.min_price)
+    p.amount("max_price", q.max_price)
+    let size: u64 = q.limit
+    p.add("page_size", "$size")
+    p.maybe("next_cursor", q.cursor)
+    clob_page(fetch(.Clob, "/rewards/markets/multi${p.suffix()}")?, q.cursor, { n => try reward(n) })?
+}
+pub struct Rebate { pub asset_address: Option<str>, pub condition_id: ConditionId, pub maker: Address, pub date: str, pub usdc: Decimal }
 priv fn rebate(n: std.json.DocNode) -> Rebate fails { Error } {
     let maker_text = required(n, "maker_address")?
     let maker = Address.parse(maker_text) catch { _ => fail .Schema("maker") }
     Rebate {
-        condition_id: condition(required(n, "condition_id")?)?, maker,
+        asset_address: optional(n, "asset_address")?, condition_id: condition(required(n, "condition_id")?)?, maker,
         date: required(n, "date")?, usdc: amount(required(n, "rebated_fees_usdc")?)?,
     }
 }

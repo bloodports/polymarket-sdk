@@ -11,7 +11,7 @@ priv layer Community: Http {
             else if path == "/comments/4" || path == "/comments/user_address/$u?limit=20&offset=0" { r#"[{"id":"4","body":"Hi"}]"# }
             else { fail .Transport("unexpected Gamma path") }
         } else if api == .Clob {
-            if path == "/rewards/markets/current" || path == "/rewards/markets/$c" || path == "/rewards/markets/multi?next_cursor=a%3D" {
+            if path == "/rewards/markets/current" || path == "/rewards/markets/$c" || path == "/rewards/markets/multi?page_size=100&next_cursor=a%3D" {
                 "{\"data\":[{\"condition_id\":\"$c\",\"rewards_max_spread\":2.5,\"rewards_config\":[{\"asset_address\":\"$u\",\"start_date\":\"2026-12-27\",\"rate_per_day\":20}]}],\"next_cursor\":\"LTE=\"}"
             } else if path == "/rebates/current?date=2026-12-27&maker_address=$u" {
                 "[{\"condition_id\":\"$c\",\"maker_address\":\"$u\",\"date\":\"2026-12-27\",\"rebated_fees_usdc\":\"5.05\"}]"
