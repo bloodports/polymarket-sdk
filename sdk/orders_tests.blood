@@ -1,0 +1,116 @@
+namespace polymarket
+
+priv const BUILDER_A: str = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+priv service MetadataStats {
+    fn resolves() -> u64
+    fn requests() -> u64
+    fn fees() -> u64
+}
+priv layer OrderFixture: Http, MetadataStats {
+    let count: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    let lookups: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    let charges: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn resolves() -> u64 { lookups.load(.SeqCst) }
+    fn requests() -> u64 { count.load(.SeqCst) }
+    fn fees() -> u64 { charges.load(.SeqCst) }
+    fn get(api: Api, path: str) -> Response fails { Error } {
+        if api != .Clob { fail .Transport("unexpected service") }
+        let body = if path.starts_with("/markets-by-token/") {
+            let _ = lookups.fetch_add(1, .SeqCst)
+            r#"{"condition_id":"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}"#
+        } else if path == "/clob-markets/$BUILDER_A" {
+            let n = count.fetch_add(1, .SeqCst)
+            if n == 0 {
+                r#"{"t":[{"t":"1","o":"Yes"},{"t":"1099511627776","o":"No"}],"mts":"0.1","nr":true,"fd":{"r":0.02,"e":1}}"#
+            } else {
+                r#"{"t":[{"t":"1","o":"Yes"},{"t":"1099511627776","o":"No"}],"mts":"0.0001","nr":false,"fd":{"r":0.02,"e":1}}"#
+            }
+        } else if path == "/fees/builder-fees/$BUILDER_A" {
+            let _ = charges.fetch_add(1, .SeqCst)
+            r#"{"builder_maker_fee_rate_bps":0,"builder_taker_fee_rate_bps":100}"#
+        } else if path == "/book?token_id=1" {
+            r#"{"market":"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","asset_id":"1","bids":[{"price":"0.4","size":"50"}],"asks":[{"price":"0.5","size":"40"}],"min_order_size":"5","tick_size":"0.01","neg_risk":false}"#
+        } else { fail .Transport("unexpected order metadata") }
+        Response { status: 200, body }
+    }
+}
+
+priv fn sample_limit() -> LimitOrder fails { Error } {
+    LimitOrder { asset_id: AssetId.parse("1")?, side: .Buy, price: Price.parse("0.5")?, size: Decimal.parse("10")? }
+}
+test "limit order exchange routing, safe salt, GTD expiry and refreshed metadata" {
+    provide { OrderFixture, std.sys.Random.Fixed, std.sys.Clock.Test } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        let c = Contracts.polygon()?
+        let w = demo_wallet()?
+        let cache = OrderCache.new()
+        let q = sample_limit()?
+        let a = cache.prepare_limit(c, w, q)?.review()
+        assert a.exchange == c.exchange_v3 && a.version == .V3
+        assert a.salt <= 9007199254740991 && a.timestamp_ms == 1700000000000
+        assert a.expiration_s == 0 && a.kind.wire() == "GTC" && !a.post_only
+        assert a.amounts.offered.text() == "5000000" && a.amounts.requested.text() == "10000000"
+        q.asset_id = AssetId.parse("1099511627776")?
+        q.expiration_s = .Some(1700000179)
+        assert (try cache.prepare_limit(c, w, q)).is_err()
+        q.expiration_s = .Some(1700000180)
+        q.post_only = true
+        let b = cache.prepare_limit(c, w, q)?.review()
+        assert b.exchange == c.neg_risk_exchange && b.version == .V2
+        assert b.post_only && b.expiration_s == 1700000180 && b.kind.wire() == "GTD"
+        assert MetadataStats.resolves() == 1 && MetadataStats.requests() == 1
+        q.price = Price.parse("0.51")?
+        assert cache.prepare_limit(c, w, q)?.review().exchange == c.standard_exchange
+        assert MetadataStats.requests() == 2 && MetadataStats.resolves() == 1
+        std.sys.Clock.TestControl.advance(std.time.seconds(600))
+        let _ = cache.market(q.asset_id)?
+        assert MetadataStats.requests() == 3 && MetadataStats.resolves() == 1
+    }
+}
+test "protected orders refresh once on coarse grid and reuse builder fees" {
+    provide { OrderFixture, std.sys.Random.Fixed, std.sys.Clock.Test } {
+        let c = Contracts.polygon()?
+        let w = demo_wallet()?
+        let cache = OrderCache.new()
+        let q = MarketOrder {
+            asset_id: AssetId.parse("1")?, builder: .Some(BuilderCode.parse(BUILDER_A)?),
+            intent: .Buy { amount: Decimal.parse("10")?, max_price: .Some(Price.parse("0.5")?), max_spend: .Some(Decimal.parse("10")?) },
+        }
+        let a = cache.prepare_market(c, w, q)?.review()
+        assert a.amounts.offered.text() == "9800000" && a.kind.wire() == "FAK"
+        q.intent = .Buy { amount: Decimal.parse("1")?, max_price: .Some(Price.parse("0.7")?), max_spend: .Some(Decimal.parse("10")?) }
+        assert cache.prepare_market(c, w, q)?.review().amounts.requested.text() == "1428571"
+        assert MetadataStats.requests() == 2 && MetadataStats.fees() == 1
+        q.intent = .Sell { shares: Decimal.parse("1")?, min_price: .Some(Price.parse("0.00001")?) }
+        assert (try cache.prepare_market(c, w, q)).is_err()
+        assert MetadataStats.requests() == 2
+        std.sys.Clock.TestControl.advance(std.time.seconds(600))
+        assert cache.taker_rate(q.builder)?.text() == "0.0100" && MetadataStats.fees() == 2
+    }
+}
+test "unprotected buy uses depth before capping and FOK sell requires enough bids" {
+    provide { OrderFixture, std.sys.Random.Fixed, std.sys.Clock.Test } {
+        let c = Contracts.polygon()?
+        let w = demo_wallet()?
+        let cache = OrderCache.new()
+        let q = MarketOrder {
+            asset_id: AssetId.parse("1")?, fill: .Full,
+            intent: .Buy { amount: Decimal.parse("10")?, max_spend: .Some(Decimal.parse("10")?), max_price: .None },
+        }
+        assert cache.prepare_market(c, w, q)?.review().amounts.offered.text() == "9900000"
+        q.intent = .Sell { shares: Decimal.parse("51")?, min_price: .None }
+        assert (try cache.prepare_market(c, w, q)) is .Err(.InsufficientLiquidity)
+        q.intent = .Sell { shares: Decimal.parse("5")?, min_price: .None }
+        let a = cache.prepare_market(c, w, q)?.review()
+        assert a.kind.wire() == "FOK" && a.amounts.requested.text() == "2000000"
+        assert MetadataStats.requests() == 1 && MetadataStats.fees() == 0
+    }
+}
+test "a missing asset is evicted before the next metadata lookup" {
+    provide { OrderFixture, std.sys.Clock.Test } {
+        let cache = OrderCache.new()
+        let id = AssetId.parse("42")?
+        for _ in 0..2 { assert (try cache.market(id)) is .Err(.Schema(_)) }
+        assert MetadataStats.resolves() == 2 && MetadataStats.requests() == 2
+    }
+}

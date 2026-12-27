@@ -1,0 +1,121 @@
+namespace polymarket
+
+pub struct LimitOrder {
+    pub asset_id: AssetId, pub side: Side, pub price: Price, pub size: Decimal,
+    pub builder: Option<BuilderCode> = .None, pub post_only: bool = false,
+    pub expiration_s: Option<u64> = .None,
+}
+pub enum MarketIntent {
+    Buy { amount: Decimal, max_price: Option<Price>, max_spend: Option<Decimal> },
+    Sell { shares: Decimal, min_price: Option<Price> },
+}
+pub struct MarketOrder {
+    pub asset_id: AssetId, pub intent: MarketIntent,
+    pub fill: Fill = .Partial, pub builder: Option<BuilderCode> = .None,
+}
+@derive(Copy, Eq, Show)
+pub enum OrderType { Gtc, Gtd, Fak, Fok }
+pub fn OrderType.wire(t: OrderType) -> str {
+    match t { .Gtc => "GTC", .Gtd => "GTD", .Fak => "FAK", .Fok => "FOK" }
+}
+@derive(Copy, Eq, Show)
+pub enum ExchangeVersion { V2, V3 }
+
+/// Inspect the exact fields before signing. Changes to a review never change
+/// the draft or a signature. The API expiration is separate from signed data.
+pub struct OrderReview {
+    pub chain_id: u64, pub exchange: Address, pub version: ExchangeVersion,
+    pub wallet: Wallet, pub signer: Address, pub asset_id: AssetId,
+    pub amounts: OrderAmounts, pub side: Side, pub kind: OrderType, pub post_only: bool,
+    pub salt: u64, pub timestamp_ms: u64, pub expiration_s: u64, pub builder: BuilderCode,
+}
+pub struct UnsignedOrder { priv fields: OrderReview }
+pub fn UnsignedOrder.review(order: UnsignedOrder) -> OrderReview { order.fields.clone() }
+
+priv fn order_salt() -> u64 needs { std.sys.Random } fails { Error } {
+    let bs = std.sys.Random.bytes(8) catch { _ => fail .Signing }
+    if bs.len() != 8 { fail .Signing }
+    // CLOB salt is a JSON number. Keep only the low 53 bits.
+    let salt = bs[1].to_u64() % 32
+    for i in 2..8 { salt = salt * 256 + bs[i].to_u64() }
+    salt
+}
+priv fn now_ms() -> u64 needs { std.sys.Clock } fails { Error } {
+    let ns = std.sys.Clock.wall().ns
+    if ns < 0 { fail .Invalid("wall clock") }
+    ns.to_u64() / 1000000
+}
+priv fn draft(c: Contracts, wallet: Wallet, id: AssetId, amounts: OrderAmounts, neg_risk: bool, side: Side, kind: OrderType, builder: Option<BuilderCode>, post_only: bool, expiration_s: u64) -> UnsignedOrder needs { std.sys.Clock, std.sys.Random } fails { Error } {
+    if wallet.session_key && wallet.kind != .Deposit { fail .Invalid("session key requires deposit wallet") }
+    let deposit = wallet.kind == .Deposit
+    let signer = if deposit { wallet.funder.clone() } else { wallet.signer.clone() }
+    let v2 = id.is_v2()?
+    let exchange = if v2 { c.exchange_v3.clone() } else if neg_risk { c.neg_risk_exchange.clone() } else { c.standard_exchange.clone() }
+    let code = match builder { .Some(b) => b.clone(), .None => BuilderCode.parse(ZERO_WORD)? }
+    UnsignedOrder { fields: OrderReview {
+        chain_id: c.chain_id, exchange, version: if v2 { .V3 } else { .V2 },
+        wallet: wallet.clone(), signer, asset_id: id.clone(), amounts, side, kind, post_only,
+        salt: order_salt()?, timestamp_ms: now_ms()?, expiration_s, builder: code,
+    } }
+}
+pub fn OrderCache.prepare_limit(mut cache: OrderCache, c: Contracts, wallet: Wallet, order: LimitOrder) -> UnsignedOrder needs { Http, std.sys.Clock, std.sys.Random } fails { Error } {
+    if order.expiration_s is .Some(exp) && exp < seconds_now()? + 180 { fail .Invalid("expiration must be at least 180 seconds away") }
+    let metadata = cache.market(order.asset_id)?
+    if (try metadata.tick.validate(order.price)).is_err() { metadata = cache.market(order.asset_id, true)? }
+    let amounts = limit_amounts(metadata.tick, order.side, order.price, order.size)?
+    let kind: OrderType = if order.expiration_s.is_some() { .Gtd } else { .Gtc }
+    draft(c, wallet, order.asset_id, amounts, metadata.neg_risk, order.side, kind, order.builder, order.post_only, order.expiration_s ?? 0)?
+}
+
+priv struct MarketTerms {
+    amount: Decimal, bound: Option<Price>, cap: Option<Decimal>, side: Side, builder_rate: Decimal,
+}
+priv fn market_terms(mut cache: OrderCache, order: MarketOrder) -> MarketTerms needs { Http, std.sys.Clock } fails { Error } {
+    match order.intent {
+        .Buy { amount, max_price, max_spend } => {
+            let rate = if max_spend.is_some() { cache.taker_rate(order.builder)? } else { Decimal.parse("0")? }
+            MarketTerms { amount: amount.clone(), bound: max_price.clone(), cap: max_spend.clone(), side: .Buy, builder_rate: rate }
+        },
+        .Sell { shares, min_price } => MarketTerms {
+            amount: shares.clone(), bound: min_price.clone(), cap: .None, side: .Sell, builder_rate: Decimal.parse("0")?,
+        },
+    }
+}
+priv fn sized(terms: MarketTerms, price: Price, m: OrderMetadata) -> OrderAmounts fails { Error } {
+    let cap: Option<BuyCap> = match terms.cap {
+        .Some(limit) => .Some(BuyCap {
+            max_spend: limit.clone(), platform_rate: m.rate.clone(), exponent: m.exponent, builder_rate: terms.builder_rate.clone(),
+        }),
+        .None => .None,
+    }
+    market_amounts(m.tick, terms.side, price, terms.amount, terms.bound.is_some(), cap)?
+}
+pub fn OrderCache.prepare_market(mut cache: OrderCache, c: Contracts, wallet: Wallet, order: MarketOrder) -> UnsignedOrder needs { Http, std.sys.Clock, std.sys.Random } fails { Error } {
+    let t = market_terms(mut cache, order)?
+    let id = order.asset_id.clone()
+    let kind: OrderType = if order.fill == .Full { .Fok } else { .Fak }
+    if t.bound is .Some(p) {
+        let m = cache.market(id)?
+        let amounts = sized(t, p, m) catch {
+            Error.Invalid(reason) => {
+                if m.tick == .BasisPoint { fail .Invalid(reason.clone()) }
+                m = cache.market(id, true) catch { _ => fail .Invalid(reason.clone()) }
+                sized(t, p, m)?
+            },
+            _ => ?,
+        }
+        return draft(c, wallet, id, amounts, m.neg_risk, t.side, kind, order.builder, false, 0)?
+    }
+    let book = fetch_book(id)?
+    let depth: Depth = if t.side == .Buy { .Buy(t.amount.clone()) } else { .Sell(t.amount.clone()) }
+    let p = book.estimate(depth, order.fill)?
+    let m = OrderMetadata {
+        tick: Tick.from_price(book.tick_size)?, neg_risk: book.neg_risk, rate: Decimal.parse("0")?, exponent: 0,
+    }
+    if t.cap.is_some() {
+        let fees = cache.market(id)?
+        m.rate = fees.rate
+        m.exponent = fees.exponent
+    }
+    draft(c, wallet, id, sized(t, p, m)?, book.neg_risk, t.side, kind, order.builder, false, 0)?
+}

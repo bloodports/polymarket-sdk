@@ -1,0 +1,73 @@
+namespace polymarket
+
+/// A cache belongs to one environment and one caller. A mutable borrow
+/// serializes refreshes. Use a new cache on a network or transport switch.
+pub struct OrderCache {
+    priv conditions: Map<str, ConditionId>,
+    priv markets: Map<str, CachedMarket>,
+    priv rates: Map<str, CachedRate>,
+}
+priv struct CachedMarket { info: MarketInfo, fetched: u64 }
+priv struct CachedRate { rate: Decimal, fetched: u64 }
+pub fn OrderCache.new() -> OrderCache {
+    OrderCache {
+        conditions: Map.new<str, ConditionId>(), markets: Map.new<str, CachedMarket>(),
+        rates: Map.new<str, CachedRate>(),
+    }
+}
+priv fn current_metadata(fetched: u64) -> bool needs { std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    now >= fetched && now - fetched < 600000000000
+}
+pub struct OrderMetadata { pub tick: Tick, pub neg_risk: bool, pub rate: Decimal, pub exponent: u64 }
+priv fn order_metadata(info: MarketInfo, id: AssetId) -> OrderMetadata fails { Error } {
+    for token in info.tokens {
+        if token.id == id {
+            return OrderMetadata {
+                tick: Tick.from_price(info.tick_size)?, neg_risk: info.neg_risk,
+                rate: info.fee_rate.clone(), exponent: info.fee_exponent.atoms(0)?,
+            }
+        }
+    }
+    fail .Schema("asset missing from market")
+}
+pub fn OrderCache.market(mut cache: OrderCache, id: AssetId, refresh: bool = false) -> OrderMetadata needs { Http, std.sys.Clock } fails { Error } {
+    let key = id.text()
+    let condition = match cache.conditions.get_cloned(key) {
+        .Some(c) => c,
+        .None => {
+            let c = resolve_condition(id)?
+            cache.conditions.insert(key.clone(), c.clone())
+            c
+        },
+    }
+    let market = condition.text()
+    if !refresh && cache.markets.get_view(market) is .Some(entry) && current_metadata(entry.fetched) {
+        let result = try order_metadata(entry.info, id)
+        if result is .Ok(ok) { return ok.clone() }
+        let _ = cache.conditions.remove(key)
+        let _ = cache.markets.remove(market)
+        fail .Schema("asset missing from cached market")
+    }
+    let info = fetch_market_info(condition)?
+    for token in info.tokens { cache.conditions.insert(token.id.text(), condition.clone()) }
+    let result = order_metadata(info, id) catch {
+        e => {
+            let _ = cache.conditions.remove(key)
+            let _ = cache.markets.remove(market)
+            fail e
+        },
+    }
+    cache.markets.insert(market, CachedMarket { info, fetched: std.sys.Clock.now() })
+    result
+}
+pub fn OrderCache.taker_rate(mut cache: OrderCache, builder: Option<BuilderCode>) -> Decimal needs { Http, std.sys.Clock } fails { Error } {
+    let .Some(code) = builder else { return Decimal.parse("0")? }
+    let key = code.text()
+    if cache.rates.get_view(key) is .Some(entry) && current_metadata(entry.fetched) {
+        return entry.rate.clone()
+    }
+    let rate = builder_rates(code)?.taker
+    cache.rates.insert(key, CachedRate { rate: rate.clone(), fetched: std.sys.Clock.now() })
+    rate
+}
