@@ -191,3 +191,10 @@ node scripts/gamma.mjs "$ts" > build/ts-gamma.txt
 blood --frozen run discover.gamma.main > build/blood-gamma.txt
 diff -u build/ts-gamma.txt build/py-gamma.txt
 diff -u build/ts-gamma.txt build/blood-gamma.txt
+
+(cd "$ts" && node_modules/.bin/tsup packages/client/src/actions/{activity,portfolio,markets,tokens,events,leaderboards}.ts --format esm --out-dir .compare/data --no-dts)
+node scripts/data.mjs "$ts" > build/ts-data.txt
+"$py/.venv/bin/python" scripts/data.py > build/py-data.txt
+blood --frozen run discover.data.main > build/blood-data.txt
+diff -u build/ts-data.txt build/py-data.txt
+diff -u build/ts-data.txt build/blood-data.txt

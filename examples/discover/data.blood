@@ -1,0 +1,162 @@
+namespace discover.data
+
+priv fn need<T: std.Clone>(value: Option<T>) -> T fails { polymarket.Error } {
+    let .Some(v) = value else { fail .Schema("absent projection") }
+    v.clone()
+}
+priv fn read(n: std.json.DocNode, key: str) -> str fails { polymarket.Error } {
+    let .Some(node) = n.get(key) else { fail .Schema("fixture field") }
+    need(node.as_str())?
+}
+priv layer DataHttp(target: str, body: str): polymarket.Http {
+    fn get(api: polymarket.Api, path: str) -> polymarket.Response fails { polymarket.Error } {
+        if api != .Data || path != target { fail .Transport("unexpected Data request $path") }
+        polymarket.Response { status: 200, body: body.clone() }
+    }
+}
+
+priv fn side_name(side: polymarket.TradeSide) -> str {
+    match side { .Buy => "BUY", .Sell => "SELL", .Unknown(name) => name.clone() }
+}
+priv fn item<T: std.Clone>(page: polymarket.Page<T>) -> T fails { polymarket.Error } {
+    if page.next != .Some("a+/=") || page.items.len() != 1 { fail .Schema("page or cursor") }
+    page.items[0].clone()
+}
+priv fn amount_text(value: Option<polymarket.SignedAmount>) -> str {
+    if value is .Some(v) { v.text() } else { "-" }
+}
+
+priv fn call(op: str) -> str needs { polymarket.Http } fails { polymarket.Error } {
+    let c = polymarket.ConditionId.parse("0x3333333333333333333333333333333333333333333333333333333333333333")?
+    let user = polymarket.Address.parse("0x1111111111111111111111111111111111111111")?
+    let board = polymarket.Board { category: .Some("Test"), window: .Some(.Day) }
+    match op {
+        "listTrades" => {
+            let q = polymarket.TradeQuery {
+                user: .Some(user), side: .Some(.Buy), taker_only: .Some(false),
+                basis: .Some(.Cash), minimum: .Some(polymarket.Decimal.parse("5")?),
+                filter: polymarket.DataFilter { conditions: [c], window: .Full },
+            }
+            let t = item(q.fetch()?)?
+            "${t.asset_id.text()} ${side_name(t.side)} ${t.size.text()} ${t.price.text()} ${t.timestamp_s}"
+        },
+        "listActivity" => {
+            let q = polymarket.ActivityQuery {
+                user, types: [.Trade, .Deposit], direction: .Some(.Descending),
+                filter: polymarket.DataFilter { event_ids: [1, 2], window: .Range { start_s: .Some(10), end_s: .Some(15) } },
+            }
+            let a = item(q.fetch()?)?
+            let .Trade { asset_id, side, price, .. } = a.details else { fail .Schema("trade") }
+            "${a.kind} ${side_name(side)} ${a.size.text()} ${a.usdc_size.text()} ${price.text()} ${asset_id.text()}"
+        },
+        "listPositions" => {
+            let q = polymarket.PositionQuery {
+                filter: polymarket.DataFilter { conditions: [c] }, status: .Some(.Open),
+                sort: .Some(.TotalPnl), direction: .Some(.Ascending),
+            }
+            let p = item(q.fetch()?)?
+            let index = need(need(p.metadata)?.instrument)?.index
+            "${p.asset_id.text()} ${p.total_pnl.text()} ${p.entry_fees_usdc.text()} $index ${need(p.opposite_asset_id)?.text()}"
+        },
+        "fetchPortfolioValue" => {
+            let v = polymarket.portfolio_snapshot(user, [c])?
+            "${v.wallet.text()} ${v.value.text()}"
+        },
+        "fetchUserPnl" => {
+            let q = polymarket.PnlQuery { user, interval: .Some(.Week), fidelity: .Some(.ThreeHours) }
+            let p = q.fetch()?
+            let a = p.points[0]
+            "${p.interval} ${p.fidelity} ${p.source_fidelity} ${a.realized.text()} ${amount_text(a.maker_rebate)} ${a.trade_count}"
+        },
+        "fetchUserVolume" => {
+            let v = polymarket.user_volume_in(user, .Full)?
+            "${v.shares.text()} ${v.usdc.text()} ${v.trade_count}"
+        },
+        "fetchUserStats" => {
+            let u = need(polymarket.user_stats(user)?)?
+            "${u.traded_market_count} ${u.biggest_win.text()} ${u.views} ${need(u.all_time)?.realized.text()}"
+        },
+        "listMarketHolders" => {
+            let q = polymarket.HolderQuery { conditions: [c], include_pnl: .Some(true), min_balance: .Some(polymarket.Decimal.parse("10")?) }
+            let h = item(q.fetch()?)?
+            "${h.asset_id.text()} ${h.holders[0].amount.text()} ${amount_text(h.holders[0].total_pnl)}"
+        },
+        "fetchOpenInterest" => {
+            let o = polymarket.open_interest([c])?[0]
+            "${need(o.condition_id)?.text()} ${o.value.text()}"
+        },
+        "listPriceHistory" => {
+            let id = polymarket.AssetId.parse("7")?
+            let h = item(polymarket.list_history(id, window: .Recent(.Hour), bucket_seconds: .Some(60), limit: 2)?)?
+            "${h.timestamp_s} ${h.price.text()} ${h.resolution_seconds}"
+        },
+        "fetchTokenReferences" => {
+            let r = polymarket.TokenSelector.decimals([" 007 ", "7", "8"])?.fetch()?[0]
+            "${r.asset_id.text()} ${r.module_name} ${r.outcome_index} ${need(r.opposite_asset_id)?.text()} ${need(r.event_id)?}"
+        },
+        "fetchEventLiveVolume" => {
+            let v = polymarket.event_volumes([1, 2])?
+            "${v.total.text()} ${v.conditions[0].value.text()}"
+        },
+        "fetchResolutions" => {
+            let r = polymarket.resolutions(c)?[0]
+            let pair = need(r.payouts)?
+            let amounts = "${amount_text(r.oracle_price)} ${amount_text(r.proposed_price)} ${amount_text(r.reproposed_price)}"
+            "${r.status} $amounts ${need(r.log_index)?} ${pair.first.atoms(6)?} ${pair.second.atoms(6)?} ${std.time.format_rfc3339(r.last_updated)}"
+        },
+        "listBuilderLeaderboard" => {
+            let b = item(polymarket.builder_standings(.Some(.Week))?)?
+            "${b.rank} ${b.name} ${b.volume.text()} ${b.active_users} ${b.code.text()}"
+        },
+        "fetchBuilderVolume" => {
+            let q = polymarket.BuilderHistory { interval: .Some(.Day), buckets: .Some(90) }
+            let b = q.fetch()?[0]
+            "${b.date} ${b.builder.name} ${b.builder.volume.text()} ${b.builder.active_users}"
+        },
+        "listTraderLeaderboard" => {
+            let t = item(board.traders(.Some(.Volume))?)?
+            "${t.rank} ${need(t.user_name)?} ${t.pnl.text()} ${t.volume.text()}"
+        },
+        "fetchTraderLeaderboardStanding" => {
+            let t = need(board.standing(user)?)?
+            "${need(t.rank_pnl)?} ${need(t.user_name)?} ${t.pnl.text()} ${t.volume.text()}"
+        },
+        "listBiggestWinners" => {
+            let w = item(board.winners()?)?
+            let .Market { asset_id, .. } = w.position else { fail .Schema("market winner") }
+            "${w.rank} market ${asset_id.text()} ${w.pnl.text()} ${w.resolved_at_s}"
+        },
+        _ => fail .Invalid("unknown data operation"),
+    }
+}
+priv fn project(op: str, target: str, body: str) -> str fails { polymarket.Error } {
+    provide { DataHttp(target.clone(), body.clone()) } { return call(op)? }
+}
+pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let raw = std.sys.Fs.read_text("fixtures/data.json")?
+    let doc = std.json.Doc.parse(raw) catch { _ => fail .Schema("Data v2 fixtures") }
+    let rows = doc.root()
+    let it = rows.elems()
+    let lines = ""
+    while it.next(rows) is .Some(row) {
+        let op = read(row, "operation")?
+        let target = read(row, "target")?
+        let .Some(n) = row.get("response") else { fail .Schema("response") }
+        let body = std.bytes.to_str(n.raw_bytes()) catch { _ => fail .Schema("response bytes") }
+        let result = project(op, target, body)?
+        if result != read(row, "expected")? { fail .Schema("mismatched $op: $result") }
+        let .Some(flag) = row.get("paging") else { fail .Schema("paging") }
+        if need(flag.as_bool())? {
+            let bad = r#"{"data":[],"pagination":{"limit":100,"offset":0,"has_more":false,"next_cursor":"a+/="}}"#
+            if !((try project(op, target, bad)) is .Err(.Pagination(_))) { fail .Schema("invalid pagination") }
+        } else if !((try project(op, target, "{}")) is .Err(.Schema(_))) { fail .Schema("invalid envelope") }
+        lines.push("$op $result\n")
+    }
+    lines
+}
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } { std.sys.Stdio.write_out(cases()?)? }
+}
+test "Data v2 action targets envelope errors and exact projections across both unified SDKs" {
+    provide { std.sys.Host } { assert !cases()?.is_empty() }
+}
