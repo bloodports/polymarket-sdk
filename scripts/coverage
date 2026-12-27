@@ -42,9 +42,17 @@ with tempfile.TemporaryDirectory(prefix="coverage-", dir=ROOT.parent) as tmp:
     for folder in ("sdk", "native"):
         for path in (ROOT / folder).glob("*.blood"):
             if not path.name.endswith("_tests.blood"):
-                expected[str(path.relative_to(ROOT))] += sum(
-                    line.startswith("    fn ") and line.endswith(" {")
-                    for line in path.read_text().splitlines())
+                # Count layer operations independently of how the body is
+                # formatted. A one-line body and an abstract service method
+                # both lack a trailing opening brace.
+                in_layer = False
+                for line in path.read_text().splitlines():
+                    if re.match(r"^(?:pub|priv) layer ", line):
+                        in_layer = True
+                    elif line == "}":
+                        in_layer = False
+                    elif in_layer and line.startswith("    fn "):
+                        expected[str(path.relative_to(ROOT))] += 1
     if actual != expected:
         raise SystemExit(f"Uninstrumented or extra functions: {expected - actual} / {actual - expected}")
     proc = subprocess.run(["blood", "--frozen", "test", "--engine", "native", "--show-output"],
