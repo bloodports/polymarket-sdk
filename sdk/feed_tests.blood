@@ -83,3 +83,21 @@ test "typed user stream distinguishes malformed records from new status names" {
     bad.push(r#""associate_trades":[42]}"#)
     assert q.decode_batch(bad)?.dropped == 1
 }
+
+test "a slug identifies a sports patch without implying a score, status or zero time" {
+    let raw = r#"{"slug":"mci-liv-2025-02-03","live":true,"ended":false,"score":"1-0","period":"1H","elapsed":"32:15","last_update":"2025-02-03T19:50:16.939Z"}"#
+    let .SportsPatch(patch) = sports_event(raw)? else { fail Error.Schema("patch") }
+    assert patch.slug == "mci-liv-2025-02-03" && patch.live == .Some(true)
+    assert patch.score == .Some("1-0") && patch.ended == .Some(false)
+    assert patch.last_update == .Some(std.time.parse_rfc3339("2025-02-03T19:50:16.939Z")?)
+    assert patch.game_id.is_none() && patch.status.is_none()
+    assert (try SportsResult.decode(raw)) is .Err(.Schema(_))
+    let .SportsPatch(only) = sports_event(r#"{"slug":"wsh-lv"}"#)? else { fail Error.Schema("patch") }
+    assert only.score.is_none() && only.live.is_none() && only.finished_at.is_none()
+    let precise = r#"{"slug":"abc","finished_timestamp":"2026-03-04T20:01:02.123456Z"}"#
+    let .SportsPatch(end) = sports_event(precise)? else { fail Error.Schema("patch") }
+    assert end.finished_at == .Some(std.time.parse_rfc3339("2026-03-04T20:01:02.123456Z")?)
+    for invalid in [r#"{"slug":""}"#, r#"{"slug":"bad","score":1}"#, r#"{"slug":"a","finishedTimestamp":"bad"}"#, r#"{"slug":"x","finished_timestamp":9223372036855}"#] {
+        assert (try sports_event(invalid)) is .Err(.Schema(_))
+    }
+}

@@ -117,7 +117,7 @@ priv fn receive_frame(mut d: FeedDriver, raw: str) -> FeedStep needs { std.sys.C
             if raw == "ping" {
                 d.alive = now
                 step.send = .Some(std.Redacted.new("pong"))
-            } else { step.events.push(.Sports(SportsResult.decode(raw)?)) }
+            } else { step.events.push(sports_event(raw)?) }
         },
         .Perps(q) => {
             let decoded = q.decode(raw)?

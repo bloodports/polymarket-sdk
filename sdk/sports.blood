@@ -1,0 +1,76 @@
+namespace polymarket
+
+/// The expanded game snapshot accepted by the unified SDKs.
+pub struct SportsResult {
+    pub game_id: u64, pub sportradar_id: Option<str>, pub slug: Option<str>, pub league: str,
+    pub home_team: Option<str>, pub away_team: Option<str>, pub status: str, pub live: bool,
+    pub ended: bool, pub score: str, pub period: Option<str>, pub elapsed: Option<str>,
+    pub finished_ms: Option<u64>, pub turn: Option<str>,
+    pub finished_at: Option<std.time.Timestamp>, pub last_update: Option<std.time.Timestamp>,
+}
+/// The public AsyncAPI also permits partial game updates. Slug is the only
+/// required property. Absence of a flag is distinct from a false flag.
+pub struct SportsPatch {
+    pub slug: str, pub live: Option<bool>, pub ended: Option<bool>, pub score: Option<str>,
+    pub period: Option<str>, pub elapsed: Option<str>, pub turn: Option<str>,
+    pub last_update: Option<std.time.Timestamp>, pub finished_at: Option<std.time.Timestamp>,
+    pub game_id: Option<u64>, pub sportradar_id: Option<str>, pub league: Option<str>,
+    pub home_team: Option<str>, pub away_team: Option<str>, pub status: Option<str>,
+}
+
+priv fn sports_time(raw: Option<str>) -> Option<std.time.Timestamp> fails { Error } {
+    let .Some(s) = raw else { return .None }
+    if digits(s) {
+        let v = std.num.parse_u64(s) catch { _ => fail .Schema("sports timestamp") }
+        if v > 9223372036854 { fail .Schema("sports timestamp range") }
+        return .Some(std.time.Timestamp { ns: (v * 1000000).to_i64() })
+    }
+    let t = std.time.parse_rfc3339(s) catch { _ => fail .Schema("sports timestamp") }
+    if t.ns < 0 { fail .Schema("sports timestamp range") }
+    .Some(t)
+}
+
+pub fn sports_event(text: str) -> RealtimeEvent fails { Error } {
+    let doc = document(text)?
+    let n = doc.root()
+    let finished = optional(n, "finishedTimestamp")?
+    if finished.is_none() || finished == .Some("") { finished = optional(n, "finished_timestamp")? }
+    let finished_at = sports_time(finished)?
+    let last_update = sports_time(optional_string(n, "last_update")?)?
+    if n.get("gameId") is .Some(id) && !id.is_number() { fail .Schema("gameId") }
+    let game_id = optional_uint(n, "gameId")?
+    let slug = optional_string(n, "slug")?
+    let sportradar_id = optional_string(n, "sportradarGameId")?
+    let home_team = optional_string(n, "homeTeam")?
+    let away_team = optional_string(n, "awayTeam")?
+    let league = optional_string(n, "leagueAbbreviation")?
+    let status = optional_string(n, "status")?
+    let live = flag(n, "live")?
+    let ended = flag(n, "ended")?
+    let score = optional_string(n, "score")?
+    let period = optional_string(n, "period")?
+    let elapsed = optional_string(n, "elapsed")?
+    let turn = optional_string(n, "turn")?
+    if game_id is .Some(id) && league is .Some(code) && status is .Some(state) &&
+       live is .Some(running) && ended is .Some(done) && score is .Some(points) {
+        let finished_ms: Option<u64> = match finished_at {
+            .Some(t) => .Some(t.ns.to_u64() / 1000000),
+            .None => .None,
+        }
+        return .Sports(SportsResult {
+            game_id: id, slug, league: code.clone(), status: state.clone(), live: running, ended: done,
+            score: points.clone(), sportradar_id, home_team, away_team, period, elapsed, turn,
+            last_update, finished_at, finished_ms,
+        })
+    }
+    let .Some(key) = slug else { fail .Schema("incomplete sports event without slug") }
+    if key.is_empty() { fail .Schema("empty sports slug") }
+    .SportsPatch(SportsPatch {
+        slug: key.clone(), game_id, league, status, live, ended, score, sportradar_id, home_team, away_team,
+        period, elapsed, turn, last_update, finished_at,
+    })
+}
+pub fn SportsResult.decode(text: str) -> SportsResult fails { Error } {
+    let .Sports(result) = sports_event(text)? else { fail .Schema("expected expanded sports game") }
+    result
+}

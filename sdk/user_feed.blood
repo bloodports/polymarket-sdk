@@ -123,22 +123,3 @@ pub fn UserSubscription.decode(q: UserSubscription, text: str) -> Vec<UserEvent>
     } else if user_event(root)? is .Some(event) && q.matches(event) { events.push(event.clone()) }
     events
 }
-
-pub struct SportsResult {
-    pub game_id: u64, pub sportradar_id: Option<str>, pub slug: Option<str>, pub league: str,
-    pub home_team: Option<str>, pub away_team: Option<str>, pub status: str, pub live: bool,
-    pub ended: bool, pub score: str, pub period: Option<str>, pub elapsed: Option<str>,
-    pub finished_ms: Option<u64>, pub turn: Option<str>,
-}
-pub fn SportsResult.decode(text: str) -> SportsResult fails { Error } {
-    let doc = document(text)?
-    let n = doc.root()
-    let finished_ms = optional_uint(n, "finishedTimestamp")?
-    if finished_ms.is_none() { finished_ms = optional_uint(n, "finished_timestamp")? }
-    SportsResult {
-        game_id: integer(n, "gameId")?, sportradar_id: optional(n, "sportradarGameId")?, slug: optional(n, "slug")?,
-        league: wire_string(n, "leagueAbbreviation")?, home_team: optional(n, "homeTeam")?, away_team: optional(n, "awayTeam")?,
-        status: wire_string(n, "status")?, live: boolean(n, "live")?, ended: boolean(n, "ended")?, score: wire_string(n, "score")?,
-        period: optional(n, "period")?, elapsed: optional(n, "elapsed")?, finished_ms, turn: optional(n, "turn")?,
-    }
-}
