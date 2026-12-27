@@ -1,0 +1,79 @@
+namespace polymarket
+
+@derive(Copy, Eq, Show)
+pub enum PlacementStatus { Live, Matched, Delayed }
+@derive(Copy, Eq, Show)
+pub enum RejectionCode {
+    Unmatched, MarketNotReady, BalanceOrAllowance, InvalidNonce, InvalidExpiration,
+    PostOnlyWouldCross, PostOnlyMode, FokNotFilled, FakNotFilled, Canceled, Unknown,
+}
+pub struct AcceptedOrder {
+    pub id: str, pub status: PlacementStatus, pub making: Decimal, pub taking: Decimal,
+    pub trade_ids: Vec<str>, pub transaction_hashes: Vec<str>,
+}
+pub struct OrderRejection { pub code: RejectionCode, pub message: str, pub status: str }
+pub enum Placement { Accepted(AcceptedOrder), Rejected(OrderRejection) }
+
+priv fn rejection_code(status: str, msg: str) -> RejectionCode {
+    if status == "unmatched" { return .Unmatched }
+    match msg {
+        "the market is not yet ready to process new orders" => .MarketNotReady,
+        "invalid nonce" => .InvalidNonce,
+        "invalid expiration" => .InvalidExpiration,
+        "invalid post-only order: order crosses book" => .PostOnlyWouldCross,
+        "post-only mode: only post-only orders and cancels are allowed" => .PostOnlyMode,
+        "order couldn't be fully filled. FOK orders are fully filled or killed." => .FokNotFilled,
+        "no orders found to match with FAK order. FAK orders are partially filled or killed if no match is found." => .FakNotFilled,
+        _ => {
+            if msg.contains("not enough balance / allowance") { return .BalanceOrAllowance }
+            if status == "canceled" { return .Canceled }
+            .Unknown
+        },
+    }
+}
+priv fn wire_string(n: std.json.DocNode, key: str) -> str fails { Error } {
+    let .Some(s) = field(n, key)?.as_str() else { fail .Schema(key.clone()) }
+    s
+}
+priv fn string_list(n: std.json.DocNode) -> Vec<str> fails { Error } {
+    let it = array(n)?
+    let out: Vec<str> = []
+    while it.next(n) is .Some(v) {
+        let .Some(s) = v.as_str() else { fail .Schema("string array") }
+        out.push(s)
+    }
+    out
+}
+priv fn fill_quantity(n: std.json.DocNode, key: str) -> Decimal fails { Error } {
+    let s = wire_string(n, key)?
+    if s.is_empty() { return amount("0")? }
+    amount(s)?
+}
+priv fn placement(n: std.json.DocNode) -> Placement fails { Error } {
+    let status = wire_string(n, "status")?
+    let message = wire_string(n, "errorMsg")?
+    let id = wire_string(n, "orderID")?
+    let success = boolean(n, "success")?
+    let making = fill_quantity(n, "makingAmount")?
+    let taking = fill_quantity(n, "takingAmount")?
+    let trade_ids: Vec<str> = []
+    let transaction_hashes: Vec<str> = []
+    if n.get("tradeIDs") is .Some(v) { trade_ids = string_list(v)? }
+    if n.get("transactionsHashes") is .Some(v) { transaction_hashes = string_list(v)? }
+    let known: Option<PlacementStatus> = match status {
+        "live" => .Some(.Live), "matched" => .Some(.Matched), "delayed" => .Some(.Delayed), _ => .None,
+    }
+    if success && message.is_empty() && !id.is_empty() && known is .Some(k) {
+        for h in transaction_hashes { if h.len() != 66 || !valid_hex(h) { fail .Schema("transaction hash") } }
+        return .Accepted(AcceptedOrder { id, status: k, making, taking, trade_ids, transaction_hashes })
+    }
+    let code = rejection_code(status, message)
+    if message.is_empty() {
+        message = if status == "canceled" { "Order canceled at placement" } else { "Unknown order failure" }
+    }
+    .Rejected(OrderRejection { code, message, status })
+}
+pub fn parse_placement(body: str) -> Placement fails { Error } {
+    let doc = document(body)?
+    placement(doc.root())?
+}

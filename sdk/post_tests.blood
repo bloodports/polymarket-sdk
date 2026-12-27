@@ -1,0 +1,79 @@
+namespace polymarket
+
+priv const RESTING: str = r#"{"success":true,"status":"live","orderID":"a","errorMsg":"","makingAmount":"","takingAmount":""}"#
+priv const UNMATCHED: str = r#"{"success":true,"status":"unmatched","orderID":"","errorMsg":"invalid nonce","makingAmount":"","takingAmount":""}"#
+priv layer OrderCommands: AccountCommands {
+    fn send(request: AuthorizedRequest) -> Response fails { Error } {
+        if request.method != .Post { fail .Signing }
+        let body = request.body.expose().clone()
+        let input = signing_input(request.timestamp_s, request.method, request.target, body)?
+        if !request.auth.signature.eq_str(vector(input)) { fail .Signing }
+        let doc = document(body)?
+        if request.target == "/order" {
+            let n = doc.root()
+            let o = field(n, "order")?
+            if n.get("postOnly").is_some() || !field(o, "salt")?.is_number() || required(n, "owner")? != "fixture" { fail .Signing }
+            return Response { status: 200, body: RESTING.clone() }
+        }
+        if request.target == "/orders" {
+            let rows = collect(doc.root(), { n => try required(n, "owner") })?
+            if rows.len() == 1 { return Response { status: 425, body: "" } }
+            return Response { status: 200, body: "[$RESTING,$UNMATCHED]" }
+        }
+        fail .Transport("unexpected post")
+    }
+}
+priv fn enable_fixture() needs { CredentialStore } fails { Error } {
+    CredentialStore.activate(Credentials {
+        key: std.Redacted.new("fixture"), secret: std.Redacted.new("synthetic"), passphrase: std.Redacted.new("fixture"),
+    })?
+}
+test "post order signs exactly the body sent and normalizes resting fills" {
+    provide { OrderCommands, LocalStore, FixtureSigner, std.sys.Clock.Test, BloodKeccak } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        let a = golden(.Eoa)?.attach(std.Redacted.new(FAKE_SIG.clone()))?
+        assert (try post_order(a)) is .Err(.Signing)
+        enable_fixture()?
+        let .Accepted(v) = post_order(a)? else { fail Error.Schema("expected live order") }
+        assert v.status == .Live && v.making.text() == "0" && v.taking.text() == "0"
+        assert v.trade_ids.is_empty() && v.transaction_hashes.is_empty()
+        let d = golden(.Eoa)?
+        d.fields.salt = 9007199254740992
+        let invalid = d.attach(std.Redacted.new(FAKE_SIG.clone()))?
+        assert (try post_order(invalid)) is .Err(.Invalid(_))
+    }
+}
+test "post orders preserves mixed outcomes and enforces batch size and response count" {
+    provide { OrderCommands, LocalStore, FixtureSigner, std.sys.Clock.Test, BloodKeccak } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        enable_fixture()?
+        let a = golden(.Eoa)?.attach(std.Redacted.new(FAKE_SIG.clone()))?
+        let batch: Vec<SignedOrder> = []
+        assert (try post_orders(batch)) is .Err(.Invalid(_))
+        batch.push(a.clone())
+        assert (try post_orders(batch)) is .Err(.TradingRestricted(.Restarting))
+        batch.push(a.clone())
+        let out = post_orders(batch)?
+        assert out[0] is .Accepted(_)
+        let .Rejected(e) = out[1] else { fail Error.Schema("expected rejection") }
+        assert e.code == .Unmatched
+        batch.push(a.clone())
+        assert (try post_orders(batch)) is .Err(.Schema(_))
+        for _ in 3..16 { batch.push(a.clone()) }
+        assert (try post_orders(batch)) is .Err(.Invalid(_))
+    }
+}
+test "unknown placement status fails closed and rejected placements remain distinct from transport errors" {
+    let n = parse_placement(r#"{"success":true,"status":"new","orderID":"x","errorMsg":"","makingAmount":"","takingAmount":""}"#)?
+    let .Rejected(e) = n else { fail Error.Schema("unknown status accepted") }
+    assert e.code == .Unknown && e.status == "new" && e.message == "Unknown order failure"
+    assert rejection_code("canceled", "") == .Canceled
+    assert rejection_code("", "not enough balance / allowance: low") == .BalanceOrAllowance
+    assert rejection_code("", "invalid post-only order: order crosses book") == .PostOnlyWouldCross
+    let invalid = r#"{"success":true,"status":"matched","orderID":"x","errorMsg":"","makingAmount":"1","takingAmount":"2","transactionsHashes":["0x1"]}"#
+    assert (try parse_placement(invalid)).is_err()
+    assert trading_status(503, r#"{"code":"post_only_mode"}"#) == .TradingRestricted(.PostOnly)
+    assert trading_status(400, r#"{"error":"allowance is not enough"}"#) == .AllowanceRequired
+    assert trading_status(400, r#"{"error":"not enough balance / allowance"}"#) == .AccountStatus(400)
+    assert trading_status(500, "private") == .AccountStatus(500)
+}

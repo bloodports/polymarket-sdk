@@ -1,0 +1,68 @@
+namespace polymarket
+
+@derive(Copy, Eq, Show)
+pub enum TradingRestriction { Restarting, PostOnly }
+
+priv fn post_payload(order: SignedOrder, owner: std.Redacted<str>) -> str fails { Error } {
+    let a = order.fields.clone()
+    if owner.expose().is_empty() || a.salt > 9007199254740991 { fail .Invalid("owner or salt") }
+    if a.post_only && a.kind != .Gtc && a.kind != .Gtd { fail .Invalid("post only") }
+    let body = "{\"deferExec\":false,\"order\":{\"builder\":\"${a.builder.text()}\",\"expiration\":\"${a.expiration_s}\","
+    body.push("\"maker\":\"${a.wallet.funder.text()}\",\"makerAmount\":\"${a.amounts.offered.text()}\",\"metadata\":\"$ZERO_WORD\",")
+    body.push("\"salt\":${a.salt},\"side\":\"${a.side.wire()}\",\"signature\":\"${order.signature.expose()}\",")
+    body.push("\"signatureType\":${a.wallet.kind.signature_type()},\"signer\":\"${a.signer.text()}\",\"takerAmount\":\"${a.amounts.requested.text()}\",")
+    body.push("\"timestamp\":\"${a.timestamp_ms}\",\"tokenId\":\"${a.asset_id.text()}\"},\"orderType\":\"${a.kind.wire()}\",")
+    body.push("\"owner\":${std.json.encode<str>(owner.expose())}")
+    if a.post_only { body.push(",\"postOnly\":true") }
+    body.push("}")
+    body
+}
+pub fn SignedOrder.payload(order: SignedOrder, owner: std.Redacted<str>) -> std.Redacted<str> fails { Error } {
+    std.Redacted.new(post_payload(order, owner)?)
+}
+priv fn trading_status(status: u64, body: str) -> Error {
+    if status == 425 { return .TradingRestricted(.Restarting) }
+    if status == 400 || status == 503 {
+        if (try document(body)) is .Ok(doc) {
+            let n = doc.root()
+            if status == 503 && (try optional(n, "code")) is .Ok(.Some(code)) && code == "post_only_mode" {
+                return .TradingRestricted(.PostOnly)
+            }
+            if status == 400 {
+                for key in ["error", "message"] {
+                    if n.get(key) is .Some(v) && v.as_str() is .Some(s) && s.contains("allowance is not enough") {
+                        return .AllowanceRequired
+                    }
+                }
+            }
+        }
+    }
+    .AccountStatus(status)
+}
+priv fn post_signed(path: str, owner: std.Redacted<str>, move body: str) -> str needs { AccountSigner, AccountCommands, std.sys.Clock } fails { Error } {
+    let req = authorized_request(.Post, path, "", move body)?
+    if !req.auth.api_key.eq_str(owner.expose()) { fail .Signing }
+    let res = AccountCommands.send(req)?
+    if res.status < 200 || res.status >= 300 { fail trading_status(res.status, res.body) }
+    res.body
+}
+/// One attempt. A timeout is ambiguous. Reconcile before any retry.
+pub fn post_order(order: SignedOrder) -> Placement needs { CredentialStore, AccountSigner, AccountCommands, std.sys.Clock } fails { Error } {
+    let .Some(owner) = CredentialStore.key() else { fail .Signing }
+    let body = post_payload(order, owner)?
+    parse_placement(post_signed("/order", owner, move body)?)?
+}
+pub fn post_orders(orders: Vec<SignedOrder>) -> Vec<Placement> needs { CredentialStore, AccountSigner, AccountCommands, std.sys.Clock } fails { Error } {
+    if orders.is_empty() || orders.len() > 15 { fail .Invalid("order batch must contain 1 to 15 orders") }
+    let .Some(owner) = CredentialStore.key() else { fail .Signing }
+    let body = "["
+    for i in 0..orders.len() {
+        if i != 0 { body.push(",") }
+        body.push(post_payload(orders[i], owner)?)
+    }
+    body.push("]")
+    let doc = document(post_signed("/orders", owner, move body)?)?
+    let results = collect(doc.root(), { n => try placement(n) })?
+    if results.len() != orders.len() { fail .Schema("batch response length") }
+    results
+}

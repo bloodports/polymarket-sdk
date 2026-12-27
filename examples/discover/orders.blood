@@ -1,0 +1,48 @@
+namespace discover.orders
+
+// Offline proof of serialization from the public package. No signing key,
+// credentials, command adapter or network services are available here.
+priv layer Salt: std.sys.Random {
+    fn bytes(n: u64) -> Vec<u8> {
+        if n != 8 { return [] }
+        [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 42u8]
+    }
+}
+priv layer Metadata: polymarket.Http {
+    fn get(api: polymarket.Api, path: str) -> polymarket.Response fails { polymarket.Error } {
+        if api != .Clob { fail .Transport("unexpected service") }
+        let body = match path {
+            "/markets-by-token/1" => r#"{"condition_id":"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}"#,
+            "/clob-markets/0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" => r#"{"t":[{"t":"1","o":"Yes"}],"mts":"0.1"}"#,
+            _ => fail .Transport("unexpected path"),
+        }
+        polymarket.Response { status: 200, body }
+    }
+}
+
+pub fn projection() -> str fails { polymarket.Error } {
+    provide { Metadata, Salt, std.sys.Clock.Test, polymarket.BloodKeccak } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        let p = polymarket.Address.parse("0x0000000000000000000000000000000000000001")?
+        let w = polymarket.Wallet { signer: p.clone(), funder: p.clone(), kind: .Eoa }
+        let o = polymarket.LimitOrder {
+            asset_id: polymarket.AssetId.parse("1")?, side: .Buy, post_only: true,
+            price: polymarket.Price.parse("0.5")?, size: polymarket.Decimal.parse("10")?,
+        }
+        let cache = polymarket.OrderCache.new()
+        let draft = cache.prepare_limit(polymarket.Contracts.polygon()?, w, o)?
+        let sig = std.Redacted.new("0xababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab")
+        let signed = draft.attach(sig)?
+        let body = signed.payload(std.Redacted.new("fixture"))?
+        "${body.expose()}\n${draft.signing_digest()?}\n"
+    }
+}
+
+pub fn main() fails { std.sys.IoError, polymarket.Error } {
+    provide { std.sys.Host } { std.sys.Stdio.write_out(projection()?)? }
+}
+test "signed JSON and EIP712 match both reference SDKs" {
+    provide { std.sys.Host } {
+        assert projection()? == std.sys.Fs.read_text("fixtures/order.txt")?
+    }
+}

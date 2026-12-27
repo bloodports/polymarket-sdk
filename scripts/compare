@@ -50,3 +50,46 @@ for side, amount in [("BUY",100), ("BUY",140), ("SELL",100)]:
 PY
 blood --frozen run discover.compare.main >build/blood.txt
 for lang in ts py blood; do diff -u fixtures/expected.txt "build/$lang.txt"; done
+# Capture only the bytes passed to an in-process stub. The fixture contains
+# an intentionally fake signature and no account-specific material.
+(cd "$ts/packages/client" && node_modules/.bin/tsup src/actions/orders/post.ts src/exchange.ts --format esm --out-dir .compare --no-dts)
+(cd "$ts/packages/client" && node --input-type=module - <<'JS'
+import {postOrder} from "./.compare/actions/orders/post.js"
+import {createExchangeOrderTypedDataPayload} from "./.compare/exchange.js"
+import * as TypedData from "ox/TypedData"
+const maker = "0x"+"0".repeat(39)+"1", builder = "0x"+"0".repeat(64)
+const order = {
+  builder, maker, signer:maker, makerAmount:"5000000", takerAmount:"10000000",
+  tokenId:"1", orderType:"GTC", postOnly:true, signatureType:0, expiration:0,
+  metadata:builder, side:"BUY", salt:"42", timestamp:"1700000000000", signature:"0x"+"ab".repeat(65)
+}
+const domain = {chainId:137, exchange:"0xe3333700cA9d93003F00f0F71f8515005F6c00Aa", protocolVersion:"3"}
+await postOrder({credentials:{key:"fixture"}, secureClob:{post:async (path, o) => {
+  if (path !== "/order") throw Error(path)
+  console.log(JSON.stringify(o.json))
+}}})(order)
+console.log(TypedData.getSignPayload(createExchangeOrderTypedDataPayload({domain,order})))
+JS
+) > build/ts-order.txt
+"$py/.venv/bin/python" - > build/py-order.txt <<'PY'
+import json
+from eth_account.messages import encode_typed_data
+from eth_utils.crypto import keccak
+from polymarket._internal.actions.orders.post import build_post_order_request
+from polymarket._internal.actions.orders.types import BYTES32_ZERO, SignedOrder, UnsignedOrder
+from polymarket._internal.actions.orders.typed_data import build_order_typed_data
+addr = "0x" + "0"*39 + "1"
+data = dict(builder=BYTES32_ZERO, maker=addr, signer=addr, maker_amount=5000000,
+            taker_amount=10000000, token_id="1", order_type="GTC", signature_type=0,
+            expiration=0, metadata=BYTES32_ZERO, side="BUY", salt=42, timestamp=1700000000000)
+signed = SignedOrder(**data, post_only=True, signature="0x"+"ab"*65)
+path, body = build_post_order_request(signed, owner_api_key="fixture")
+assert path == "/order"
+print(json.dumps(body, separators=(",",":")))
+draft = UnsignedOrder(**data, chain_id=137, protocol_version="3",
+                      exchange_address="0xe3333700cA9d93003F00f0F71f8515005F6c00Aa")
+msg = encode_typed_data(full_message=build_order_typed_data(draft))
+print("0x"+keccak(b"\x19\x01"+msg.header+msg.body).hex())
+PY
+blood --frozen run discover.orders.main >build/blood-order.txt
+for lang in ts py blood; do diff -u fixtures/order.txt "build/$lang-order.txt"; done
