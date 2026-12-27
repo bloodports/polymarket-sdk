@@ -1,0 +1,59 @@
+namespace discover.negative_risk
+
+priv fn prepared(tx: polymarket.Transaction) -> str fails { polymarket.Error } {
+    if tx.calls.len() != 1 || tx.chain_id != 137 || tx.wallet.kind != .Eoa { fail .Schema("prepared EOA call") }
+    discover.execution.describe("prepare", tx.calls[0])
+}
+priv fn act(c: polymarket.Contracts, w: polymarket.Wallet, op: str, p: std.json.DocNode) -> str needs { polymarket.WalletExecution, polymarket.EthereumHash } fails { polymarket.Error } {
+    let q = polymarket.NegativeRiskOperation {
+        condition: polymarket.ConditionId.parse(discover.replay.read(p, "conditionId")?)?,
+        amount: discover.execution.units(p, "amount")?,
+    }
+    let h = match op {
+        "prepareConvert" => return prepared(polymarket.prepare_convert(c, w, q)?)?,
+        "prepareHorizontalSplit" => return prepared(polymarket.prepare_horizontal_split(c, w, q)?)?,
+        "prepareHorizontalMerge" => return prepared(polymarket.prepare_horizontal_merge(c, w, q)?)?,
+        "convert" => polymarket.convert(c, w, q)?,
+        "horizontalSplit" => polymarket.horizontal_split(c, w, q)?,
+        "horizontalMerge" => polymarket.horizontal_merge(c, w, q)?,
+        _ => fail .Schema("fixture operation"),
+    }
+    discover.execution.check_handle(h)?
+    ""
+}
+priv fn run_case(row: std.json.DocNode, op: str) -> str fails { polymarket.Error } {
+    let p = discover.replay.need(row.get("params"))?
+    provide { discover.execution.Inspect, polymarket.BloodKeccak } {
+        let c = polymarket.Contracts.polygon()?
+        let w = discover.execution.account()?
+        let summary = match try act(c, w, op, p) {
+            .Ok(result) => result.clone(),
+            .Err(.Invalid(_)) => "input",
+            .Err(e) => fail e.clone(),
+        }
+        let trace = discover.execution.Trace.result()
+        if summary.is_empty() { return trace }
+        if !trace.is_empty() { fail .Schema("unexpected wallet submission") }
+        return summary
+    }
+}
+
+pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/negative_risk.json")?)?
+    let rows = doc.root()
+    let it = rows.elems()
+    let lines = ""
+    while it.next(rows) is .Some(row) {
+        let op = discover.replay.read(row, "operation")?
+        let result = run_case(row, op)?
+        if result != discover.replay.read(row, "expected")? { fail .Schema("negative_risk replay $op $result") }
+        lines.push("$op $result\n")
+    }
+    lines
+}
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } { std.sys.Stdio.write_out(cases()?)? }
+}
+test "negative risk preparation and execution validate Other boundaries and padding" {
+    provide { std.sys.Host } { assert !cases()?.is_empty() }
+}
