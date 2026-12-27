@@ -1,0 +1,141 @@
+namespace polymarket
+
+@derive(Copy, Eq)
+pub enum CandleInterval { Second, Minute, FiveMinutes, QuarterHour, Hour, FourHours, Day, Week }
+pub fn CandleInterval.wire(i: CandleInterval) -> str {
+    match i {
+        .Second => "1s", .Minute => "1m", .FiveMinutes => "5m", .QuarterHour => "15m",
+        .Hour => "1h", .FourHours => "4h", .Day => "1d", .Week => "1w",
+    }
+}
+pub fn CandleInterval.step_ms(i: CandleInterval) -> u64 {
+    match i {
+        .Second => 1000, .Minute => 60000, .FiveMinutes => 300000, .QuarterHour => 900000,
+        .Hour => 3600000, .FourHours => 14400000, .Day => 86400000, .Week => 604800000,
+    }
+}
+
+@derive(Copy, Eq)
+pub struct PerpsRange { pub instrument_id: u64, pub start_ms: u64, pub end_ms: u64 }
+pub fn PerpsRange.last_day(id: u64) -> PerpsRange needs { std.sys.Clock } fails { Error } {
+    let now = std.sys.Clock.wall().ns
+    if now < 86400000000000 { fail .Invalid("wall clock") }
+    let end_ms = now.to_u64() / 1000000
+    PerpsRange { instrument_id: id, start_ms: end_ms - 86400000, end_ms }
+}
+priv fn range_query(r: PerpsRange) -> str fails { Error } {
+    if r.end_ms < r.start_ms { fail .Invalid("perps range") }
+    "instrument_id=${r.instrument_id}&start_timestamp=${r.start_ms}&end_timestamp=${r.end_ms}"
+}
+pub struct HistoryPage<T, C> { pub items: Vec<T>, pub next: Option<C> }
+
+@derive(Copy, Eq)
+pub struct CandleCursor { pub window: PerpsRange, pub interval: CandleInterval }
+pub struct Candle {
+    pub timestamp_ms: u64, pub open: Decimal, pub high: Decimal,
+    pub low: Decimal, pub close: Decimal, pub volume: Decimal, pub trades: u64,
+}
+priv fn tuple_uint(n: std.json.DocNode, index: u64) -> u64 fails { Error } {
+    let .Some(v) = at(n, index)?.as_u64() else { fail .Schema("unsigned tuple value") }
+    v
+}
+priv fn candle(n: std.json.DocNode) -> Candle fails { Error } {
+    if !n.is_array() || n.len() != 7 { fail .Schema("candle") }
+    Candle {
+        timestamp_ms: tuple_uint(n, 0)?, open: amount(scalar(at(n, 1)?)?)?,
+        high: amount(scalar(at(n, 2)?)?)?, low: amount(scalar(at(n, 3)?)?)?,
+        close: amount(scalar(at(n, 4)?)?)?, volume: amount(scalar(at(n, 5)?)?)?, trades: tuple_uint(n, 6)?,
+    }
+}
+pub fn perps_candles(cursor: CandleCursor) -> HistoryPage<Candle, CandleCursor> needs { Http } fails { Error } {
+    let path = "/v1/info/klines?${range_query(cursor.window)?}&interval=${cursor.interval.wire()}"
+    let doc = document(fetch(.Perps, path)?)?
+    let n = doc.root()
+    let items = collect(field(n, "data")?, { r => try candle(r) })?
+    let next: Option<CandleCursor> = .None
+    if boolean(n, "more")? && !items.is_empty() {
+        let last = items[items.len() - 1].timestamp_ms
+        let step = cursor.interval.step_ms()
+        if last > std.u64.MAX - step || last + step <= cursor.window.start_ms { fail .Pagination("candle cursor") }
+        let window = cursor.window
+        window.start_ms = last + step
+        if window.start_ms <= window.end_ms { next = .Some(CandleCursor { window, interval: cursor.interval }) }
+    }
+    HistoryPage { items, next }
+}
+
+pub struct FundingRate { pub timestamp_ms: u64, pub rate: SignedAmount }
+priv fn funding_rate(n: std.json.DocNode) -> FundingRate fails { Error } {
+    FundingRate { timestamp_ms: integer(n, "timestamp")?, rate: signed(required(n, "funding_rate")?)? }
+}
+pub fn perps_funding(window: PerpsRange) -> HistoryPage<FundingRate, PerpsRange> needs { Http } fails { Error } {
+    let doc = document(fetch(.Perps, "/v1/info/funding?${range_query(window)?}")?)?
+    let n = doc.root()
+    let items = collect(field(n, "data")?, { r => try funding_rate(r) })?
+    let next: Option<PerpsRange> = .None
+    if boolean(n, "more")? && !items.is_empty() {
+        let last = items[items.len() - 1].timestamp_ms
+        if last > window.end_ms { fail .Pagination("funding cursor") }
+        if last > window.start_ms {
+            let r = window
+            r.end_ms = last - 1
+            next = .Some(r)
+        }
+    }
+    HistoryPage { items, next }
+}
+
+@derive(Eq, Show)
+pub enum PerpsSide { Long, Short, Unknown(str) }
+priv fn perps_side(s: str) -> PerpsSide {
+    match s { "long" => .Long, "short" => .Short, _ => .Unknown(s.clone()) }
+}
+pub struct PerpsTrade {
+    pub id: u64, pub instrument_id: u64, pub side: PerpsSide, pub settlement: bool,
+    pub price: Decimal, pub quantity: Decimal, pub timestamp_ms: u64, pub hash: str,
+}
+priv fn perps_trade(n: std.json.DocNode) -> PerpsTrade fails { Error } {
+    PerpsTrade {
+        id: integer(n, "trade_id")?, instrument_id: integer(n, "instrument_id")?,
+        side: perps_side(required(n, "side")?), settlement: flag(n, "settlement")? ?? false,
+        price: amount(required(n, "price")?)?, quantity: amount(required(n, "quantity")?)?,
+        timestamp_ms: integer(n, "timestamp")?, hash: required(n, "hash")?,
+    }
+}
+
+/// Inclusive time boundary. Only retain ids at the last millisecond.
+pub struct PerpsTradeCursor { pub window: PerpsRange, pub seen: Vec<u64> = [] }
+pub fn perps_trades(cursor: PerpsTradeCursor) -> HistoryPage<PerpsTrade, PerpsTradeCursor> needs { Http } fails { Error } {
+    let doc = document(fetch(.Perps, "/v1/info/trades?${range_query(cursor.window)?}")?)?
+    let n = doc.root()
+    let rows = field(n, "data")?
+    let it = array(rows)?
+    let items: Vec<PerpsTrade> = []
+    let raw_last: Option<u64> = .None
+    while it.next(rows) is .Some(row) {
+        let trade = perps_trade(row)?
+        if trade.instrument_id != cursor.window.instrument_id { fail .Schema("perps instrument mismatch") }
+        raw_last = .Some(trade.timestamp_ms)
+        if !cursor.seen.contains(trade.id) { items.push(move trade) }
+    }
+    let next: Option<PerpsTradeCursor> = .None
+    if boolean(n, "more")? && raw_last is .Some(last) {
+        let t = if items.is_empty() { last } else { items[items.len() - 1].timestamp_ms }
+        let window = cursor.window
+        if t > window.end_ms { fail .Pagination("trade cursor") }
+        if t > window.start_ms {
+            let seen: Vec<u64> = []
+            if items.is_empty() {
+                window.end_ms = t - 1
+            } else {
+                if t == window.end_ms { seen = cursor.seen.clone() }
+                window.end_ms = t
+                for item in items {
+                    if item.timestamp_ms == t && !seen.contains(item.id) { seen.push(item.id) }
+                }
+            }
+            next = .Some(PerpsTradeCursor { window, seen })
+        }
+    }
+    HistoryPage { items, next }
+}

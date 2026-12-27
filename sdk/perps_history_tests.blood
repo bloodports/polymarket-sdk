@@ -1,0 +1,60 @@
+namespace polymarket
+
+priv layer HistoryInfo: Http {
+    fn get(api: Api, path: str) -> Response fails { Error } {
+        if api != .Perps { fail .Transport("unexpected service") }
+        let body = match path {
+            "/v1/info/klines?instrument_id=1&start_timestamp=0&end_timestamp=2000&interval=1s" => r#"{"data":[[0,"7407.7","7408.6","7407.7","7408.6","1.08082",8]],"more":true}"#,
+            "/v1/info/klines?instrument_id=1&start_timestamp=1000&end_timestamp=2000&interval=1s" => r#"{"data":[],"more":true}"#,
+            "/v1/info/funding?instrument_id=1&start_timestamp=0&end_timestamp=2000" => r#"{"data":[{"timestamp":1000,"funding_rate":"-0.1"}],"more":true}"#,
+            "/v1/info/funding?instrument_id=1&start_timestamp=0&end_timestamp=999" => r#"{"data":[{"timestamp":0,"funding_rate":"0.001"}],"more":true}"#,
+            "/v1/info/trades?instrument_id=1&start_timestamp=0&end_timestamp=2000" => r#"{"data":[{"trade_id":4241731221018397,"instrument_id":1,"side":"short","price":"7407.3","quantity":"0.0324","timestamp":1000,"hash":"0x"}],"more":true}"#,
+            "/v1/info/trades?instrument_id=1&start_timestamp=0&end_timestamp=1000" => r#"{"data":[{"trade_id":4241731221018397,"instrument_id":1,"side":"short","price":"7407.3","quantity":"0.0324","timestamp":1000,"hash":"0x"},{"trade_id":9,"instrument_id":1,"side":"long","price":"7407.3","quantity":"1","timestamp":1000,"hash":"0x"}],"more":true}"#,
+            "/v1/info/trades?instrument_id=1&start_timestamp=0&end_timestamp=999" => r#"{"data":[],"more":false}"#,
+            _ => fail .Transport("unexpected request"),
+        }
+        Response { status: 200, body }
+    }
+}
+
+test "perps cursors advance by candle width and retreat for funding rates" {
+    provide { HistoryInfo } {
+        let window = PerpsRange { instrument_id: 1, start_ms: 0, end_ms: 2000 }
+        let page = perps_candles(CandleCursor { window, interval: .Second })?
+        assert page.items[0].volume.text() == "1.08082"
+        let .Some(c) = page.next else { fail Error.Pagination("candle") }
+        assert c.window.start_ms == 1000
+        assert perps_candles(c)?.next.is_none()
+        let rates = perps_funding(window)?
+        assert rates.items[0].rate.negative
+        let .Some(r) = rates.next else { fail Error.Pagination("funding") }
+        assert r.end_ms == 999
+        assert perps_funding(r)?.next.is_none()
+        assert (try perps_funding(PerpsRange { instrument_id: 1, start_ms: 2, end_ms: 1 })) is .Err(.Invalid(_))
+    }
+}
+test "perps trade cursor overlaps a millisecond and escapes an all-duplicate page" {
+    provide { HistoryInfo } {
+        let first = perps_trades(PerpsTradeCursor { window: PerpsRange { instrument_id: 1, start_ms: 0, end_ms: 2000 } })?
+        assert first.items[0].side == .Short
+        let .Some(a) = first.next else { fail Error.Pagination("first") }
+        let second = perps_trades(a)?
+        assert second.items.len() == 1 && second.items[0].id == 9
+        let .Some(b) = second.next else { fail Error.Pagination("second") }
+        assert b.seen.len() == 2 && b.window.end_ms == 1000
+        let third = perps_trades(b)?
+        assert third.items.is_empty()
+        let .Some(c) = third.next else { fail Error.Pagination("third") }
+        assert c.seen.is_empty() && c.window.end_ms == 999
+        assert perps_trades(c)?.next.is_none()
+    }
+}
+test "perps default interval uses a single clock reading" {
+    provide { std.sys.Clock.Test } {
+        assert (try PerpsRange.last_day(3)).is_err()
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        let r = PerpsRange.last_day(3)?
+        assert r.end_ms == 1700000000000 && r.end_ms - r.start_ms == 86400000
+        assert CandleInterval.Week.step_ms() == 604800000
+    }
+}
