@@ -81,7 +81,7 @@ test "price socket waits for authorization and paces subscription frames until c
         assert prices.poll()?.is_some()
         let blocked = FeedDriver.start(feeds[0])
         let _ = blocked.initial()?
-        assert (try blocked.receive(r#"{"op":"error","rid":"1","code":"auth_invalid"}"#)) is .Err(.RealtimeRejected)
+        assert (try blocked.receive(r#"{"op":"error","rid":"1","code":"auth_invalid"}"#)) is .Err(.RealtimeRejected(_))
         let silent = FeedDriver.start(feeds[0])
         let _ = silent.initial()?
         std.sys.Clock.TestControl.advance(std.time.seconds(10))
@@ -142,5 +142,27 @@ test "a malformed frame neither resets liveness nor consumes an outstanding auth
         std.sys.Clock.TestControl.advance(std.time.seconds(6))
         assert (try perps.poll()) is .Err(.Transport(_))
         assert (try SportsResult.decode("{}")) is .Err(.Schema(_))
+    }
+}
+
+test "a rejected Polybolt filter ends only that interest and never silently retries policy failures" {
+    let q = PriceSubscription { query: .Crypto(["btcusd", "ethusd"]), provider: .Pyth }
+    let feeds = plan_feeds(feed_client()?, [.Prices(q)])?
+    provide { std.sys.Clock.Test } {
+        let driver = FeedDriver.start(feeds[0])
+        let _ = driver.initial()?
+        let _ = driver.receive(r#"{"op":"authed","rid":"1"}"#)?
+        std.sys.Clock.TestControl.advance(std.time.millis(110))
+        let _ = driver.poll()?
+        let fail_one = r#"{"op":"error","rid":"2","channel":"price.crypto","code":"chainlink_not_entitled","status":4012}"#
+        let first = driver.receive(fail_one)?
+        assert !first.finished && first.events[0] is .PriceRejected(_)
+        let raw = r#"{"v":1,"seq":1,"ts":14,"channel":"price.crypto","snapshot":true,"payload":{"symbol":"btcusd","source":"pyth","data":[]}}"#
+        assert driver.receive(raw)?.events.is_empty()
+        assert driver.receive(fail_one)?.finished
+        let policy = FeedDriver.start(feeds[0])
+        let _ = policy.initial()?
+        let limited = r#"{"op":"error","rid":"1","code":"rate_limited"}"#
+        assert (try policy.receive(limited)) is .Err(.RealtimeRejected(PriceRefusal { code: "rate_limited", .. }))
     }
 }

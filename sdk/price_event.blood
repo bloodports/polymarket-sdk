@@ -116,33 +116,57 @@ pub fn PriceHistory.apply(mut h: PriceHistory, event: PriceEvent) fails { Error 
 }
 
 pub struct PriceConfirmation { pub channel: PriceChannel, pub symbol: str, pub provider: Option<str> }
-pub enum PriceAck { Authorized, Subscribed(PriceConfirmation), Unsubscribed, Pong, Rejected(str) }
-/// A batch can contain several keys on the same channel. Each subscription
-/// acknowledgement consumes only the next matching entry in request order.
+/// Licensing statuses (4010–4012) belong to individual replies, not the
+/// socket. Keep future codes, without ever retaining a raw error message.
+@derive(Eq, Show)
+pub struct PriceRefusal { pub code: str, pub status: Option<u64> }
+pub struct RejectedPrice { pub key: PriceKey, pub reason: PriceRefusal }
+pub enum PriceAck {
+    Authorized, Subscribed(PriceConfirmation), Unsubscribed, Pong,
+    FilterRejected(RejectedPrice), Rejected(PriceRefusal),
+}
+/// Acknowledgements omit symbols. Keep FIFO order within each channel on
+/// both success and rejection, so one bad symbol cannot shift later acks.
 pub struct PricePending { priv rid: u64, priv keys: Vec<PriceKey>, priv operation: str }
 pub fn PricePending.auth(rid: u64) -> PricePending { PricePending { rid, keys: [], operation: "authed" } }
 pub fn PriceGroup.pending(g: PriceGroup, rid: u64, subscribe: bool) -> PricePending {
     PricePending { rid, keys: g.keys.clone(), operation: if subscribe { "subscribed" } else { "unsubscribed" } }
 }
 pub fn PricePending.complete(p: PricePending) -> bool { p.operation.is_empty() }
+priv fn take_price_key(mut p: PricePending, channel: str) -> Option<PriceKey> fails { Error } {
+    for i in 0..p.keys.len() {
+        if p.keys[i].channel.wire() == channel {
+            let key = p.keys.remove(i) catch { _ => fail .Schema("price acknowledgement") }
+            if p.keys.is_empty() { p.operation = "" }
+            return .Some(key)
+        }
+    }
+    .None
+}
 pub fn PricePending.accept(mut p: PricePending, text: str) -> Option<PriceAck> fails { Error } {
     let doc = document(text)?
     let n = doc.root()
-    let .Some(op) = optional(n, "op")? else { return .None }
+    let .Some(op) = optional_string(n, "op")? else { return .None }
     if op == "pong" { return .Some(.Pong) }
-    if p.complete() || optional(n, "rid")? != .Some("${p.rid}") { return .None }
+    if p.complete() || optional_string(n, "rid")? != .Some("${p.rid}") { return .None }
+    let ch = optional_string(n, "channel")?
     if op == "error" {
+        let reason = PriceRefusal { code: nonempty_string(n, "code")?, status: wire_optional_uint(n, "status")? }
+        if ch is .Some(name) && p.operation == "subscribed" {
+            let .Some(key) = take_price_key(mut p, name)? else { return .None }
+            return .Some(.FilterRejected(RejectedPrice { key: key.clone(), reason }))
+        }
         p.operation = ""
-        return .Some(.Rejected(optional(n, "code")? ?? "unknown"))
+        return .Some(.Rejected(reason))
     }
     if op != p.operation { return .None }
     if op == "authed" {
         p.operation = ""
         return .Some(.Authorized)
     }
-    if p.keys.is_empty() || optional(n, "channel")? != .Some(p.keys[0].channel.wire()) { return .None }
-    let key = p.keys.remove(0) catch { _ => fail .Schema("price acknowledgement") }
-    if p.keys.is_empty() { p.operation = "" }
+    let .Some(name) = ch else { return .None }
+    let provider = optional_string(n, "provider")?
+    let .Some(key) = take_price_key(mut p, name)? else { return .None }
     if op == "unsubscribed" { return .Some(.Unsubscribed) }
-    .Some(.Subscribed(PriceConfirmation { channel: key.channel, symbol: key.symbol, provider: optional(n, "provider")? }))
+    .Some(.Subscribed(PriceConfirmation { channel: key.channel, symbol: key.symbol.clone(), provider }))
 }

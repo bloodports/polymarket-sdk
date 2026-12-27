@@ -30,7 +30,7 @@ test "Polybolt correlates repeated channel acknowledgements by request and symbo
     let .Some(.Subscribed(second)) = p.accept(msg)? else { fail Error.Schema("ack 2") }
     assert second.symbol == "ethusd" && p.complete()
     let end = groups[0].pending(3, false)
-    assert end.accept(r#"{"op":"error","rid":"3","code":"bad_filter"}"#)? is .Some(.Rejected("bad_filter"))
+    assert end.accept(r#"{"op":"error","rid":"3","code":"bad_filter"}"#)? is .Some(.Rejected(PriceRefusal { code: "bad_filter", .. }))
 }
 priv fn price_update(timestamp: u64, source: str, status: str) -> PriceEvent fails { Error } {
     let raw = "{\"channel\":\"price.equity\",\"v\":1,\"ts\":$timestamp,\"seq\":5,\"dropped\":1,\"payload\":{\"symbol\":\"AAPL\",\"timestamp\":$timestamp,\"source\":\"$source\",\"market_status\":\"$status\",\"value\":1.1,\"full_accuracy_value\":\"1.1000000000000000123\",\"is_carried_forward\":true}}"
@@ -98,4 +98,31 @@ test "the selected provider and Chainlink key belong to the same authenticated p
     let group = price_groups([q])?
     assert group[0].frame(3, false).contains(r#""provider":"binance""#)
     assert !group[0].authenticate(rfq_creds(), 1)?.expose().contains("chainlink_api_key")
+}
+
+test "partial price rejections preserve order and invalid replies consume no keys" {
+    let spec = PriceSubscription { query: .Crypto(["btcusd", "badusd", "ethusd"]), provider: .Pyth }
+    let eq = PriceSubscription { query: .Equity { symbol: "aapl", events: .All }, provider: .Pyth }
+    let group = price_groups([spec, eq])?
+    let p = group[0].pending(7, true)
+    for malformed in [
+        r#"{"op":"subscribed","rid":7,"channel":"price.crypto"}"#,
+        r#"{"op":"subscribed","rid":"7","channel":"price.crypto","provider":42}"#,
+        r#"{"op":"error","rid":"7","channel":"price.crypto"}"#,
+        r#"{"op":"error","rid":"7","channel":"price.crypto","code":"bad","status":"4010"}"#,
+    ] {
+        assert (try p.accept(malformed)) is .Err(.Schema(_))
+        assert !p.complete()
+    }
+    let crypto = r#"{"op":"subscribed","rid":"7","channel":"price.crypto","provider":"binance"}"#
+    assert p.accept(crypto)? is .Some(.Subscribed(PriceConfirmation { symbol: "btcusd", .. }))
+    let error = r#"{"op":"error","rid":"7","channel":"price.crypto","code":"chainlink_key_required","status":4010}"#
+    let .Some(.FilterRejected(failed)) = p.accept(error)? else { fail Error.Schema("refusal") }
+    assert failed.key.symbol == "badusd" && failed.reason.status == .Some(4010)
+    assert failed.reason.code == "chainlink_key_required" && !p.complete()
+    let eq_error = r#"{"op":"error","rid":"7","channel":"price.equity","code":"future_code"}"#
+    assert p.accept(eq_error)? is .Some(.FilterRejected(_))
+    assert p.accept(eq_error)?.is_none()
+    assert p.accept(crypto)? is .Some(.Subscribed(PriceConfirmation { symbol: "ethusd", .. }))
+    assert p.complete()
 }

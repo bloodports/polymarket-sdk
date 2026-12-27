@@ -75,6 +75,7 @@ priv fn drive_controlled(feed: polymarket.Feed, url: str, stop: std.tasks.Cancel
                             return
                         }
                     }
+                    if step.finished { return }
                 },
                 .Some(.Message(.Binary(_))) => polymarket.RealtimeControl.dropped(feed.channel(), 1),
                 .Some(.Closed(_)) | .None => fail .Transport("WebSocket disconnected"),

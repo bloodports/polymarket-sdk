@@ -4,11 +4,12 @@ namespace polymarket
 /// connection must use a fresh driver, including after a reconnect.
 pub struct FeedDriver {
     priv feed: Feed, priv ping: u64, priv alive: u64,
+    priv rejected: Vec<PriceKey> = [],
     priv pending: Option<PricePending> = .None, priv subscribe_due: bool = false,
     priv last_request: u64, priv sequences: Vec<ChannelSequence> = [],
 }
 pub struct FeedStep {
-    pub dropped: u64 = 0,
+    pub dropped: u64 = 0, pub finished: bool = false,
     pub send: Option<std.Redacted<str>> = .None, pub events: Vec<RealtimeEvent> = [],
 }
 pub fn FeedDriver.start(feed: Feed) -> FeedDriver needs { std.sys.Clock } {
@@ -82,7 +83,7 @@ pub fn Subscription.matches(q: Subscription, event: MarketEvent) -> bool {
         .Unknown { .. } => false,
     }
 }
-priv fn process_price(mut pending: Option<PricePending>, mut due: bool, group: PriceGroup, raw: str) -> FeedStep fails { Error } {
+priv fn process_price(mut rejected: Vec<PriceKey>, mut pending: Option<PricePending>, mut due: bool, group: PriceGroup, raw: str) -> FeedStep fails { Error } {
     if pending is .Some(before) {
         let p = before.clone()
         if p.accept(raw)? is .Some(ack) {
@@ -90,9 +91,13 @@ priv fn process_price(mut pending: Option<PricePending>, mut due: bool, group: P
             match ack {
                 .Authorized => { due = true },
                 .Subscribed(key) => return FeedStep { events: [.PriceSubscribed(key.clone())] },
-                .Rejected(code) => {
-                    if code == "auth_unavailable" || code == "rate_limited" { fail .Transport("price service unavailable") }
-                    fail .RealtimeRejected
+                .FilterRejected(item) => {
+                    rejected.push(item.key.clone())
+                    return FeedStep { events: [.PriceRejected(item.clone())], finished: rejected.len() == group.len() }
+                },
+                .Rejected(reason) => {
+                    if reason.code == "auth_unavailable" { fail .Transport("price service unavailable") }
+                    fail .RealtimeRejected(reason.clone())
                 },
                 _ => return FeedStep {},
             }
@@ -100,6 +105,9 @@ priv fn process_price(mut pending: Option<PricePending>, mut due: bool, group: P
         }
     }
     if PriceEvent.decode(raw)? is .Some(event) && group.matches(event) {
+        for key in rejected {
+            if key.channel == event.channel && key.symbol == std.text.lower(event.symbol) { return FeedStep {} }
+        }
         return FeedStep { events: [.Price(event.clone())] }
     }
     FeedStep {}
@@ -148,7 +156,7 @@ priv fn receive_frame(mut d: FeedDriver, raw: str) -> FeedStep needs { std.sys.C
             }
         },
         .Prices(group, _) => {
-            let out = process_price(mut d.pending, mut d.subscribe_due, group, raw)?
+            let out = process_price(mut d.rejected, mut d.pending, mut d.subscribe_due, group, raw)?
             d.alive = now
             return out
         },
