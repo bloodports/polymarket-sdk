@@ -1,0 +1,12 @@
+namespace polymarket_native
+
+/// Native adapter. The caller owns transport policy and the lifetime of http.Client.
+pub layer Public: polymarket.Http needs { http.Client } {
+    fn get(api: polymarket.Api, path: str) -> polymarket.Response fails { polymarket.Error } {
+        let r = http.Client.get("${polymarket.origin(api)}$path", max_response_bytes: .Some(16777216)) catch {
+            _ => fail .Transport("HTTP request failed")
+        }
+        let body = r.body.to_str() catch { std.Malformed {} => fail .Schema("response encoding") }
+        polymarket.Response { status: r.status.to_u64(), body }
+    }
+}

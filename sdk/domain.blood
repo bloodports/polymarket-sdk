@@ -1,0 +1,83 @@
+namespace polymarket
+
+pub type PageSize = u64 where self > 0 && self <= 100
+
+@derive(Eq, Show)
+pub struct AssetId { priv value: str }
+
+priv fn digits(s: str) -> bool {
+    if s.is_empty() { return false }
+    for i in 0..s.len() {
+        if s.byte(i) < 48 || s.byte(i) > 57 { return false }
+    }
+    true
+}
+
+pub fn AssetId.parse(s: str) -> AssetId fails { Error } {
+    let max = "115792089237316195423570985008687907853269984665640564039457584007913129639935"
+    if s.len() > max.len() || (s.len() == max.len() && s > max) || !digits(s) || (s.len() > 1 && s.starts_with("0")) {
+        fail .Invalid("asset id")
+    }
+    AssetId { value: s.clone() }
+}
+pub fn AssetId.text(a: AssetId) -> str { a.value.clone() }
+
+@derive(Eq, Show)
+pub struct ConditionId { priv value: str }
+pub fn ConditionId.parse(s: str) -> ConditionId fails { Error } {
+    if s.len() != 66 || !s.starts_with("0x") { fail .Invalid("condition id") }
+    for i in 2..66 {
+        let c = s.byte(i)
+        if !(c >= 48 && c <= 57 || c >= 65 && c <= 70 || c >= 97 && c <= 102) {
+            fail .Invalid("condition id")
+        }
+    }
+    ConditionId { value: s.clone() }
+}
+pub fn ConditionId.text(c: ConditionId) -> str { c.value.clone() }
+
+/// Exact unsigned fixed point. Preserve the supplied scale, including trailing zeros.
+@derive(Eq, Show)
+pub struct Decimal { priv value: str, priv point: u64 }
+
+pub fn Decimal.parse(s: str) -> Decimal fails { Error } {
+    let point = s.find(".") ?? s.len()
+    if !digits(s[0..point]) || (point < s.len() && !digits(s[point + 1..s.len()])) {
+        fail .Invalid("decimal")
+    }
+    Decimal { value: s.clone(), point }
+}
+pub fn Decimal.text(d: Decimal) -> str { d.value.clone() }
+pub fn Decimal.scale(d: Decimal) -> u64 {
+    if d.point == d.value.len() { 0 } else { d.value.len() - d.point - 1 }
+}
+
+/// Never truncate a fractional atomic unit or wrap a large balance.
+pub fn Decimal.atoms(d: Decimal, places: u64) -> u64 fails { Error } {
+    if places > 19 { fail .Invalid("scale") }
+    let raw = d.value[0..d.point].clone()
+    for i in 0..std.num.max(places, d.scale()) {
+        if i >= d.scale() { raw.push("0") }
+        else {
+            let at = d.point + 1 + i
+            if i < places { raw.push(d.value[at..at + 1]) }
+            else if d.value.byte(at) != 48 { fail .Invalid("precision loss") }
+        }
+    }
+    std.num.parse_u64(raw) catch { _ => fail .Invalid("overflow") }
+}
+
+@derive(Eq, Show)
+pub struct Price { priv amount: Decimal }
+pub fn Price.parse(s: str) -> Price fails { Error } {
+    let d = Decimal.parse(s)?
+    for i in 0..d.point {
+        if s.byte(i) != 48 {
+            if d.atoms(0)? != 1 { fail .Invalid("price outside [0,1]") }
+            break
+        }
+    }
+    Price { amount: d }
+}
+pub fn Price.text(p: Price) -> str { p.amount.text() }
+pub fn Price.atoms(p: Price, places: u64) -> u64 fails { Error } { p.amount.atoms(places)? }

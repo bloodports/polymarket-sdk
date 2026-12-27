@@ -1,0 +1,50 @@
+namespace polymarket
+
+priv fn document(s: str) -> std.json.Doc fails { Error } {
+    std.json.Doc.parse(s) catch { std.json.Bad { .. } => fail .Schema("JSON") }
+}
+priv fn field(n: std.json.DocNode, key: str) -> std.json.DocNode from { n } fails { Error } {
+    let .Some(v) = n.get(key) else { fail .Schema(key.clone()) }
+    v
+}
+priv fn scalar(n: std.json.DocNode) -> str fails { Error } {
+    if n.as_str() is .Some(s) { return s }
+    if !n.is_number() { fail .Schema("string or number") }
+    std.bytes.to_str(n.raw_bytes()) catch { std.Malformed {} => fail .Schema("number") }
+}
+priv fn required(n: std.json.DocNode, key: str) -> str fails { Error } {
+    let value = scalar(field(n, key)?)?
+    if value.is_empty() { fail .Schema(key.clone()) }
+    value
+}
+priv fn optional(n: std.json.DocNode, key: str) -> Option<str> fails { Error } {
+    let .Some(v) = n.get(key) else { return .None }
+    if v.is_null() { return .None }
+    .Some(scalar(v)?)
+}
+priv fn flag(n: std.json.DocNode, key: str) -> Option<bool> fails { Error } {
+    let .Some(v) = n.get(key) else { return .None }
+    if v.is_null() { return .None }
+    let .Some(b) = v.as_bool() else { fail .Schema(key.clone()) }
+    .Some(b)
+}
+priv fn integer(n: std.json.DocNode, key: str) -> u64 fails { Error } {
+    let s = required(n, key)?
+    std.num.parse_u64(s) catch { _ => fail .Schema(key.clone()) }
+}
+priv fn price(s: str) -> Price fails { Error } {
+    Price.parse(s) catch { _ => fail .Schema("price") }
+}
+priv fn amount(s: str) -> Decimal fails { Error } {
+    Decimal.parse(s) catch { _ => fail .Schema("amount") }
+}
+priv fn asset(s: str) -> AssetId fails { Error } {
+    AssetId.parse(s) catch { _ => fail .Schema("asset id") }
+}
+priv fn condition(s: str) -> ConditionId fails { Error } {
+    ConditionId.parse(s) catch { _ => fail .Schema("condition id") }
+}
+priv fn array(n: std.json.DocNode) -> std.json.DocElems fails { Error } {
+    if !n.is_array() { fail .Schema("array") }
+    n.elems()
+}
