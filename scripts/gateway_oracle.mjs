@@ -1,0 +1,91 @@
+// The pinned clients authenticate and run their workflows against an in-memory relayer.
+import assert from "node:assert/strict"
+import { createRequire } from "node:module"
+import { readFileSync } from "node:fs"
+import { resolve } from "node:path"
+
+const load = name => import(resolve(process.argv[2], ".compare/session_keys", name + ".js"))
+const { createSecureClient } = await load("clients")
+const { relayerApiKey } = await load("authorization")
+const TypedData = createRequire(resolve(process.argv[2], "packages/client/package.json"))("ox/TypedData")
+const address = "0x" + "0".repeat(39) + "1"
+const creds = { key: "fixture", secret: "dGVzdC1zZWNyZXQ=", passphrase: "mock" }
+const apiKey = relayerApiKey({ address, key: "relay-key" })
+const signature = "0x" + "ab".repeat(64) + "1b"
+const relayer = "https://relayer-v2.polymarket.com"
+const clob = "https://clob.polymarket.com"
+globalThis.fetch = () => { throw new Error("external fetch forbidden") }
+Date.now = () => 1700000000000
+
+function projectKey(k) {
+  return [k.address.toLowerCase(), k.validUntil, k.scopes.join(",")].join("/")
+}
+
+async function act(s, row) {
+  const p = row.params
+  switch (row.operation) {
+    case "fetchSessionKeys": return (await s.fetchSessionKeys()).map(projectKey).join(" ") || "none"
+    case "authorizeSessionKey": {
+      const result = await s.authorizeSessionKey(p)
+      return [projectKey(result.sessionKey), result.transaction.transactionHash].join(" ")
+    }
+    case "revokeSessionKey": await s.revokeSessionKey(p); return "revoked"
+    default: throw Error("unknown workflow")
+  }
+}
+
+async function run(row) {
+  const steps = row.steps.slice(), signatures = []
+  const signer = {
+    getAddress: async () => address,
+    signTypedData: async t => {
+      const signed = TypedData.getSignPayload(t)
+      assert.equal(TypedData.getSignPayload(JSON.parse(row.typed)), signed)
+      signatures.push(signed)
+      return signature
+    },
+  }
+  const fetch = async (input, init) => {
+    const req = new Request(input, init)
+    const url = new URL(req.url)
+    if (url.origin === clob) {
+      assert.equal(req.headers.get("poly_api_key"), creds.key)
+      assert.ok(req.headers.get("poly_signature"))
+      assert.equal(req.headers.get("relayer_api_key"), null)
+      if (url.pathname === "/auth/api-keys") return Response.json({ apiKeys: [creds.key] })
+    } else {
+      assert.equal(req.headers.get("relayer_api_key"), "relay-key")
+      assert.equal(req.headers.get("relayer_api_key_address"), address)
+      assert.equal(req.headers.get("poly_api_key"), null)
+    }
+    if (url.origin === relayer && url.pathname === "/deployed" && !row.deployment) {
+      assert.equal(url.searchParams.get("address").toLowerCase(), row.wallet)
+      return Response.json({ deployed: true })
+    }
+    const step = steps.shift()
+    assert.equal(req.url.toLowerCase(), step.url.toLowerCase())
+    assert.equal(req.method, step.wire ? "POST" : "GET")
+    assert.equal(req.headers.get("idempotency-key"), step.idempotency ?? null)
+    if (step.wire) assert.deepEqual(await req.json(), JSON.parse(step.wire))
+    return Response.json(step.response)
+  }
+  let result, s
+  try {
+    s = await createSecureClient({ fetch, signer, wallet: row.wallet, credentials: creds, apiKey })
+    result = await act(s, row)
+    assert.ok(!row.failure)
+  } catch (e) {
+    const category = { UserInputError: "input", UnexpectedResponseError: "schema", TransactionFailedError: "failed" }[e.name]
+    if (!category || category !== row.failure) throw e
+    result = category
+  } finally {
+    await s?.closeSubscriptions()
+  }
+  assert.equal(steps.length, 0)
+  assert.ok(signatures.length <= 1)
+  return [signatures[0] ?? "-", result].join(" ")
+}
+
+export async function replay(suite) {
+  for (const row of JSON.parse(readFileSync("fixtures/" + suite + ".json"))) console.log(row.operation, await run(row))
+}

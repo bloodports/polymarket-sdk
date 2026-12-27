@@ -1,0 +1,89 @@
+namespace discover.session_keys
+
+priv fn project(k: polymarket.SessionKey) -> str {
+    let names = k.scopes.map { x => x.text() }
+    "${k.address.text()}/${k.valid_until_s}/${std.text.join(names, ",")}"
+}
+priv fn act(op: str, p: std.json.DocNode, w: polymarket.Wallet) -> str needs {
+    polymarket.RelayReads, polymarket.SessionKeyCommands, polymarket.AccountSigner, polymarket.AccountHttp,
+    polymarket.TypedSigner, polymarket.EthereumHash, std.sys.Clock, std.sys.Random, std.tasks.Tasks,
+} fails { polymarket.Error } {
+    if op == "fetchSessionKeys" {
+        let keys = polymarket.fetch_session_keys(w)?
+        if keys.is_empty() { return "none" }
+        return std.text.join(keys.map { k => project(k) }, " ")
+    }
+    let c = polymarket.Contracts.polygon()?
+    let address = polymarket.Address.parse(discover.replay.read(p, "address")?)?
+    let key = discover.replay.read(p, "idempotencyKey")?
+    if op == "revokeSessionKey" {
+        polymarket.revoke_session_key(c, w, address, .Some(key))?
+        return "revoked"
+    }
+    if op != "authorizeSessionKey" { fail .Schema("session operation") }
+    let grant = polymarket.SessionGrant { address, idempotency_key: .Some(key) }
+    if p.get("scopes") is .Some(list) {
+        grant.scopes = []
+        let it = list.elems()
+        while it.next(list) is .Some(item) {
+            grant.scopes.push(match discover.replay.need(item.as_str())? {
+                "ALL" => .All, "CLOB" => .Clob, "COMBOSRFQ" => .CombosRfq, s => .Other(s.clone()),
+            })
+        }
+    }
+    let result = polymarket.authorize_session_key(c, w, grant)?
+    "${project(result.key)} ${result.receipt.hash}"
+}
+
+priv fn run_case(row: std.json.DocNode, op: str) -> str needs { std.sys.Clock } fails { polymarket.Error } {
+    let typed = discover.gateway_replay.typed(row)?
+    let conf = http.ClientStubConfig.empty()
+    let creds = discover.gateway_replay.credentials()
+    provide { polymarket.BloodKeccak } {
+        let w = discover.gateway_replay.wallet(row)?
+        provide {
+            http.Client.Stub(move conf), polymarket.BloodHmac(w, .Some(creds)), polymarket_native.SignedReads,
+            polymarket.RelayerKey(w.signer, std.Redacted.new("relay-key")), polymarket_native.RelayQueries,
+            polymarket_native.SessionUpdates, discover.gateway_replay.Fixed(typed), std.tasks.Tasks.Deterministic, std.sys.Random.Fixed,
+        } {
+            discover.gateway_replay.install(row)?
+            let p = discover.replay.need(row.get("params"))?
+            let result = match try act(op, p, w) {
+                .Ok(v) => v.clone(), .Err(.Invalid(_)) => "input", .Err(.Schema(_)) => "schema",
+                .Err(.TransactionFailed(_)) => "failed", .Err(e) => fail e.clone(),
+            }
+            discover.gateway_replay.check(row)?
+            return "${discover.gateway_replay.digest(w, typed)?} $result"
+        }
+    }
+}
+
+pub fn cases() -> str needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/session_keys.json")?)?
+    let rows = doc.root()
+    let it = rows.elems()
+    let lines = ""
+    while it.next(rows) is .Some(row) {
+        let op = discover.replay.read(row, "operation")?
+        let result = run_case(row, op)?
+        if result != discover.replay.read(row, "expected")? { fail .Schema("session replay $op $result") }
+        lines.push("$op $result\n")
+    }
+    lines
+}
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } {
+        provide { std.sys.Clock.Test } {
+            std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+            std.sys.Stdio.write_out(cases()?)?
+        }
+    }
+}
+test "session grants, expiry, failure and registry removal through native gateways" {
+    provide { std.sys.Host } {
+        provide { std.sys.Clock.Test } {
+            std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+            assert !cases()?.is_empty()
+        }
+    }
+}

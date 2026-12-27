@@ -1,0 +1,85 @@
+namespace discover.gateway_replay
+
+pub fn wallet(row: std.json.DocNode) -> polymarket.Wallet needs { polymarket.EthereumHash } fails { polymarket.Error } {
+    let signer = polymarket.Address.parse(discover.offline_wallet.ADDRESS)?
+    let funder = polymarket.Address.parse(discover.replay.read(row, "wallet")?)?
+    polymarket.Wallet.classify(polymarket.Contracts.polygon()?, signer, funder)?
+}
+pub fn credentials() -> polymarket.Credentials {
+    polymarket.Credentials {
+        key: std.Redacted.new("fixture"), secret: std.Redacted.new("dGVzdC1zZWNyZXQ="), passphrase: std.Redacted.new("mock"),
+    }
+}
+
+pub fn install(row: std.json.DocNode) needs { http.ClientStubCtrl } fails { polymarket.Error } {
+    let list = discover.replay.need(row.get("steps"))?
+    let it = list.elems()
+    while it.next(list) is .Some(step) {
+        let method: http.Method = if step.get("wire").is_some() { .Post } else { .Get }
+        let url = discover.replay.read(step, "url")?
+        http.ClientStubCtrl.on(method, .Url(url), 200, discover.replay.raw(step, "response")?)
+    }
+}
+pub fn check(row: std.json.DocNode) needs { http.ClientStubCtrl } fails { polymarket.Error } {
+    let sent = http.ClientStubCtrl.requests()
+    if http.ClientStubCtrl.open_body_count() != 0 { fail .Transport("unreleased gateway response") }
+    let list = discover.replay.need(row.get("steps"))?
+    let it = list.elems()
+    for req in sent {
+        let step = discover.replay.need(it.next(list))?
+        let url = discover.replay.read(step, "url")?
+        if req.url != url { fail .Transport("gateway URL") }
+        let h = req.headers
+        if url.starts_with("https://clob.polymarket.com/") {
+            if h.get("POLY_API_KEY") != .Some("fixture") || !h.contains("POLY_SIGNATURE") || h.contains("RELAYER_API_KEY") { fail .Signing }
+        } else {
+            if h.get("RELAYER_API_KEY") != .Some("relay-key") || h.get("RELAYER_API_KEY_ADDRESS") != .Some(discover.offline_wallet.ADDRESS) { fail .Signing }
+            if h.contains("POLY_API_KEY") || h.contains("POLY_SIGNATURE") { fail .Signing }
+        }
+        let id = step.get("idempotency").and_then { move v => v.as_str() }
+        if h.get("Idempotency-Key") != id { fail .Signing }
+        if step.get("wire").is_some() {
+            if req.method != .Post { fail .Transport("gateway POST") }
+            let .Json { data: raw } = req.body else { fail .Transport("missing body") }
+            if raw != discover.replay.read(step, "wire")? { fail .Transport("gateway request body") }
+        } else if req.method != .Get { fail .Transport("gateway GET") }
+    }
+    if it.next(list).is_some() { fail .Transport("missing request") }
+}
+
+pub service Signatures { fn count() -> u64 }
+pub layer Fixed(expected: str): polymarket.TypedSigner, Signatures {
+    let calls: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn count() -> u64 { calls.load(.SeqCst) }
+    fn sign_typed_data(signer: polymarket.Address, typed_data: str) -> std.Redacted<str> fails { polymarket.Error } {
+        if calls.fetch_add(1, .SeqCst) != 0 || signer.text() != discover.offline_wallet.ADDRESS { fail .Signing }
+        if expected != typed_data || expected.is_empty() { fail .Signing }
+        std.Redacted.new("0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab1b")
+    }
+}
+
+pub fn typed(row: std.json.DocNode) -> str fails { polymarket.Error } {
+    if row.get("typed").is_none() { return "" }
+    discover.replay.read(row, "typed")?
+}
+// Independently encode the exact typed request the signer observed.
+pub fn digest(w: polymarket.Wallet, typed: str) -> str needs { Signatures, polymarket.EthereumHash } fails { polymarket.Error } {
+    if typed.is_empty() && Signatures.count() == 0 { return "-" }
+    if Signatures.count() != 1 { fail .Signing }
+    let doc = discover.replay.parse(typed)?
+    let msg = discover.replay.need(doc.root().get("message"))?
+    let nonce = polymarket.Units.parse(discover.replay.read(msg, "nonce")?)?
+    let deadline = std.num.parse_u64(discover.replay.read(msg, "deadline")?) catch { _ => fail .Schema("deadline") }
+    let list = discover.replay.need(msg.get("calls"))?
+    let calls: Vec<polymarket.Call> = []
+    let it = list.elems()
+    while it.next(list) is .Some(item) {
+        calls.push(polymarket.Call {
+            to: polymarket.Address.parse(discover.replay.read(item, "target")?)?,
+            value: polymarket.Units.parse(discover.replay.read(item, "value")?)?,
+            data: discover.replay.read(item, "data")?,
+        })
+    }
+    let tx = polymarket.Transaction { wallet: w.clone(), chain_id: 137, calls }
+    tx.deposit_signing_digest(nonce, deadline)?
+}

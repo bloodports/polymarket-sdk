@@ -1,0 +1,126 @@
+"""Exercise session-key and relay workflows using only intercepted HTTP."""
+import asyncio
+import json
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from eth_account.messages import encode_typed_data
+from eth_utils import keccak
+import httpx
+from polymarket.auth import RelayerApiKey
+from polymarket.clients.async_secure import AsyncSecureClient
+from polymarket.errors import TransactionFailedError, UnexpectedResponseError, UserInputError
+from polymarket.models.clob.api_key import ApiKeyCreds
+from perps_oracle import snake
+
+ADDRESS = "0x" + "0" * 39 + "1"
+SIG = bytes.fromhex("ab" * 64 + "1b")
+CREDS = ApiKeyCreds(apiKey="fixture", secret="dGVzdC1zZWNyZXQ=", passphrase="mock")
+KEY = RelayerApiKey(address=ADDRESS, key="relay-key")
+CLOB = "https://clob.polymarket.com"
+RELAY = "https://relayer-v2.polymarket.com"
+
+
+def digest(payload):
+    msg = encode_typed_data(full_message=payload)
+    return "0x" + keccak(b"\x19" + msg.version + msg.header + msg.body).hex()
+
+
+def project_key(k):
+    return f"{k.address.lower()}/{int(k.valid_until.timestamp())}/{','.join(k.scopes)}"
+
+
+async def dispatch(s, row):
+    p = {snake(k): v for k, v in row["params"].items()}
+    op = row["operation"]
+    if op == "fetchSessionKeys":
+        return " ".join(map(project_key, await s.fetch_session_keys())) or "none"
+    if op == "authorizeSessionKey":
+        result = await s.authorize_session_key(**p)
+        return f"{project_key(result.session_key)} {result.transaction.transaction_hash}"
+    if op == "revokeSessionKey":
+        await s.revoke_session_key(**p)
+        return "revoked"
+    raise AssertionError(op)
+
+
+def addresses(data):
+    if isinstance(data, dict):
+        return {k: addresses(v) for k, v in data.items()}
+    if isinstance(data, list):
+        return list(map(addresses, data))
+    if isinstance(data, str) and data.startswith("0x") and len(data) == 42:
+        return data.lower()
+    return data
+
+
+async def run(row):
+    # The pinned Python response model requires fenced before registry polling.
+    if "pythonFailure" in row:
+        row = dict(row, failure=row["pythonFailure"], steps=row["steps"][:-1])
+    steps, signatures = row["steps"].copy(), []
+
+    def sign(*, full_message):
+        signed = digest(full_message)
+        assert signed == digest(json.loads(row["typed"]))
+        signatures.append(signed)
+        return SimpleNamespace(signature=SIG)
+
+    def sign_message(msg):
+        signed = "0x" + keccak(b"\x19" + msg.version + msg.header + msg.body).hex()
+        assert signed == digest(json.loads(row["typed"]))
+        signatures.append(signed)
+        return SimpleNamespace(signature=SIG)
+
+    def send(request):
+        url = str(request.url)
+        h = request.headers
+        if url.startswith(CLOB + "/"):
+            assert h["POLY_API_KEY"] == CREDS.key and h["POLY_SIGNATURE"]
+            assert "RELAYER_API_KEY" not in h
+            if url == CLOB + "/auth/api-keys":
+                return httpx.Response(200, json={"apiKeys": [CREDS.key]})
+        else:
+            assert h["RELAYER_API_KEY"] == "relay-key" and h["RELAYER_API_KEY_ADDRESS"] == ADDRESS
+            assert "POLY_API_KEY" not in h
+        if url.startswith(RELAY + "/deployed?") and not row.get("deployment"):
+            assert request.url.params["address"].lower() == row["wallet"]
+            return httpx.Response(200, json={"deployed": True})
+        step = steps.pop(0)
+        assert url.lower() == step["url"].lower(), url
+        assert request.method == ("POST" if "wire" in step else "GET")
+        assert h.get("Idempotency-Key") == step.get("idempotency")
+        if "wire" in step:
+            assert addresses(json.loads(request.content)) == addresses(json.loads(step["wire"])), request.content
+        return httpx.Response(200, json=step["response"])
+
+    init = httpx.AsyncClient.__init__
+
+    def offline(self, *args, **kwargs):
+        kwargs["transport"] = httpx.MockTransport(send)
+        init(self, *args, **kwargs)
+
+    signer = SimpleNamespace(address=ADDRESS, sign_typed_data=sign, sign_message=sign_message)
+    with patch("time.time", return_value=1700000000), patch.object(httpx.AsyncClient, "__init__", offline), \
+            patch("polymarket.clients.async_secure.Account.from_key", return_value=signer):
+        try:
+            s = await AsyncSecureClient.create(private_key="unused", wallet=row["wallet"], credentials=CREDS, api_key=KEY)
+            async with s:
+                result = await dispatch(s, row)
+                assert not row.get("failure")
+        except (TransactionFailedError, UnexpectedResponseError, UserInputError) as e:
+            result = {TransactionFailedError: "failed", UnexpectedResponseError: "schema", UserInputError: "input"}[type(e)]
+            assert result == row["failure"]
+        assert not steps
+        assert len(signatures) <= 1
+        return signatures[0] if signatures else "-", result
+
+
+async def main(suite):
+    for row in json.loads(Path(f"fixtures/{suite}.json").read_text()):
+        print(row["operation"], *(await run(row)))
+
+
+def replay(suite):
+    asyncio.run(main(suite))

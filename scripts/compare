@@ -342,4 +342,11 @@ diff -u build/ts-wallet_positions.txt build/blood-wallet_positions.txt
 "$py/.venv/bin/python" -B scripts/wallet_merges.py > build/py-wallet_merges.txt
 blood --frozen run discover.wallet_merges.main > build/blood-wallet_merges.txt
 diff -u build/py-wallet_merges.txt build/blood-wallet_merges.txt
+
+(cd "$ts" && node_modules/.bin/tsup packages/client/src/{clients,authorization}.ts --format esm --out-dir .compare/session_keys --no-dts)
+node scripts/session_keys.mjs "$ts" > build/ts-session_keys.txt
+"$py/.venv/bin/python" -B scripts/session_keys.py > build/py-session_keys.txt
+blood --frozen run discover.session_keys.main > build/blood-session_keys.txt
+diff -u fixtures/session_keys-py.txt build/py-session_keys.txt
+diff -u build/ts-session_keys.txt build/blood-session_keys.txt
 scripts/evidence --record

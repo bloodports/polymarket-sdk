@@ -1,0 +1,590 @@
+[
+  {
+    "key": "session-keys/fetchSessionKeys",
+    "operation": "fetchSessionKeys",
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "params": {},
+    "steps": [
+      {
+        "url": "https://clob.polymarket.com/v1/user/session-signers",
+        "response": {
+          "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+          "signers": []
+        }
+      }
+    ],
+    "expected": "- none"
+  },
+  {
+    "key": "session-keys/fetchSessionKeys",
+    "operation": "fetchSessionKeys",
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "params": {},
+    "steps": [
+      {
+        "url": "https://clob.polymarket.com/v1/user/session-signers",
+        "response": {
+          "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+          "signers": [
+            {
+              "address": "0x00000000000000000000000000000000000000ab",
+              "scopes": [
+                "CLOB",
+                "COMBOSRFQ"
+              ],
+              "valid_until": 1715534000
+            },
+            {
+              "address": "0x0000000000000000000000000000000000000001",
+              "valid_until": 42,
+              "scopes": [
+                "FUTURE"
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "expected": "- 0x00000000000000000000000000000000000000ab/1715534000/CLOB,COMBOSRFQ 0x0000000000000000000000000000000000000001/42/FUTURE"
+  },
+  {
+    "key": "session-keys/fetchSessionKeys",
+    "operation": "fetchSessionKeys",
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "params": {},
+    "steps": [
+      {
+        "url": "https://clob.polymarket.com/v1/user/session-signers",
+        "response": {
+          "wallet": "0x0000000000000000000000000000000000000001",
+          "signers": []
+        }
+      }
+    ],
+    "failure": "schema",
+    "expected": "- schema"
+  },
+  {
+    "key": "session-keys/fetchSessionKeys",
+    "operation": "fetchSessionKeys",
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "params": {},
+    "steps": [
+      {
+        "url": "https://clob.polymarket.com/v1/user/session-signers",
+        "response": {
+          "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+          "signers": [
+            {
+              "address": "0x00000000000000000000000000000000000000ab",
+              "scopes": [],
+              "valid_until": 1715534000
+            }
+          ]
+        }
+      }
+    ],
+    "failure": "schema",
+    "expected": "- schema"
+  },
+  {
+    "key": "session-keys/authorizeSessionKey",
+    "operation": "authorizeSessionKey",
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "params": {
+      "address": "0x00000000000000000000000000000000000000ab",
+      "idempotencyKey": " grant-1 "
+    },
+    "steps": [
+      {
+        "url": "https://relayer-v2.polymarket.com/v1/account/transactions/params?address=0x0000000000000000000000000000000000000001&type=WALLET",
+        "response": {
+          "address": "0x0000000000000000000000000000000000000001",
+          "nonce": "5"
+        }
+      },
+      {
+        "url": "https://relayer-v2.polymarket.com/v1/session-signers/authorizations",
+        "wire": "{\"deadline\":\"1700000600\",\"nonce\":\"5\",\"sessionSignerAddress\":\"0x00000000000000000000000000000000000000ab\",\"signature\":\"0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab1b\",\"walletAddress\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\",\"scopes\":[\"ALL\"],\"validUntil\":\"1715534000\"}",
+        "idempotency": "grant-1",
+        "response": {
+          "transactionId": "t1",
+          "status": "REGISTERED"
+        }
+      },
+      {
+        "url": "https://relayer-v2.polymarket.com/v1/account/transactions/t1",
+        "response": {
+          "transaction_id": "t1",
+          "state": "STATE_CONFIRMED",
+          "transaction_hash": "0xabababababababababababababababababababababababababababababababab"
+        }
+      },
+      {
+        "url": "https://clob.polymarket.com/v1/user/session-signers",
+        "response": {
+          "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+          "signers": [
+            {
+              "address": "0x00000000000000000000000000000000000000ab",
+              "scopes": [
+                "ALL"
+              ],
+              "valid_until": 1715534000
+            }
+          ]
+        }
+      }
+    ],
+    "expected": "0x687f98abdfc3f860b1253a8d780fe323efdb19fcf5a097a1a141bc11d8c4cf38 0x00000000000000000000000000000000000000ab/1715534000/ALL 0xabababababababababababababababababababababababababababababababab",
+    "typed": "{\"domain\":{\"chainId\":137,\"name\":\"DepositWallet\",\"verifyingContract\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\",\"version\":\"1\"},\"message\":{\"calls\":[{\"data\":\"0x24017fae00000000000000000000000000000000000000000000000000000000000000ab000000000000000000000000000000000000000000000000000000006640f8b0\",\"target\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\",\"value\":\"0\"}],\"deadline\":\"1700000600\",\"nonce\":\"5\",\"wallet\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\"},\"primaryType\":\"Batch\",\"types\":{\"EIP712Domain\":[{\"name\":\"name\",\"type\":\"string\"},{\"name\":\"version\",\"type\":\"string\"},{\"name\":\"chainId\",\"type\":\"uint256\"},{\"name\":\"verifyingContract\",\"type\":\"address\"}],\"Batch\":[{\"name\":\"wallet\",\"type\":\"address\"},{\"name\":\"nonce\",\"type\":\"uint256\"},{\"name\":\"deadline\",\"type\":\"uint256\"},{\"name\":\"calls\",\"type\":\"Call[]\"}],\"Call\":[{\"name\":\"target\",\"type\":\"address\"},{\"name\":\"value\",\"type\":\"uint256\"},{\"name\":\"data\",\"type\":\"bytes\"}]}}"
+  },
+  {
+    "key": "session-keys/authorizeSessionKey",
+    "operation": "authorizeSessionKey",
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "params": {
+      "address": "0x00000000000000000000000000000000000000ab",
+      "idempotencyKey": " grant-1 ",
+      "scopes": [
+        "CLOB",
+        "COMBOSRFQ"
+      ]
+    },
+    "steps": [
+      {
+        "url": "https://relayer-v2.polymarket.com/v1/account/transactions/params?address=0x0000000000000000000000000000000000000001&type=WALLET",
+        "response": {
+          "address": "0x0000000000000000000000000000000000000001",
+          "nonce": "5"
+        }
+      },
+      {
+        "url": "https://relayer-v2.polymarket.com/v1/session-signers/authorizations",
+        "wire": "{\"deadline\":\"1700000600\",\"nonce\":\"5\",\"sessionSignerAddress\":\"0x00000000000000000000000000000000000000ab\",\"signature\":\"0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab1b\",\"walletAddress\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\",\"scopes\":[\"CLOB\",\"COMBOSRFQ\"],\"validUntil\":\"1715534000\"}",
+        "idempotency": "grant-1",
+        "response": {
+          "transactionId": "t1",
+          "status": "REGISTRY_PENDING"
+        }
+      },
+      {
+        "url": "https://relayer-v2.polymarket.com/v1/account/transactions/t1",
+        "response": {
+          "transaction_id": "t1",
+          "state": "STATE_CONFIRMED",
+          "transaction_hash": "0xabababababababababababababababababababababababababababababababab"
+        }
+      },
+      {
+        "url": "https://clob.polymarket.com/v1/user/session-signers",
+        "response": {
+          "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+          "signers": [
+            {
+              "address": "0x00000000000000000000000000000000000000ab",
+              "scopes": [
+                "COMBOSRFQ",
+                "CLOB"
+              ],
+              "valid_until": 1715534000
+            }
+          ]
+        }
+      }
+    ],
+    "expected": "0x687f98abdfc3f860b1253a8d780fe323efdb19fcf5a097a1a141bc11d8c4cf38 0x00000000000000000000000000000000000000ab/1715534000/COMBOSRFQ,CLOB 0xabababababababababababababababababababababababababababababababab",
+    "typed": "{\"domain\":{\"chainId\":137,\"name\":\"DepositWallet\",\"verifyingContract\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\",\"version\":\"1\"},\"message\":{\"calls\":[{\"data\":\"0x24017fae00000000000000000000000000000000000000000000000000000000000000ab000000000000000000000000000000000000000000000000000000006640f8b0\",\"target\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\",\"value\":\"0\"}],\"deadline\":\"1700000600\",\"nonce\":\"5\",\"wallet\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\"},\"primaryType\":\"Batch\",\"types\":{\"EIP712Domain\":[{\"name\":\"name\",\"type\":\"string\"},{\"name\":\"version\",\"type\":\"string\"},{\"name\":\"chainId\",\"type\":\"uint256\"},{\"name\":\"verifyingContract\",\"type\":\"address\"}],\"Batch\":[{\"name\":\"wallet\",\"type\":\"address\"},{\"name\":\"nonce\",\"type\":\"uint256\"},{\"name\":\"deadline\",\"type\":\"uint256\"},{\"name\":\"calls\",\"type\":\"Call[]\"}],\"Call\":[{\"name\":\"target\",\"type\":\"address\"},{\"name\":\"value\",\"type\":\"uint256\"},{\"name\":\"data\",\"type\":\"bytes\"}]}}"
+  },
+  {
+    "key": "session-keys/authorizeSessionKey",
+    "operation": "authorizeSessionKey",
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "params": {
+      "address": "0x00000000000000000000000000000000000000ab",
+      "idempotencyKey": " grant-1 "
+    },
+    "steps": [
+      {
+        "url": "https://relayer-v2.polymarket.com/v1/account/transactions/params?address=0x0000000000000000000000000000000000000001&type=WALLET",
+        "response": {
+          "address": "0x0000000000000000000000000000000000000001",
+          "nonce": "5"
+        }
+      },
+      {
+        "url": "https://relayer-v2.polymarket.com/v1/session-signers/authorizations",
+        "wire": "{\"deadline\":\"1700000600\",\"nonce\":\"5\",\"sessionSignerAddress\":\"0x00000000000000000000000000000000000000ab\",\"signature\":\"0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab1b\",\"walletAddress\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\",\"scopes\":[\"ALL\"],\"validUntil\":\"1715534000\"}",
+        "idempotency": "grant-1",
+        "response": {
+          "transactionId": "t1",
+          "status": "SUPERSEDED"
+        }
+      }
+    ],
+    "failure": "failed",
+    "expected": "0x687f98abdfc3f860b1253a8d780fe323efdb19fcf5a097a1a141bc11d8c4cf38 failed",
+    "typed": "{\"domain\":{\"chainId\":137,\"name\":\"DepositWallet\",\"verifyingContract\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\",\"version\":\"1\"},\"message\":{\"calls\":[{\"data\":\"0x24017fae00000000000000000000000000000000000000000000000000000000000000ab000000000000000000000000000000000000000000000000000000006640f8b0\",\"target\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\",\"value\":\"0\"}],\"deadline\":\"1700000600\",\"nonce\":\"5\",\"wallet\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\"},\"primaryType\":\"Batch\",\"types\":{\"EIP712Domain\":[{\"name\":\"name\",\"type\":\"string\"},{\"name\":\"version\",\"type\":\"string\"},{\"name\":\"chainId\",\"type\":\"uint256\"},{\"name\":\"verifyingContract\",\"type\":\"address\"}],\"Batch\":[{\"name\":\"wallet\",\"type\":\"address\"},{\"name\":\"nonce\",\"type\":\"uint256\"},{\"name\":\"deadline\",\"type\":\"uint256\"},{\"name\":\"calls\",\"type\":\"Call[]\"}],\"Call\":[{\"name\":\"target\",\"type\":\"address\"},{\"name\":\"value\",\"type\":\"uint256\"},{\"name\":\"data\",\"type\":\"bytes\"}]}}"
+  },
+  {
+    "key": "session-keys/authorizeSessionKey",
+    "operation": "authorizeSessionKey",
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "params": {
+      "address": "0x00000000000000000000000000000000000000ab",
+      "idempotencyKey": " grant-1 "
+    },
+    "steps": [
+      {
+        "url": "https://relayer-v2.polymarket.com/v1/account/transactions/params?address=0x0000000000000000000000000000000000000001&type=WALLET",
+        "response": {
+          "address": "0x0000000000000000000000000000000000000001",
+          "nonce": "5"
+        }
+      },
+      {
+        "url": "https://relayer-v2.polymarket.com/v1/session-signers/authorizations",
+        "wire": "{\"deadline\":\"1700000600\",\"nonce\":\"5\",\"sessionSignerAddress\":\"0x00000000000000000000000000000000000000ab\",\"signature\":\"0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab1b\",\"walletAddress\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\",\"scopes\":[\"ALL\"],\"validUntil\":\"1715534000\"}",
+        "idempotency": "grant-1",
+        "response": {
+          "transactionId": "t1",
+          "status": "REPAIR_REQUIRED"
+        }
+      }
+    ],
+    "failure": "failed",
+    "expected": "0x687f98abdfc3f860b1253a8d780fe323efdb19fcf5a097a1a141bc11d8c4cf38 failed",
+    "typed": "{\"domain\":{\"chainId\":137,\"name\":\"DepositWallet\",\"verifyingContract\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\",\"version\":\"1\"},\"message\":{\"calls\":[{\"data\":\"0x24017fae00000000000000000000000000000000000000000000000000000000000000ab000000000000000000000000000000000000000000000000000000006640f8b0\",\"target\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\",\"value\":\"0\"}],\"deadline\":\"1700000600\",\"nonce\":\"5\",\"wallet\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\"},\"primaryType\":\"Batch\",\"types\":{\"EIP712Domain\":[{\"name\":\"name\",\"type\":\"string\"},{\"name\":\"version\",\"type\":\"string\"},{\"name\":\"chainId\",\"type\":\"uint256\"},{\"name\":\"verifyingContract\",\"type\":\"address\"}],\"Batch\":[{\"name\":\"wallet\",\"type\":\"address\"},{\"name\":\"nonce\",\"type\":\"uint256\"},{\"name\":\"deadline\",\"type\":\"uint256\"},{\"name\":\"calls\",\"type\":\"Call[]\"}],\"Call\":[{\"name\":\"target\",\"type\":\"address\"},{\"name\":\"value\",\"type\":\"uint256\"},{\"name\":\"data\",\"type\":\"bytes\"}]}}"
+  },
+  {
+    "key": "session-keys/authorizeSessionKey",
+    "operation": "authorizeSessionKey",
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "params": {
+      "address": "0x00000000000000000000000000000000000000ab",
+      "idempotencyKey": " grant-1 "
+    },
+    "steps": [
+      {
+        "url": "https://relayer-v2.polymarket.com/v1/account/transactions/params?address=0x0000000000000000000000000000000000000001&type=WALLET",
+        "response": {
+          "address": "0x0000000000000000000000000000000000000001",
+          "nonce": "5"
+        }
+      },
+      {
+        "url": "https://relayer-v2.polymarket.com/v1/session-signers/authorizations",
+        "wire": "{\"deadline\":\"1700000600\",\"nonce\":\"5\",\"sessionSignerAddress\":\"0x00000000000000000000000000000000000000ab\",\"signature\":\"0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab1b\",\"walletAddress\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\",\"scopes\":[\"ALL\"],\"validUntil\":\"1715534000\"}",
+        "idempotency": "grant-1",
+        "response": {
+          "transactionId": "t1",
+          "status": "SUBMITTED"
+        }
+      },
+      {
+        "url": "https://relayer-v2.polymarket.com/v1/account/transactions/t1",
+        "response": {
+          "transaction_id": "t1",
+          "state": "STATE_FAILED",
+          "transaction_hash": "0xabababababababababababababababababababababababababababababababab"
+        }
+      }
+    ],
+    "failure": "failed",
+    "expected": "0x687f98abdfc3f860b1253a8d780fe323efdb19fcf5a097a1a141bc11d8c4cf38 failed",
+    "typed": "{\"domain\":{\"chainId\":137,\"name\":\"DepositWallet\",\"verifyingContract\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\",\"version\":\"1\"},\"message\":{\"calls\":[{\"data\":\"0x24017fae00000000000000000000000000000000000000000000000000000000000000ab000000000000000000000000000000000000000000000000000000006640f8b0\",\"target\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\",\"value\":\"0\"}],\"deadline\":\"1700000600\",\"nonce\":\"5\",\"wallet\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\"},\"primaryType\":\"Batch\",\"types\":{\"EIP712Domain\":[{\"name\":\"name\",\"type\":\"string\"},{\"name\":\"version\",\"type\":\"string\"},{\"name\":\"chainId\",\"type\":\"uint256\"},{\"name\":\"verifyingContract\",\"type\":\"address\"}],\"Batch\":[{\"name\":\"wallet\",\"type\":\"address\"},{\"name\":\"nonce\",\"type\":\"uint256\"},{\"name\":\"deadline\",\"type\":\"uint256\"},{\"name\":\"calls\",\"type\":\"Call[]\"}],\"Call\":[{\"name\":\"target\",\"type\":\"address\"},{\"name\":\"value\",\"type\":\"uint256\"},{\"name\":\"data\",\"type\":\"bytes\"}]}}"
+  },
+  {
+    "key": "session-keys/authorizeSessionKey",
+    "operation": "authorizeSessionKey",
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "params": {
+      "address": "0x00000000000000000000000000000000000000ab",
+      "idempotencyKey": " grant-1 ",
+      "scopes": [
+        "ALL",
+        "CLOB"
+      ]
+    },
+    "steps": [],
+    "failure": "input",
+    "expected": "- input"
+  },
+  {
+    "key": "session-keys/authorizeSessionKey",
+    "operation": "authorizeSessionKey",
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "params": {
+      "address": "0x00000000000000000000000000000000000000ab",
+      "idempotencyKey": " grant-1 "
+    },
+    "steps": [
+      {
+        "url": "https://relayer-v2.polymarket.com/v1/account/transactions/params?address=0x0000000000000000000000000000000000000001&type=WALLET",
+        "response": {
+          "address": "0x0000000000000000000000000000000000000001",
+          "nonce": "5"
+        }
+      },
+      {
+        "url": "https://relayer-v2.polymarket.com/v1/session-signers/authorizations",
+        "wire": "{\"deadline\":\"1700000600\",\"nonce\":\"5\",\"sessionSignerAddress\":\"0x00000000000000000000000000000000000000ab\",\"signature\":\"0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab1b\",\"walletAddress\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\",\"scopes\":[\"ALL\"],\"validUntil\":\"1715534000\"}",
+        "idempotency": "grant-1",
+        "response": {
+          "transactionId": "t1",
+          "status": "FAILED"
+        }
+      }
+    ],
+    "failure": "failed",
+    "expected": "0x687f98abdfc3f860b1253a8d780fe323efdb19fcf5a097a1a141bc11d8c4cf38 failed",
+    "typed": "{\"domain\":{\"chainId\":137,\"name\":\"DepositWallet\",\"verifyingContract\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\",\"version\":\"1\"},\"message\":{\"calls\":[{\"data\":\"0x24017fae00000000000000000000000000000000000000000000000000000000000000ab000000000000000000000000000000000000000000000000000000006640f8b0\",\"target\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\",\"value\":\"0\"}],\"deadline\":\"1700000600\",\"nonce\":\"5\",\"wallet\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\"},\"primaryType\":\"Batch\",\"types\":{\"EIP712Domain\":[{\"name\":\"name\",\"type\":\"string\"},{\"name\":\"version\",\"type\":\"string\"},{\"name\":\"chainId\",\"type\":\"uint256\"},{\"name\":\"verifyingContract\",\"type\":\"address\"}],\"Batch\":[{\"name\":\"wallet\",\"type\":\"address\"},{\"name\":\"nonce\",\"type\":\"uint256\"},{\"name\":\"deadline\",\"type\":\"uint256\"},{\"name\":\"calls\",\"type\":\"Call[]\"}],\"Call\":[{\"name\":\"target\",\"type\":\"address\"},{\"name\":\"value\",\"type\":\"uint256\"},{\"name\":\"data\",\"type\":\"bytes\"}]}}"
+  },
+  {
+    "key": "session-keys/authorizeSessionKey",
+    "operation": "authorizeSessionKey",
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "params": {
+      "address": "0x0000000000000000000000000000000000000000",
+      "idempotencyKey": " grant-1 "
+    },
+    "steps": [],
+    "failure": "input",
+    "expected": "- input"
+  },
+  {
+    "key": "session-keys/authorizeSessionKey",
+    "operation": "authorizeSessionKey",
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "params": {
+      "address": "0x00000000000000000000000000000000000000ab",
+      "idempotencyKey": "  "
+    },
+    "steps": [],
+    "failure": "input",
+    "expected": "- input"
+  },
+  {
+    "key": "session-keys/revokeSessionKey",
+    "operation": "revokeSessionKey",
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "params": {
+      "address": "0x00000000000000000000000000000000000000ab",
+      "idempotencyKey": " grant-1 "
+    },
+    "steps": [
+      {
+        "url": "https://relayer-v2.polymarket.com/v1/account/transactions/params?address=0x0000000000000000000000000000000000000001&type=WALLET",
+        "response": {
+          "address": "0x0000000000000000000000000000000000000001",
+          "nonce": "5"
+        }
+      },
+      {
+        "url": "https://relayer-v2.polymarket.com/v1/session-signers/revocations",
+        "wire": "{\"deadline\":\"1700000600\",\"nonce\":\"5\",\"sessionSignerAddress\":\"0x00000000000000000000000000000000000000ab\",\"signature\":\"0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab1b\",\"walletAddress\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\"}",
+        "idempotency": "grant-1",
+        "response": {
+          "transactionId": "t1",
+          "status": "FENCED",
+          "fenced": true
+        }
+      },
+      {
+        "url": "https://clob.polymarket.com/v1/user/session-signers",
+        "response": {
+          "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+          "signers": []
+        }
+      }
+    ],
+    "expected": "0xd0c2489515e56df5f803f785227a790d3bd8f2a48f6824199f06d2b578121398 revoked",
+    "typed": "{\"domain\":{\"chainId\":137,\"name\":\"DepositWallet\",\"verifyingContract\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\",\"version\":\"1\"},\"message\":{\"calls\":[{\"data\":\"0xe63f952f00000000000000000000000000000000000000000000000000000000000000ab\",\"target\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\",\"value\":\"0\"}],\"deadline\":\"1700000600\",\"nonce\":\"5\",\"wallet\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\"},\"primaryType\":\"Batch\",\"types\":{\"EIP712Domain\":[{\"name\":\"name\",\"type\":\"string\"},{\"name\":\"version\",\"type\":\"string\"},{\"name\":\"chainId\",\"type\":\"uint256\"},{\"name\":\"verifyingContract\",\"type\":\"address\"}],\"Batch\":[{\"name\":\"wallet\",\"type\":\"address\"},{\"name\":\"nonce\",\"type\":\"uint256\"},{\"name\":\"deadline\",\"type\":\"uint256\"},{\"name\":\"calls\",\"type\":\"Call[]\"}],\"Call\":[{\"name\":\"target\",\"type\":\"address\"},{\"name\":\"value\",\"type\":\"uint256\"},{\"name\":\"data\",\"type\":\"bytes\"}]}}"
+  },
+  {
+    "key": "session-keys/revokeSessionKey",
+    "operation": "revokeSessionKey",
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "params": {
+      "address": "0x00000000000000000000000000000000000000ab",
+      "idempotencyKey": " grant-1 "
+    },
+    "steps": [
+      {
+        "url": "https://relayer-v2.polymarket.com/v1/account/transactions/params?address=0x0000000000000000000000000000000000000001&type=WALLET",
+        "response": {
+          "address": "0x0000000000000000000000000000000000000001",
+          "nonce": "5"
+        }
+      },
+      {
+        "url": "https://relayer-v2.polymarket.com/v1/session-signers/revocations",
+        "wire": "{\"deadline\":\"1700000600\",\"nonce\":\"5\",\"sessionSignerAddress\":\"0x00000000000000000000000000000000000000ab\",\"signature\":\"0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab1b\",\"walletAddress\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\"}",
+        "idempotency": "grant-1",
+        "response": {
+          "transactionId": "t1",
+          "status": "FAILED",
+          "fenced": false
+        }
+      }
+    ],
+    "failure": "failed",
+    "expected": "0xd0c2489515e56df5f803f785227a790d3bd8f2a48f6824199f06d2b578121398 failed",
+    "typed": "{\"domain\":{\"chainId\":137,\"name\":\"DepositWallet\",\"verifyingContract\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\",\"version\":\"1\"},\"message\":{\"calls\":[{\"data\":\"0xe63f952f00000000000000000000000000000000000000000000000000000000000000ab\",\"target\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\",\"value\":\"0\"}],\"deadline\":\"1700000600\",\"nonce\":\"5\",\"wallet\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\"},\"primaryType\":\"Batch\",\"types\":{\"EIP712Domain\":[{\"name\":\"name\",\"type\":\"string\"},{\"name\":\"version\",\"type\":\"string\"},{\"name\":\"chainId\",\"type\":\"uint256\"},{\"name\":\"verifyingContract\",\"type\":\"address\"}],\"Batch\":[{\"name\":\"wallet\",\"type\":\"address\"},{\"name\":\"nonce\",\"type\":\"uint256\"},{\"name\":\"deadline\",\"type\":\"uint256\"},{\"name\":\"calls\",\"type\":\"Call[]\"}],\"Call\":[{\"name\":\"target\",\"type\":\"address\"},{\"name\":\"value\",\"type\":\"uint256\"},{\"name\":\"data\",\"type\":\"bytes\"}]}}"
+  },
+  {
+    "key": "session-keys/revokeSessionKey",
+    "operation": "revokeSessionKey",
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "params": {
+      "address": "0x0000000000000000000000000000000000000000",
+      "idempotencyKey": " grant-1 "
+    },
+    "steps": [],
+    "failure": "input",
+    "expected": "- input"
+  },
+  {
+    "key": "session-keys/revokeSessionKey",
+    "operation": "revokeSessionKey",
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "params": {
+      "address": "0x00000000000000000000000000000000000000ab",
+      "idempotencyKey": "  "
+    },
+    "steps": [],
+    "failure": "input",
+    "expected": "- input"
+  },
+  {
+    "key": "session-keys/fetchSessionKeys",
+    "operation": "fetchSessionKeys",
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "params": {},
+    "steps": [
+      {
+        "url": "https://clob.polymarket.com/v1/user/session-signers",
+        "response": {
+          "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+          "signers": [
+            {
+              "address": "0x00000000000000000000000000000000000000ab",
+              "scopes": [
+                "CLOB",
+                "COMBOSRFQ"
+              ],
+              "valid_until": "1715534000"
+            },
+            {
+              "address": "0x0000000000000000000000000000000000000001",
+              "valid_until": 42,
+              "scopes": [
+                "FUTURE"
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "expected": "- schema",
+    "failure": "schema"
+  },
+  {
+    "key": "session-keys/revokeSessionKey",
+    "operation": "revokeSessionKey",
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "params": {
+      "address": "0x00000000000000000000000000000000000000ab",
+      "idempotencyKey": " grant-1 "
+    },
+    "steps": [
+      {
+        "url": "https://relayer-v2.polymarket.com/v1/account/transactions/params?address=0x0000000000000000000000000000000000000001&type=WALLET",
+        "response": {
+          "address": "0x0000000000000000000000000000000000000001",
+          "nonce": "5"
+        }
+      },
+      {
+        "url": "https://relayer-v2.polymarket.com/v1/session-signers/revocations",
+        "wire": "{\"deadline\":\"1700000600\",\"nonce\":\"5\",\"sessionSignerAddress\":\"0x00000000000000000000000000000000000000ab\",\"signature\":\"0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab1b\",\"walletAddress\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\"}",
+        "idempotency": "grant-1",
+        "response": {
+          "transactionId": "t1",
+          "status": "NEW_STATE",
+          "fenced": false
+        }
+      }
+    ],
+    "failure": "schema",
+    "expected": "0xd0c2489515e56df5f803f785227a790d3bd8f2a48f6824199f06d2b578121398 schema",
+    "typed": "{\"domain\":{\"chainId\":137,\"name\":\"DepositWallet\",\"verifyingContract\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\",\"version\":\"1\"},\"message\":{\"calls\":[{\"data\":\"0xe63f952f00000000000000000000000000000000000000000000000000000000000000ab\",\"target\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\",\"value\":\"0\"}],\"deadline\":\"1700000600\",\"nonce\":\"5\",\"wallet\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\"},\"primaryType\":\"Batch\",\"types\":{\"EIP712Domain\":[{\"name\":\"name\",\"type\":\"string\"},{\"name\":\"version\",\"type\":\"string\"},{\"name\":\"chainId\",\"type\":\"uint256\"},{\"name\":\"verifyingContract\",\"type\":\"address\"}],\"Batch\":[{\"name\":\"wallet\",\"type\":\"address\"},{\"name\":\"nonce\",\"type\":\"uint256\"},{\"name\":\"deadline\",\"type\":\"uint256\"},{\"name\":\"calls\",\"type\":\"Call[]\"}],\"Call\":[{\"name\":\"target\",\"type\":\"address\"},{\"name\":\"value\",\"type\":\"uint256\"},{\"name\":\"data\",\"type\":\"bytes\"}]}}"
+  },
+  {
+    "key": "session-keys/authorizeSessionKey",
+    "operation": "authorizeSessionKey",
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "params": {
+      "address": "0x00000000000000000000000000000000000000ab",
+      "idempotencyKey": " grant-1 "
+    },
+    "steps": [
+      {
+        "url": "https://relayer-v2.polymarket.com/v1/account/transactions/params?address=0x0000000000000000000000000000000000000001&type=WALLET",
+        "response": {
+          "address": "0x0000000000000000000000000000000000000001",
+          "nonce": "5"
+        }
+      },
+      {
+        "url": "https://relayer-v2.polymarket.com/v1/session-signers/authorizations",
+        "wire": "{\"deadline\":\"1700000600\",\"nonce\":\"5\",\"sessionSignerAddress\":\"0x00000000000000000000000000000000000000ab\",\"signature\":\"0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab1b\",\"walletAddress\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\",\"scopes\":[\"ALL\"],\"validUntil\":\"1715534000\"}",
+        "idempotency": "grant-1",
+        "response": {
+          "transactionId": "t1",
+          "status": "NEW_STATE"
+        }
+      }
+    ],
+    "failure": "schema",
+    "expected": "0x687f98abdfc3f860b1253a8d780fe323efdb19fcf5a097a1a141bc11d8c4cf38 schema",
+    "typed": "{\"domain\":{\"chainId\":137,\"name\":\"DepositWallet\",\"verifyingContract\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\",\"version\":\"1\"},\"message\":{\"calls\":[{\"data\":\"0x24017fae00000000000000000000000000000000000000000000000000000000000000ab000000000000000000000000000000000000000000000000000000006640f8b0\",\"target\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\",\"value\":\"0\"}],\"deadline\":\"1700000600\",\"nonce\":\"5\",\"wallet\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\"},\"primaryType\":\"Batch\",\"types\":{\"EIP712Domain\":[{\"name\":\"name\",\"type\":\"string\"},{\"name\":\"version\",\"type\":\"string\"},{\"name\":\"chainId\",\"type\":\"uint256\"},{\"name\":\"verifyingContract\",\"type\":\"address\"}],\"Batch\":[{\"name\":\"wallet\",\"type\":\"address\"},{\"name\":\"nonce\",\"type\":\"uint256\"},{\"name\":\"deadline\",\"type\":\"uint256\"},{\"name\":\"calls\",\"type\":\"Call[]\"}],\"Call\":[{\"name\":\"target\",\"type\":\"address\"},{\"name\":\"value\",\"type\":\"uint256\"},{\"name\":\"data\",\"type\":\"bytes\"}]}}"
+  },
+  {
+    "key": "session-keys/revokeSessionKey",
+    "operation": "revokeSessionKey",
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "params": {
+      "address": "0x00000000000000000000000000000000000000ab",
+      "idempotencyKey": " grant-1 "
+    },
+    "steps": [
+      {
+        "url": "https://relayer-v2.polymarket.com/v1/account/transactions/params?address=0x0000000000000000000000000000000000000001&type=WALLET",
+        "response": {
+          "address": "0x0000000000000000000000000000000000000001",
+          "nonce": "5"
+        }
+      },
+      {
+        "url": "https://relayer-v2.polymarket.com/v1/session-signers/revocations",
+        "wire": "{\"deadline\":\"1700000600\",\"nonce\":\"5\",\"sessionSignerAddress\":\"0x00000000000000000000000000000000000000ab\",\"signature\":\"0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab1b\",\"walletAddress\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\"}",
+        "idempotency": "grant-1",
+        "response": {
+          "transactionId": "t1",
+          "status": "FENCED"
+        }
+      },
+      {
+        "url": "https://clob.polymarket.com/v1/user/session-signers",
+        "response": {
+          "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+          "signers": []
+        }
+      }
+    ],
+    "expected": "0xd0c2489515e56df5f803f785227a790d3bd8f2a48f6824199f06d2b578121398 revoked",
+    "typed": "{\"domain\":{\"chainId\":137,\"name\":\"DepositWallet\",\"verifyingContract\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\",\"version\":\"1\"},\"message\":{\"calls\":[{\"data\":\"0xe63f952f00000000000000000000000000000000000000000000000000000000000000ab\",\"target\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\",\"value\":\"0\"}],\"deadline\":\"1700000600\",\"nonce\":\"5\",\"wallet\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\"},\"primaryType\":\"Batch\",\"types\":{\"EIP712Domain\":[{\"name\":\"name\",\"type\":\"string\"},{\"name\":\"version\",\"type\":\"string\"},{\"name\":\"chainId\",\"type\":\"uint256\"},{\"name\":\"verifyingContract\",\"type\":\"address\"}],\"Batch\":[{\"name\":\"wallet\",\"type\":\"address\"},{\"name\":\"nonce\",\"type\":\"uint256\"},{\"name\":\"deadline\",\"type\":\"uint256\"},{\"name\":\"calls\",\"type\":\"Call[]\"}],\"Call\":[{\"name\":\"target\",\"type\":\"address\"},{\"name\":\"value\",\"type\":\"uint256\"},{\"name\":\"data\",\"type\":\"bytes\"}]}}",
+    "pythonFailure": "schema"
+  }
+]
