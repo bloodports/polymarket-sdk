@@ -184,3 +184,24 @@ pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
 test "perps socket session authenticates then correlates commands and updates" {
     provide { std.sys.Host } { assert !cases()?.is_empty() }
 }
+
+/// Queue observable used by the Python-specific bounded-iterator comparisons.
+pub fn overflow(events: Vec<str>, capacity: u64) -> str fails { polymarket.Error } {
+    let frames: Vec<str> = [r#"{"id":1,"data":{"status":"ok"}}"#]
+    for event in events { frames.push(event.clone()) }
+    frames.push(r#"{"id":2,"data":{"status":"ok"}}"#)
+    let row = Fixture { op: "dropped_events", frames }
+    provide { discover.perps_replay.Signer("", discover.perps_replay.PROXY), std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.Tasks.Deterministic } {
+        provide { Script(row) } {
+            let s = polymarket.connect_perps(137, discover.perps_replay.credentials()?, capacity: capacity)?
+            defer s.close()
+            let result = "${s.dropped_events()}"
+            for _ in 0..capacity {
+                let .Some(.Update(info, .Balance(b))) = s.next()? else { fail .Schema("retained balance event") }
+                if info.channel != "balances" || b.asset != "USDC" { fail .Schema("balance projection") }
+                result.push(" ${info.sequence}")
+            }
+            return result
+        }
+    }
+}

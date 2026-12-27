@@ -1,0 +1,28 @@
+namespace discover.perps_overflow
+
+pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let body = std.sys.Fs.read_text("fixtures/perps_overflow.json")?
+    let doc = discover.replay.parse(body)?
+    let rows = doc.root()
+    let it = rows.elems()
+    let lines = ""
+    while it.next(rows) is .Some(row) {
+        let messages = discover.replay.need(row.get("events"))?
+        let entries = messages.elems()
+        let events: Vec<str> = []
+        while entries.next(messages) is .Some(event) {
+            let wire = std.bytes.to_str(event.raw_bytes()) catch { _ => fail .Schema("balance frame") }
+            events.push(wire)
+        }
+        let result = discover.session_ws.overflow(events, discover.replay.number(row, "capacity")?)?
+        if result != discover.replay.read(row, "expected")? { fail .Schema("perps overflow $result") }
+        lines.push("dropped_events $result\n")
+    }
+    lines
+}
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } { std.sys.Stdio.write_out(cases()?)? }
+}
+test "perps bounded queue reports actual evictions including sequence gap messages" {
+    provide { std.sys.Host } { assert !cases()?.is_empty() }
+}
