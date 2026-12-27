@@ -1,0 +1,102 @@
+namespace polymarket
+
+@derive(Copy, Eq)
+pub enum TipDirection { Incoming, Outgoing }
+
+/// Details that are only meaningful for one kind of activity. The original
+/// data row is retained for kinds introduced after the SDK release.
+pub enum ActivityDetails {
+    Trade { condition_id: ConditionId, asset_id: AssetId, price: Price, side: TradeSide, combo: bool },
+    Market { operation: ActivityType, condition_id: ConditionId, combo: bool },
+    Threshold { compose: bool, condition_id: ConditionId },
+    Directional { split: bool, event: Option<DirectionalEvent> },
+    Tip(Option<TipDirection>),
+    Cash(ActivityType),
+    Unknown { raw_json: str },
+}
+pub struct Activity {
+    pub wallet: Address, pub timestamp_s: u64, pub kind: str, pub size: Decimal,
+    pub usdc_size: Decimal, pub transaction_hash: str, pub asset_id: Option<AssetId>,
+    pub market: MarketSummary, pub profile: DataProfile, pub details: ActivityDetails,
+}
+priv fn activity_condition(n: std.json.DocNode, combo: bool) -> ConditionId fails { Error } {
+    let value = required(n, "condition_id")?
+    if combo {
+        let id = ComboId.parse(value) catch { _ => fail .Schema("combo condition") }
+        return condition(id.text())?
+    }
+    condition(value)?
+}
+priv fn directional_activity(n: std.json.DocNode) -> Option<DirectionalEvent> fails { Error } {
+    let raw = data_text(n, "event_id")?
+    if data_text(n, "condition_id")? is .Some(id) && id.len() == 60 { raw = .Some(id) }
+    let .Some(s) = raw else { return .None }
+    let event = DirectionalEvent.parse(s) catch { Error.Invalid(_) => return .None, _ => ? }
+    .Some(event)
+}
+priv fn activity_market(kind: str) -> ActivityType {
+    match kind {
+        "SPLIT" => .Split, "MERGE" => .Merge, "REDEEM" => .Redeem, _ => .Conversion,
+    }
+}
+priv fn activity_details(n: std.json.DocNode, kind: str, market: MarketSummary, asset_id: Option<AssetId>) -> ActivityDetails fails { Error } {
+    let combo = flag(n, "is_combo")? ?? false
+    match kind {
+        "TRADE" => {
+            let .Some(id) = asset_id else { fail .Schema("trade asset") }
+            if market.title.is_none() || (!combo && (market.outcome.is_none() || market.slug.is_none())) {
+                fail .Schema("trade metadata")
+            }
+            .Trade {
+                condition_id: activity_condition(n, combo)?, asset_id: id.clone(), combo,
+                price: price(required(n, "price")?)?, side: trade_side(required(n, "side")?),
+            }
+        },
+        "SPLIT" | "MERGE" | "REDEEM" | "CONVERSION" => {
+            let use_combo = combo && kind != "CONVERSION"
+            if !use_combo && (market.title.is_none() || market.slug.is_none() || market.event_slug.is_none()) {
+                fail .Schema("market activity metadata")
+            }
+            .Market { operation: activity_market(kind), condition_id: activity_condition(n, use_combo)?, combo: use_combo }
+        },
+        "THRESHOLD_COMPOSE" | "THRESHOLD_DECOMPOSE" => {
+            .Threshold { compose: kind == "THRESHOLD_COMPOSE", condition_id: activity_condition(n, false)? }
+        },
+        "DIRECTIONAL_SPLIT" | "DIRECTIONAL_MERGE" => {
+            .Directional { split: kind == "DIRECTIONAL_SPLIT", event: directional_activity(n)? }
+        },
+        "TIP" => {
+            let direction: Option<TipDirection> = match data_text(n, "side")? {
+                .None => .None,
+                .Some("IN") => .Some(.Incoming),
+                .Some("OUT") => .Some(.Outgoing),
+                .Some(_) => fail .Schema("tip direction"),
+            }
+            .Tip(direction)
+        },
+        "REWARD" => .Cash(.Reward),
+        "MAKER_REBATE" => .Cash(.MakerRebate),
+        "TAKER_REBATE" => .Cash(.TakerRebate),
+        "REFERRAL_REWARD" => .Cash(.ReferralReward),
+        "YIELD" => .Cash(.Yield),
+        "DEPOSIT" => .Cash(.Deposit),
+        "WITHDRAWAL" => .Cash(.Withdrawal),
+        "MIGRATION" => .Cash(.Migration),
+        _ => {
+            let raw = std.bytes.to_str(n.raw_bytes()) catch { _ => fail .Schema("activity encoding") }
+            .Unknown { raw_json: raw }
+        },
+    }
+}
+priv fn activity(n: std.json.DocNode) -> Activity fails { Error } {
+    let kind = required(n, "type")?
+    let market = market_summary(n)?
+    let asset_id = data_asset(n, "token_id")?
+    let details = activity_details(n, kind, market, asset_id)?
+    Activity {
+        wallet: wallet(n)?, timestamp_s: integer(n, "timestamp")?, kind,
+        size: amount(required(n, "size")?)?, usdc_size: amount(required(n, "usdc_size")?)?,
+        transaction_hash: data_hash(n, "transaction_hash")?, asset_id,
+        market, profile: data_profile(n)?, details,
+    }
+}

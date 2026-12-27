@@ -11,7 +11,7 @@ priv layer Portfolio: Http {
         } else if path == "/v2/user-pnl?user=$u" {
             "{\"proxy_wallet\":\"$u\",\"interval\":\"1d\",\"fidelity\":\"1h\",\"source_fidelity\":\"1d\",\"points\":[{\"timestamp\":123,\"source_block\":7,\"realized_pnl\":-0.123,\"unrealized_pnl\":null,\"economic_pnl\":10}]}"
         } else if path == "/v2/activity?user=$u&exclude_deposits_withdrawals=false&limit=100" {
-            "[{\"proxy_wallet\":\"$u\",\"timestamp\":123,\"type\":\"SPLIT\",\"size\":5,\"usdc_size\":5,\"transaction_hash\":\"tx\"}]"
+            "[{\"proxy_wallet\":\"$u\",\"timestamp\":123,\"type\":\"SPLIT\",\"size\":5,\"usdc_size\":5,\"transaction_hash\":\"$QUERY_PADDED\",\"condition_id\":\"$QUERY_PADDED\",\"event_slug\":\"event\",\"title\":\"test\",\"slug\":\"market\"}]"
         } else if path == "/v2/leaderboard?user=$u" {
             r#"{"rank_pnl":1,"rank_volume":null,"volume":40,"pnl":-5}"#
         } else if path == "/v2/value?user=$u" {

@@ -1,0 +1,35 @@
+namespace polymarket
+
+priv fn activity_case(kind: str, extra: str) -> Activity fails { Error } {
+    let body = "{\"proxy_wallet\":\"$QUERY_WALLET\",\"transaction_hash\":\"$QUERY_PADDED\",\"timestamp\":7,\"size\":\"1.0\",\"usdc_size\":\"2.10\",\"type\":\"$kind\"$extra}"
+    let doc = document(body)?
+    activity(doc.root())?
+}
+
+test "activity variants enforce trade, redemption, tip and directional fields" {
+    let doc = document(r#"{"proxy_wallet":"0x1111111111111111111111111111111111111111","condition_id":"0x3333333333333333333333333333333333333333333333333333333333333333","token_id":"7","side":"BUY","size":5,"price":0.2345,"timestamp":1750010001,"transaction_hash":"0x3333333333333333333333333333333333333333333333333333333333333333","title":"Test","outcome_index":999,"slug":"test","pseudonym":"A","type":"TRADE","outcome":"Yes","usdc_size":"1.1725"}"#)?
+    let item = activity(doc.root())?
+    let .Trade { price: p, combo, .. } = item.details else { fail Error.Schema("activity") }
+    assert p.text() == "0.2345" && !combo && item.market.outcome_index.is_none()
+    assert activity_case("TIP", r#","side":"OUT""#)?.details is .Tip(.Some(.Outgoing))
+    let directional = activity_case("DIRECTIONAL_MERGE", ",\"condition_id\":\"$DIR_EVENT\"")?
+    let .Directional { split, event: .Some(e) } = directional.details else { fail Error.Schema("directional") }
+    assert e.text() == DIR_EVENT && !split
+    let redemption = activity_case("REDEEM", r#","condition_id":"0x03000000000000000000000000000000000000000000000000000000000000","is_combo":true"#)?
+    assert redemption.details is .Market { combo: true, operation: .Redeem, .. }
+    let threshold = activity_case("THRESHOLD_COMPOSE", ",\"condition_id\":\"$QUERY_PADDED\"")?
+    assert threshold.details is .Threshold { compose: true, .. }
+    assert (try activity_case("TRADE", "")).is_err()
+    assert (try activity_case("REDEEM", "")).is_err()
+    assert (try activity_case("TIP", r#","side":"BUY""#)).is_err()
+}
+
+test "cash flow and opaque activity records do not invent market ids" {
+    for s in ["REWARD", "MAKER_REBATE", "TAKER_REBATE", "REFERRAL_REWARD", "YIELD", "DEPOSIT", "WITHDRAWAL", "MIGRATION"] {
+        let row = activity_case(s, "")?
+        assert row.details is .Cash(_) && row.asset_id.is_none()
+    }
+    let future = activity_case("FUTURE", r#","new_field":"opaque""#)?
+    let .Unknown { raw_json } = future.details else { fail Error.Schema("unknown") }
+    assert raw_json.contains("opaque")
+}

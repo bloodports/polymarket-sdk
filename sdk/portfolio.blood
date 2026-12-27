@@ -1,18 +1,5 @@
 namespace polymarket
 
-pub struct Activity {
-    pub wallet: Address, pub timestamp_s: u64, pub kind: str, pub size: Decimal,
-    pub usdc_size: Decimal, pub transaction_hash: str, pub asset_id: Option<AssetId>,
-}
-priv fn activity(row: std.json.DocNode) -> Activity fails { Error } {
-    let token = optional(row, "token_id")?
-    Activity {
-        wallet: wallet(row)?, timestamp_s: integer(row, "timestamp")?, kind: required(row, "type")?,
-        size: amount(required(row, "size")?)?, usdc_size: amount(required(row, "usdc_size")?)?,
-        transaction_hash: required(row, "transaction_hash")?,
-        asset_id: if token is .Some(s) && !s.is_empty() { .Some(asset(s)?) } else { .None },
-    }
-}
 pub fn list_activity(user: Address, q: Paging = Paging {}) -> Page<Activity> needs { Http } fails { Error } {
     ActivityQuery { user: user.clone(), filter: DataFilter { page: q.clone() } }.fetch()?
 }
