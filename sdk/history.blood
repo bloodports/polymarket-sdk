@@ -47,7 +47,6 @@ pub fn parse_history(body: str) -> Page<Point> fails { Error } {
 }
 
 pub fn history_path(id: AssetId, q: History) -> str fails { Error } {
-    if q.limit == 0 || q.limit > 10000 { fail .Invalid("limit") }
     let path = "/v2/prices-history?token_id=${id.text()}"
     let minimum: u64 = 60
     match q.window {
@@ -61,16 +60,7 @@ pub fn history_path(id: AssetId, q: History) -> str fails { Error } {
             path.push("&start=$start_s&end=$end_s")
         },
     }
-    if q.bucket_seconds is .Some(width) {
-        if width < minimum || width > 86400 { fail .Invalid("bucket_seconds") }
-        path.push("&bucket_seconds=$width")
-    }
-    path.push("&limit=${q.limit}")
-    if q.cursor is .Some(s) {
-        if s.is_empty() { fail .Invalid("cursor") }
-        path.push("&cursor=${component(s)}")
-    }
-    path
+    complete_history(PriceHistoryPage { bucket_seconds: q.bucket_seconds, limit: q.limit, cursor: q.cursor.clone() }, path, minimum)?
 }
 pub fn list_history(id: AssetId, q: History) -> Page<Point> needs { Http } fails { Error } {
     parse_history(fetch(.Data, history_path(id, q)?)?)?

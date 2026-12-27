@@ -1,0 +1,30 @@
+namespace polymarket
+
+pub struct PriceHistoryPage {
+    pub bucket_seconds: Option<u64> = .None,
+    pub limit: u64 = 10000,
+    pub cursor: Option<str> = .None,
+}
+priv fn complete_history(q: PriceHistoryPage, prefix: str, minimum: u64) -> str fails { Error } {
+    if q.limit == 0 || q.limit > 10000 { fail .Invalid("limit") }
+    let path = prefix.clone()
+    if q.bucket_seconds is .Some(width) {
+        if width < minimum || width > 86400 { fail .Invalid("bucket_seconds") }
+        path.push("&bucket_seconds=$width")
+    }
+    path.push("&limit=${q.limit}")
+    if q.cursor is .Some(s) {
+        if s.is_empty() { fail .Invalid("cursor") }
+        path.push("&cursor=${component(s)}")
+    }
+    path
+}
+
+/// The API chooses the upper bound. The injected clock only validates the
+/// fifteen-day client window, so an implicit end never appears on the wire.
+pub fn history_since(id: AssetId, start_s: u64, page: PriceHistoryPage = PriceHistoryPage {}) -> Page<Point> needs { Http, std.sys.Clock } fails { Error } {
+    let now = seconds_now()?
+    if now > start_s && now - start_s > 1296000 { fail .Invalid("history range") }
+    let path = complete_history(page, "/v2/prices-history?token_id=${id.text()}&start=$start_s", 60)?
+    parse_history(fetch(.Data, path)?)?
+}

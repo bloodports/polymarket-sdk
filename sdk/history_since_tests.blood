@@ -1,0 +1,22 @@
+namespace polymarket
+
+priv layer HistoryRequests: Http {
+    fn get(api: Api, path: str) -> Response fails { Error } {
+        if api != .Data { fail .Transport("unexpected service") }
+        if path != "/v2/prices-history?token_id=7&start=704000&bucket_seconds=60&limit=2&cursor=a%2Bb" {
+            fail .Transport(path.clone())
+        }
+        let body = r#"{"data":[{"timestamp":704060,"resolution_seconds":60,"price":"0.4230"}],"pagination":{"limit":2,"offset":0,"has_more":false,"next_cursor":null}}"#
+        Response { status: 200, body }
+    }
+}
+test "open ended history uses a clock without synthesizing an end parameter" {
+    let id = AssetId.parse("7")?
+    provide { std.sys.Clock.Test, HistoryRequests } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(2000000))
+        let page = history_since(id, 704000, bucket_seconds: .Some(60), limit: 2, cursor: .Some("a+b"))?
+        assert page.items[0].price.text() == "0.4230"
+        assert (try history_since(id, 703999)) is .Err(.Invalid(_))
+        assert (try history_since(id, 704000, bucket_seconds: .Some(59))) is .Err(.Invalid(_))
+    }
+}
