@@ -1,0 +1,65 @@
+namespace polymarket_native
+
+// A status GET only carries account headers. Quote requests and signed
+// acceptances require distinct capabilities and additional builder headers.
+priv const RFQ_ROOT: str = "/v1/builder/rfq/requests"
+priv fn rfq_target(path: str, accept: bool) -> bool {
+    if !path.starts_with("$RFQ_ROOT/") { return false }
+    let from = RFQ_ROOT.len() + 1
+    let end = path.len()
+    if accept {
+        if !path.ends_with("/accept") { return false }
+        end -= 7
+    }
+    if end <= from { return false }
+    let id = path[from..end]
+    if id == "." || id == ".." || std.text.lower(id).contains("%2e") { return false }
+    for i in 0..id.len() {
+        let c = id.byte(i)
+        if c < 33 || c > 126 || c == 35 || c == 47 || c == 63 || c == 92 { return false }
+    }
+    true
+}
+
+priv fn signed_rfq(method: polymarket.Method, path: str, body: str, timeout_ms: u64, builder: Option<polymarket.Credentials>) -> http.ClientRequest needs { polymarket.AccountSigner, std.sys.Clock } fails { polymarket.Error } {
+    if timeout_ms == 0 { fail .Invalid("RFQ timeout") }
+    let wall = std.sys.Clock.wall().ns
+    if wall < 0 { fail .Invalid("wall clock") }
+    let now = wall.to_u64() / 1000000000
+    let payload = polymarket.signing_input(now, method, path, body)?
+    defer std.text.zeroize(mut payload)
+    let auth = polymarket.AccountSigner.authorize(now, payload)?
+    let host = polymarket.Environment.production()?.combo_builder
+    let url = "$host$path"
+    let raw = if method == .Get { http.ClientRequest.get(url) } else { http.ClientRequest.post(url) }
+    let timeout = http.ClientTimeout { total_ms: timeout_ms, headers_ms: timeout_ms, connect_ms: timeout_ms, idle_ms: timeout_ms }
+    let req = raw.with_max_response_bytes(16777216).with_timeout(timeout)
+    let signed = signed_headers(move req, now, auth)?
+    if builder is .Some(keys) {
+        let signature = keys.hmac(payload)?
+        return builder_headers(move signed, keys, now, signature)?
+    }
+    signed
+}
+
+pub layer RfqStatus: polymarket.RfqStatusReader needs { polymarket.AccountSigner, http.Client, std.sys.Clock } {
+    fn get(path: str) -> polymarket.Response fails { polymarket.Error } {
+        if !rfq_target(path, false) { fail .Invalid("RFQ status target") }
+        let req = signed_rfq(.Get, path, "", 30000, .None)?
+        private_call(req)?
+    }
+}
+pub layer QuoteRequests(builder: polymarket.Credentials): polymarket.RfqRequester needs { polymarket.AccountSigner, http.Client, std.sys.Clock } {
+    fn request(path: str, body: str, timeout_ms: u64) -> polymarket.Response fails { polymarket.Error } {
+        if path != RFQ_ROOT { fail .Invalid("quote request target") }
+        let req = signed_rfq(.Post, path, body, timeout_ms, .Some(builder.clone()))?
+        private_call(req.with_json_body(body))?
+    }
+}
+pub layer QuoteAcceptances(builder: polymarket.Credentials): polymarket.RfqAcceptance needs { polymarket.AccountSigner, http.Client, std.sys.Clock } {
+    fn accept(path: str, body: std.Redacted<str>, timeout_ms: u64) -> polymarket.Response fails { polymarket.Error } {
+        if !rfq_target(path, true) { fail .Invalid("quote acceptance target") }
+        let req = signed_rfq(.Post, path, body.expose(), timeout_ms, .Some(builder.clone()))?
+        private_json(move req, body)?
+    }
+}

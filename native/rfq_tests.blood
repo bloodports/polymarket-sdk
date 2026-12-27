@@ -1,0 +1,45 @@
+namespace polymarket_native
+
+priv fn rfq_keys(name: str, secret: str) -> polymarket.Credentials {
+    polymarket.Credentials {
+        key: std.Redacted.new(name.clone()), passphrase: std.Redacted.new("stub"), secret: std.Redacted.new(secret.clone()),
+    }
+}
+test "RFQ gateway isolates reads, creation and acceptance headers and scopes their targets" {
+    let conf = http.ClientStubConfig.empty()
+    let signer = polymarket.Address.parse("0x0000000000000000000000000000000000000001")?
+    let w = polymarket.Wallet { signer: signer.clone(), funder: signer.clone(), kind: .Eoa }
+    let keys = rfq_keys("owner", "dGVzdC1zZWNyZXQ=")
+    let builder = rfq_keys("builder", "YnVpbGRlcg==")
+    provide {
+        http.Client.Stub(move conf), std.sys.Clock.Test, polymarket.BloodHmac(w, .Some(keys)),
+        RfqStatus, QuoteRequests(builder), QuoteAcceptances(builder),
+    } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        let prefix = "https://combos-rfq-gateway-builder.polymarket.com$RFQ_ROOT"
+        http.ClientStubCtrl.on(.Get, .Url("$prefix/r%2F1"), 200, "{}")
+        http.ClientStubCtrl.on(.Post, .Url(prefix.clone()), 200, "{}")
+        http.ClientStubCtrl.on(.Post, .Url("$prefix/r%2F1/accept"), 200, "{}")
+        let path = "$RFQ_ROOT/r%2F1"
+        let body = std.Redacted.new("{\"quote_id\":\"1\"}")
+        for invalid in ["", "/", "/%2E.", "/1/accept", "/..", "/a?auth", "/\\other", "/x#fragment"] {
+            assert (try polymarket.RfqStatusReader.get("$RFQ_ROOT$invalid")) is .Err(.Invalid(_))
+        }
+        assert (try polymarket.RfqAcceptance.accept(path, body, 15)) is .Err(.Invalid(_))
+        assert (try polymarket.RfqRequester.request("$path/accept", "{}", 15)) is .Err(.Invalid(_))
+        assert (try polymarket.RfqRequester.request(RFQ_ROOT, "{}", 0)) is .Err(.Invalid(_))
+        let _ = polymarket.RfqStatusReader.get(path)?
+        let _ = polymarket.RfqRequester.request(RFQ_ROOT, "{}", 31)?
+        let _ = polymarket.RfqAcceptance.accept("$path/accept", body, 32)?
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 3 && !sent[0].headers.contains("POLY_BUILDER_SIGNATURE")
+        assert sent[0].headers.get("POLY_API_KEY") == .Some("owner")
+        for i in 1..3 {
+            let h = sent[i].headers
+            assert h.get("POLY_API_KEY") == .Some("owner") && h.get("POLY_BUILDER_API_KEY") == .Some("builder")
+            assert h.get("POLY_SIGNATURE") != h.get("POLY_BUILDER_SIGNATURE")
+            assert sent[i].timeout.total_ms == i + 30
+        }
+        assert sent[2].body is .Json { data: raw } && body.eq_str(raw)
+    }
+}

@@ -1,5 +1,12 @@
 namespace polymarket_native
 
+priv fn builder_headers(move req: http.ClientRequest, keys: polymarket.Credentials, timestamp_s: u64, signature: std.Redacted<str>) -> http.ClientRequest fails { polymarket.Error } {
+    let a = header(move req, "POLY_BUILDER_API_KEY", keys.key.expose())?
+    let b = header(move a, "POLY_BUILDER_PASSPHRASE", keys.passphrase.expose())?
+    let c = header(move b, "POLY_BUILDER_SIGNATURE", signature.expose())?
+    header(move c, "POLY_BUILDER_TIMESTAMP", "$timestamp_s")?
+}
+
 /// Opt-in builder credentials. The builder key never travels in account headers.
 pub layer BuilderKeys(keys: polymarket.Credentials): polymarket.BuilderAuthority needs { http.Client } {
     fn revoke(timestamp_s: u64, signing_payload: str) -> polymarket.Response fails { polymarket.Error } {
@@ -8,10 +15,6 @@ pub layer BuilderKeys(keys: polymarket.Credentials): polymarket.BuilderAuthority
         if signing_payload != expected { fail .Signing }
         let signature = keys.hmac(expected)?
         let req = clob_request(.Delete, path)?
-        let a = header(move req, "POLY_BUILDER_API_KEY", keys.key.expose())?
-        let b = header(move a, "POLY_BUILDER_PASSPHRASE", keys.passphrase.expose())?
-        let c = header(move b, "POLY_BUILDER_SIGNATURE", signature.expose())?
-        let d = header(move c, "POLY_BUILDER_TIMESTAMP", "$timestamp_s")?
-        private_call(d)?
+        private_call(builder_headers(move req, keys, timestamp_s, signature)?)?
     }
 }
