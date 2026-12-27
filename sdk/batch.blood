@@ -1,14 +1,16 @@
 namespace polymarket
 
-/// The complete allowlist for read-only CLOB requests that use JSON POST.
+/// The complete allowlist for read-only requests that use JSON POST.
 @derive(Copy, Eq)
-pub enum Batch { Books, Midpoints, Spreads, Prices, LastTrades }
+pub enum Batch { Books, Midpoints, Spreads, Prices, LastTrades, Snapshots }
 pub fn Batch.path(b: Batch) -> str {
     match b {
         .Books => "/books", .Midpoints => "/midpoints", .Spreads => "/spreads",
         .Prices => "/prices", .LastTrades => "/last-trades-prices",
+        .Snapshots => "/v1/info/position-snapshots",
     }
 }
+pub fn Batch.api(b: Batch) -> Api { if b == .Snapshots { .Perps } else { .Clob } }
 pub service BatchHttp {
     fn read(route: Batch, body: str) -> Response fails { Error }
 }

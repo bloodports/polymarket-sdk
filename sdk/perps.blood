@@ -35,6 +35,16 @@ priv fn risk_tier(n: std.json.DocNode) -> RiskTier fails { Error } {
 priv fn perps_rates(n: std.json.DocNode) -> PerpsRates fails { Error } {
     PerpsRates { taker: signed(required(n, "taker_fee_rate")?)?, maker: signed(required(n, "maker_fee_rate")?)? }
 }
+priv fn override_fee(n: std.json.DocNode) -> Option<FeeOverride> fails { Error } {
+    let override_rates: Option<FeeOverride> = .None
+    if n.get("fee_override") is .Some(row) && !row.is_null() {
+        override_rates = .Some(FeeOverride {
+            start_ms: integer(row, "start_time")?, end_ms: optional_uint(row, "end_time")?,
+            tiers: collect(field(row, "tiers")?, { r => try perps_rates(r) })?,
+        })
+    }
+    override_rates
+}
 priv fn instrument(n: std.json.DocNode) -> Instrument fails { Error } {
     let settlement: Option<PerpsSettlement> = .None
     if n.get("settlement") is .Some(row) && !row.is_null() {
@@ -43,13 +53,7 @@ priv fn instrument(n: std.json.DocNode) -> Instrument fails { Error } {
             price: amount(required(row, "price")?)?, insurance_debit: signed(required(row, "insurance_debit")?)?,
         })
     }
-    let override_rates: Option<FeeOverride> = .None
-    if n.get("fee_override") is .Some(row) && !row.is_null() {
-        override_rates = .Some(FeeOverride {
-            start_ms: integer(row, "start_time")?, end_ms: optional_uint(row, "end_time")?,
-            tiers: collect(field(row, "tiers")?, { r => try perps_rates(r) })?,
-        })
-    }
+    let override_rates = override_fee(n)?
     let multiplier: Option<FundingMultiplier> = .None
     if n.get("funding_multiplier") is .Some(row) && !row.is_null() {
         multiplier = .Some(FundingMultiplier {
@@ -93,10 +97,10 @@ pub fn perps_instruments(id: Option<u64> = .None, category: Option<str> = .None)
     collect(doc.root(), { n => try instrument(n) })?
 }
 
-pub struct PerpsFeeTier { pub min_volume_30d: Decimal, pub rates: PerpsRates }
+pub struct PerpsFeeTier { pub min_volume_30d: Decimal, pub rates: PerpsRates, pub window_hours: Option<u64> }
 pub struct PerpsFees { pub instrument_type: str, pub category: str, pub rates: PerpsRates, pub tiers: Vec<PerpsFeeTier> }
 priv fn perps_fee_tier(n: std.json.DocNode) -> PerpsFeeTier fails { Error } {
-    PerpsFeeTier { min_volume_30d: amount(required(n, "min_volume_30d")?)?, rates: perps_rates(n)? }
+    PerpsFeeTier { min_volume_30d: amount(required(n, "min_volume_30d")?)?, rates: perps_rates(n)?, window_hours: optional_uint(n, "volume_window_hours")? }
 }
 priv fn perps_fee(n: std.json.DocNode) -> PerpsFees fails { Error } {
     PerpsFees {
@@ -176,4 +180,23 @@ pub fn perps_book(id: u64, depth: PerpsDepth = 100) -> PerpsBook needs { Http } 
         bids: collect(field(n, "bids")?, { r => try perps_level(r) })?,
         asks: collect(field(n, "asks")?, { r => try perps_level(r) })?,
     }
+}
+
+/// Effective fees include the instrument's volume window and stored overrides.
+pub struct InstrumentFees {
+    pub instrument_id: u64, pub rates: PerpsRates, pub window_hours: u64,
+    pub tiers: Vec<PerpsFeeTier>, pub override_rates: Option<FeeOverride>,
+}
+priv fn effective_fees(n: std.json.DocNode) -> InstrumentFees fails { Error } {
+    InstrumentFees {
+        instrument_id: integer(n, "instrument_id")?, rates: perps_rates(n)?,
+        window_hours: integer(n, "volume_window_hours")?,
+        tiers: collect(field(n, "tiers")?, { r => try perps_fee_tier(r) })?, override_rates: override_fee(n)?,
+    }
+}
+pub fn instrument_fees(id: u64) -> Vec<InstrumentFees> needs { Http } fails { Error } {
+    let doc = document(fetch(.Perps, "/v1/info/fees?instrument_id=$id")?)?
+    let rows = collect(field(doc.root(), "fee_schedule")?, { n => try effective_fees(n) })?
+    for row in rows { if row.instrument_id != id { fail .Schema("fee schedule instrument") } }
+    rows
 }

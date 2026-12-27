@@ -1,0 +1,46 @@
+namespace polymarket
+
+// Adapted from @polymarket/bindings perps/position-snapshots.test.ts.
+priv layer SnapshotsStub: BatchHttp {
+    fn read(route: Batch, body: str) -> Response fails { Error } {
+        if route.api() != .Perps || route.path() != "/v1/info/position-snapshots" { fail .Transport("unexpected service") }
+        if body != r#"{"address":"0x0000000000000000000000000000000000000001","active_instrument_ids":[0,1],"history_fills":[{"instrument_id":7,"trade_id":"18446744073709551615","timestamp":1234}]}"# {
+            fail .Transport("unexpected selection")
+        }
+        let data = r#"{"history_as_of_at":1234,"active":[{"instrument_id":0,"status":"history_pending"},{"instrument_id":1,"status":"future"}],"history":[{"instrument_id":7,"trade_id":"18446744073709551615","status":"ok","snapshot":{"position_cycle_id":"opaque:cycle","side":"long","started_at":0,"as_of_at":1234,"is_closed":true,"size_after":"0","entry_price":"100.000000000000000001","as_of_price":"120","pnl":"20.000000000000000001","pnl_percent":null,"leverage":null,"chart":{"candles":[{"position":0.5,"open":100,"high":120,"low":99,"close":120}],"markers":[{"position":1,"kind":"decrease"}]}}}]}"#
+        Response { status: 200, body: data }
+    }
+}
+
+test "perps snapshots retain u64 trade ids, chart markers and missing history" {
+    provide { SnapshotsStub } {
+        let a = Address.parse("0x0000000000000000000000000000000000000001")?
+        let fill = SnapshotFill { instrument_id: 7, trade_id: std.u64.MAX, timestamp_ms: 1234 }
+        let r = perps_snapshots(a, active: [0, 1], history: [fill])?
+        assert r.history[0].trade_id == .Some(std.u64.MAX)
+        assert r.active[0].status is .HistoryPending
+        assert r.active[1].status is .Unknown("future")
+        if r.history[0].status is .Available(s) {
+            assert s.pnl.text() == "20.000000000000000001"
+            assert s.entry_price.text() == "100.000000000000000001"
+            assert s.leverage.is_none() && s.pnl_percent.is_none()
+            assert s.markers[0].kind == "decrease"
+            assert s.candles[0].position.text() == "0.5"
+        } else { assert false }
+        assert (try perps_snapshots(a, Selection {})) is .Err(.Invalid(_))
+        assert (try perps_snapshots(a, active: [0, 0])) is .Err(.Invalid(_))
+        assert (try perps_snapshots(a, history: [fill, fill])) is .Err(.Invalid(_))
+    }
+}
+test "perps snapshots reject ambiguous or contradictory results" {
+    for s in [
+        r#"{"instrument_id":1,"status":"ok"}"#,
+        r#"{"instrument_id":1,"trade_id":"01","status":"history_pending"}"#,
+        r#"{"instrument_id":1,"trade_id":"3","status":"not_found","snapshot":null}"#,
+        r#"{"instrument_id":1,"trade_id":3,"status":"history_limit"}"#,
+        r#"{"instrument_id":1,"status":"resource_limit"}"#,
+    ] {
+        let doc = document(s)?
+        assert (try snapshot_result(doc.root(), true)).is_err()
+    }
+}

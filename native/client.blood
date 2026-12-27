@@ -13,7 +13,7 @@ pub layer Public: polymarket.Http needs { http.Client } {
 
 pub layer Batches: polymarket.BatchHttp needs { http.Client } {
     fn read(route: polymarket.Batch, body: str) -> polymarket.Response fails { polymarket.Error } {
-        let url = "${polymarket.origin(.Clob)}${route.path()}"
+        let url = "${polymarket.origin(route.api())}${route.path()}"
         let r = http.Client.post(url, .Json(body.clone()), max_response_bytes: .Some(16777216)) catch {
             e => fail .Transport("$e")
         }

@@ -1,0 +1,102 @@
+namespace polymarket
+
+@derive(Copy)
+pub struct SnapshotFill { pub instrument_id: u32, pub trade_id: u64, pub timestamp_ms: u64 }
+pub struct Selection { pub active: Vec<u32> = [], pub history: Vec<SnapshotFill> = [] }
+pub fn Selection.body(s: Selection, address: Address) -> str fails { Error } {
+    if s.active.len() > 20 || s.history.len() > 4 || (s.history.is_empty() && s.active.is_empty()) {
+        fail .Invalid("snapshot selection")
+    }
+    let body = "{\"address\":\"${address.text()}\""
+    if !s.active.is_empty() {
+        let ids: Vec<str> = []
+        for id in s.active {
+            if ids.contains("$id") { fail .Invalid("duplicate active instrument") }
+            ids.push("$id")
+        }
+        body.push(",\"active_instrument_ids\":[${std.text.join(ids, ",")}]")
+    }
+    if !s.history.is_empty() {
+        let fills: Vec<str> = []
+        let seen: Vec<str> = []
+        for f in s.history {
+            let key = "${f.instrument_id}:${f.trade_id}"
+            if f.timestamp_ms > 18446744073709 || seen.contains(key) { fail .Invalid("duplicate fill or timestamp range") }
+            seen.push(key)
+            fills.push("{\"instrument_id\":${f.instrument_id},\"trade_id\":\"${f.trade_id}\",\"timestamp\":${f.timestamp_ms}}")
+        }
+        body.push(",\"history_fills\":[${std.text.join(fills, ",")}]")
+    }
+    body.push("}")
+    body
+}
+
+pub struct ChartCandle {
+    pub position: SignedAmount, pub open: SignedAmount, pub high: SignedAmount, pub low: SignedAmount, pub close: SignedAmount,
+}
+pub struct ChartMarker { pub position: SignedAmount, pub kind: str }
+pub struct PositionSnapshot {
+    pub cycle_id: str, pub side: PerpsSide, pub started_ms: u64, pub as_of_ms: u64, pub closed: bool,
+    pub size_after: SignedAmount, pub entry_price: Decimal, pub as_of_price: Decimal, pub pnl: SignedAmount,
+    pub pnl_percent: Option<SignedAmount>, pub leverage: Option<u64>,
+    pub candles: Vec<ChartCandle>, pub markers: Vec<ChartMarker>,
+}
+pub enum SnapshotStatus {
+    Available(PositionSnapshot), NotFound, HistoryPending, HistoryLimit, ResourceLimit,
+    TemporarilyUnavailable, Unavailable, Unknown(str),
+}
+pub struct SnapshotResult { pub instrument_id: u64, pub trade_id: Option<u64>, pub status: SnapshotStatus }
+pub struct PositionSnapshots { pub history_as_of_ms: u64, pub active: Vec<SnapshotResult>, pub history: Vec<SnapshotResult> }
+priv fn chart_candle(n: std.json.DocNode) -> ChartCandle fails { Error } {
+    ChartCandle {
+        position: signed(required(n, "position")?)?, open: signed(required(n, "open")?)?,
+        high: signed(required(n, "high")?)?, low: signed(required(n, "low")?)?, close: signed(required(n, "close")?)?,
+    }
+}
+priv fn chart_marker(n: std.json.DocNode) -> ChartMarker fails { Error } {
+    ChartMarker { position: signed(required(n, "position")?)?, kind: required(n, "kind")? }
+}
+priv fn position_snapshot(n: std.json.DocNode) -> PositionSnapshot fails { Error } {
+    let chart = field(n, "chart")?
+    let candles = field(chart, "candles")?
+    let markers = field(chart, "markers")?
+    if candles.len() > 22 || markers.len() > 256 { fail .Schema("snapshot chart length") }
+    PositionSnapshot {
+        cycle_id: required(n, "position_cycle_id")?, side: perps_side(required(n, "side")?),
+        started_ms: integer(n, "started_at")?, as_of_ms: integer(n, "as_of_at")?, closed: boolean(n, "is_closed")?,
+        size_after: signed(required(n, "size_after")?)?, entry_price: amount(required(n, "entry_price")?)?,
+        as_of_price: amount(required(n, "as_of_price")?)?, pnl: signed(required(n, "pnl")?)?,
+        pnl_percent: optional_signed(n, "pnl_percent")?, leverage: optional_uint(n, "leverage")?,
+        candles: collect(candles, { row => try chart_candle(row) })?,
+        markers: collect(markers, { row => try chart_marker(row) })?,
+    }
+}
+priv fn snapshot_result(n: std.json.DocNode, historical: bool) -> SnapshotResult fails { Error } {
+    let trade_id: Option<u64> = .None
+    if n.get("trade_id") is .Some(node) {
+        let .Some(s) = node.as_str() else { fail .Schema("snapshot trade_id") }
+        let id = integer(n, "trade_id")?
+        if s != "$id" { fail .Schema("noncanonical trade_id") }
+        trade_id = .Some(id)
+    }
+    if historical && trade_id.is_none() { fail .Schema("missing historical trade_id") }
+    let name = required(n, "status")?
+    if name != "ok" && n.get("snapshot").is_some() { fail .Schema("unexpected snapshot") }
+    let status: SnapshotStatus = match name {
+        "ok" => .Available(position_snapshot(field(n, "snapshot")?)?),
+        "not_found" => .NotFound, "history_pending" => .HistoryPending, "history_limit" => .HistoryLimit,
+        "resource_limit" => .ResourceLimit, "temporarily_unavailable" => .TemporarilyUnavailable,
+        "unavailable" => .Unavailable, _ => .Unknown(name.clone()),
+    }
+    SnapshotResult { instrument_id: integer(n, "instrument_id")?, trade_id, status }
+}
+pub fn perps_snapshots(address: Address, selection: Selection) -> PositionSnapshots needs { BatchHttp } fails { Error } {
+    let response = BatchHttp.read(.Snapshots, selection.body(address)?)?
+    let doc = document(check_status(move response)?)?
+    let n = doc.root()
+    PositionSnapshots {
+        history_as_of_ms: integer(n, "history_as_of_at")?,
+        active: collect(field(n, "active")?, { r => try snapshot_result(r, false) })?,
+        history: collect(field(n, "history")?, { r => try snapshot_result(r, true) })?,
+    }
+}

@@ -8,6 +8,7 @@ priv layer PerpsInfo: Http {
         let body = match path {
             "/v1/info/instruments?instrument_id=1&category=next%2Findex" => r#"[{"instrument_id":1,"instrument_type":"perpetual","category":"next/index","isolated_only":false,"symbol":"SP500-USD","display_symbol":"USA500-USD","close_only":false,"post_only":false,"base_asset":"SP500","quote_asset":"pUSD","funding_interval":"1h","quantity_decimals":5,"price_decimals":1,"price_bounds":"0.02","liquidation_fee":"0.01","max_order_count":200,"min_notional":"10","max_market_notional":"1000000","max_limit_notional":"5000000","max_leverage":50,"risk_tiers":[{"lower_bound":"0","max_leverage":50}],"ui_live_time":1785542400000,"fee_override":null,"funding_multiplier":null,"logo":{"light":"light.svg","dark":"dark.svg"}}]"#,
             "/v1/info/fees" => r#"{"fee_schedule":[{"instrument_type":"perpetual","category":"equity","taker_fee_rate":"0.0005","maker_fee_rate":"0.0002","tiers":[{"min_volume_30d":"1000000000","taker_fee_rate":"0.0002","maker_fee_rate":"-0.0001"}]}]}"#,
+            "/v1/info/fees?instrument_id=1" => r#"{"fee_schedule":[{"instrument_id":1,"taker_fee_rate":"0.0005","maker_fee_rate":"0.0002","volume_window_hours":720,"tiers":[{"min_volume_30d":"0.000000","taker_fee_rate":"0.0005","maker_fee_rate":"0.0002","volume_window_hours":720}],"fee_override":{"start_time":10,"end_time":null,"tiers":[{"taker_fee_rate":"0.01","maker_fee_rate":"0"}]}}]}"#,
             "/v1/info/book?instrument_id=1&depth=100" => r#"{"instrument_id":1,"bids":[["7404.5","1.07017"]],"asks":[["7404.6","0.3"]],"timestamp":1798394465427,"sequence":151062772077}"#,
             "/v1/info/tickers?instrument_id=1" => r#"[{"instrument_id":1,"symbol":"SP500-USD","index_price":"7403.53192","mark_price":"7403.9","last_price":"7405.8","mid_price":"7403.6","open_interest":"115.84939","funding_rate":"-0.00000625","next_funding":1798394400000,"timestamp":1798393560866}]"#,
             "/v1/info/statistics?instrument_id=1" => r#"[{"instrument_id":2,"volume":"3","open_price":"2","klines":[]},{"instrument_id":1,"volume":"250228.102984","open_price":"7400.6","klines":[]}]"#,
@@ -24,6 +25,9 @@ test "perpetual instruments and rates preserve decimals and new categories" {
         assert instruments[0].risk_tiers[0].max_leverage == 50
         assert instruments[0].live_ms == .Some(1785542400000)
         assert perps_fees()?[0].tiers[0].rates.maker.text() == "-0.0001"
+        let effective = instrument_fees(1)?
+        assert effective[0].tiers[0].window_hours == .Some(720)
+        assert effective[0].override_rates is .Some(r) && r.end_ms.is_none()
         assert (try perps_instruments(.None, .Some(""))).is_err()
     }
 }
