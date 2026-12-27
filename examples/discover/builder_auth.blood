@@ -1,0 +1,106 @@
+namespace discover.builder_auth
+
+priv layer NoRetry: polymarket.ReadDelay {
+    fn wait_ms(ms: u64) fails { polymarket.Error } { fail .Transport("unexpected retry") }
+}
+priv fn call(op: str) -> str needs { polymarket.Http, polymarket.BatchHttp, polymarket.AccountSigner, polymarket.AccountHttp, polymarket.ScoringHttp, std.sys.Clock } fails { polymarket.Error } {
+    let id = polymarket.AssetId.parse("7")?
+    match op {
+        "fetchMidpoint" => polymarket.fetch_midpoint(id)?.text(),
+        "fetchMidpoints" => polymarket.fetch_midpoints([id])?[0].price.text(),
+        "fetchSpreads" => polymarket.fetch_spreads([id])?[0].price.text(),
+        "fetchLastTradePrices" => polymarket.fetch_last_trades([id])?[0].trade.price.text(),
+        "fetchOrderBooks" => polymarket.fetch_books([id])?[0].asset_id.text(),
+        "fetchPrices" => {
+            let input = polymarket.PriceRequest { asset_id: id, side: .Buy }
+            discover.replay.need(polymarket.fetch_prices([input])?[0].buy)?.text()
+        },
+        "fetchOrderScoring" => "${polymarket.order_scoring("a+b")?}",
+        "fetchOrdersScoring" => {
+            let list = polymarket.orders_scoring(["a\"b", "c"])?
+            "${list[0].scoring}"
+        },
+        _ => fail .Schema("unknown builder replay"),
+    }
+}
+
+priv fn run_case(row: std.json.DocNode, op: str) -> str needs { std.sys.Clock } fails { polymarket.Error } {
+    let target = discover.replay.read(row, "target")?
+    let path = row.get("signPath").and_then { move x => x.as_str() } ?? target[0..(target.find("?") ?? target.len())].clone()
+    let body = discover.replay.read(row, "body")?
+    let method: polymarket.Method = if body.is_empty() { .Get } else { .Post }
+    let failure = row.get("failure").and_then { move x => x.as_str() } ?? ""
+    let env = polymarket.Environment.production()?
+    let conf = http.ClientStubConfig.empty()
+    let key = discover.gateway_replay.credentials()
+    let w = discover.execution.account()?
+    let builder = polymarket.Credentials {
+        key: std.Redacted.new("demo"), secret: std.Redacted.new("YnVpbGRlcg=="), passphrase: std.Redacted.new("stub"),
+    }
+    let signature = ""
+    provide { polymarket.LocalBuilder(builder) } {
+        let local = polymarket.BuilderSigner.sign(method, path, std.Redacted.new(body.clone()))?
+        signature = local.signature.clone().into_inner()
+    }
+    let signer = "https://signer.invalid/api"
+    let endpoint = std.Redacted.new(signer.clone())
+    let headers: Vec<polymarket_native.SignerHeader> = [polymarket_native.SignerHeader { name: "authorization", value: std.Redacted.new("Bearer mock") }]
+    let policy = polymarket.ReadPolicy { retries: 0 }
+    provide {
+        http.Client.Stub(move conf), polymarket.BloodHmac(w, .Some(key)), polymarket_native.RemoteBuilder(endpoint, headers),
+        polymarket_native.BuilderSignedReads, polymarket_native.BuilderDataTransport(env), polymarket.RetryingReads(policy),
+        NoRetry, polymarket.RateUpdates.Ignore,
+    } {
+        let proof = "{\"POLY_BUILDER_API_KEY\":\"demo\",\"POLY_BUILDER_PASSPHRASE\":\"stub\",\"POLY_BUILDER_TIMESTAMP\":\"1700000000\",\"POLY_BUILDER_SIGNATURE\":\"$signature\"}"
+        let status: u16 = if failure == "http" { 503 } else { 200 }
+        http.ClientStubCtrl.on(.Post, .Url(signer.clone()), status, if failure.is_empty() { proof } else { "{}" })
+        let url = "${env.clob}$target"
+        let verb: http.Method = if body.is_empty() { .Get } else { .Post }
+        http.ClientStubCtrl.on(verb, .Url(url.clone()), 200, discover.replay.raw(row, "response")?)
+        let value = try call(op)
+        let sent = http.ClientStubCtrl.requests()
+        if sent.is_empty() || sent[0].url != signer || sent[0].headers.get("authorization") != .Some("Bearer mock") { fail .Signing }
+        let .Json { data: raw } = sent[0].body else { fail .Signing }
+        if !polymarket.builder_signing_request(method, path, std.Redacted.new(body.clone()))?.eq_str(raw) { fail .Signing }
+        if !failure.is_empty() {
+            if sent.len() != 1 || !(value is .Err(.Signing)) { fail .Transport("signed request escaped after failure") }
+            return "signing"
+        }
+        let .Ok(v) = value else { fail .Transport("builder action") }
+        if sent.len() != 2 || sent[1].url != url { fail .Transport("requests") }
+        let h = sent[1].headers
+        if h.contains("authorization") || h.contains("POLY_API_KEY") != op.ends_with("Scoring") { fail .Signing }
+        if h.get("POLY_BUILDER_SIGNATURE") != .Some(signature.clone()) { fail .Signing }
+        return "$v $signature"
+    }
+}
+
+pub fn cases() -> str needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/builder_auth.json")?)?
+    let rows = doc.root()
+    let it = rows.elems()
+    let lines = ""
+    while it.next(rows) is .Some(row) {
+        let op = discover.replay.read(row, "operation")?
+        let result = run_case(row, op)?
+        if result != discover.replay.read(row, "expected")? { fail .Schema("builder_auth replay $op $result") }
+        lines.push("$op $result\n")
+    }
+    lines
+}
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } {
+        provide { std.sys.Clock.Test } {
+            std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+            std.sys.Stdio.write_out(cases()?)?
+        }
+    }
+}
+test "remote builder requests, local HMAC, CLOB batches and refusal before transport" {
+    provide { std.sys.Host } {
+        provide { std.sys.Clock.Test } {
+            std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+            assert !cases()?.is_empty()
+        }
+    }
+}

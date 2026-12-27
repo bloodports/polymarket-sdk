@@ -1,0 +1,128 @@
+[
+  {
+    "operation": "fetchMidpoint",
+    "target": "/midpoint?token_id=7",
+    "body": "",
+    "response": {
+      "mid": "0.032"
+    },
+    "expected": "0.032 AxwxIS47gkTVd9jqTkZhTTuR3Wm-soFM-jOkj12b5z8="
+  },
+  {
+    "operation": "fetchMidpoints",
+    "target": "/midpoints",
+    "body": "[{\"token_id\":\"7\"}]",
+    "response": {
+      "7": "0.032"
+    },
+    "signPath": "midpoints",
+    "expected": "0.032 aSfKMxqauX7PrmsSGP9W43Ycy1ukWXuwH0IbyvTkhSk="
+  },
+  {
+    "operation": "fetchPrices",
+    "target": "/prices",
+    "body": "[{\"token_id\":\"7\",\"side\":\"BUY\"}]",
+    "response": {
+      "7": {
+        "BUY": "0.033"
+      }
+    },
+    "signPath": "prices",
+    "expected": "0.033 7hXXmAoioSfDJXbEjdRjEHJoIaxS23pHKPFRKyt5GTI="
+  },
+  {
+    "operation": "fetchSpreads",
+    "target": "/spreads",
+    "body": "[{\"token_id\":\"7\"}]",
+    "response": {
+      "7": "0.002"
+    },
+    "signPath": "spreads",
+    "expected": "0.002 a2JozdziUACwkIjj1HIMYwbvgSFPzTACsHXPtLo57iM="
+  },
+  {
+    "operation": "fetchLastTradePrices",
+    "target": "/last-trades-prices",
+    "body": "[{\"token_id\":\"7\"}]",
+    "response": [
+      {
+        "token_id": "7",
+        "side": "BUY",
+        "price": "0.032"
+      }
+    ],
+    "signPath": "last-trades-prices",
+    "expected": "0.032 AYRYAYRWx-H8OdNBmKQsCYnvNJthepUUHvTdD5YlbPM="
+  },
+  {
+    "operation": "fetchOrderBooks",
+    "target": "/books",
+    "body": "[{\"token_id\":\"7\"}]",
+    "response": [
+      {
+        "market": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "asset_id": "7",
+        "timestamp": "1700000000123",
+        "bids": [
+          {
+            "price": "0.031",
+            "size": "2.00001"
+          }
+        ],
+        "asks": [
+          {
+            "price": "0.033",
+            "size": "3.14"
+          }
+        ],
+        "min_order_size": "5",
+        "tick_size": "0.001",
+        "neg_risk": false,
+        "last_trade_price": "0.032",
+        "hash": "1234567890123456789012345678901234567890"
+      }
+    ],
+    "signPath": "books",
+    "expected": "7 gqywx99C4J-IghlHDRsG26wcMIbqBBPi4HHtmL4S_ig="
+  },
+  {
+    "operation": "fetchOrderScoring",
+    "target": "/order-scoring?order_id=a%2Bb",
+    "body": "",
+    "response": {
+      "scoring": false
+    },
+    "expected": "false b0PYC16Vqfxui39t5wsHkfrZN5Nbzghqp6PoGi-84EQ="
+  },
+  {
+    "operation": "fetchOrdersScoring",
+    "target": "/orders-scoring",
+    "body": "[\"a\\\"b\",\"c\"]",
+    "response": {
+      "a\"b": true,
+      "c": false
+    },
+    "expected": "true RxwiPBJeYEAbk04hf-ZLBRvrkktq1Jv7TA23rH-DHWU="
+  },
+  {
+    "operation": "fetchMidpoint",
+    "target": "/midpoint?token_id=7",
+    "body": "",
+    "response": {
+      "mid": "0.032"
+    },
+    "failure": "http",
+    "expected": "signing"
+  },
+  {
+    "operation": "fetchOrdersScoring",
+    "target": "/orders-scoring",
+    "body": "[\"a\\\"b\",\"c\"]",
+    "response": {
+      "a\"b": true,
+      "c": false
+    },
+    "failure": "schema",
+    "expected": "signing"
+  }
+]
