@@ -70,26 +70,3 @@ priv fn market_volume(n: std.json.DocNode) -> MarketVolume fails { Error } {
         value: amount(required(n, "taker_volume")?)?,
     }
 }
-pub fn event_volume(event_id: u64) -> Volume needs { Http } fails { Error } {
-    if event_id == 0 || event_id > 2147483647 { fail .Invalid("event id") }
-    let doc = document(fetch(.Data, "/v2/live-volume?event_id=$event_id")?)?
-    let data = field(doc.root(), "data")?
-    Volume { total: amount(required(data, "taker_volume_total")?)?, conditions: collect(field(data, "conditions")?, { row => try market_volume(row) })? }
-}
-
-pub struct Reference {
-    pub asset_id: AssetId, pub condition_id: ConditionId, pub module_name: str,
-    pub outcome: Option<str>, pub resolved: bool, pub final_price: Option<Price>,
-}
-priv fn reference(n: std.json.DocNode) -> Reference fails { Error } {
-    let .Some(resolved) = flag(n, "resolved")? else { fail .Schema("resolved") }
-    Reference {
-        asset_id: asset(required(n, "token_id")?)?, condition_id: condition(required(n, "condition_id")?)?,
-        module_name: required(n, "module")?, outcome: optional(n, "outcome")?, resolved,
-        final_price: if optional(n, "final_price")? is .Some(p) { .Some(price(p)?) } else { .None },
-    }
-}
-pub fn token_references(id: AssetId) -> Vec<Reference> needs { Http } fails { Error } {
-    let doc = document(fetch(.Data, "/v2/tokens?token_id=${id.text()}")?)?
-    collect(field(doc.root(), "data")?, { row => try reference(row) })?
-}

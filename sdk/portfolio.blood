@@ -22,21 +22,3 @@ pub fn user_stats(user: Address) -> Option<UserStats> needs { Http } fails { Err
         all_time: if n.get("all_time_pnl") is .Some(p) && !p.is_null() { .Some(pnl_point(p)?) } else { .None },
     })
 }
-/// Oracle price codes may exceed one. They are distinct from a CLOB price.
-pub struct Resolution {
-    pub question_id: Option<str>, pub condition_id: Option<ConditionId>, pub status: str,
-    pub oracle_price: Option<str>, pub disputed: bool, pub expected_settlement: Option<str>,
-}
-priv fn resolution(n: std.json.DocNode) -> Resolution fails { Error } {
-    let .Some(disputed) = flag(n, "was_disputed")? else { fail .Schema("was_disputed") }
-    Resolution {
-        question_id: optional(n, "question_id")?,
-        condition_id: if optional(n, "condition_id")? is .Some(id) { .Some(condition(id)?) } else { .None },
-        status: required(n, "status")?, disputed, oracle_price: optional(n, "price")?,
-        expected_settlement: optional(n, "expected_settlement_time")?,
-    }
-}
-pub fn resolutions(id: ConditionId) -> Vec<Resolution> needs { Http } fails { Error } {
-    let doc = document(fetch(.Data, "/v2/resolutions?condition=${id.text()}")?)?
-    collect(field(doc.root(), "data")?, { row => try resolution(row) })?
-}

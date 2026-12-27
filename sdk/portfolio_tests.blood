@@ -19,7 +19,7 @@ priv layer Portfolio: Http {
         } else if path == "/v2/builders/volume?limit=1" {
             r#"[{"builder_name":"B","builder_code":"0x3333333333333333333333333333333333333333333333333333333333333333","rank":1,"active_users":8,"volume":200,"profile_image":"","verified":true,"date":"2026-03-22"}]"#
         } else if path.starts_with("/v2/resolutions?condition=") {
-            r#"[{"status":"posed","price":"69","was_disputed":false}]"#
+            r#"[{"status":"posed","price":"69","was_disputed":false,"new_version_q":false,"extended_review":false,"last_update_timestamp":"1700000000000000"}]"#
         } else { fail .Transport("unknown route") }
         Response { status: 200, body: "{\"data\":$data,\"pagination\":{\"limit\":20,\"offset\":0,\"has_more\":false,\"next_cursor\":null}}" }
     }
@@ -44,7 +44,7 @@ test "public user reads distinguish zero from missing data" {
 test "builder history and oracle price codes retain wire meaning" {
     provide { Portfolio } {
         let id = ConditionId.parse("0xa467b14d51f01b957109d9cbb1d6c124fab2a089d52ed8f471d23c2812e743b7")?
-        assert resolutions(id)?[0].oracle_price == .Some("69")
+        assert resolutions(id)?[0].oracle_price.is_none()
         assert builder_volume(1)?[0].builder.active_users == 8
         assert (try builder_volume(91)).is_err()
     }

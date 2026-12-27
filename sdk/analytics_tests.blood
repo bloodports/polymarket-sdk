@@ -19,7 +19,7 @@ priv layer Analytics: Http {
         } else if path == "/v2/biggest-winners?limit=100" {
             r#"{"win_rank":1,"kind":"market","user_id":"0x1111111111111111111111111111111111111111","pnl":20,"resolved_at":100,"initial_value":10,"final_value":30,"condition_id":"0x3333333333333333333333333333333333333333333333333333333333333333","position_id":"7","event_id":22,"event_slug":"demo","event_title":"Question","user_name":"Test","profile_image":""}"#
         } else if path == "/v2/tokens?token_id=1" {
-            "{$identity,\"module\":\"future\",\"resolved\":false}"
+            "{$identity,\"module\":\"future\",\"outcome_index\":0,\"resolved\":false}"
         } else if path == "/v2/live-volume?event_id=1" {
             return Response { status: 200, body: r#"{"data":{"taker_volume_total":1.10,"conditions":[{"condition_id":null,"taker_volume":1.1}]}}"# }
         } else { fail .Transport("unexpected path") }

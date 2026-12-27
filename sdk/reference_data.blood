@@ -1,0 +1,239 @@
+namespace polymarket
+
+priv fn data_index(s: str, bound: i64) -> i64 fails { Error } {
+    let v = std.num.parse_i64(s) catch { _ => fail .Schema("integer index") }
+    if v < -bound || v >= bound { fail .Schema("index range") }
+    v
+}
+priv fn optional_index(n: std.json.DocNode, key: str, bound: i64) -> Option<i64> fails { Error } {
+    let .Some(s) = optional(n, key)? else { return .None }
+    .Some(data_index(s, bound)?)
+}
+priv fn data_condition(n: std.json.DocNode, key: str) -> Option<ConditionId> fails { Error } {
+    let .Some(id) = data_text(n, key)? else { return .None }
+    .Some(condition(id)?)
+}
+
+pub struct Reference {
+    pub asset_id: AssetId,
+    pub condition_id: ConditionId,
+    pub structural_id: Option<ConditionId>,
+    pub module_name: str,
+    pub outcome_index: i64,
+    pub clob_index: Option<i64>,
+    pub outcome: Option<str>,
+    pub opposite_asset_id: Option<AssetId>,
+    pub resolved: bool,
+    pub final_price: Option<Price>,
+    pub title: Option<str>,
+    pub market_slug: Option<str>,
+    pub closed: Option<bool>,
+    pub neg_risk: Option<bool>,
+    pub neg_risk_market_id: Option<ConditionId>,
+    pub question_index: Option<i64>,
+    pub event_id: Option<str>,
+    pub event_slug: Option<str>,
+}
+priv fn reference(n: std.json.DocNode) -> Reference fails { Error } {
+    Reference {
+        asset_id: asset(required(n, "token_id")?)?,
+        condition_id: condition(required(n, "condition_id")?)?,
+        structural_id: data_condition(n, "structural_condition_id")?,
+        module_name: required(n, "module")?,
+        outcome_index: data_index(required(n, "outcome_index")?, 32768)?,
+        clob_index: optional_index(n, "clob_index", 32768)?,
+        outcome: optional(n, "outcome")?,
+        opposite_asset_id: data_asset(n, "opposite_token_id")?,
+        resolved: boolean(n, "resolved")?,
+        final_price: data_price(n, "final_price")?,
+        title: optional(n, "title")?,
+        market_slug: optional(n, "market_slug")?,
+        closed: flag(n, "closed")?,
+        neg_risk: flag(n, "neg_risk")?,
+        neg_risk_market_id: data_condition(n, "neg_risk_market_id")?,
+        question_index: optional_index(n, "question_index", 2147483648)?,
+        event_id: optional(n, "event_id")?,
+        event_slug: optional(n, "event_slug")?,
+    }
+}
+
+/// Asset selectors accept padded decimal strings from external datasets.
+/// Leading zeros are removed before validation and deduplication.
+pub enum TokenSelector { Assets(Vec<AssetId>), Conditions(Vec<ConditionId>) }
+pub fn TokenSelector.decimals(values: Vec<str>) -> TokenSelector fails { Error } {
+    let ids: Vec<AssetId> = []
+    for value in values {
+        let v = value.trim()
+        if v.is_empty() { continue }
+        if !digits(v) { fail .Invalid("expected a decimal token identifier") }
+        let start: u64 = 0
+        while start + 1 < v.len() && v.byte(start) == 48 { start += 1 }
+        let id = AssetId.parse(v[start..v.len()].clone())?
+        if !ids.contains(id) { ids.push(id) }
+        if ids.len() > 50 { fail .Invalid("more than 50 distinct assets") }
+    }
+    if ids.is_empty() { fail .Invalid("empty token selector") }
+    .Assets(ids)
+}
+pub fn TokenSelector.path(selector: TokenSelector) -> str fails { Error } {
+    let p = Query {}
+    let values: Vec<str> = []
+    match selector {
+        .Assets(ids) => {
+            for id in ids {
+                let key = id.text()
+                if !digits(key) { fail .Invalid("token reference requires decimal asset id") }
+                if !values.contains(key) { values.push(key) }
+                if values.len() > 50 { fail .Invalid("more than 50 distinct assets") }
+            }
+            p.csv("token_id", values)
+        },
+        .Conditions(ids) => {
+            for id in ids {
+                let key = std.text.lower(id.text())
+                if !values.contains(key) { values.push(key) }
+                if values.len() > 10 { fail .Invalid("more than 10 distinct conditions") }
+            }
+            p.csv("condition", values)
+        },
+    }
+    if values.is_empty() { fail .Invalid("empty token selector") }
+    "/v2/tokens${p.suffix()}"
+}
+pub fn TokenSelector.fetch(selector: TokenSelector) -> Vec<Reference> needs { Http } fails { Error } {
+    let doc = document(fetch(.Data, selector.path()?)?)?
+    collect(field(doc.root(), "data")?, { row => try reference(row) })?
+}
+pub fn token_references(id: AssetId) -> Vec<Reference> needs { Http } fails { Error } {
+    let selector: TokenSelector = .Assets([id.clone()])
+    selector.fetch()?
+}
+
+pub fn event_volumes(event_ids: Vec<u64>) -> Volume needs { Http } fails { Error } {
+    let events = data_events(event_ids)?
+    if events.is_empty() { fail .Invalid("empty event selector") }
+    let p = Query {}
+    p.csv("event_id", events)
+    let doc = document(fetch(.Data, "/v2/live-volume${p.suffix()}")?)?
+    let data = field(doc.root(), "data")?
+    Volume {
+        total: amount(required(data, "taker_volume_total")?)?,
+        conditions: collect(field(data, "conditions")?, { row => try market_volume(row) })?,
+    }
+}
+pub fn event_volume(event_id: u64) -> Volume needs { Http } fails { Error } {
+    event_volumes([event_id])?
+}
+
+pub struct ResolutionPayouts { pub first: Decimal, pub second: Decimal }
+priv fn oracle_payout(n: std.json.DocNode) -> Decimal fails { Error } {
+    let s = scalar(n)?
+    let units = Units.parse(s) catch { _ => fail .Schema("payout units") }
+    units.decimal()?
+}
+priv fn binary_payouts(n: std.json.DocNode) -> Option<ResolutionPayouts> fails { Error } {
+    let .Some(rows) = n.get("payouts") else { return .None }
+    if rows.is_null() { return .None }
+    if !rows.is_array() || rows.len() != 2 { fail .Schema("payout pair") }
+    .Some(ResolutionPayouts { first: oracle_payout(at(rows, 0)?)?, second: oracle_payout(at(rows, 1)?)? })
+}
+priv fn resolution_log(n: std.json.DocNode) -> Option<u64> fails { Error } {
+    let .Some(s) = data_text(n, "log_index")? else { return .None }
+    let index = std.num.parse_u64(s) catch { _ => fail .Schema("log_index") }
+    .Some(index)
+}
+priv fn oracle_hash(n: std.json.DocNode, key: str) -> Option<str> fails { Error } {
+    if data_text(n, key)?.is_none() { return .None }
+    .Some(data_hash(n, key)?)
+}
+
+priv fn reported_price(n: std.json.DocNode, key: str) -> Option<SignedAmount> fails { Error } {
+    let .Some(s) = optional(n, key)? else { return .None }
+    // Data v2 uses the literal 69 for an unset UMA proposal or settlement.
+    if s == "69" { return .None }
+    .Some(signed(s)?)
+}
+
+/// Oracle price codes may exceed one. Payouts are fixed-point quantities
+/// with six decimal places, independent of the oracle's reporting convention.
+pub struct Resolution {
+    pub question_id: Option<str>,
+    pub condition_id: Option<ConditionId>,
+    pub status: str,
+    pub extended_review: bool,
+    pub disputed: bool,
+    pub rules_updated: bool,
+    pub expected_settlement: Option<str>,
+    pub settlement_time_basis: Option<str>,
+    pub proposed_price: Option<SignedAmount>,
+    pub reproposed_price: Option<SignedAmount>,
+    pub oracle_price: Option<SignedAmount>,
+    pub transaction_hash: Option<str>,
+    pub log_index: Option<u64>,
+    pub last_updated: std.time.Timestamp,
+    pub market_type: Option<str>,
+    pub payouts: Option<ResolutionPayouts>,
+    pub resolution_source: Option<str>,
+    pub reporter: Option<str>,
+    pub was_arbitrated: Option<bool>,
+    pub resolved_block: Option<u64>,
+    pub resolved_at: Option<str>,
+}
+priv fn resolution(n: std.json.DocNode) -> Resolution fails { Error } {
+    Resolution {
+        question_id: oracle_hash(n, "question_id")?,
+        condition_id: data_condition(n, "condition_id")?,
+        status: required(n, "status")?,
+        extended_review: boolean(n, "extended_review")?,
+        disputed: boolean(n, "was_disputed")?,
+        rules_updated: boolean(n, "new_version_q")?,
+        expected_settlement: optional(n, "expected_settlement_time")?,
+        settlement_time_basis: optional(n, "settlement_time_basis")?,
+        proposed_price: reported_price(n, "proposed_price")?,
+        reproposed_price: reported_price(n, "reproposed_price")?,
+        oracle_price: reported_price(n, "price")?,
+        transaction_hash: oracle_hash(n, "transaction_hash")?,
+        log_index: resolution_log(n)?,
+        last_updated: clob_time(required(n, "last_update_timestamp")?)?,
+        market_type: optional(n, "market_type")?,
+        payouts: binary_payouts(n)?,
+        resolution_source: optional(n, "resolution_source")?,
+        reporter: optional(n, "reporter")?,
+        was_arbitrated: flag(n, "was_arbitrated")?,
+        resolved_block: optional_uint(n, "resolved_block")?,
+        resolved_at: optional(n, "resolved_at")?,
+    }
+}
+
+pub enum ResolutionSelector {
+    Question(str),
+    Conditions(Vec<ConditionId>),
+    Events(Vec<u64>),
+}
+pub fn ResolutionSelector.path(q: ResolutionSelector) -> str fails { Error } {
+    let p = Query {}
+    match q {
+        .Question(id) => {
+            if id.len() != 66 || !valid_hex(id) { fail .Invalid("question id") }
+            p.add("question_id", id)
+        },
+        .Conditions(ids) => {
+            if ids.is_empty() { fail .Invalid("empty resolution condition list") }
+            p.csv("condition", condition_list(ids, true)?)
+        },
+        .Events(ids) => {
+            let events = data_events(ids)?
+            if events.is_empty() || events.len() > 20 { fail .Invalid("resolution event count") }
+            p.csv("event_id", events)
+        },
+    }
+    "/v2/resolutions${p.suffix()}"
+}
+pub fn ResolutionSelector.fetch(q: ResolutionSelector) -> Vec<Resolution> needs { Http } fails { Error } {
+    let doc = document(fetch(.Data, q.path()?)?)?
+    collect(field(doc.root(), "data")?, { row => try resolution(row) })?
+}
+pub fn resolutions(id: ConditionId) -> Vec<Resolution> needs { Http } fails { Error } {
+    let q: ResolutionSelector = .Conditions([id.clone()])
+    q.fetch()?
+}

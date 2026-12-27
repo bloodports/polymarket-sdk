@@ -1,0 +1,53 @@
+namespace polymarket
+
+priv layer ReferenceRequests: Http {
+    fn get(api: Api, path: str) -> Response fails { Error } {
+        if api != .Data { fail .Transport("unexpected service") }
+        let body = match path {
+            "/v2/tokens?token_id=7%2C8" => r#"{"data":[{"token_id":"7","condition_id":"0x3333333333333333333333333333333333333333333333333333333333333333","structural_condition_id":null,"module":"binary","outcome_index":1,"clob_index":0,"outcome":"Down","opposite_token_id":"8","resolved":true,"final_price":1,"title":"Example","market_slug":"example","closed":true,"neg_risk":false,"neg_risk_market_id":null,"question_index":null,"event_id":22,"event_slug":"demo"}]}"#,
+            "/v2/resolutions?event_id=1%2C2" => r#"{"data":[{"condition_id":"0x3333333333333333333333333333333333333333333333333333333333333333","question_id":"0x3333333333333333333333333333333333333333333333333333333333333333","status":"resolved","extended_review":false,"was_disputed":true,"new_version_q":false,"price":"69","transaction_hash":"0x3333333333333333333333333333333333333333333333333333333333333333","log_index":"9","last_update_timestamp":"1700000000123456","payouts":[250000,750000],"resolved_block":14}]}"#,
+            "/v2/live-volume?event_id=1%2C2" => r#"{"data":{"taker_volume_total":"5.10","conditions":[{"condition_id":"0x3333333333333333333333333333333333333333333333333333333333333333","taker_volume":"5.10"}]}}"#,
+            _ => fail .Transport(path.clone()),
+        }
+        Response { status: 200, body }
+    }
+}
+
+test "token lookup event volume and oracle codes use distinct selectors" {
+    let ids = TokenSelector.decimals([" 07 ", "7", "", "8"])?
+    let conditions: TokenSelector = .Conditions([ConditionId.parse(QUERY_SHORT)?])
+    assert conditions.path()? == "/v2/tokens?condition=0x01aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    let question: ResolutionSelector = .Question(QUERY_PADDED)
+    assert question.path()? == "/v2/resolutions?question_id=$QUERY_PADDED"
+    provide { ReferenceRequests } {
+        let row = ids.fetch()?[0]
+        assert row.outcome_index == 1 && row.clob_index == .Some(0)
+        let .Some(opposite_asset_id) = row.opposite_asset_id else { fail Error.Schema("opposite_asset_id") }
+        assert opposite_asset_id.text() == "8"
+        assert event_volumes([1, 1, 2])?.total.text() == "5.10"
+        let query: ResolutionSelector = .Events([1, 2, 1])
+        let r = query.fetch()?[0]
+        assert r.disputed && r.oracle_price.is_none()
+        assert r.last_updated.ns == 1700000000123456000
+        assert r.log_index == .Some(9)
+        let .Some(pair) = r.payouts else { fail Error.Schema("payouts") }
+        assert pair.first.text() == "0.250000" && pair.second.text() == "0.750000"
+    }
+}
+
+test "selector limits count distinct values and payouts never truncate" {
+    let ids: Vec<str> = []
+    for i in 0..50 { ids.push("$i") }
+    ids.push("000")
+    assert (try TokenSelector.decimals(ids)).is_ok()
+    ids.push("50")
+    assert (try TokenSelector.decimals(ids)).is_err()
+    assert (try TokenSelector.decimals(["-1"])).is_err()
+    assert (try TokenSelector.decimals([" "])).is_err()
+    for s in [r#"{"payouts":[1]}"#, r#"{"payouts":[0.5,1]}"#, r#"{"payouts":[1,2,3]}"#] {
+        let doc = document(s)?
+        assert (try binary_payouts(doc.root())).is_err()
+    }
+    assert (try data_index("32768", 32768)).is_err()
+    assert data_index("-32768", 32768)? == -32768
+}
