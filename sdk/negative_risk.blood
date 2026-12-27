@@ -1,0 +1,80 @@
+namespace polymarket
+
+/// A bytes29 protocol event, distinct from a Gamma event ID.
+pub struct NegativeRiskEvent { priv id: str, priv count: u64 }
+pub fn NegativeRiskEvent.parse(s: str) -> NegativeRiskEvent fails { Error } {
+    if !(s.len() == 60 || (s.len() == 66 && s.ends_with("000000"))) || !valid_hex(s) || !s.starts_with("0x02") {
+        fail .Invalid("negative risk event")
+    }
+    let id = std.text.lower(s[0..60])
+    if id[40..56] != "0000000000000000" { fail .Invalid("reserved bits") }
+    let count = read_short(id[36..40])?
+    if count < 2 { fail .Invalid("negative risk event arity") }
+    NegativeRiskEvent { id, count }
+}
+priv fn read_short(hex: str) -> u64 fails { Error } {
+    if hex.len() != 4 { fail .Invalid("uint16") }
+    let n = uint.U256.parse_hex(hex) catch { _ => fail .Invalid("uint16") }
+    let b = n.to_be_bytes()
+    b[30].to_u64() * 256 + b[31].to_u64()
+}
+pub fn NegativeRiskEvent.text(e: NegativeRiskEvent) -> str { e.id.clone() }
+pub fn NegativeRiskEvent.arity(e: NegativeRiskEvent) -> u64 { e.count }
+pub fn NegativeRiskEvent.condition(e: NegativeRiskEvent, index: u64) -> ConditionId fails { Error } {
+    if index > e.count { fail .Invalid("negative risk index exceeds Other") }
+    let n = word_u64(index)
+    ConditionId.parse("${e.id}${n[60..64]}")?
+}
+pub struct NegativeRiskCondition { pub event: NegativeRiskEvent, pub index: u64 }
+pub fn ConditionId.negative_risk(c: ConditionId) -> NegativeRiskCondition fails { Error } {
+    if c.value.len() == 66 && !c.value.ends_with("00") { fail .Invalid("noncanonical condition") }
+    let event = NegativeRiskEvent.parse(c.value[0..60])?
+    let index = read_short(c.value[60..64])?
+    if index > event.count { fail .Invalid("negative risk condition index") }
+    NegativeRiskCondition { event, index }
+}
+
+pub struct NegativeRiskOperation {
+    pub condition: ConditionId, pub amount: Units, pub metadata: Option<str> = .None,
+}
+@derive(Copy, Eq)
+priv enum RiskAction { Convert, Split, Merge }
+priv fn risk_transaction(c: Contracts, wallet: Wallet, q: NegativeRiskOperation, action: RiskAction) -> Transaction needs { EthereumHash } fails { Error } {
+    let key = q.condition.negative_risk()?
+    if q.amount.is_zero() { fail .Invalid("positive amount required") }
+    let event = key.event.text()
+    let prefix = "${event[2..60]}000000"
+    let amount = word(q.amount.value)
+    let target = c.protocol_v2_router.clone()
+    let call = match action {
+        .Convert => encode_call(target, "convert(bytes29,uint16,uint256)", "$prefix${word_u64(key.index)}$amount"),
+        .Split => encode_call(target, "horizontalSplit(bytes29,uint256)", "$prefix$amount"),
+        .Merge => encode_call(target, "horizontalMerge(bytes29,uint256)", "$prefix$amount"),
+    }
+    let label = match action {
+        .Convert => "Convert ${q.amount.text()} for condition ${key.event.condition(key.index)?.text()}",
+        .Split => "HorizontalSplit ${q.amount.text()} for event $event",
+        .Merge => "HorizontalMerge ${q.amount.text()} for event $event",
+    }
+    let metadata = q.metadata ?? label
+    if metadata_length(metadata) > 500 { fail .Invalid("metadata") }
+    Transaction { chain_id: c.chain_id, wallet: wallet.clone(), calls: [call], metadata: metadata.clone() }
+}
+pub fn prepare_convert(c: Contracts, wallet: Wallet, q: NegativeRiskOperation) -> Transaction needs { EthereumHash } fails { Error } {
+    risk_transaction(c, wallet, q, .Convert)?
+}
+pub fn prepare_horizontal_split(c: Contracts, wallet: Wallet, q: NegativeRiskOperation) -> Transaction needs { EthereumHash } fails { Error } {
+    risk_transaction(c, wallet, q, .Split)?
+}
+pub fn prepare_horizontal_merge(c: Contracts, wallet: Wallet, q: NegativeRiskOperation) -> Transaction needs { EthereumHash } fails { Error } {
+    risk_transaction(c, wallet, q, .Merge)?
+}
+pub fn convert(c: Contracts, wallet: Wallet, q: NegativeRiskOperation) -> TransactionHandle needs { EthereumHash, WalletExecution } fails { Error } {
+    execute_transaction(prepare_convert(c, wallet, q)?)?
+}
+pub fn horizontal_split(c: Contracts, wallet: Wallet, q: NegativeRiskOperation) -> TransactionHandle needs { EthereumHash, WalletExecution } fails { Error } {
+    execute_transaction(prepare_horizontal_split(c, wallet, q)?)?
+}
+pub fn horizontal_merge(c: Contracts, wallet: Wallet, q: NegativeRiskOperation) -> TransactionHandle needs { EthereumHash, WalletExecution } fails { Error } {
+    execute_transaction(prepare_horizontal_merge(c, wallet, q)?)?
+}

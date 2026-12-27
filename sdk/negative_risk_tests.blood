@@ -1,0 +1,37 @@
+namespace polymarket
+
+// Protocol identity vectors adapted from ts-sdk/neg-risk-input.test.ts.
+priv const NEG_EVENT: str = "0x02111111111111111111111111111111110003000000000000000000ff"
+test "negative risk arity reserved bits and padded canonical condition round trip" (seed: u64) {
+    let index = seed % 4
+    let e = NegativeRiskEvent.parse("${NEG_EVENT}000000")?
+    assert e.arity() == 3 && e.text() == NEG_EVENT
+    let condition = e.condition(index)?
+    assert ConditionId.parse("${condition.text()}00")?.negative_risk()?.index == index
+    assert (try ConditionId.parse("${condition.text()}01")?.negative_risk()).is_err()
+    assert (try e.condition(4)).is_err()
+    assert (try NegativeRiskEvent.parse("0x02111111111111111111111111111111110003000000000000000100ff")).is_err()
+    assert (try NegativeRiskEvent.parse("0x02111111111111111111111111111111110001000000000000000000ff")).is_err()
+    let max = NegativeRiskEvent.parse("0x0211111111111111111111111111111111ffff000000000000000000ff")?
+    assert max.condition(65535)?.negative_risk()?.index == 65535
+}
+test "negative risk convert and horizontal operations agree with TypeScript ABI" {
+    provide { TxStub, BloodKeccak } {
+        let c = Contracts.polygon()?
+        let w = demo_wallet()?
+        let q = NegativeRiskOperation { condition: ConditionId.parse("${NEG_EVENT}000200")?, amount: Units.parse("42")? }
+        let args = "${NEG_EVENT[2..60]}000000"
+        let tx = prepare_convert(c, w, q)?
+        assert tx.calls[0].to == c.protocol_v2_router
+        assert tx.calls[0].data == "0x9380f1c8$args${word_u64(2)}${word_u64(42)}"
+        assert prepare_horizontal_split(c, w, q)?.calls[0].data == "0x40657b52$args${word_u64(42)}"
+        assert prepare_horizontal_merge(c, w, q)?.calls[0].data == "0x24f24944$args${word_u64(42)}"
+        assert WalletStats.submitted() == 0
+        let _ = convert(c, w, q)?
+        let _ = horizontal_split(c, w, q)?
+        let _ = horizontal_merge(c, w, q)?
+        q.amount = Units.parse("0")?
+        assert (try convert(c, w, q)).is_err()
+        assert WalletStats.submitted() == 3
+    }
+}

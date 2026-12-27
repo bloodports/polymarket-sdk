@@ -69,9 +69,7 @@ pub fn DirectionalEvent.condition(e: DirectionalEvent, d: Descriptor) -> Conditi
 pub fn ConditionId.directional(c: ConditionId) -> DirectionalCondition fails { Error } {
     if c.value.len() == 66 && !c.value.ends_with("00") { fail .Invalid("noncanonical condition") }
     let event = DirectionalEvent.parse(c.value[0..60])?
-    let v = uint.U256.parse_hex(c.value[60..64]) catch { _ => fail .Invalid("condition descriptor") }
-    let b = v.to_be_bytes()
-    let code = b[30].to_u64() * 256 + b[31].to_u64()
+    let code = read_short(c.value[60..64])?
     let descriptor: Descriptor = if code < 32768 { .Bucket(code) } else { .Threshold(code - 32768) }
     let _ = event.condition(descriptor)?
     DirectionalCondition { event, descriptor }
