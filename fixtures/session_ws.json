@@ -1,0 +1,363 @@
+[
+  {
+    "operation": "connect",
+    "key": "perps-session/connect",
+    "params": {},
+    "expected": "ready"
+  },
+  {
+    "operation": "credentials",
+    "key": "perps-session/credentials",
+    "params": {},
+    "expected": "0x0000000000000000000000000000000000000003 4102444800000"
+  },
+  {
+    "operation": "closed",
+    "key": "perps-session/closed",
+    "params": {},
+    "expected": "false true"
+  },
+  {
+    "operation": "builder_attribution",
+    "key": "perps-session/builder_attribution",
+    "params": {
+      "builderAddress": "0x0000000000000000000000000000000000000002",
+      "feeRate": "0.001"
+    },
+    "expected": "0x0000000000000000000000000000000000000002 0.001"
+  },
+  {
+    "operation": "close",
+    "key": "perps-session/close",
+    "params": {},
+    "expected": "1"
+  },
+  {
+    "operation": "updateLeverage",
+    "key": "perps-session/updateLeverage",
+    "params": {
+      "instrumentId": 7,
+      "leverage": 5,
+      "crossMargin": true
+    },
+    "wire": "{\"type\":\"updateLeverage\",\"args\":{\"iid\":7,\"lev\":5,\"cross\":true}}",
+    "response": {
+      "status": "ok",
+      "instrument_id": 7,
+      "leverage": 5,
+      "cross": true
+    },
+    "expected": "7 5 true",
+    "hash": "0x86bc57b3c86f57c1d882a7269facbe0f5204e4e33501fc956642c1cb511a5a21"
+  },
+  {
+    "operation": "updateLeverages",
+    "key": "perps-session/updateLeverages",
+    "params": {
+      "updates": [
+        {
+          "instrumentId": 7,
+          "leverage": 5,
+          "crossMargin": true
+        },
+        {
+          "instrumentId": 8,
+          "leverage": 2,
+          "crossMargin": false
+        }
+      ]
+    },
+    "wire": "{\"type\":\"updateLeverages\",\"args\":[{\"iid\":7,\"lev\":5,\"cross\":true},{\"iid\":8,\"lev\":2,\"cross\":false}]}",
+    "response": [
+      {
+        "status": "ok",
+        "instrument_id": 7,
+        "leverage": 5,
+        "cross": true
+      },
+      {
+        "status": "err",
+        "instrument_id": 8,
+        "error": "limit"
+      }
+    ],
+    "expected": "7 5 8 limit",
+    "hash": "0xc505b48c405db2472c91e61aa2ad9f191feb4e7d8b1b6e2a97fde11f18b04620"
+  },
+  {
+    "operation": "updateMargin",
+    "key": "perps-session/updateMargin",
+    "params": {
+      "instrumentId": 7,
+      "amount": "-1.25"
+    },
+    "wire": "{\"type\":\"updateMargin\",\"args\":{\"iid\":7,\"amt\":\"-1.25\"}}",
+    "response": {
+      "status": "ok"
+    },
+    "expected": "ok",
+    "hash": "0xcf621031f1f14f403387e3330b76adc32babda03e0377baf5fab3c8000c61380"
+  },
+  {
+    "operation": "executeCommand",
+    "key": "perps-session/executeCommand",
+    "params": {
+      "instrumentId": 7,
+      "amount": "-1.25"
+    },
+    "wire": "{\"type\":\"updateMargin\",\"args\":{\"iid\":7,\"amt\":\"-1.25\"}}",
+    "response": {
+      "status": "ok"
+    },
+    "expected": "ok",
+    "hash": "0xcf621031f1f14f403387e3330b76adc32babda03e0377baf5fab3c8000c61380"
+  },
+  {
+    "operation": "executeCommandWithEvent",
+    "key": "perps-session/executeCommandWithEvent",
+    "params": {
+      "instrumentId": 7,
+      "amount": "-1.25"
+    },
+    "wire": "{\"type\":\"updateMargin\",\"args\":{\"iid\":7,\"amt\":\"-1.25\"}}",
+    "response": {
+      "status": "ok"
+    },
+    "event": {
+      "ch": "orders",
+      "ts": 10,
+      "ets": 9,
+      "sq": 7,
+      "data": {
+        "oid": 21,
+        "iid": 7,
+        "buy": true,
+        "p": "70.1",
+        "qty": "1.50",
+        "tif": "ioc",
+        "po": false,
+        "ro": false,
+        "status": "filled",
+        "rest": "0",
+        "fill": "1.50",
+        "cts": 7,
+        "uts": 9,
+        "coid": "0123456789abcdef0123456789abcdef"
+      }
+    },
+    "expected": "ok 21",
+    "hash": "0xcf621031f1f14f403387e3330b76adc32babda03e0377baf5fab3c8000c61380"
+  },
+  {
+    "operation": "cancelOrder",
+    "key": "perps-session/cancelOrder",
+    "params": {
+      "orderId": 11,
+      "expiresAt": 1700000030000
+    },
+    "wire": "{\"type\":\"cancelOrders\",\"args\":[11]}",
+    "response": [
+      {
+        "status": "ok",
+        "oid": 11
+      }
+    ],
+    "expected": "11",
+    "hash": "0x5632f2c7dc95ef3f75a049a4182d7e9697c6d67c71a0f77823b6711601b172db"
+  },
+  {
+    "operation": "cancelOrders",
+    "key": "perps-session/cancelOrders",
+    "params": {
+      "orderIds": [
+        11,
+        33
+      ]
+    },
+    "wire": "{\"type\":\"cancelOrders\",\"args\":[11,33]}",
+    "response": [
+      {
+        "status": "ok",
+        "oid": 11
+      },
+      {
+        "status": "err",
+        "oid": 33,
+        "error": "not_found"
+      }
+    ],
+    "expected": "11 not_found",
+    "hash": "0xf0183d76e0873821d005dd1254e636332968dfea1783fc06ec8aa77042ab3f07"
+  },
+  {
+    "operation": "postOrders",
+    "key": "perps-session/postOrders",
+    "params": {
+      "orders": [
+        {
+          "instrumentId": 7,
+          "side": "BUY",
+          "quantity": "1.50",
+          "timeInForce": "ioc"
+        },
+        {
+          "instrumentId": 7,
+          "side": "BUY",
+          "quantity": "1.50",
+          "timeInForce": "ioc"
+        }
+      ],
+      "expiresAt": 1700000030000
+    },
+    "wire": "{\"type\":\"createOrders\",\"args\":[{\"iid\":7,\"buy\":true,\"qty\":\"1.50\",\"tif\":\"ioc\",\"po\":false},{\"iid\":7,\"buy\":true,\"qty\":\"1.50\",\"tif\":\"ioc\",\"po\":false}]}",
+    "response": [
+      {
+        "status": "ok",
+        "oid": 26
+      },
+      {
+        "status": "err",
+        "error": "future_code"
+      }
+    ],
+    "expected": "26 future_code",
+    "hash": "0x0dc2d56b010ee6cfab4d02c1eba387ba9a236a4b9aad0c144c98f3c21a3420ab"
+  },
+  {
+    "operation": "placeOrder",
+    "key": "perps-session/placeOrder",
+    "params": {
+      "instrumentId": 7,
+      "side": "BUY",
+      "quantity": "1.50",
+      "timeInForce": "ioc",
+      "clientOrderId": "0123456789abcdef0123456789abcdef"
+    },
+    "wire": "{\"type\":\"createOrders\",\"args\":[{\"iid\":7,\"buy\":true,\"qty\":\"1.50\",\"tif\":\"ioc\",\"po\":false,\"c\":\"0123456789abcdef0123456789abcdef\"}]}",
+    "response": [
+      {
+        "status": "ok",
+        "oid": 21
+      }
+    ],
+    "event": {
+      "ch": "orders",
+      "ts": 10,
+      "ets": 9,
+      "sq": 7,
+      "data": {
+        "oid": 21,
+        "iid": 7,
+        "buy": true,
+        "p": "70.1",
+        "qty": "1.50",
+        "tif": "ioc",
+        "po": false,
+        "ro": false,
+        "status": "filled",
+        "rest": "0",
+        "fill": "1.50",
+        "cts": 7,
+        "uts": 9,
+        "coid": "0123456789abcdef0123456789abcdef"
+      }
+    },
+    "before": true,
+    "expected": "21 1.50",
+    "hash": "0x05cd31037cd467998582fbb4245011806aedea7f986b2c93650e517f7c4f7876"
+  },
+  {
+    "operation": "placeOrder",
+    "key": "perps-session/placeOrder",
+    "params": {
+      "instrumentId": 7,
+      "side": "BUY",
+      "quantity": "1.50",
+      "timeInForce": "ioc",
+      "clientOrderId": "0123456789abcdef0123456789abcdef"
+    },
+    "wire": "{\"type\":\"createOrders\",\"args\":[{\"iid\":7,\"buy\":true,\"qty\":\"1.50\",\"tif\":\"ioc\",\"po\":false,\"c\":\"0123456789abcdef0123456789abcdef\"}]}",
+    "response": [
+      {
+        "status": "ok",
+        "oid": 21
+      }
+    ],
+    "event": {
+      "ch": "orders",
+      "ts": 10,
+      "ets": 9,
+      "sq": 7,
+      "data": {
+        "oid": 21,
+        "iid": 7,
+        "buy": true,
+        "p": "70.1",
+        "qty": "1.50",
+        "tif": "ioc",
+        "po": false,
+        "ro": false,
+        "status": "filled",
+        "rest": "0",
+        "fill": "1.50",
+        "cts": 7,
+        "uts": 9,
+        "coid": "0123456789abcdef0123456789abcdef"
+      }
+    },
+    "before": false,
+    "expected": "21 1.50",
+    "hash": "0x05cd31037cd467998582fbb4245011806aedea7f986b2c93650e517f7c4f7876"
+  },
+  {
+    "operation": "placePositionTpSl",
+    "key": "perps-session/placePositionTpSl",
+    "params": {
+      "instrumentId": 7,
+      "takeProfit": {
+        "triggerPrice": "85"
+      }
+    },
+    "wire": "{\"type\":\"createOrders\",\"args\":[{\"iid\":7,\"buy\":true,\"qty\":\"0\",\"po\":false,\"ro\":true,\"tr\":{\"market\":true,\"trp\":\"85\",\"tpsl\":\"tp\"}}],\"grp\":\"position\"}",
+    "response": [
+      {
+        "status": "ok",
+        "oid": 24
+      }
+    ],
+    "group": "position",
+    "portfolio": {
+      "positions": [
+        {
+          "instrument_id": 7,
+          "symbol": "BTC",
+          "size": "-3.0",
+          "entry_price": "90",
+          "leverage": 4,
+          "cross": false,
+          "initial_margin": "80",
+          "maintenance_margin": "30",
+          "position_value": "-270",
+          "liquidation_price": "110",
+          "unrealized_pnl": "-0.1234",
+          "return_on_equity": "-0.01",
+          "cumulative_funding": "-5",
+          "adl_index": 3
+        }
+      ],
+      "margin": {
+        "total_account_value": "120",
+        "available_order_margin": "40",
+        "total_initial_margin": "80",
+        "total_maintenance_margin": "30",
+        "total_position_value": "270"
+      },
+      "withdrawable": "35",
+      "in_liquidation": false,
+      "fee_tier": 2,
+      "timestamp": 800
+    },
+    "expected": "24",
+    "hash": "0x7d422c73e2992e970214d2ea65ea6cd94f314618d62f38a9a7c19e4c86e1bf13"
+  }
+]

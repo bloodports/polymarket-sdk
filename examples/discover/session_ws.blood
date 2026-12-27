@@ -1,0 +1,186 @@
+namespace discover.session_ws
+
+priv struct Fixture {
+    op: str, hash: str = "", wire: str = "", expiry: Option<u64> = .None, portfolio: str = "", frames: Vec<str>,
+}
+priv fn fixture(row: std.json.DocNode, malformed: bool) -> Fixture fails { polymarket.Error } {
+    let frames: Vec<str> = [r#"{"id":1,"data":{"status":"ok"}}"#, r#"{"id":2,"data":[{"status":"ok"}]}"#]
+    let f = Fixture { op: discover.perps_replay.read(row, "operation")?, frames }
+    if row.get("wire").is_none() { return f }
+    f.hash = discover.perps_replay.read(row, "hash")?
+    f.wire = discover.perps_replay.read(row, "wire")?
+    let params = discover.perps_replay.need(row.get("params"))?
+    if params.get("expiresAt").is_some() { f.expiry = .Some(1700000030000) }
+    if row.get("portfolio").is_some() { f.portfolio = discover.perps_replay.raw(row, "portfolio")? }
+    let before = row.get("before").is_some() && discover.perps_replay.raw(row, "before")? == "true"
+    if before { f.frames.push(discover.perps_replay.raw(row, "event")?) }
+    let reply = if malformed { "{}" } else { discover.perps_replay.raw(row, "response")? }
+    f.frames.push("{\"id\":3,\"data\":$reply}")
+    if !before && row.get("event").is_some() { f.frames.push(discover.perps_replay.raw(row, "event")?) }
+    f
+}
+priv service Stats {
+    fn closes() -> u64
+    fn sent() -> u64
+    fn reads() -> u64
+}
+priv layer Script(row: Fixture): Stats, polymarket.SessionSocket, polymarket.PerpsReads needs { discover.perps_replay.Signature } {
+    let outbound: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    let inbound: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    let closed: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    let snapshots: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn closes() -> u64 { closed.load(.SeqCst) }
+    fn sent() -> u64 { outbound.load(.SeqCst) }
+    fn reads() -> u64 { snapshots.load(.SeqCst) }
+    fn get(target: str, auth: polymarket.PerpsCredentials) -> polymarket.Response fails { polymarket.Error } {
+        if target != "/v1/account/portfolio" || snapshots.fetch_add(1, .SeqCst) != 0 { fail .Transport("unexpected portfolio fetch") }
+        if auth.proxy.text() != discover.perps_replay.PROXY { fail .Signing }
+        polymarket.Response { status: 200, body: row.portfolio.clone() }
+    }
+    fn open(channel: polymarket.Channel) -> u64 fails { polymarket.Error } {
+        if channel != .Perps { fail .Transport("channel") }
+        1
+    }
+    fn close(id: u64) { let _ = closed.fetch_add(1, .SeqCst) }
+    fn send(id: u64, payload: std.Redacted<str>) fails { polymarket.Error } {
+        let i = outbound.fetch_add(1, .SeqCst) + 1
+        let doc = discover.perps_replay.parse(payload.expose())?
+        let n = doc.root()
+        if id != 1 || discover.perps_replay.raw(n, "id")? != "$i" { fail .Transport("request identifier") }
+        let req = discover.perps_replay.read(n, "req")?
+        if i == 1 {
+            let op = discover.perps_replay.need(n.get("op"))?
+            let args = discover.perps_replay.need(op.get("args"))?
+            if req != "post" || discover.perps_replay.read(op, "type")? != "auth" { fail .Transport("auth") }
+            if discover.perps_replay.read(args, "proxy")? != discover.perps_replay.PROXY || discover.perps_replay.read(args, "secret")? != "stub only" { fail .Signing }
+        } else if i == 2 {
+            let channels = r#"["balances","portfolio","orders","fills","funding","deposits","withdrawals","notifications","tpsl"]"#
+            if req != "sub" || discover.perps_replay.raw(n, "chs")? != channels { fail .Transport("subscriptions") }
+        } else {
+            if i != 3 || req != "post" { fail .Transport("unexpected command") }
+            discover.perps_replay.check(n, row.wire, row.expiry)?
+        }
+    }
+    fn receive(id: u64, timeout_ms: u64) -> Option<str> fails { polymarket.Error } {
+        let i = inbound.fetch_add(1, .SeqCst)
+        if i >= row.frames.len() { return .None }
+        .Some(row.frames[i].clone())
+    }
+}
+
+priv fn command(mut s: polymarket.PerpsSession, row: Fixture) -> str needs { Stats, polymarket.SessionSocket, polymarket.PerpsReads, polymarket.EthereumHash, polymarket.TypedSigner, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { polymarket.Error } {
+    let lev = polymarket.Leverage { instrument_id: 7, value: 5, cross: true }
+    let margin = polymarket.SignedAmount { negative: true, magnitude: polymarket.Decimal.parse("1.25")? }
+    let input = polymarket.PerpsOrderInput { instrument_id: 7, side: .Buy, quantity: polymarket.Decimal.parse("1.50")?, policy: .Ioc(.None) }
+    match row.op {
+        "connect" => "ready",
+        "closed" => {
+            let before = s.closed()
+            s.close()
+            "$before ${s.closed()}"
+        },
+        "close" => {
+            s.close()
+            "${Stats.closes()}"
+        },
+        "credentials" => {
+            let c = s.credentials()
+            "${c.proxy.text()} ${c.expires_at_ms}"
+        },
+        "builder_attribution" => {
+            let b = discover.perps_replay.need(s.builder_attribution())?
+            "${b.address.text()} ${b.fee_rate.text()}"
+        },
+        "updateMargin" => {
+            s.update_margin(7, margin)?
+            "ok"
+        },
+        "updateLeverage" => {
+            let v = s.update_leverage(lev)?
+            "${v.instrument_id} ${v.value} ${v.cross}"
+        },
+        "updateLeverages" => {
+            let batch = s.update_leverages([lev, polymarket.Leverage { instrument_id: 8, value: 2, cross: false }])?
+            let .Applied(v) = batch[0] else { fail .Schema("first leverage") }
+            let .Rejected { instrument_id, reason } = batch[1] else { fail .Schema("rejected leverage") }
+            "${v.instrument_id} ${v.value} $instrument_id $reason"
+        },
+        "executeCommand" => s.execute_command(polymarket.PerpsOp.update_margin(7, margin), { n => try discover.perps_replay.read(n, "status") })?,
+        "executeCommandWithEvent" => {
+            let op = polymarket.PerpsOp.update_margin(7, margin)
+            let result = s.execute_command_with_event(op, { n => try discover.perps_replay.read(n, "status") }, { e => e is .Update(_, .Order(_)) })?
+            let .Update(_, .Order(o)) = result.event else { fail .Schema("order event") }
+            "${result.response} ${o.id}"
+        },
+        "cancelOrder" => {
+            let r = s.cancel_order(.Exchange(11), expires_at_ms: row.expiry)?
+            "${discover.perps_replay.need(r.results.order_id)?}"
+        },
+        "cancelOrders" => {
+            let r = s.cancel_orders([.Exchange(11), .Exchange(33)])?.results
+            "${discover.perps_replay.need(r[0].order_id)?} ${discover.perps_replay.need(r[1].error)?}"
+        },
+        "postOrders" => {
+            let r = s.post_orders([input.clone(), input.clone()], row.expiry)?
+            "${discover.perps_replay.need(r[0].order_id)?} ${discover.perps_replay.need(r[1].error)?}"
+        },
+        "placeOrder" => {
+            input.client_id = .Some(polymarket.ClientOrderId.parse("0123456789abcdef0123456789abcdef")?)
+            let o = s.place_order(input)?.order
+            "${o.id} ${o.filled.text()}"
+        },
+        "placePositionTpSl" => {
+            let leg = polymarket.ExitLeg { trigger: .Fixed { trigger: polymarket.Decimal.parse("85")?, limit: .None } }
+            let r = s.place_position_tp_sl(7, polymarket.ExitOrders { take_profit: .Some(leg) })?
+            "${discover.perps_replay.need(r.take_profit)?}"
+        },
+        _ => fail .Invalid("unknown perps WS action"),
+    }
+}
+
+priv fn run_case(row: Fixture) -> str fails { polymarket.Error } {
+    provide { discover.perps_replay.Signer(row.hash), polymarket.BloodKeccak, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.Tasks.Deterministic } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        provide { Script(row.clone()) } {
+            let options = polymarket.PerpsSessionOptions {}
+            if row.op == "builder_attribution" {
+                let address = polymarket.Address.parse("0x0000000000000000000000000000000000000002")?
+                options.builder = .Explicit(polymarket.PerpsBuilderTerms { address, fee_rate: polymarket.Decimal.parse("0.001")? })
+            }
+            let s = polymarket.connect_perps(137, discover.perps_replay.credentials()?, options)?
+            if s.closed() { fail .Transport("premature close") }
+            let result = try command(mut s, row)
+            s.close()
+            if !s.closed() || Stats.closes() != 1 || Stats.sent() != (if row.wire.is_empty() { 2 } else { 3 }) { fail .Transport("socket lifetime") }
+            if Stats.reads() != (if row.portfolio.is_empty() { 0 } else { 1 }) { fail .Transport("portfolio count") }
+            match result { .Ok(v) => return v, .Err(e) => fail e }
+        }
+    }
+}
+
+pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let body = std.sys.Fs.read_text("fixtures/session_ws.json")?
+    let doc = discover.perps_replay.parse(body)?
+    let rows = doc.root()
+    let it = rows.elems()
+    let lines = ""
+    while it.next(rows) is .Some(row) {
+        let item = fixture(row, false)?
+        let result = run_case(item)?
+        if result != discover.perps_replay.read(row, "expected")? { fail .Schema("perps WS projection") }
+        lines.push("${item.op} ")
+        if !item.wire.is_empty() {
+            if !((try run_case(fixture(row, true)?)) is .Err(.Schema(_))) { fail .Schema("accepted malformed reply ${item.op}") }
+            lines.push("${item.hash} ")
+        }
+        lines.push("$result\n")
+    }
+    lines
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } { std.sys.Stdio.write_out(cases()?)? }
+}
+test "perps socket session authenticates then correlates commands and updates" {
+    provide { std.sys.Host } { assert !cases()?.is_empty() }
+}

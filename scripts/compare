@@ -252,4 +252,10 @@ node scripts/session_rest.mjs "$ts" > build/ts-session_rest.txt
 blood --frozen run discover.session_rest.main > build/blood-session_rest.txt
 diff -u build/ts-session_rest.txt build/py-session_rest.txt
 diff -u build/ts-session_rest.txt build/blood-session_rest.txt
+
+node scripts/session_ws.mjs "$ts" > build/ts-session_ws.txt
+"$py/.venv/bin/python" -B scripts/session_ws.py > build/py-session_ws.txt
+blood --frozen run discover.session_ws.main > build/blood-session_ws.txt
+diff -u build/ts-session_ws.txt build/py-session_ws.txt
+diff -u build/ts-session_ws.txt build/blood-session_ws.txt
 scripts/evidence --record
