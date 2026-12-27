@@ -1,0 +1,52 @@
+namespace polymarket
+
+pub struct MakerOrder {
+    pub asset_id: AssetId, pub fee_bps: Option<Decimal>, pub maker: str, pub matched: Decimal,
+    pub order_id: str, pub outcome: str, pub owner: str, pub price: Price, pub side: TradeSide,
+}
+pub struct AccountTrade {
+    pub asset_id: AssetId, pub condition_id: ConditionId, pub bucket: u64,
+    pub fee_bps: Decimal, pub id: str, pub updated_at: std.time.Timestamp, pub maker: str,
+    pub maker_orders: Vec<MakerOrder>, pub matched_at: std.time.Timestamp, pub outcome: str,
+    pub owner: str, pub price: Price, pub side: TradeSide, pub size: Decimal, pub status: str,
+    pub taker_order_id: str, pub trader_side: str, pub transaction_hash: Option<str>,
+}
+priv fn maker_order(n: std.json.DocNode) -> MakerOrder fails { Error } {
+    MakerOrder {
+        asset_id: exchange_asset(n)?, fee_bps: optional_amount(n, "fee_rate_bps")?,
+        maker: required(n, "maker_address")?, matched: amount(required(n, "matched_amount")?)?,
+        order_id: required(n, "order_id")?, outcome: scalar(field(n, "outcome")?)?, owner: required(n, "owner")?,
+        price: price(required(n, "price")?)?, side: trade_side(required(n, "side")?),
+    }
+}
+priv fn account_trade(n: std.json.DocNode) -> AccountTrade fails { Error } {
+    let matched = required(n, "match_time")?
+    if nonempty(n, "match_time_micro")? is .Some(micro) { matched = micro.clone() }
+    AccountTrade {
+        asset_id: exchange_asset(n)?, condition_id: condition(required(n, "market")?)?,
+        bucket: integer(n, "bucket_index")?, fee_bps: amount(required(n, "fee_rate_bps")?)?,
+        id: required(n, "id")?, updated_at: clob_time(required(n, "last_update")?)?,
+        maker: required(n, "maker_address")?, maker_orders: collect(field(n, "maker_orders")?, { r => try maker_order(r) })?,
+        matched_at: clob_time(matched)?, outcome: scalar(field(n, "outcome")?)?, owner: required(n, "owner")?,
+        price: price(required(n, "price")?)?, side: trade_side(required(n, "side")?), size: amount(required(n, "size")?)?,
+        status: required(n, "status")?, taker_order_id: required(n, "taker_order_id")?,
+        trader_side: required(n, "trader_side")?, transaction_hash: nonempty(n, "transaction_hash")?,
+    }
+}
+pub struct TradeFilter {
+    pub after: Option<str> = .None, pub before: Option<str> = .None, pub cursor: Option<str> = .None,
+    pub asset_id: Option<AssetId> = .None, pub id: Option<str> = .None, pub maker: Option<Address> = .None,
+    pub condition_id: Option<ConditionId> = .None,
+}
+pub fn account_trades(q: TradeFilter = TradeFilter {}) -> Page<AccountTrade> needs { AccountSigner, AccountHttp, std.sys.Clock } fails { Error } {
+    clob_cursor(q.cursor)?
+    let p = Query {}
+    p.maybe("after", q.after)
+    if q.asset_id is .Some(id) { p.add("asset_id", id.text()) }
+    p.maybe("before", q.before)
+    p.maybe("id", q.id)
+    if q.maker is .Some(maker) { p.add("maker_address", maker.text()) }
+    if q.condition_id is .Some(c) { p.add("market", c.text()) }
+    p.maybe("next_cursor", q.cursor)
+    clob_page(account_read("/data/trades", p.suffix())?, q.cursor, { r => try account_trade(r) })?
+}

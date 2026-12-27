@@ -1,0 +1,45 @@
+namespace polymarket
+
+// Includes the match_time_micro regression vector in bindings/clob/account.test.ts.
+priv layer OrderPages: AccountHttp {
+    fn get(target: str, timestamp_s: u64, auth: Authorization) -> Response fails { Error } {
+        let path = target[0..target.find("?") ?? target.len()]
+        if !auth.signature.eq_str(vector("1700000000GET$path")) { fail .Signing }
+        let order = r#"{"asset_id":"3","created_at":"1777996829000","expiration":"0","id":"a","maker_address":"0x0000000000000000000000000000000000000001","market":"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","order_type":"GTC","original_size":"2","outcome":"Yes","owner":"","price":"0.4","side":"BUY","signer_address":"0x0000000000000000000000000000000000000002","size_matched":"1.0","status":"LIVE"}"#
+        let body = match target {
+            "/data/wallet-open-orders?asset_id=3&session_keys=0x0000000000000000000000000000000000000002&cursor=a%2Bb" => "{\"next_cursor\":\"\",\"data\":[$order]}",
+            "/data/orders?asset_id=3&id=a" => "{\"next_cursor\":\"TQ==\",\"data\":[$order]}",
+            "/data/orders?next_cursor=TQ%3D%3D" => r#"{"next_cursor":"TQ==","data":[]}"#,
+            "/data/order/a" | "/data/order/b" => order.clone(),
+            "/data/trades?after=10&asset_id=3&before=50&id=t&next_cursor=TQ%3D%3D" => r#"{"next_cursor":"LTE=","data":[{"asset_id":"3","bucket_index":0,"fee_rate_bps":"0","id":"t","last_update":"1777996831","maker_address":"maker","maker_orders":[{"token_id":"3","fee_rate_bps":"","maker_address":"maker","matched_amount":"1.0","order_id":"a","outcome":"Yes","owner":"other","price":"0.4","side":"BUY"}],"market":"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","match_time":"1777996829","match_time_micro":"1777996829000042","outcome":"Yes","owner":"sample","price":"0.4","side":"SELL","size":"1","status":"MATCHED","taker_order_id":"b","trader_side":"TAKER","transaction_hash":""}]}"#,
+            _ => fail .Transport("unexpected account lookup"),
+        }
+        Response { status: 200, body }
+    }
+}
+
+test "wallet orders use cursor and session_keys while CLOB orders use next_cursor" {
+    provide { std.sys.Clock.Test, FixtureSigner, OrderPages } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        let key = Address.parse("0x0000000000000000000000000000000000000002")?
+        let asset_id = AssetId.parse("3")?
+        let page = wallet_orders(asset_id: .Some(asset_id.clone()), session_keys: [key.clone()], cursor: .Some("a+b"))?
+        assert page.items[0].signer == key && page.items[0].order.owner.is_none()
+        assert page.items[0].order.expiration.is_none() && page.next.is_none()
+        let live = open_orders(asset_id: .Some(asset_id.clone()), id: .Some("a"))?
+        assert live.items[0].size_matched.text() == "1.0" && live.next == .Some("TQ==")
+        assert (try list_open_orders(live.next)) is .Err(.Pagination(_))
+        assert fetch_order("a")? is .Some(row) && row.id == "a"
+        assert (try fetch_order("b")) is .Err(.Schema(_))
+    }
+}
+test "account fills prefer microseconds and preserve maker allocations" {
+    provide { std.sys.Clock.Test, FixtureSigner, OrderPages } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        let page = account_trades(after: .Some("10"), asset_id: .Some(AssetId.parse("3")?), before: .Some("50"), id: .Some("t"), cursor: .Some("TQ=="))?
+        let trade = page.items[0]
+        assert page.next.is_none() && trade.matched_at.ns == 1777996829000042000
+        assert trade.transaction_hash.is_none() && trade.maker_orders[0].fee_bps.is_none()
+        assert trade.maker_orders[0].asset_id == trade.asset_id && trade.maker_orders[0].order_id == "a"
+    }
+}

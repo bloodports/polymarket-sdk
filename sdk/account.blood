@@ -9,30 +9,74 @@ pub fn closed_only() -> bool needs { AccountSigner, AccountHttp, std.sys.Clock }
 pub struct OpenOrder {
     pub id: str, pub asset_id: AssetId, pub condition_id: ConditionId,
     pub price: Price, pub original_size: Decimal, pub size_matched: Decimal,
-    pub status: str, pub side: TradeSide, pub created_at: str, pub expiration: Option<str>,
+    pub status: str, pub side: TradeSide, pub created_at: std.time.Timestamp, pub expiration: Option<std.time.Timestamp>,
+    pub maker: str, pub outcome: str, pub order_type: str, pub owner: Option<str>, pub trades: Vec<str>,
+}
+priv fn nonempty(n: std.json.DocNode, key: str) -> Option<str> fails { Error } {
+    let v = optional(n, key)?
+    if v == .Some("") { return .None }
+    v
+}
+priv fn address_field(n: std.json.DocNode, key: str) -> Address fails { Error } {
+    Address.parse(required(n, key)?) catch { _ => fail .Schema(key.clone()) }
+}
+priv fn exchange_asset(n: std.json.DocNode) -> AssetId fails { Error } {
+    if n.get("asset_id").is_some() { return asset(required(n, "asset_id")?)? }
+    asset(required(n, "token_id")?)?
 }
 priv fn open_order(n: std.json.DocNode) -> OpenOrder fails { Error } {
+    let expiration: Option<std.time.Timestamp> = .None
+    if nonempty(n, "expiration")? is .Some(v) && v != "0" { expiration = .Some(clob_time(v)?) }
     OpenOrder {
-        id: required(n, "id")?, asset_id: asset(required(n, "asset_id")?)?,
+        id: required(n, "id")?, asset_id: exchange_asset(n)?,
         condition_id: condition(required(n, "market")?)?, price: price(required(n, "price")?)?,
         original_size: amount(required(n, "original_size")?)?, size_matched: amount(required(n, "size_matched")?)?,
         status: required(n, "status")?, side: trade_side(required(n, "side")?),
-        created_at: required(n, "created_at")?, expiration: optional(n, "expiration")?,
+        created_at: clob_time(required(n, "created_at")?)?, expiration, maker: required(n, "maker_address")?,
+        outcome: scalar(field(n, "outcome")?)?, order_type: required(n, "order_type")?,
+        owner: nonempty(n, "owner")?, trades: strings(n, "associate_trades")?,
     }
 }
+pub struct OrderFilter {
+    pub asset_id: Option<AssetId> = .None, pub condition_id: Option<ConditionId> = .None,
+    pub id: Option<str> = .None, pub cursor: Option<str> = .None,
+}
+pub fn open_orders(q: OrderFilter = OrderFilter {}) -> Page<OpenOrder> needs { AccountSigner, AccountHttp, std.sys.Clock } fails { Error } {
+    clob_cursor(q.cursor)?
+    let p = Query {}
+    if q.asset_id is .Some(id) { p.add("asset_id", id.text()) }
+    p.maybe("id", q.id)
+    if q.condition_id is .Some(c) { p.add("market", c.text()) }
+    p.maybe("next_cursor", q.cursor)
+    clob_page(account_read("/data/orders", p.suffix())?, q.cursor, { row => try open_order(row) })?
+}
 pub fn list_open_orders(cursor: Option<str>) -> Page<OpenOrder> needs { AccountSigner, AccountHttp, std.sys.Clock } fails { Error } {
-    let query_string = ""
-    if cursor is .Some(c) {
-        if c.is_empty() || c == "LTE=" { fail .Invalid("CLOB cursor") }
-        query_string = "?next_cursor=${component(c)}"
+    open_orders(cursor: cursor.clone())?
+}
+pub struct WalletOrders {
+    pub asset_id: Option<AssetId> = .None, pub condition_id: Option<ConditionId> = .None,
+    pub session_keys: Vec<Address> = [], pub cursor: Option<str> = .None,
+}
+pub struct WalletOrder { pub order: OpenOrder, pub signer: Address, pub maker: Address }
+priv fn wallet_order(n: std.json.DocNode) -> WalletOrder fails { Error } {
+    WalletOrder { order: open_order(n)?, signer: address_field(n, "signer_address")?, maker: address_field(n, "maker_address")? }
+}
+pub fn wallet_orders(q: WalletOrders = WalletOrders {}) -> Page<WalletOrder> needs { AccountSigner, AccountHttp, std.sys.Clock } fails { Error } {
+    check_cursor(q.cursor)?
+    if q.session_keys.len() > 50 { fail .Invalid("wallet session key count") }
+    let p = Query {}
+    if q.asset_id is .Some(id) { p.add("asset_id", id.text()) }
+    if q.condition_id is .Some(c) { p.add("market", c.text()) }
+    if !q.session_keys.is_empty() {
+        let ids = q.session_keys.map { k => k.text() }
+        p.add("session_keys", std.text.join(ids, ","))
     }
-    let doc = document(account_read("/data/orders", query_string)?)?
+    p.maybe("cursor", q.cursor)
+    let doc = document(account_read("/data/wallet-open-orders", p.suffix())?)?
     let n = doc.root()
-    let c = required(n, "next_cursor")?
-    Page {
-        items: collect(field(n, "data")?, { row => try open_order(row) })?,
-        next: if c == "LTE=" { .None } else { .Some(c) },
-    }
+    let c = scalar(field(n, "next_cursor")?)?
+    if q.cursor == .Some(c.clone()) { fail .Pagination("stalled wallet cursor") }
+    Page { items: collect(field(n, "data")?, { r => try wallet_order(r) })?, next: if c.is_empty() { .None } else { .Some(c) } }
 }
 pub fn fetch_order(id: str) -> Option<OpenOrder> needs { AccountSigner, AccountHttp, std.sys.Clock } fails { Error } {
     if id.is_empty() || id == "." || id == ".." { fail .Invalid("order id") }

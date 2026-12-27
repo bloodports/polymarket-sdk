@@ -31,7 +31,7 @@ priv layer Accounts: AccountHttp {
                 if !auth.signature.eq_str("2T2FmBxcwm1vWqDmQ90CBLDc_UOthSk5MRxGFA3oHyM=") { fail .Signing }
                 r#"{"closed_only":false}"#
             },
-            "/data/orders?next_cursor=YQ%3D%3D" => r#"{"data":[{"id":"a","market":"0xa467b14d51f01b957109d9cbb1d6c124fab2a089d52ed8f471d23c2812e743b7","asset_id":"123","price":"0.4","original_size":"10","size_matched":"3.25","status":"NEW_STATUS","side":"BUY","created_at":1700000000}],"next_cursor":"LTE="}"#,
+            "/data/orders?next_cursor=YQ%3D%3D" => r#"{"data":[{"id":"a","market":"0xa467b14d51f01b957109d9cbb1d6c124fab2a089d52ed8f471d23c2812e743b7","asset_id":"123","price":"0.4","original_size":"10","size_matched":"3.25","status":"NEW_STATUS","side":"BUY","maker_address":"maker","order_type":"GTC","outcome":"Yes","owner":"sample","created_at":1700000000}],"next_cursor":"LTE="}"#,
             "/data/order/missing" => "null",
             "/balance-allowance?asset_type=CONDITIONAL-V2&token_id=1&signature_type=3" => r#"{"balance":"123456789012345678901","allowances":{"0x0000000000000000000000000000000000000001":"999"}}"#,
             _ => return Response { status: 403, body: "untrusted diagnostic" },

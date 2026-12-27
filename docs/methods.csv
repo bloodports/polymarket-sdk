@@ -7,7 +7,7 @@ account,fetchTraderLeaderboardStanding,get_trader_leaderboard_standing,standing,
 account,fetchUserPnl,get_user_pnl,user_pnl,partial,public user reads distinguish zero from missing data
 account,fetchUserStats,get_user_stats,user_stats,partial,public user reads distinguish zero from missing data
 account,fetchUserVolume,get_user_volume,user_volume,partial,public user reads distinguish zero from missing data
-account,listAccountTrades,list_account_trades,,open,
+account,listAccountTrades,list_account_trades,account_trades,tested,account fills prefer microseconds and preserve maker allocations
 account,listActivity,list_activity,list_activity,partial,public user reads distinguish zero from missing data
 account,listComboActivity,list_combo_activity,combo_activity,tested,"combo portfolio keeps normalized keys, filters and partial leg metadata"
 account,listComboPositions,list_combo_positions,combo_positions,tested,"combo portfolio keeps normalized keys, filters and partial leg metadata"
@@ -151,9 +151,9 @@ trading,cancelOrders,cancel_orders,,open,
 trading,cancelWalletOrders,cancel_wallet_orders,,open,
 trading,createLimitOrder,create_limit_order,,open,
 trading,createMarketOrder,create_market_order,,open,
-trading,fetchOrder,get_order,fetch_order,partial,read-only account boundary uses injected time and keeps error bodies private
-trading,listOpenOrders,list_open_orders,list_open_orders,partial,read-only account boundary uses injected time and keeps error bodies private
-trading,listWalletOpenOrders,list_wallet_open_orders,,open,
+trading,fetchOrder,get_order,fetch_order,tested,wallet orders use cursor and session_keys while CLOB orders use next_cursor
+trading,listOpenOrders,list_open_orders,open_orders,tested,wallet orders use cursor and session_keys while CLOB orders use next_cursor
+trading,listWalletOpenOrders,list_wallet_open_orders,wallet_orders,tested,wallet orders use cursor and session_keys while CLOB orders use next_cursor
 trading,placeLimitOrder,place_limit_order,,open,
 trading,placeMarketOrder,place_market_order,,open,
 trading,postOrder,post_order,,open,
