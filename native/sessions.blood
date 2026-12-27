@@ -1,0 +1,123 @@
+namespace polymarket_native
+
+/// Private RFQ and perpetual sessions require authenticated application
+/// messages over TLS. Only the local test module opts into a cleartext peer.
+pub struct SessionNetwork {
+    priv env: polymarket.Environment,
+    priv config: http.WsDialConfig = http.WsDialConfig {},
+}
+pub fn SessionNetwork.trusted(env: polymarket.Environment) -> SessionNetwork {
+    SessionNetwork { env: env.clone() }
+}
+
+priv struct Entry { id: u64, socket: http.WsConn }
+priv struct Connections { last: u64, entries: Vec<Entry> }
+priv fn connections() -> std.sync.Mutex<Connections> {
+    std.sync.Mutex.new<Connections>(Connections { last: 0, entries: Vec.new_linear<Entry>() })
+}
+
+priv fn finish_entry(move entry: Entry) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let Entry { socket, id: _ } = move entry
+    socket.close(http.WsClose.normal(), 1000)
+}
+priv fn shutdown_sessions(move live: std.sync.Mutex<Connections>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let Connections { last: _, entries } = std.sync.Mutex.into_inner<Connections>(move live)
+    for entry in move entries { finish_entry(move entry) }
+}
+
+priv fn session_open(mut state: Connections, net: SessionNetwork, channel: polymarket.Channel) -> u64 needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } fails { polymarket.Error } {
+    if !(channel is .Quoter | .Perps) { fail .Invalid("expected a private session channel") }
+    if state.last == std.u64.MAX { fail .Transport("session identifier space exhausted") }
+    let url = net.env.socket(channel)
+    if !net.config.allow_insecure && !url.starts_with("wss://") { fail .Invalid("private sessions require TLS") }
+    let socket = http.WsConn.connect(url, [], .None, net.config) catch {
+        http.WsConnError.Transport(http.FetchError.Cancelled {}) => fail .Cancelled,
+        _ => fail .Transport("private socket handshake failed"),
+    }
+    state.last += 1
+    state.entries.push_linear(Entry { id: state.last, socket: move socket })
+    state.last
+}
+
+priv fn take_entry(mut state: Connections, id: u64) -> Entry fails { polymarket.Error } {
+    for i in 0..state.entries.len() {
+        if state.entries[i].id == id {
+            return state.entries.swap_remove(i) catch { _ => fail .Transport("socket unavailable") }
+        }
+    }
+    fail .Transport("session is closed")
+}
+
+priv fn session_send(mut state: Connections, id: u64, payload: std.Redacted<str>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { polymarket.Error } {
+    let entry = take_entry(mut state, id)?
+    let result = try entry.socket.send_text(payload.expose(), std.sys.Clock.now() + 5000000000)
+    if result is .Err(err) {
+        finish_entry(move entry)
+        if err is .Transport(http.FetchError.Cancelled {}) { fail .Cancelled }
+        fail .Transport("private socket write failed")
+    }
+    state.entries.push_linear(move entry)
+}
+
+priv fn session_message(mut socket: http.WsConn, timeout_ms: u64) -> Option<str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { polymarket.Error } {
+    let now = std.sys.Clock.now()
+    if timeout_ms > (std.u64.MAX - now) / 1000000 { fail .Invalid("receive deadline") }
+    let deadline = now + timeout_ms * 1000000
+    loop {
+        if std.sys.Clock.now() >= deadline { return .None }
+        let event = socket.next_event(deadline) catch {
+            http.WsConnError.Transport(http.FetchError.Timeout {}) => return .None,
+            http.WsConnError.Transport(http.FetchError.Cancelled {}) => fail .Cancelled,
+            _ => fail .Transport("private socket read failed"),
+        }
+        match event {
+            .Some(.Message(.Text(text))) => return .Some(text.clone()),
+            .Some(.Message(.Binary(_))) => fail .Schema("binary session frame"),
+            .Some(.Closed(_)) | .None => fail .Transport("private socket closed"),
+            // WsConn replies to control-frame pings itself. Keep the same deadline.
+            _ => (),
+        }
+    }
+}
+
+priv fn session_receive(mut state: Connections, id: u64, timeout_ms: u64) -> Option<str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { polymarket.Error } {
+    let entry = take_entry(mut state, id)?
+    let result = try session_message(mut entry.socket, timeout_ms)
+    if result.is_err() { finish_entry(move entry) }
+    else { state.entries.push_linear(move entry) }
+    result?
+}
+
+/// A scoped, non-shareable session service. Use a separate provider in each
+/// concurrent task. Closing a stale ID is harmless. No writes are replayed.
+/// Leaving provide closes every socket still owned by that scope.
+pub layer PrivateSessions(network: SessionNetwork): polymarket.SessionSocket needs {
+    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup,
+} {
+    let live: std.sync.Mutex<Connections> = connections()
+    defer shutdown_sessions(move live)
+    fn open(channel: polymarket.Channel) -> u64 fails { polymarket.Error } {
+        std.sync.Mutex.with<Connections, Result<u64, polymarket.Error>>(live, |mut s: Connections| -> Result<u64, polymarket.Error> {
+            try session_open(mut s, network, channel)
+        })?
+    }
+    fn send(id: u64, payload: std.Redacted<str>) fails { polymarket.Error } {
+        std.sync.Mutex.with<Connections, Result<(), polymarket.Error>>(live, |mut s: Connections| -> Result<(), polymarket.Error> {
+            try session_send(mut s, id, payload)
+        })?
+    }
+    fn receive(id: u64, timeout_ms: u64) -> Option<str> fails { polymarket.Error } {
+        std.sync.Mutex.with<Connections, Result<Option<str>, polymarket.Error>>(live, |mut s: Connections| -> Result<Option<str>, polymarket.Error> {
+            try session_receive(mut s, id, timeout_ms)
+        })?
+    }
+    fn close(id: u64) {
+        let result = std.sync.Mutex.with<Connections, Result<Entry, polymarket.Error>>(live, |mut s: Connections| -> Result<Entry, polymarket.Error> {
+            try take_entry(mut s, id)
+        })
+        match move result {
+            .Ok(entry) => finish_entry(move entry),
+            .Err(_) => (),
+        }
+    }
+}

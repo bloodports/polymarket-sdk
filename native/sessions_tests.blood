@@ -1,0 +1,44 @@
+namespace polymarket_native
+
+priv fn socket_roundtrip(port: u16, channel: polymarket.Channel, explicit: bool) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } fails { polymarket.Error } {
+    let env = polymarket.Environment.production()?
+    env.perps_socket = "ws://127.0.0.1:$port/v1/ws"
+    env.quoter_socket = "ws://127.0.0.1:$port/ws/rfq"
+    let network = SessionNetwork.trusted(env)
+    provide { PrivateSessions(network.clone()) } {
+        if !((try polymarket.SessionSocket.open(channel)) is .Err(.Invalid(_))) { fail .Schema("cleartext accepted") }
+        if !((try polymarket.SessionSocket.open(.Sports)) is .Err(.Invalid(_))) { fail .Schema("non-session channel") }
+    }
+    network.config = http.WsDialConfig { allow_insecure: true, allow_private_ips: true }
+    provide { PrivateSessions(network) } {
+        let id = polymarket.SessionSocket.open(channel)?
+        if polymarket.SessionSocket.receive(id, 1)?.is_some() { fail .Schema("premature data") }
+        polymarket.SessionSocket.send(id, std.Redacted.new("local probe"))?
+        let received = polymarket.SessionSocket.receive(id, 2000)?
+        if received != .Some(r#"{"event_type":"fixture"}"#) { fail .Schema("text frame") }
+        if explicit {
+            polymarket.SessionSocket.close(id)
+            polymarket.SessionSocket.close(id)
+            if (try polymarket.SessionSocket.receive(id, 1)).is_ok() { fail .Schema("stale handle") }
+            if (try polymarket.SessionSocket.send(id, std.Redacted.new("stale"))).is_ok() { fail .Schema("stale write") }
+        }
+    }
+}
+
+@timeout(ms: 15000)
+test "session sockets enforce TLS and close explicitly or when their effect scope ends" {
+    provide { std.sys.Host, http.LiteralLookup, std.tasks.PoolTasks } {
+        for channel in [polymarket.Channel.Quoter, polymarket.Channel.Perps] {
+            let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
+            defer std.sys.Net.close_quiet(move listener)
+            let port = std.sys.Net.local_port(listener)?
+            let results = scope {
+                let peer = fork { serve(listener, "local probe", r#"{"event_type":"fixture"}"#) ?? false }
+                let result = try socket_roundtrip(port, channel, channel == .Quoter)
+                (result, std.tasks.Task.join_ok(move peer))
+            }
+            assert results.0.is_ok()
+            assert results.1
+        }
+    }
+}
