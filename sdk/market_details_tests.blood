@@ -1,0 +1,43 @@
+namespace polymarket
+
+test "market metadata retains exact prices incentives and delays" {
+    let page = parse_markets(r#"{"markets":[{"id":"510","version":"v1","outcomes":["Up","Down"],"conditionId":"0x3333333333333333333333333333333333333333333333333333333333333333","positionIds":["301","302"],"clobTokenIds":["12","13"],"outcomePrices":["0.0000005","0.9999995"],"groupItemTitle":"Test","archived":false,"enableOrderBook":true,"comboStatus":"future","volume":"9007199254740993.00","volumeAmm":"5.01","volume24hr":12.34,"lastTradePrice":"0.13","bestBid":0.11,"bestAsk":0.15,"oneDayPriceChange":"-0.007","orderMinSize":"5","orderPriceMinTickSize":0.01,"secondsDelay":2,"takerDelayMs":450,"feeSchedule":{"exponent":2,"rate":"0.02","takerOnly":true,"rebateRate":"0.2"},"instrumentKind":"threshold","instrumentIndex":3,"startDate":"2026-03-01T12:00:00Z","questionID":"","requestId":"0x6666666666666666666666666666666666666666666666666666666666666600","onchainEventId":"0x7777777777777777777777777777777777777777777777777777777777000000","resolvedBy":"0x1111111111111111111111111111111111111111","umaResolutionStatus":"requested","clobRewards":[{"id":"90","conditionId":"0x3333333333333333333333333333333333333333333333333333333333333333","assetAddress":"0x1111111111111111111111111111111111111111","rewardsAmount":"30.25","rewardsDailyRate":"2.00","startDate":"2026-01-01"}],"sportsMarketType":"spreads","line":-2.5,"gameId":"17","tags":[{"id":"11","label":"One"}],"events":[{"id":"22","title":"Test event"}]}]}"#)?
+    let m = page.items[0]
+    assert m.position_ids[1].text() == "302"
+    let .Some(position) = m.yes.position else { fail Error.Schema("position") }
+    assert m.position_ids[0].text() == position.text()
+    let .Some(volume) = m.metrics.volume else { fail Error.Schema("volume") }
+    let .Some(amm) = m.metrics.amm_volume else { fail Error.Schema("amm") }
+    assert amm.text() == "5.01"
+    assert volume.text() == "9007199254740993.00"
+    let .Some(change_1d) = m.prices.change_1d else { fail Error.Schema("change_1d") }
+    assert change_1d.text() == "-0.007"
+    let .Some(best_bid) = m.prices.best_bid else { fail Error.Schema("best_bid") }
+    assert best_bid.text() == "0.11"
+    assert m.trading.taker_delay_ms == .Some(450)
+    let .Some(tick_size) = m.trading.tick_size else { fail Error.Schema("tick_size") }
+    assert tick_size == .Cent
+    let .Some(fee_schedule) = m.trading.fee_schedule else { fail Error.Schema("fee_schedule") }
+    assert fee_schedule.rate.text() == "0.02"
+    assert m.rewards.incentives[0].daily_rate.text() == "2.00"
+    assert m.resolution.question_id.is_none()
+    assert m.resolution.uma_status == .Some("requested")
+    let .Some(resolved_by) = m.resolution.resolved_by else { fail Error.Schema("resolved_by") }
+    assert resolved_by.text() == "0x1111111111111111111111111111111111111111"
+    let .Some(instrument) = m.instrument else { fail Error.Schema("instrument") }
+    assert instrument.index == 3
+    assert m.events[0].id == "22" && m.tags[0].label == .Some("One")
+    let .Some(line) = m.sports.line else { fail Error.Schema("line") }
+    assert line.text() == "-2.5"
+    assert m.combo_status == .Some("future")
+}
+test "market metadata rejects malformed nested shapes and invalid oracle suffixes" {
+    for s in [r#"{"requestId":"0x3333333333333333333333333333333333333333333333333333333333333333"}"#, r#"{"onchainEventId":"0x3333333333333333333333333333333333333333333333333333333333333333"}"#, r#"{"resolvedBy":"0x1"}"#, r#"{"questionID":"0xAB"}"#] {
+        let doc = document(s)?
+        assert (try gamma_resolution(doc.root())).is_err()
+    }
+    for s in [r#"{"feeSchedule":12}"#, r#"{"feeSchedule":{}}"#, r#"{"orderPriceMinTickSize":2}"#, r#"{"orderPriceMinTickSize":0.031}"#] {
+        let doc = document(s)?
+        assert (try gamma_trading(doc.root())).is_err()
+    }
+}

@@ -1,0 +1,229 @@
+namespace polymarket
+
+priv fn child<T>(n: std.json.DocNode, key: str, parse: std.json.DocNode -> Result<T, Error>) -> Option<T> fails { Error } {
+    let .Some(v) = n.get(key) else { return .None }
+    if v.is_null() { return .None }
+    if !v.is_object() { fail .Schema(key.clone()) }
+    .Some(parse(v)?)
+}
+
+priv fn gamma_tick(n: std.json.DocNode) -> Option<Tick> fails { Error } {
+    let .Some(p) = gamma_quote(n, "orderPriceMinTickSize")? else { return .None }
+    let tick = Tick.from_price(p) catch { _ => fail .Schema("orderPriceMinTickSize") }
+    .Some(tick)
+}
+
+priv fn gamma_quote(n: std.json.DocNode, key: str) -> Option<Price> fails { Error } {
+    let .Some(s) = optional(n, key)? else { return .None }
+    .Some(price(s)?)
+}
+
+priv fn gamma_id(n: std.json.DocNode, key: str) -> Option<str> fails { Error } {
+    let .Some(s) = optional(n, key)? else { return .None }
+    if s.is_empty() { return .None }
+    if key == "questionID" || key == "negRiskRequestID" {
+        if s.len() != 66 || !valid_hex(s) { fail .Schema(key.clone()) }
+    }
+    if key == "onchainEventId" || key == "requestId" {
+        let suffix = if key == "onchainEventId" { "000000" } else { "00" }
+        if s.len() != 66 || !valid_hex(s) || !s.ends_with(suffix) { fail .Schema(key.clone()) }
+    }
+    .Some(s)
+}
+
+priv fn gamma_resolver(n: std.json.DocNode) -> Option<Address> fails { Error } {
+    let .Some(s) = gamma_id(n, "resolvedBy")? else { return .None }
+    let resolver = Address.parse(s) catch { _ => fail .Schema("resolvedBy") }
+    .Some(resolver)
+}
+
+pub struct MarketInstrument {
+    pub kind: str,
+    pub index: u64,
+}
+priv fn gamma_instrument(n: std.json.DocNode) -> Option<MarketInstrument> fails { Error } {
+    let .Some(kind) = gamma_id(n, "instrumentKind")? else { return .None }
+    let .Some(index) = optional_uint(n, "instrumentIndex")? else { return .None }
+    .Some(MarketInstrument { kind, index })
+}
+
+priv fn gamma_positions(rows: Vec<str>) -> Vec<AssetId> fails { Error } {
+    let result: Vec<AssetId> = []
+    for row in rows { result.push(asset(row)?) }
+    result
+}
+
+pub struct EventSummary {
+    pub id: str,
+    pub slug: Option<str>,
+    pub title: Option<str>,
+}
+priv fn event_summary(n: std.json.DocNode) -> EventSummary fails { Error } {
+    EventSummary {
+        id: required(n, "id")?,
+        slug: optional(n, "slug")?,
+        title: optional(n, "title")?,
+    }
+}
+
+pub struct Incentive {
+    pub id: str,
+    pub condition_id: ConditionId,
+    pub asset_address: str,
+    pub amount: Decimal,
+    pub daily_rate: Decimal,
+    pub start_date: str,
+    pub end_date: Option<str>,
+}
+priv fn incentive(n: std.json.DocNode) -> Incentive fails { Error } {
+    Incentive {
+        id: required(n, "id")?,
+        condition_id: condition(required(n, "conditionId")?)?,
+        asset_address: required(n, "assetAddress")?,
+        amount: amount(required(n, "rewardsAmount")?)?,
+        daily_rate: amount(required(n, "rewardsDailyRate")?)?,
+        start_date: required(n, "startDate")?,
+        end_date: optional(n, "endDate")?,
+    }
+}
+
+pub struct GammaFees {
+    pub exponent: Decimal,
+    pub rate: Decimal,
+    pub taker_only: bool,
+    pub rebate_rate: Decimal,
+}
+priv fn gamma_fees(n: std.json.DocNode) -> GammaFees fails { Error } {
+    GammaFees {
+        exponent: amount(required(n, "exponent")?)?,
+        rate: amount(required(n, "rate")?)?,
+        taker_only: boolean(n, "takerOnly")?,
+        rebate_rate: amount(required(n, "rebateRate")?)?,
+    }
+}
+
+pub struct MarketMetrics {
+    pub amm_volume: Option<Decimal> = .None,
+    pub liquidity: Option<Decimal> = .None,
+    pub clob_liquidity: Option<Decimal> = .None,
+    pub volume: Option<Decimal> = .None,
+    pub volume_24h: Option<Decimal> = .None,
+    pub volume_1w: Option<Decimal> = .None,
+    pub volume_1m: Option<Decimal> = .None,
+    pub volume_1y: Option<Decimal> = .None,
+    pub clob_volume: Option<Decimal> = .None,
+    pub volume_num: Option<Decimal> = .None,
+    pub liquidity_num: Option<Decimal> = .None,
+}
+priv fn gamma_metrics(n: std.json.DocNode) -> MarketMetrics fails { Error } {
+    MarketMetrics {
+        amm_volume: optional_amount(n, "volumeAmm")?,
+        liquidity: optional_amount(n, "liquidity")?,
+        clob_liquidity: optional_amount(n, "liquidityClob")?,
+        volume: optional_amount(n, "volume")?,
+        volume_24h: optional_amount(n, "volume24hr")?,
+        volume_1w: optional_amount(n, "volume1wk")?,
+        volume_1m: optional_amount(n, "volume1mo")?,
+        volume_1y: optional_amount(n, "volume1yr")?,
+        clob_volume: optional_amount(n, "volumeClob")?,
+        volume_num: optional_amount(n, "volumeNum")?,
+        liquidity_num: optional_amount(n, "liquidityNum")?,
+    }
+}
+
+pub struct MarketPrices {
+    pub best_bid: Option<Price> = .None,
+    pub best_ask: Option<Price> = .None,
+    pub last_trade: Option<Price> = .None,
+    pub spread: Option<Decimal> = .None,
+    pub change_1h: Option<SignedAmount> = .None,
+    pub change_1d: Option<SignedAmount> = .None,
+    pub change_1w: Option<SignedAmount> = .None,
+    pub change_1m: Option<SignedAmount> = .None,
+    pub change_1y: Option<SignedAmount> = .None,
+}
+priv fn gamma_prices(n: std.json.DocNode) -> MarketPrices fails { Error } {
+    MarketPrices {
+        best_bid: gamma_quote(n, "bestBid")?,
+        best_ask: gamma_quote(n, "bestAsk")?,
+        last_trade: gamma_quote(n, "lastTradePrice")?,
+        spread: optional_amount(n, "spread")?,
+        change_1h: optional_signed(n, "oneHourPriceChange")?,
+        change_1d: optional_signed(n, "oneDayPriceChange")?,
+        change_1w: optional_signed(n, "oneWeekPriceChange")?,
+        change_1m: optional_signed(n, "oneMonthPriceChange")?,
+        change_1y: optional_signed(n, "oneYearPriceChange")?,
+    }
+}
+
+pub struct TradingRules {
+    pub minimum_size: Option<Decimal> = .None,
+    pub tick_size: Option<Tick> = .None,
+    pub seconds_delay: Option<u64> = .None,
+    pub taker_delay_ms: Option<u64> = .None,
+    pub fees_enabled: Option<bool> = .None,
+    pub fee_type: Option<str> = .None,
+    pub fee_schedule: Option<GammaFees> = .None,
+}
+priv fn gamma_trading(n: std.json.DocNode) -> TradingRules fails { Error } {
+    TradingRules {
+        minimum_size: optional_amount(n, "orderMinSize")?,
+        tick_size: gamma_tick(n)?,
+        seconds_delay: optional_uint(n, "secondsDelay")?,
+        taker_delay_ms: optional_uint(n, "takerDelayMs")?,
+        fees_enabled: flag(n, "feesEnabled")?,
+        fee_type: optional(n, "feeType")?,
+        fee_schedule: child(n, "feeSchedule", { item => try gamma_fees(item) })?,
+    }
+}
+
+pub struct ResolutionInfo {
+    pub onchain_event_id: Option<str> = .None,
+    pub request_id: Option<str> = .None,
+    pub question_id: Option<str> = .None,
+    pub neg_risk_request_id: Option<str> = .None,
+    pub uma_status: Option<str> = .None,
+    pub source: Option<str> = .None,
+    pub resolved_by: Option<Address> = .None,
+}
+priv fn gamma_resolution(n: std.json.DocNode) -> ResolutionInfo fails { Error } {
+    ResolutionInfo {
+        onchain_event_id: gamma_id(n, "onchainEventId")?,
+        request_id: gamma_id(n, "requestId")?,
+        question_id: gamma_id(n, "questionID")?,
+        neg_risk_request_id: gamma_id(n, "negRiskRequestID")?,
+        uma_status: gamma_id(n, "umaResolutionStatus")?,
+        source: optional(n, "resolutionSource")?,
+        resolved_by: gamma_resolver(n)?,
+    }
+}
+
+pub struct MarketRewards {
+    pub incentives: Vec<Incentive> = [],
+    pub min_size: Option<Decimal> = .None,
+    pub max_spread: Option<Decimal> = .None,
+    pub holding_enabled: Option<bool> = .None,
+}
+priv fn gamma_rewards(n: std.json.DocNode) -> MarketRewards fails { Error } {
+    MarketRewards {
+        incentives: children(n, "clobRewards", { item => try incentive(item) })?,
+        min_size: optional_amount(n, "rewardsMinSize")?,
+        max_spread: optional_amount(n, "rewardsMaxSpread")?,
+        holding_enabled: flag(n, "holdingRewardsEnabled")?,
+    }
+}
+
+pub struct MarketSports {
+    pub market_type: Option<str> = .None,
+    pub line: Option<SignedAmount> = .None,
+    pub game_id: Option<str> = .None,
+    pub game_start_time: Option<str> = .None,
+}
+priv fn gamma_sports(n: std.json.DocNode) -> MarketSports fails { Error } {
+    MarketSports {
+        market_type: optional(n, "sportsMarketType")?,
+        line: optional_signed(n, "line")?,
+        game_id: optional(n, "gameId")?,
+        game_start_time: optional(n, "gameStartTime")?,
+    }
+}
