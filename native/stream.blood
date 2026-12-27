@@ -1,0 +1,46 @@
+namespace polymarket_native
+
+priv fn send(mut socket: http.WsConn, text: str) needs { std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random } fails { polymarket.Error } {
+    socket.send_text(text, std.sys.Clock.now() + 5000000000) catch {
+        e => fail .Transport("$e")
+    }
+}
+
+/// Each invocation has a fresh heartbeat, resends the initial snapshot request
+/// and consumes its socket on cancellation, protocol failure or remote EOF.
+pub layer Markets: polymarket.MarketSession needs {
+    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots,
+    http.HostLookup, polymarket.Observer, std.tasks.Tasks,
+} {
+    fn listen(subscription: polymarket.Subscription, attempt: u64) fails { polymarket.Error } {
+        scope {
+            let socket = http.WsConn.connect(polymarket.MARKET_WS, [], .None, http.WsDialConfig {}) catch {
+                e => fail .Transport("$e")
+            }
+            defer socket.close(http.WsClose.normal(), 1000)
+            send(mut socket, subscription.initial())?
+            let pulse = polymarket.Heartbeat.start()
+            loop {
+                if polymarket.Observer.cancelled() || std.tasks.scope_token().is_cancelled() { fail .Cancelled }
+                match pulse.poll() {
+                    .Stale => fail .Transport("missing PONG"),
+                    .Ping => send(mut socket, "PING")?,
+                    .Wait => (),
+                }
+                let event = socket.next_event(std.sys.Clock.now() + 250000000) catch {
+                    http.WsConnError.Transport(http.FetchError.Timeout {}) => continue,
+                    http.WsConnError.Transport(http.FetchError.Cancelled {}) => fail .Cancelled,
+                    e => fail .Transport("$e"),
+                }
+                match event {
+                    .Some(.Message(.Text(text))) => {
+                        if !pulse.receive(text)? { return }
+                    },
+                    .Some(.Message(.Binary(_))) => fail .Schema("binary market frame"),
+                    .Some(.Closed(_)) | .None => fail .Transport("market stream closed"),
+                    _ => (),
+                }
+            }
+        }
+    }
+}

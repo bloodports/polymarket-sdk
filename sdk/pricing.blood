@@ -7,7 +7,7 @@ pub fn Side.wire(side: Side) -> str { if side == .Buy { "BUY" } else { "SELL" } 
 @derive(Eq, Show)
 pub enum TradeSide { Buy, Sell, Unknown(str) }
 priv fn trade_side(s: str) -> TradeSide {
-    match s { "BUY" => .Buy, "SELL" => .Sell, _ => .Unknown(s.clone()) }
+    match s { "BUY" | "buy" => .Buy, "SELL" | "sell" => .Sell, _ => .Unknown(s.clone()) }
 }
 pub struct LastTrade { pub price: Price, pub side: TradeSide }
 

@@ -1,0 +1,86 @@
+namespace polymarket
+
+priv fn subscription() -> Subscription fails { Error } {
+    let a = AssetId.parse("1")?
+    Subscription.new([a.clone(), a], true)?
+}
+test "CLOB subscription keeps assets_ids spelling and deduplicates" {
+    let s = subscription()?
+    assert s.initial() == r#"{"assets_ids":["1"],"custom_feature_enabled":true,"type":"market"}"#
+    assert s.update(false) == r#"{"assets_ids":["1"],"operation":"unsubscribe"}"#
+    assert s.update(true) == r#"{"assets_ids":["1"],"custom_feature_enabled":true,"operation":"subscribe"}"#
+    assert (try Subscription.new([], true)).is_err()
+}
+
+// Adapted from @polymarket/bindings subscriptions/clob.test.ts.
+test "book cursor is epoch and seq per asset, never top-level sequence" {
+    let batch = parse_frame(r#"[{"market":"m","event_type":"book","asset_id":"1","epoch":"e","seq":"7","sequence":99,"bids":[],"asks":[]},{"event_type":"price_change","market":"m","price_changes":[{"asset_id":"1","epoch":"e","seq":8,"side":"buy","size":"0","price":"0.5","best_ask":""}]}]"#)?
+    assert batch.len() == 2
+    if batch[0].update is .Snapshot { sequence: .Some(seq), .. } && batch[1].update is .Changes(cs) {
+        assert seq.value == 7
+        assert cs[0].side == .Buy && cs[0].best_ask.is_none()
+        if cs[0].sequence is .Some(next) { assert seq.compare(next) == .Next }
+        else { assert false }
+    } else { assert false }
+}
+test "epoch transitions and noncontiguous updates" (seed: u64) {
+    let seq = Sequence { epoch: "a", value: seed }
+    assert seq.compare(seq) == .Stale
+    assert seq.compare(Sequence { epoch: "b", value: 0 }) == .NewEpoch
+    if seed <= std.u64.MAX - 2 {
+        assert seq.compare(Sequence { epoch: "a", value: seed + 2 }) == .Gap
+    }
+}
+test "market lifecycle events, trades, best quotes and unknown frames" {
+    let events = parse_frame(r#"[{"event_type":"new_market","id":"3","market":"m"},{"event_type":"tick_size_change","asset_id":"1","new_tick_size":"0.001","market":"m"},{"event_type":"best_bid_ask","market":"m","asset_id":"1","best_bid":"0.5"},{"event_type":"last_trade_price","market":"m","side":"SELL","price":"0.4","asset_id":"1"},{"event_type":"market_resolved","market":"m","id":"3","winning_outcome":"Yes"},{"event_type":"future"}]"#)?
+    assert events[0].update is .Listed { .. }
+    assert events[1].update is .Tick { .. }
+    assert events[2].update is .Best { .. }
+    assert events[3].update is .Trade { .. }
+    assert events[4].update is .Resolved { .. }
+    assert events[5].update is .Unknown { .. }
+    assert (try parse_frame(r#"{"event_type":"book","market":"m"}"#)).is_err()
+}
+
+priv layer StopAfterOne: Observer {
+    fn on_event(event: MarketEvent) -> bool { false }
+    fn cancelled() -> bool { false }
+}
+priv layer Stopped: Observer {
+    fn on_event(event: MarketEvent) -> bool { false }
+    fn cancelled() -> bool { true }
+}
+priv layer Interrupted: MarketSession {
+    fn listen(s: Subscription, attempt: u64) fails { Error } {
+        if attempt == 0 { fail .Transport("EOF") }
+        if attempt != 1 || !s.initial().contains("market") { fail .Schema("resubscription") }
+    }
+}
+test "heartbeat responds to PONG, expires stale sessions, honors stop" {
+    provide { std.sys.Clock.Test, StopAfterOne } {
+        let h = Heartbeat.start()
+        assert h.poll() == .Wait
+        std.sys.Clock.TestControl.advance(std.time.seconds(10))
+        assert h.poll() == .Ping
+        assert h.receive("PONG")?
+        std.sys.Clock.TestControl.advance(std.time.seconds(25))
+        assert h.poll() == .Ping
+        assert !h.receive(r#"{"event_type":"future"}"#)?
+        std.sys.Clock.TestControl.advance(std.time.seconds(6))
+        assert h.poll() == .Stale
+    }
+}
+test "disconnect retries once and respects budget" {
+    provide { std.tasks.Tasks.Deterministic, std.sys.Random.Fixed, StopAfterOne, Interrupted } {
+        let s = subscription()?
+        assert (try stream(s, 0)) == .Err(.Transport("EOF"))
+        stream(s, 1)?
+        assert reconnect_ms(0)? < 250
+        assert reconnect_ms(1000)? < 30000
+    }
+}
+test "pre-cancelled streams never dial" {
+    provide { std.tasks.Tasks.Deterministic, std.sys.Random.Fixed, Stopped, Interrupted } {
+        assert (try stream(subscription()?, 0)) == .Err(.Cancelled)
+    }
+}
