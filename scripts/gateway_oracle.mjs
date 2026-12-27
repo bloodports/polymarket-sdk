@@ -24,6 +24,9 @@ function projectKey(k) {
 async function act(s, row) {
   const p = row.params
   switch (row.operation) {
+    // Both SDKs prepare the selected wallet in createSecureClient.
+    // Python also exposes the two deprecated readiness methods.
+    case "setup_gasless_wallet": case "is_gasless_ready": return s.account.wallet.toLowerCase()
     case "fetchSessionKeys": return (await s.fetchSessionKeys()).map(projectKey).join(" ") || "none"
     case "authorizeSessionKey": {
       const result = await s.authorizeSessionKey(p)
@@ -71,7 +74,7 @@ async function run(row) {
   }
   let result, s
   try {
-    s = await createSecureClient({ fetch, signer, wallet: row.wallet, credentials: creds, apiKey })
+    s = await createSecureClient({ fetch, signer, wallet: row.defaultWallet ? undefined : row.wallet, credentials: creds, apiKey })
     result = await act(s, row)
     assert.ok(!row.failure)
   } catch (e) {

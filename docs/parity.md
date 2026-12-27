@@ -42,6 +42,7 @@ Each comparison checks selected behavior. A row may exercise a binding, a public
 | Invalid perpetuals BBO | The TypeScript binding retains the string `invalid`. Python and Blood reject the malformed price. |
 | Legacy CLOB book hash | Python keeps a nonempty invalid hash. TypeScript and Blood ignore it. Only a valid epoch and sequence establish continuity. |
 | Missing `fenced` in a revocation response | Python rejects the incomplete response. TypeScript and Blood follow the SDK section of the [session key guide](https://docs.polymarket.com/trading/session-keys.md) and wait for the signer to leave the active registry. For the raw API’s additional chain confirmation, pass the handle from `revoke_session_key_tracked` to `wait_for_relay`. |
+| Deployment parameters | `/deployed` defaults to `SAFE`. TypeScript and Blood supply `type=WALLET` for deposit wallets only. Python also sends `SAFE` or `PROXY`. The relayer spec lists `SAFE` and `WALLET`. Offline checks cover all three wallet types, and live proxy support is unverified. |
 | Data v2 conditions | The API accepts `condition`, `condition_id` and `conditionId`. Blood emits `condition`. Comparison normalizes the documented aliases and query order while retaining every value. |
 | Resolution state | A proposal or reproposal of `69` means unset. The decoder preserves absence and converts actual payouts into six-decimal units. |
 
@@ -65,6 +66,7 @@ The following mutable pages were read on 2026-12-27. SHA-256 identifies the exac
 | [Migration](https://docs.polymarket.com/migrate/clob-sdk-to-unified-sdk.md) | `06e4524b3f513d72d5114663ca9be790671fc35fa6f1dd259a82db570d6626de` |
 | [Market stream](https://docs.polymarket.com/api-reference/wss/market.md) | `42082cc882c3a5882510a0c58bf594df56222330e9751386677eec97cb92fe8f` |
 | [Session keys](https://docs.polymarket.com/trading/session-keys.md) | `9662d9893b40f3c16eb6740ebd7ae72fce6d61595658e88bba2b24c753049d6a` |
+| [Relayer OpenAPI](https://docs.polymarket.com/api-spec/relayer-openapi.yaml) | `bc166abe718228203d6d479af36eae5901d77f807a1e73444fc380ee5ae385a8` |
 | [Matching engine](https://docs.polymarket.com/trading/matching-engine.md) | `72f5449339d078e30199caa91808ccc89b87a0be96e876f0357d36174133b0c2` |
 | [Order book](https://docs.polymarket.com/api-reference/market-data/get-order-book.md) | `32b3ed6299f4147178367fb687e83d0d34a54248b19662e6310a3201f91897fa` |
 | [Price history](https://docs.polymarket.com/api-reference/markets/get-a-tokens-price-history.md) | `a23112a6e07f987bd4dd265cb806d12effe3d898c19f3b83a8a260110328a4b1` |

@@ -34,6 +34,12 @@ def project_key(k):
 async def dispatch(s, row):
     p = {snake(k): v for k, v in row["params"].items()}
     op = row["operation"]
+    if op == "setup_gasless_wallet":
+        assert await s.setup_gasless_wallet() is s
+        return s.wallet.lower()
+    if op == "is_gasless_ready":
+        assert await s.is_gasless_ready() is True
+        return s.wallet.lower()
     if op == "fetchSessionKeys":
         return " ".join(map(project_key, await s.fetch_session_keys())) or "none"
     if op == "authorizeSessionKey":
@@ -81,6 +87,9 @@ async def run(row):
             assert "RELAYER_API_KEY" not in h
             if url == CLOB + "/auth/api-keys":
                 return httpx.Response(200, json={"apiKeys": [CREDS.key]})
+        elif row.get("defaultWallet") and len(steps) == len(row["steps"]):
+            # Python uses a public client for the first legacy-wallet lookup.
+            assert "RELAYER_API_KEY" not in h and "POLY_API_KEY" not in h
         else:
             assert h["RELAYER_API_KEY"] == "relay-key" and h["RELAYER_API_KEY_ADDRESS"] == ADDRESS
             assert "POLY_API_KEY" not in h
@@ -88,7 +97,7 @@ async def run(row):
             assert request.url.params["address"].lower() == row["wallet"]
             return httpx.Response(200, json={"deployed": True})
         step = steps.pop(0)
-        assert url.lower() == step["url"].lower(), url
+        assert url.lower() == step.get("pythonUrl", step["url"]).lower(), url
         assert request.method == ("POST" if "wire" in step else "GET")
         assert h.get("Idempotency-Key") == step.get("idempotency")
         if "wire" in step:
@@ -105,7 +114,8 @@ async def run(row):
     with patch("time.time", return_value=1700000000), patch.object(httpx.AsyncClient, "__init__", offline), \
             patch("polymarket.clients.async_secure.Account.from_key", return_value=signer):
         try:
-            s = await AsyncSecureClient.create(private_key="unused", wallet=row["wallet"], credentials=CREDS, api_key=KEY)
+            s = await AsyncSecureClient.create(private_key="unused", wallet=None if row.get("defaultWallet") else row["wallet"],
+                                               credentials=CREDS, api_key=KEY)
             async with s:
                 result = await dispatch(s, row)
                 assert not row.get("failure")

@@ -1,0 +1,48 @@
+namespace discover.wallet_ready
+
+priv fn prepare(row: std.json.DocNode, op: str) -> str needs { polymarket.EthereumHash, polymarket.RelayReads, polymarket.RelayCommands, std.tasks.Tasks } fails { polymarket.Error } {
+    let c = polymarket.Contracts.polygon()?
+    let w = if row.get("defaultWallet").is_some() {
+        polymarket.default_wallet(c, polymarket.Address.parse(discover.offline_wallet.ADDRESS)?)?
+    } else { discover.gateway_replay.wallet(row)? }
+    let ready = polymarket.setup_gasless_wallet(c, w)?
+    if op == "is_gasless_ready" && !ready.is_gasless_ready() { fail .Schema("readiness") }
+    if ready.uses_relayer() == (w.kind == .Eoa) { fail .Schema("relay path") }
+    ready.wallet().funder.text()
+}
+priv fn run_case(row: std.json.DocNode, op: str) -> str fails { polymarket.Error } {
+    let owner = polymarket.Address.parse(discover.offline_wallet.ADDRESS)?
+    let conf = http.ClientStubConfig.empty()
+    provide {
+        http.Client.Stub(move conf), polymarket.BloodKeccak, std.tasks.Tasks.Deterministic,
+        polymarket.RelayerKey(owner, std.Redacted.new("relay-key")), polymarket_native.RelayQueries, polymarket_native.RelaySubmissions,
+    } {
+        discover.gateway_replay.install(row)?
+        let result = match try prepare(row, op) {
+            .Ok(v) => v.clone(), .Err(.Invalid(_)) => "input",
+            .Err(.TransactionFailed(_)) => "failed", .Err(e) => fail e.clone(),
+        }
+        discover.gateway_replay.check(row)?
+        return "- $result"
+    }
+}
+
+pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/wallet_ready.json")?)?
+    let rows = doc.root()
+    let it = rows.elems()
+    let lines = ""
+    while it.next(rows) is .Some(row) {
+        let op = discover.replay.read(row, "operation")?
+        let result = run_case(row, op)?
+        if result != discover.replay.read(row, "expected")? { fail .Schema("wallet_ready replay $op $result") }
+        lines.push("$op $result\n")
+    }
+    lines
+}
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } { std.sys.Stdio.write_out(cases()?)? }
+}
+test "wallet preparation selects existing or default accounts before reporting readiness" {
+    provide { std.sys.Host } { assert !cases()?.is_empty() }
+}
