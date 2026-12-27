@@ -1,0 +1,47 @@
+namespace polymarket
+
+priv layer Threads: Http {
+    fn get(api: Api, path: str) -> Response fails { Error } {
+        if api != .Gamma { fail .Transport("unexpected service") }
+        let root = r#"{"id":"7","media":[{"id":"m","altText":"example"}],"profile":{"name":"Sample","positions":[{"tokenId":"2","positionSize":"120000"}],"profileImageOptimized":{"id":"image","imageUrlOptimized":"small"}},"reactions":[{"id":"r","reactionType":"NEW","profile":null}]}"#
+        let reply = r#"{"id":"8","parentCommentID":"7"}"#
+        let body = match path {
+            "/comments?parent_entity_type=Series&parent_entity_id=3&get_positions=true&limit=2&offset=0" => "[$root,$reply]",
+            "/comments?parent_entity_type=Event&parent_entity_id=3&holders_only=true&limit=1&offset=199" => "[$root,$reply]",
+            "/comments?parent_entity_type=Event&parent_entity_id=3&holders_only=true&limit=1&offset=200" => "[$root,$reply]",
+            "/comments/keyset?parent_entity_type=Event&parent_entity_id=3&order=id&ascending=true&limit=20&after_cursor=x%3D" => "{\"comments\":[$root]}",
+            "/comments/7?get_positions=true" => "[$root,$reply]",
+            "/comments/user_address/0x0000000000000000000000000000000000000001?ascending=false&limit=1&offset=200&order=createdAt" => "[$reply]",
+            _ => fail .Transport("unexpected comment filters"),
+        }
+        Response { status: 200, body }
+    }
+}
+test "comment offsets count top level comments only and expose the limit" {
+    provide { Threads } {
+        let r = comments(.Series(3), positions: true, limit: 2)?
+        assert r.items.len() == 2 && !r.has_more && !r.limit_reached
+        let first = comments(.Event(3), holders_only: true, limit: 1, cursor: .Some(.Offset(199)))?
+        assert first.has_more && !first.limit_reached
+        assert first.next is .Some(.Offset(200))
+        let last = comments(.Event(3), holders_only: true, limit: 1, cursor: first.next)?
+        assert last.has_more && last.limit_reached && last.next.is_none()
+        let u = Address.parse("0x0000000000000000000000000000000000000001")?
+        let by_user = user_comments(u, Offset { limit: 1, offset: 200 }, .Some("createdAt"), .Some(false))?
+        assert by_user.has_more && by_user.limit_reached
+        assert (try comments(.Event(1), holders_only: true, cursor: .Some(.Key("abc")))) is .Err(.Invalid(_))
+        assert (try comments(.Series(1), cursor: .Some(.Offset(0)))) is .Err(.Invalid(_))
+    }
+}
+test "comment keysets bind explicit sort and load nested account-free media" {
+    provide { Threads } {
+        let r = comments(.Event(3), order: .Some("id"), cursor: .Some(.Key("x=")))?
+        assert !r.has_more && r.items[0].reactions[0].kind == .Some("NEW")
+        let rows = comments_by_id(7, .Some(true))?
+        assert rows[0].media[0].alt == .Some("example")
+        if rows[0].profile is .Some(p) {
+            assert p.optimized is .Some(image) && image.optimized == .Some("small")
+            assert p.positions[0].base_units == .Some("120000")
+        } else { assert false }
+    }
+}

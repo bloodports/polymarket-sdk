@@ -1,0 +1,185 @@
+namespace polymarket
+
+pub struct ImageInfo {
+    pub id: str, pub source: Option<str>, pub optimized: Option<str>, pub source_kb: Option<Decimal>,
+    pub optimized_kb: Option<Decimal>, pub complete: Option<bool>, pub updated_at: Option<str>,
+    pub relation_id: Option<u64>, pub field_name: Option<str>, pub relation: Option<str>,
+}
+priv fn image_info(n: std.json.DocNode, key: str) -> Option<ImageInfo> fails { Error } {
+    let .Some(v) = n.get(key) else { return .None }
+    if v.is_null() { return .None }
+    .Some(ImageInfo {
+        id: required(v, "id")?, source: optional(v, "imageUrlSource")?, optimized: optional(v, "imageUrlOptimized")?,
+        source_kb: optional_amount(v, "imageSizeKbSource")?, optimized_kb: optional_amount(v, "imageSizeKbOptimized")?,
+        complete: flag(v, "imageOptimizedComplete")?, updated_at: optional(v, "imageOptimizedLastUpdated")?,
+        relation_id: optional_uint(v, "relID")?, field_name: optional(v, "field")?, relation: optional(v, "relname")?,
+    })
+}
+pub struct CommentPosition { pub token: Option<AssetId>, pub base_units: Option<str> }
+priv fn comment_position(n: std.json.DocNode) -> CommentPosition fails { Error } {
+    let key = nonempty(n, "tokenId")?
+    CommentPosition {
+        token: if key is .Some(id) { .Some(asset(id)?) } else { .None },
+        base_units: optional(n, "positionSize")?,
+    }
+}
+pub struct CommentProfile {
+    pub name: Option<str>, pub pseudonym: Option<str>, pub public_name: Option<bool>,
+    pub bio: Option<str>, pub moderator: Option<bool>, pub creator: Option<bool>,
+    pub wallet: Option<str>, pub base_address: Option<str>, pub image: Option<str>,
+    pub optimized: Option<ImageInfo>, pub positions: Vec<CommentPosition>,
+}
+priv fn comment_profile(n: std.json.DocNode) -> Option<CommentProfile> fails { Error } {
+    let .Some(v) = n.get("profile") else { return .None }
+    if v.is_null() { return .None }
+    if !v.is_object() { fail .Schema("comment profile") }
+    .Some(CommentProfile {
+        name: optional(v, "name")?, pseudonym: optional(v, "pseudonym")?, public_name: flag(v, "displayUsernamePublic")?,
+        bio: optional(v, "bio")?, moderator: flag(v, "isMod")?, creator: flag(v, "isCreator")?,
+        wallet: optional(v, "proxyWallet")?, base_address: optional(v, "baseAddress")?, image: optional(v, "profileImage")?,
+        optimized: image_info(v, "profileImageOptimized")?,
+        positions: children(v, "positions", { r => try comment_position(r) })?,
+    })
+}
+pub struct Reaction {
+    pub id: str, pub comment_id: Option<u64>, pub kind: Option<str>, pub icon: Option<str>,
+    pub user: Option<str>, pub created_at: Option<str>, pub profile: Option<CommentProfile>,
+}
+priv fn reaction(n: std.json.DocNode) -> Reaction fails { Error } {
+    Reaction {
+        id: required(n, "id")?, comment_id: optional_uint(n, "commentID")?, kind: optional(n, "reactionType")?,
+        icon: optional(n, "icon")?, user: optional(n, "userAddress")?, created_at: optional(n, "createdAt")?,
+        profile: comment_profile(n)?,
+    }
+}
+pub struct CommentMedia {
+    pub id: str, pub comment_id: Option<u64>, pub provider: Option<str>, pub provider_id: Option<str>,
+    pub url: Option<str>, pub kind: Option<str>, pub alt: Option<str>, pub created_at: Option<str>,
+}
+priv fn media(n: std.json.DocNode) -> CommentMedia fails { Error } {
+    CommentMedia {
+        id: required(n, "id")?, comment_id: optional_uint(n, "commentID")?, provider: optional(n, "provider")?,
+        provider_id: optional(n, "providerMediaId")?, url: optional(n, "url")?, kind: optional(n, "mediaType")?,
+        alt: optional(n, "altText")?, created_at: optional(n, "createdAt")?,
+    }
+}
+pub struct Comment {
+    pub id: str, pub body: Option<str>, pub created_at: Option<str>, pub updated_at: Option<str>,
+    pub parent_comment: Option<str>, pub author: Option<str>, pub reply_to: Option<str>,
+    pub entity_type: Option<str>, pub entity_id: Option<str>, pub media: Vec<CommentMedia>,
+    pub profile: Option<CommentProfile>, pub reactions: Vec<Reaction>, pub reports: Option<u64>,
+    pub reaction_count: Option<u64>, pub trade_asset: Option<str>, pub image: Option<str>,
+    pub event_slug: Option<str>, pub event_title: Option<str>, pub series_slug: Option<str>, pub series_title: Option<str>,
+}
+priv fn comment(n: std.json.DocNode) -> Comment fails { Error } {
+    Comment {
+        id: required(n, "id")?, body: optional(n, "body")?, created_at: optional(n, "createdAt")?,
+        updated_at: optional(n, "updatedAt")?, parent_comment: optional(n, "parentCommentID")?, author: optional(n, "userAddress")?,
+        reply_to: optional(n, "replyAddress")?, entity_type: optional(n, "parentEntityType")?, entity_id: optional(n, "parentEntityID")?,
+        media: children(n, "media", { r => try media(r) })?, profile: comment_profile(n)?,
+        reactions: children(n, "reactions", { r => try reaction(r) })?, reports: optional_uint(n, "reportCount")?,
+        reaction_count: optional_uint(n, "reactionCount")?, trade_asset: optional(n, "tradeAsset")?, image: optional(n, "image")?,
+        event_slug: optional(n, "eventSlug")?, event_title: optional(n, "eventTitle")?,
+        series_slug: optional(n, "seriesSlug")?, series_title: optional(n, "seriesTitle")?,
+    }
+}
+
+@derive(Copy)
+pub enum Parent { Event(u64), Series(u64) }
+pub enum CommentCursor { Key(str), Offset(u64) }
+pub struct CommentQuery {
+    pub ascending: Option<bool> = .None, pub order: Option<str> = .None,
+    pub holders_only: bool = false, pub positions: bool = false, pub limit: PageSize = 20,
+    pub cursor: Option<CommentCursor> = .None,
+}
+pub struct CommentPage {
+    pub items: Vec<Comment>, pub next: Option<CommentCursor>, pub limit_reached: bool, pub has_more: bool,
+}
+priv fn comment_offset(cursor: Option<CommentCursor>) -> u64 fails { Error } {
+    let .Some(c) = cursor else { return 0 }
+    let .Offset(offset) = c else { fail .Invalid("expected comment offset") }
+    if offset > 200 { fail .Invalid("comments offset") }
+    offset
+}
+priv fn offset_comments(path: str, offset: u64, limit: u64, roots_only: bool) -> CommentPage needs { Http } fails { Error } {
+    let doc = document(fetch(.Gamma, path)?)?
+    let items = collect(doc.root(), { r => try comment(r) })?
+    let count: u64 = 0
+    for row in items { if !roots_only || row.parent_comment.is_none() { count += 1 } }
+    let has_more = count >= limit
+    let limit_reached = has_more && offset + limit > 200
+    let next: Option<CommentCursor> = if has_more && !limit_reached { .Some(.Offset(offset + limit)) } else { .None }
+    CommentPage { items, next, has_more, limit_reached }
+}
+pub fn comments(parent: Parent, q: CommentQuery = CommentQuery {}) -> CommentPage needs { Http } fails { Error } {
+    let p = Query {}
+    let limit: u64 = q.limit
+    match parent {
+        .Event(id) => {
+            p.add("parent_entity_type", "Event")
+            p.add("parent_entity_id", "$id")
+        },
+        .Series(id) => {
+            p.add("parent_entity_type", "Series")
+            p.add("parent_entity_id", "$id")
+        },
+    }
+    let order = q.order.clone() ?? "createdAt"
+    if q.holders_only || q.positions || (order != "id" && order != "createdAt") {
+        let offset = comment_offset(q.cursor)?
+        p.flag("ascending", q.ascending)
+        if q.positions { p.add("get_positions", "true") }
+        if q.holders_only { p.add("holders_only", "true") }
+        p.maybe("order", q.order)
+        p.add("limit", "$limit")
+        p.add("offset", "$offset")
+        return offset_comments("/comments${p.suffix()}", offset, limit, true)?
+    }
+    p.add("order", order)
+    p.flag("ascending", if q.order.is_none() { .Some(false) } else { .Some(q.ascending ?? true) })
+    p.add("limit", "$limit")
+    if q.cursor is .Some(c) {
+        let .Key(v) = c else { fail .Invalid("expected comment key") }
+        if v.is_empty() { fail .Invalid("empty comment key") }
+        p.add("after_cursor", v)
+    }
+    let doc = document(fetch(.Gamma, "/comments/keyset${p.suffix()}")?)?
+    let n = doc.root()
+    let items = collect(field(n, "comments")?, { r => try comment(r) })?
+    let next: Option<CommentCursor> = .None
+    if optional(n, "next_cursor")? is .Some(key) {
+        if key.is_empty() { fail .Pagination("empty comment key") }
+        if q.cursor is .Some(.Key(v)) && v == key { fail .Pagination("stalled comment cursor") }
+        next = .Some(.Key(key.clone()))
+    }
+    let has_more = next.is_some()
+    CommentPage { items, next, has_more, limit_reached: false }
+}
+pub fn list_comments(parent: Parent, q: Paging = Paging {}) -> Page<Comment> needs { Http } fails { Error } {
+    let .Some(limit) = PageSize.check(q.limit) else { fail .Invalid("comments limit") }
+    let cursor: Option<CommentCursor> = if q.cursor is .Some(s) { .Some(.Key(s.clone())) } else { .None }
+    let r = comments(parent, limit: limit, cursor: cursor)?
+    let next: Option<str> = if r.next is .Some(.Key(s)) { .Some(s.clone()) } else { .None }
+    Page { items: r.items, next }
+}
+pub fn comments_by_id(id: u64, positions: Option<bool> = .None) -> Vec<Comment> needs { Http } fails { Error } {
+    let p = Query {}
+    p.flag("get_positions", positions)
+    let doc = document(fetch(.Gamma, "/comments/$id${p.suffix()}")?)?
+    collect(doc.root(), { row => try comment(row) })?
+}
+pub fn user_comments(user: Address, q: Offset = Offset {}, order: Option<str> = .None, ascending: Option<bool> = .None) -> CommentPage needs { Http } fails { Error } {
+    if q.offset > 200 { fail .Invalid("comments offset") }
+    let p = Query {}
+    let limit: u64 = q.limit
+    p.flag("ascending", ascending)
+    p.add("limit", "$limit")
+    p.add("offset", "${q.offset}")
+    p.maybe("order", order)
+    offset_comments("/comments/user_address/${user.text()}${p.suffix()}", q.offset, limit, false)?
+}
+pub fn comments_by_user(user: Address, q: Offset = Offset {}) -> Slice<Comment> needs { Http } fails { Error } {
+    let r = user_comments(user, q)?
+    let next: Option<u64> = if r.next is .Some(.Offset(o)) { .Some(o) } else { .None }
+    Slice { items: r.items, next }
+}

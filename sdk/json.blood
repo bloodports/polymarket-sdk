@@ -69,3 +69,9 @@ priv fn boolean(n: std.json.DocNode, key: str) -> bool fails { Error } {
     let .Some(b) = flag(n, key)? else { fail .Schema(key.clone()) }
     b
 }
+
+priv fn children<T>(node: std.json.DocNode, key: str, parse: std.json.DocNode -> Result<T, Error>) -> Vec<T> fails { Error } {
+    let .Some(rows) = node.get(key) else { return [] }
+    if rows.is_null() { return [] }
+    collect(rows, parse)?
+}
