@@ -1,0 +1,64 @@
+namespace polymarket
+
+priv service WalletStats {
+    fn submitted() -> u64
+    fn confirmed() -> u64
+    fn calls() -> u64
+}
+priv layer TxStub: WalletExecution, WalletStats {
+    let count: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    let total: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    let waits: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn submitted() -> u64 { count.load(.SeqCst) }
+    fn calls() -> u64 { total.load(.SeqCst) }
+    fn confirmed() -> u64 { waits.load(.SeqCst) }
+    fn submit(request: Transaction) -> TransactionHandle fails { Error } {
+        if request.chain_id != 137 || request.calls.is_empty() { fail .Signing }
+        let _ = count.fetch_add(1, .SeqCst)
+        let _ = total.fetch_add(request.calls.len(), .SeqCst)
+        let id: TransactionId = if request.wallet.kind == .Eoa { .Direct(BUILDER_A.clone()) } else { .Relayed("example") }
+        TransactionHandle { id, chain_id: request.chain_id, hash: .Some(BUILDER_A.clone()) }
+    }
+    fn confirm(handle: TransactionHandle) -> Receipt {
+        let _ = waits.fetch_add(1, .SeqCst)
+        Receipt { hash: BUILDER_A.clone() }
+    }
+}
+
+test "ERC20 transfer and approve plus ERC1155 revoke use exact ABI bytes and explicit execution" {
+    provide { BloodKeccak, TxStub } {
+        let c = Contracts.polygon()?
+        let w = demo_wallet()?
+        let who = w.funder.clone()
+        let n = Units.parse("42")?
+        let target = c.collateral_token.clone()
+        let one = "0000000000000000000000000000000000000000000000000000000000000001"
+        let value = "000000000000000000000000000000000000000000000000000000000000002a"
+        assert Call.transfer(target, who, n).data == "0xa9059cbb$one$value"
+        assert Call.approve(target, who, n).data == "0x095ea7b3$one$value"
+        assert Call.approve_all(target, who, false).data == "0xa22cb465$one${word_u64(0)}"
+        assert WalletStats.submitted() == 0
+        let sent = transfer_erc20(c, w, Transfer { token: target.clone(), recipient: who.clone(), amount: n })?
+        assert sent.id is .Direct(_) && sent.wait()?.hash == BUILDER_A
+        let _ = approve_erc20(c, w, Approve { token: target.clone(), spender: who.clone(), amount: n })?
+        let _ = approve_erc1155_for_all(c, w, ApproveAll { token: c.conditional_tokens.clone(), operator: who, approved: false })?
+        assert WalletStats.submitted() == 3 && WalletStats.confirmed() == 1
+    }
+}
+test "transaction execution sequences EOA calls and validates the whole batch before dispatch" {
+    provide { TxStub, BloodKeccak } {
+        let w = demo_wallet()?
+        let call = Call.approve(w.funder, w.signer, Units.maximum())
+        let q = Transaction { chain_id: 137, wallet: w, calls: [call.clone(), call], metadata: "" }
+        assert execute_transaction(q)?.id is .Direct(_)
+        assert WalletStats.submitted() == 2 && WalletStats.confirmed() == 1
+        q.wallet.kind = .Safe
+        assert execute_transaction(q)?.id is .Relayed(_)
+        for _ in 0..251 { q.metadata.push("🩸") }
+        assert (try execute_transaction(q)).is_err()
+        q.metadata = ""
+        q.calls[0].data = "0xf"
+        assert (try execute_transaction(q)).is_err()
+        assert WalletStats.submitted() == 3 && WalletStats.confirmed() == 1
+    }
+}

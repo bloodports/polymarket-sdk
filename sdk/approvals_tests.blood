@@ -1,0 +1,70 @@
+namespace polymarket
+
+// Requirements and missing-row cases adapted from actions/approvals.test.ts.
+priv fn snapshot_approvals(duplicate: bool, all_approved: bool) -> str fails { Error } {
+    let c = Contracts.polygon()?
+    let rows: Vec<str> = []
+    for a in c.approvals() {
+        let standard = if a.standard == .Erc20 { "ERC20" } else { "ERC1155" }
+        let amount = if !all_approved && a.spender == c.perps_deposit_contract { "1" } else { "max" }
+        let approved = all_approved || a.token != c.position_manager || a.spender != c.auto_redeem_operator
+        rows.push("{\"token\":\"${std.text.lower(a.token.value)}\",\"spender\":\"${a.spender.value}\",\"standard\":\"$standard\",\"amount\":\"$amount\",\"approved\":$approved}")
+    }
+    if duplicate { let first = rows[0].clone()
+        rows.push(first) }
+    let wallet = demo_wallet()?.funder.text()
+    "{\"data\":{\"address\":\"$wallet\",\"chain_id\":137,\"contracts\":[${std.text.join(rows, ",")}]}}"
+}
+priv layer ApprovalIndex: Http {
+    fn get(api: Api, path: str) -> Response fails { Error } {
+        if api != .Data || path != "/v2/approvals?user=0x0000000000000000000000000000000000000001" { fail .Transport("unexpected request") }
+        Response { status: 200, body: snapshot_approvals(false, false)? }
+    }
+}
+priv layer RpcStub: ChainReader {
+    fn batch(chain_id: u64, calls: Vec<Call>) -> Vec<str> fails { Error } {
+        if chain_id != 137 || calls.len() != 17 { fail .Transport("RPC approval batch") }
+        let results: Vec<str> = []
+        for i in 0..calls.len() {
+            let f = if i < 7 { "0xdd62ed3e" } else { "0xe985e9c5" }
+            if !calls[i].data.starts_with(f) || calls[i].data.len() != 138 { fail .Schema("selector") }
+            if i == 6 || i == 16 { results.push(ZERO_WORD.clone()) }
+            else if i < 7 { results.push("0x${word(uint.U256.MAX)}") }
+            else { results.push("0x${word_u64(1)}") }
+        }
+        results
+    }
+}
+test "indexed approvals require one row per deployment and validate chain wallet and amount" {
+    provide { ApprovalIndex } {
+        let c = Contracts.polygon()?
+        let w = demo_wallet()?
+        let state = fetch_trading_approvals_state(c, w.funder)?
+        assert !state.complete() && state.missing.len() == 2
+        assert state.missing[0].spender == c.perps_deposit_contract
+        assert state.missing[1].token == c.position_manager
+        let full = snapshot_approvals(false, true)?
+        assert parse_trading_approvals(c, w.funder, full)?.complete()
+        assert (try parse_trading_approvals(c, w.funder, snapshot_approvals(true, true)?)).is_err()
+        assert (try parse_trading_approvals(c, c.standard_exchange, full)).is_err()
+        c.chain_id = 1
+        assert (try parse_trading_approvals(c, w.funder, full)).is_err()
+    }
+}
+test "setup checks on chain grants only missing pairs and awaits each execution" {
+    provide { RpcStub, TxStub, BloodKeccak } {
+        let c = Contracts.polygon()?
+        let w = demo_wallet()?
+        let calls = prepare_trading_approvals(c, w.funder)?
+        assert calls.len() == 2
+        assert calls[0].data == Call.approve(c.collateral_token, c.perps_deposit_contract, Units.maximum()).data
+        assert calls[1].data == Call.approve_all(c.position_manager, c.auto_redeem_operator, true).data
+        assert (try abi_bool("0x${word_u64(2)}")).is_err()
+        assert (try abi_uint("0x01")).is_err()
+        setup_trading_approvals(c, w)?
+        assert WalletStats.submitted() == 2 && WalletStats.confirmed() == 2
+        w.kind = .Deposit
+        setup_trading_approvals(c, w)?
+        assert WalletStats.submitted() == 3 && WalletStats.confirmed() == 3 && WalletStats.calls() == 4
+    }
+}

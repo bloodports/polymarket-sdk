@@ -1,0 +1,112 @@
+namespace polymarket
+
+/// Encoded contract calls are inspectable independently from execution.
+pub struct Call { pub to: Address, pub data: str, pub value: Units }
+pub struct Transaction {
+    pub chain_id: u64, pub wallet: Wallet, pub calls: Vec<Call>, pub metadata: str = "Execute transaction",
+}
+pub enum TransactionId { Direct(str), Relayed(str) }
+pub struct TransactionHandle { pub id: TransactionId, pub chain_id: u64, pub hash: Option<str> }
+pub struct Receipt { pub hash: str, pub block: Option<u64> = .None }
+
+/// Possession of an RPC read capability alone never grants submission.
+pub service ChainReader {
+    fn batch(chain_id: u64, calls: Vec<Call>) -> Vec<str> fails { Error }
+}
+pub service WalletExecution {
+    fn submit(request: Transaction) -> TransactionHandle fails { Error }
+    fn confirm(handle: TransactionHandle) -> Receipt fails { Error }
+}
+pub fn TransactionHandle.wait(h: TransactionHandle) -> Receipt needs { WalletExecution } fails { Error } {
+    let receipt = WalletExecution.confirm(h)?
+    if receipt.hash.len() != 66 || !valid_hex(receipt.hash) { fail .Schema("receipt hash") }
+    receipt
+}
+priv fn metadata_length(s: str) -> u64 {
+    // The TypeScript schema counts UTF-16 code units.
+    let length: u64 = 0
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c < 128 || c >= 192 { length += 1 }
+        if c >= 240 { length += 1 }
+    }
+    length
+}
+pub fn execute_transaction(request: Transaction) -> TransactionHandle needs { WalletExecution } fails { Error } {
+    if request.chain_id == 0 || request.calls.is_empty() || metadata_length(request.metadata) > 500 {
+        fail .Invalid("chain, calls or metadata")
+    }
+    if request.wallet.session_key && request.wallet.kind != .Deposit { fail .Invalid("invalid session wallet") }
+    for call in request.calls {
+        if !valid_hex(call.data) || call.data.len() % 2 != 0 { fail .Invalid("transaction data") }
+    }
+    // EOAs have no batch dispatcher. Confirm each preceding call in order
+    // and return the final handle, as in the unified Python client.
+    if request.wallet.kind == .Eoa && request.calls.len() > 1 {
+        for i in 0..request.calls.len() {
+            let tx = Transaction {
+                chain_id: request.chain_id, wallet: request.wallet.clone(),
+                calls: [request.calls[i].clone()], metadata: request.metadata.clone(),
+            }
+            let handle = submit_transaction(tx)?
+            if i + 1 == request.calls.len() { return handle }
+            let _ = handle.wait()?
+        }
+    }
+    submit_transaction(request)?
+}
+priv fn submit_transaction(request: Transaction) -> TransactionHandle needs { WalletExecution } fails { Error } {
+    let handle = WalletExecution.submit(request)?
+    if handle.chain_id != request.chain_id { fail .Schema("transaction chain") }
+    handle
+}
+priv fn execute_calls(c: Contracts, wallet: Wallet, move calls: Vec<Call>, metadata: str) -> TransactionHandle needs { WalletExecution } fails { Error } {
+    execute_transaction(Transaction { chain_id: c.chain_id, wallet: wallet.clone(), calls, metadata: metadata.clone() })?
+}
+
+priv fn encode_call(target: Address, signature: str, args: str) -> Call needs { EthereumHash } {
+    let selector = text_hash(signature)
+    Call { to: target.clone(), data: "0x${selector[0..8]}$args", value: Units { value: uint.U256.ZERO } }
+}
+priv fn bool_word(b: bool) -> str { if b { word_u64(1) } else { word_u64(0) } }
+priv fn abi_uint(data: str) -> uint.U256 fails { Error } {
+    if data.len() != 66 || !valid_hex(data) { fail .Schema("ABI word") }
+    uint.U256.parse_hex(data[2..66]) catch { _ => fail .Schema("ABI integer") }
+}
+priv fn abi_bool(data: str) -> bool fails { Error } {
+    let n = abi_uint(data)?
+    if n == uint.U256.ZERO { return false }
+    if n == uint.U256.ONE { return true }
+    fail .Schema("ABI boolean")
+}
+pub fn Units.maximum() -> Units { Units { value: uint.U256.MAX } }
+pub fn Call.transfer(token: Address, recipient: Address, amount: Units) -> Call needs { EthereumHash } {
+    encode_call(token, "transfer(address,uint256)", "${address_word(recipient)}${word(amount.value)}")
+}
+pub fn Call.approve(token: Address, spender: Address, amount: Units) -> Call needs { EthereumHash } {
+    encode_call(token, "approve(address,uint256)", "${address_word(spender)}${word(amount.value)}")
+}
+pub fn Call.approve_all(token: Address, operator: Address, approved: bool) -> Call needs { EthereumHash } {
+    encode_call(token, "setApprovalForAll(address,bool)", "${address_word(operator)}${bool_word(approved)}")
+}
+
+pub struct Transfer { pub token: Address, pub recipient: Address, pub amount: Units, pub metadata: Option<str> = .None }
+pub struct Approve { pub token: Address, pub spender: Address, pub amount: Units, pub metadata: Option<str> = .None }
+pub struct ApproveAll { pub token: Address, pub operator: Address, pub approved: bool = true, pub metadata: Option<str> = .None }
+pub fn transfer_erc20(c: Contracts, wallet: Wallet, q: Transfer) -> TransactionHandle needs { WalletExecution, EthereumHash } fails { Error } {
+    let call = Call.transfer(q.token, q.recipient, q.amount)
+    let label = q.metadata ?? "Transfer ${q.amount.text()} of ${q.token.text()} to ${q.recipient.text()}"
+    execute_calls(c, wallet, [call], label)?
+}
+pub fn approve_erc20(c: Contracts, wallet: Wallet, q: Approve) -> TransactionHandle needs { WalletExecution, EthereumHash } fails { Error } {
+    let call = Call.approve(q.token, q.spender, q.amount)
+    let amount = if q.amount == Units.maximum() { "max" } else { q.amount.text() }
+    let label = q.metadata ?? "Approve $amount of ${q.token.text()} to ${q.spender.text()}"
+    execute_calls(c, wallet, [call], label)?
+}
+pub fn approve_erc1155_for_all(c: Contracts, wallet: Wallet, q: ApproveAll) -> TransactionHandle needs { WalletExecution, EthereumHash } fails { Error } {
+    let call = Call.approve_all(q.token, q.operator, q.approved)
+    let action = if q.approved { "Approve" } else { "Revoke" }
+    let label = q.metadata ?? "$action ${q.operator.text()} on ${q.token.text()}"
+    execute_calls(c, wallet, [call], label)?
+}

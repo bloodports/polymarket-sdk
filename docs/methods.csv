@@ -160,12 +160,12 @@ trading,postOrder,post_order,post_order,tested,post order signs exactly the body
 trading,postOrders,post_orders,post_orders,tested,post orders preserves mixed outcomes and enforces batch size and response count
 trading,sendOrderHeartbeat,send_order_heartbeat,send_order_heartbeat,tested,heartbeat reports mismatch and leaves recovery to the caller
 trading,waitForOrderFillSettlement,wait_for_order_fill_settlement,wait_for_order_fill_settlement,tested,wait for settlement handles pending fills timeout all failed and empty fills
-wallet,approveErc1155ForAll,approve_erc1155_for_all,,open,
-wallet,approveErc20,approve_erc20,,open,
+wallet,approveErc1155ForAll,approve_erc1155_for_all,approve_erc1155_for_all,tested,ERC20 transfer and approve plus ERC1155 revoke use exact ABI bytes and explicit execution
+wallet,approveErc20,approve_erc20,approve_erc20,tested,ERC20 transfer and approve plus ERC1155 revoke use exact ABI bytes and explicit execution
 wallet,convert,,,open,
 wallet,executeCollateralReturnPlan,execute_collateral_return_plan,,open,
 wallet,executePlan,execute_plan,,open,
-wallet,fetchTradingApprovalsState,get_trading_approvals_state,,open,
+wallet,fetchTradingApprovalsState,get_trading_approvals_state,fetch_trading_approvals_state,tested,indexed approvals require one row per deployment and validate chain wallet and amount
 wallet,horizontalMerge,,,open,
 wallet,horizontalSplit,,,open,
 wallet,mergePositions,merge_positions,,open,
@@ -175,14 +175,14 @@ wallet,prepareConvert,,,open,
 wallet,prepareHorizontalMerge,,,open,
 wallet,prepareHorizontalSplit,,,open,
 wallet,redeemPositions,redeem_positions,,open,
-wallet,setupTradingApprovals,setup_trading_approvals,,open,
+wallet,setupTradingApprovals,setup_trading_approvals,setup_trading_approvals,tested,setup checks on chain grants only missing pairs and awaits each execution
 wallet,splitPosition,split_position,,open,
-wallet,transferErc20,transfer_erc20,,open,
+wallet,transferErc20,transfer_erc20,transfer_erc20,tested,ERC20 transfer and approve plus ERC1155 revoke use exact ABI bytes and explicit execution
 python,,create_builder_api_key,create_builder_key,tested,"key management reuses credentials, checks builder keys and releases the host scope"
 python,,credentials,,open,
 python,,delete_api_key,delete_api_key,tested,"key management reuses credentials, checks builder keys and releases the host scope"
 python,,environment,,open,
-python,,execute_transaction,,open,
+python,,execute_transaction,execute_transaction,tested,transaction execution sequences EOA calls and validates the whole batch before dispatch
 python,,fetch_api_keys,api_keys,tested,"key management reuses credentials, checks builder keys and releases the host scope"
 python,,fetch_builder_api_keys,builder_keys,tested,"key management reuses credentials, checks builder keys and releases the host scope"
 python,,fetch_rfq_status,,open,

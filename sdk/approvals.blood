@@ -1,0 +1,113 @@
+namespace polymarket
+
+@derive(Copy, Eq, Show)
+pub enum Standard { Erc20, Erc1155 }
+pub struct Approval { pub token: Address, pub spender: Address, pub standard: Standard }
+pub struct TradingApprovals { pub missing: Vec<Approval> }
+pub fn TradingApprovals.complete(a: TradingApprovals) -> bool { a.missing.is_empty() }
+
+priv fn same_address(a: Address, b: Address) -> bool {
+    std.text.lower(a.value) == std.text.lower(b.value)
+}
+pub fn Contracts.approvals(c: Contracts) -> Vec<Approval> {
+    let list: Vec<Approval> = []
+    let exchanges = [
+        c.standard_exchange.clone(), c.neg_risk_exchange.clone(),
+        c.collateral_adapter.clone(), c.neg_risk_collateral_adapter.clone(),
+    ]
+    for spender in exchanges {
+        list.push(Approval { token: c.collateral_token.clone(), spender: spender.clone(), standard: .Erc20 })
+    }
+    for spender in [c.protocol_v2_router.clone(), c.exchange_v3.clone(), c.perps_deposit_contract.clone()] {
+        list.push(Approval { token: c.collateral_token.clone(), spender: spender.clone(), standard: .Erc20 })
+    }
+    for spender in exchanges {
+        list.push(Approval { token: c.conditional_tokens.clone(), spender: spender.clone(), standard: .Erc1155 })
+    }
+    for spender in [c.auto_redeem_operator.clone(), c.binary_module.clone(), c.neg_risk_module.clone()] {
+        list.push(Approval { token: c.conditional_tokens.clone(), spender: spender.clone(), standard: .Erc1155 })
+    }
+    for spender in [c.protocol_v2_router.clone(), c.exchange_v3.clone(), c.auto_redeem_operator.clone()] {
+        list.push(Approval { token: c.position_manager.clone(), spender: spender.clone(), standard: .Erc1155 })
+    }
+    list
+}
+priv fn indexed_approval(rows: std.json.DocNode, a: Approval) -> bool fails { Error } {
+    let it = array(rows)?
+    let seen = false
+    let approved = false
+    while it.next(rows) is .Some(row) {
+        let token = wire_string(row, "token")?
+        let spender = wire_string(row, "spender")?
+        if std.text.lower(token) != std.text.lower(a.token.value) || std.text.lower(spender) != std.text.lower(a.spender.value) { continue }
+        if seen { fail .Schema("duplicate approval") }
+        seen = true
+        let standard = required(row, "standard")?
+        approved = boolean(row, "approved")?
+        match a.standard {
+            .Erc20 => {
+                if standard != "ERC20" { fail .Schema("ERC20 approval") }
+                let s = wire_string(row, "amount")?
+                if s != "max" {
+                    if s.len() > 1 && s.starts_with("0") { fail .Schema("approval amount") }
+                    let value = Units.parse(s) catch { _ => fail .Schema("approval amount") }
+                    approved = approved && value == Units.maximum()
+                }
+            },
+            .Erc1155 => if standard != "ERC1155" { fail .Schema("ERC1155 approval") },
+        }
+    }
+    if !seen { fail .Schema("missing approval row") }
+    approved
+}
+pub fn parse_trading_approvals(c: Contracts, wallet: Address, body: str) -> TradingApprovals fails { Error } {
+    let doc = document(body)?
+    let n = field(doc.root(), "data")?
+    if !same_address(address_field(n, "address")?, wallet) || integer(n, "chain_id")? != c.chain_id {
+        fail .Schema("approval wallet or chain")
+    }
+    let rows = field(n, "contracts")?
+    let missing: Vec<Approval> = []
+    for a in c.approvals() { if !indexed_approval(rows, a)? { missing.push(a.clone()) } }
+    TradingApprovals { missing }
+}
+pub fn fetch_trading_approvals_state(c: Contracts, wallet: Address) -> TradingApprovals needs { Http } fails { Error } {
+    parse_trading_approvals(c, wallet, user_data("approvals", wallet)?)?
+}
+priv fn approval_check(a: Approval, owner: Address) -> Call needs { EthereumHash } {
+    let method = match a.standard {
+        .Erc20 => "allowance(address,address)", .Erc1155 => "isApprovedForAll(address,address)",
+    }
+    encode_call(a.token, method, "${address_word(owner)}${address_word(a.spender)}")
+}
+pub fn prepare_trading_approvals(c: Contracts, wallet: Address) -> Vec<Call> needs { EthereumHash, ChainReader } fails { Error } {
+    let pairs = c.approvals()
+    let checks = pairs.map { a => approval_check(a, wallet) }
+    let results = ChainReader.batch(c.chain_id, checks)?
+    if results.len() != pairs.len() { fail .Schema("approval result count") }
+    let calls: Vec<Call> = []
+    for i in 0..pairs.len() {
+        let a = pairs[i]
+        match a.standard {
+            .Erc20 => {
+                if abi_uint(results[i])? < uint.U256.MAX { calls.push(Call.approve(a.token, a.spender, Units.maximum())) }
+            },
+            .Erc1155 => {
+                if !abi_bool(results[i])? { calls.push(Call.approve_all(a.token, a.spender, true)) }
+            },
+        }
+    }
+    calls
+}
+/// Grants maximum allowance and approval for all for missing pairs. Confirm
+/// each EOA transaction in sequence. Relayed accounts use one batch.
+pub fn setup_trading_approvals(c: Contracts, wallet: Wallet) needs { ChainReader, WalletExecution, EthereumHash } fails { Error } {
+    let calls = prepare_trading_approvals(c, wallet.funder)?
+    if calls.is_empty() { return }
+    let label = "Trading setup approvals"
+    if wallet.kind == .Eoa {
+        for call in calls { let _ = execute_calls(c, wallet, [call.clone()], label)?.wait()? }
+    } else {
+        let _ = execute_calls(c, wallet, move calls, label)?.wait()?
+    }
+}
