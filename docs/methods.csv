@@ -17,9 +17,9 @@ analytics,listBiggestWinners,list_biggest_winners,winners,partial,rankings keep 
 analytics,listBuilderLeaderboard,list_builder_leaderboard,builders,partial,rankings keep trader and builder values distinct
 analytics,listBuilderTrades,list_builder_trades,builder_trades,tested,"builder trade cursor, exact basis points and legacy trade time"
 analytics,listTraderLeaderboard,list_trader_leaderboard,traders,partial,rankings keep trader and builder values distinct
-base,beginAuthentication,create,,open,
+base,beginAuthentication,create,begin_authentication,tested,"key management reuses credentials, checks builder keys and releases the host scope"
 base,closeSubscriptions,close,stream,partial,every session exit invalidates downstream state before retry or return
-base,endAuthentication,end_authentication,,open,
+base,endAuthentication,end_authentication,end_authentication,tested,"key management reuses credentials, checks builder keys and releases the host scope"
 base,extend,,,open,
 base,isPublicClient,,,open,
 base,isSecureClient,,,open,
@@ -178,13 +178,13 @@ wallet,redeemPositions,redeem_positions,,open,
 wallet,setupTradingApprovals,setup_trading_approvals,,open,
 wallet,splitPosition,split_position,,open,
 wallet,transferErc20,transfer_erc20,,open,
-python,,create_builder_api_key,,open,
+python,,create_builder_api_key,create_builder_key,tested,"key management reuses credentials, checks builder keys and releases the host scope"
 python,,credentials,,open,
-python,,delete_api_key,,open,
+python,,delete_api_key,delete_api_key,tested,"key management reuses credentials, checks builder keys and releases the host scope"
 python,,environment,,open,
 python,,execute_transaction,,open,
-python,,fetch_api_keys,,open,
-python,,fetch_builder_api_keys,,open,
+python,,fetch_api_keys,api_keys,tested,"key management reuses credentials, checks builder keys and releases the host scope"
+python,,fetch_builder_api_keys,builder_keys,tested,"key management reuses credentials, checks builder keys and releases the host scope"
 python,,fetch_rfq_status,,open,
 python,,get_balance_allowance,balance,partial,read-only account boundary uses injected time and keeps error bodies private
 python,,get_builder_fee_rates,builder_rates,tested,"builder trade cursor, exact basis points and legacy trade time"
@@ -196,7 +196,7 @@ python,,is_gasless_ready,,open,
 python,,list_user_earnings_and_markets_config,,open,
 python,,list_user_earnings_for_day,,open,
 python,,merge_multiple_positions,,open,
-python,,revoke_builder_api_key,,open,
+python,,revoke_builder_api_key,revoke_builder_key,tested,"key management reuses credentials, checks builder keys and releases the host scope"
 python,,setup_gasless_wallet,,open,
 python,,signer,,open,
 python,,wallet,,open,

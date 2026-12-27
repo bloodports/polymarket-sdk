@@ -28,7 +28,7 @@ pub service WalletSigner {
     fn attest(request: Attestation) -> std.Redacted<str> fails { Error }
 }
 
-@derive(Copy)
+@derive(Copy, Eq)
 pub enum Method { Get, Post, Delete, Patch }
 pub fn signing_input(timestamp_s: u64, method: Method, path: str, body: str) -> str fails { Error } {
     if !path.starts_with("/") || path.contains("?") || path.contains("#") { fail .Invalid("signing path") }
@@ -50,13 +50,40 @@ pub service AccountHttp {
     fn get(target: str, timestamp_s: u64, auth: Authorization) -> Response fails { Error }
 }
 
-priv fn account_read(path: str, query_string: str) -> str needs { AccountSigner, AccountHttp, std.sys.Clock } fails { Error } {
+priv fn seconds_now() -> u64 needs { std.sys.Clock } fails { Error } {
     let ns = std.sys.Clock.wall().ns
     if ns < 0 { fail .Invalid("wall clock") }
-    let seconds = ns.to_u64() / 1000000000
+    ns.to_u64() / 1000000000
+}
+priv fn account_body(move response: Response) -> str fails { Error } {
+    if response.status < 200 || response.status >= 300 { fail .AccountStatus(response.status) }
+    response.body
+}
+priv fn account_read(path: str, query_string: str) -> str needs { AccountSigner, AccountHttp, std.sys.Clock } fails { Error } {
+    let seconds = seconds_now()?
     let payload = signing_input(seconds, .Get, path, "")?
     let auth = AccountSigner.authorize(seconds, payload)?
     let response = AccountHttp.get("$path$query_string", seconds, auth)?
-    if response.status < 200 || response.status >= 300 { fail .AccountStatus(response.status) }
-    response.body
+    account_body(move response)?
+}
+
+/// Account commands require a separate host capability. The adapter must send
+/// exactly these body bytes, without re-encoding, redirecting or retrying.
+pub struct AuthorizedRequest {
+    pub method: Method, pub target: str, pub timestamp_s: u64,
+    pub body: std.Redacted<str>, pub auth: Authorization,
+}
+pub service AccountCommands {
+    fn send(request: AuthorizedRequest) -> Response fails { Error }
+}
+priv fn authorized_request(method: Method, path: str, query_string: str, move body: str) -> AuthorizedRequest needs { AccountSigner, std.sys.Clock } fails { Error } {
+    let timestamp_s = seconds_now()?
+    let payload = signing_input(timestamp_s, method, path, body)?
+    let auth = AccountSigner.authorize(timestamp_s, payload)?
+    AuthorizedRequest { method, target: "$path$query_string", timestamp_s, body: std.Redacted.new(move body), auth }
+}
+priv fn command(method: Method, path: str, query_string: str, move body: str) -> str needs { AccountSigner, AccountCommands, std.sys.Clock } fails { Error } {
+    let request = authorized_request(method, path, query_string, move body)?
+    let response = AccountCommands.send(request)?
+    account_body(move response)?
 }
