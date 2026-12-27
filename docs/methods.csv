@@ -15,7 +15,7 @@ account,listPositions,list_positions,list_positions,partial,data pages retain fi
 analytics,fetchBuilderVolume,get_builder_volumes,builder_volume,partial,builder history and oracle price codes retain wire meaning
 analytics,listBiggestWinners,list_biggest_winners,winners,partial,rankings keep trader and builder values distinct
 analytics,listBuilderLeaderboard,list_builder_leaderboard,builders,partial,rankings keep trader and builder values distinct
-analytics,listBuilderTrades,list_builder_trades,,open,
+analytics,listBuilderTrades,list_builder_trades,builder_trades,tested,"builder trade cursor, exact basis points and legacy trade time"
 analytics,listTraderLeaderboard,list_trader_leaderboard,traders,partial,rankings keep trader and builder values distinct
 base,beginAuthentication,create,,open,
 base,closeSubscriptions,close,stream,partial,every session exit invalidates downstream state before retry or return
@@ -65,11 +65,11 @@ discovery,listTeams,list_teams,list_teams,partial,Gamma offsets and path compone
 discovery,search,search,search,partial,search cap retains has_more and profile is nullable
 perps,depositToPerps,deposit_to_perps,,open,
 perps,fetchPerpsBook,fetch_perps_book,perps_book,tested,perpetual books have constrained depth and prices above one
-perps,fetchPerpsBuilderStatus,fetch_perps_builder_status,,open,
+perps,fetchPerpsBuilderStatus,fetch_perps_builder_status,perps_builder,tested,perps builder admission and registration are independent
 perps,fetchPerpsFees,fetch_perps_fees,perps_fees,tested,perpetual instruments and rates preserve decimals and new categories
 perps,fetchPerpsInstruments,fetch_perps_instruments,perps_instruments,tested,perpetual instruments and rates preserve decimals and new categories
 perps,fetchPerpsPositionSnapshots,fetch_perps_position_snapshots,,open,
-perps,fetchPerpsRegistration,fetch_perps_registration,,open,
+perps,fetchPerpsRegistration,fetch_perps_registration,perps_registered,tested,perps builder admission and registration are independent
 perps,fetchPerpsTicker,fetch_perps_ticker,perps_ticker,tested,ticker joins statistics by instrument and detects an empty result
 perps,fetchPerpsTickers,fetch_perps_tickers,perps_tickers,tested,ticker joins statistics by instrument and detects an empty result
 perps,listPerpsCandles,list_perps_candles,perps_candles,tested,perps cursors advance by candle width and retreat for funding rates
@@ -187,7 +187,7 @@ python,,fetch_api_keys,,open,
 python,,fetch_builder_api_keys,,open,
 python,,fetch_rfq_status,,open,
 python,,get_balance_allowance,balance,partial,read-only account boundary uses injected time and keeps error bodies private
-python,,get_builder_fee_rates,,open,
+python,,get_builder_fee_rates,builder_rates,tested,"builder trade cursor, exact basis points and legacy trade time"
 python,,get_order_scoring,,open,
 python,,get_orders_scoring,,open,
 python,,get_reward_percentages,,open,

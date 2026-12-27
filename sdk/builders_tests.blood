@@ -1,0 +1,54 @@
+namespace polymarket
+
+// Trade fields and epoch cases adapted from @polymarket/bindings
+// clob/builder.test.ts. See THIRD_PARTY_NOTICES.
+priv layer Attribution: Http {
+    fn get(api: Api, path: str) -> Response fails { Error } {
+        let c = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        let a = "0x0000000000000000000000000000000000000001"
+        let body = if api == .Clob && path == "/builder/trades?after=1&asset_id=1&before=2&builder_code=$c&id=x%2By&next_cursor=QQ%3D%3D" {
+            r#"{"next_cursor":"LTE=","data":[{"id":"trade-1","tradeType":"TAKER","takerOrderHash":"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","builder":"builder-code","market":"0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","assetId":"1","side":"BUY","size":"1.5","sizeUsdc":"0.75","price":"0.5","status":"TRADE_STATUS_CONFIRMED","outcome":"Yes","outcomeIndex":0,"owner":"owner-1","maker":"0xcccccccccccccccccccccccccccccccccccccccc","transactionHash":"0xdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd","bucketIndex":7,"fee":"0","feeUsdc":"0.01","matchTime":"1777996829","createdAt":"2026-05-05T16:00:30.00756Z"}]}"#
+        } else if api == .Clob && path == "/fees/builder-fees/$c" {
+            r#"{"builder_maker_fee_rate_bps":3,"builder_taker_fee_rate_bps":"15.00"}"#
+        } else if api == .Perps && path == "/v1/info/registered?address=$a" {
+            r#"{"registered":true}"#
+        } else if api == .Perps && path == "/v1/info/builder?address=$a" {
+            r#"{"address":"0x0000000000000000000000000000000000000001","registered":true,"enabled":false,"admission_enabled":true,"max_fee_rate":"0.001"}"#
+        } else { return Response { status: 404, body: "unknown" } }
+        Response { status: 200, body }
+    }
+}
+
+test "builder trade cursor, exact basis points and legacy trade time" {
+    provide { Attribution } {
+        let c = BuilderCode.parse("0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")?
+        let page = builder_trades(code: c.clone(), asset_id: .Some(AssetId.parse("1")?), after: .Some("1"), before: .Some("2"), id: .Some("x+y"), cursor: .Some("QQ=="))?
+        assert page.items[0].matched_at.ns == 1777996829000000000
+        assert page.items[0].created_at == .Some("2026-05-05T16:00:30.00756Z")
+        assert page.next.is_none()
+        let rates = builder_rates(c)?
+        assert rates.maker.text() == "0.0003" && rates.taker.text() == "0.001500"
+        let unknown = BuilderCode.parse("0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")?
+        assert (try builder_rates(unknown)) is .Err(.Invalid(_))
+        assert (try builder_trades(code: unknown.clone(), cursor: .Some("LTE="))) is .Err(.Invalid(_))
+    }
+}
+test "CLOB mixed epoch units retain microseconds" {
+    assert clob_time("1777996829000")? == clob_time("1777996829")?
+    assert clob_time("1777996829000001")? == clob_time("2026-05-05T16:00:29.000001Z")?
+    assert (try clob_time("18446744073709551615")).is_err()
+    assert (try clob_time("yesterday")).is_err()
+}
+test "basis point scaling preserves integral units" (seed: u64) {
+    let n = seed % 10000000
+    assert Decimal.parse("$n")?.from_bps()?.atoms(4)? == n
+}
+test "perps builder admission and registration are independent" {
+    provide { Attribution } {
+        let a = Address.parse("0x0000000000000000000000000000000000000001")?
+        assert perps_registered(a)?
+        let builder = perps_builder(a)?
+        assert !builder.enabled && builder.admission_enabled
+        assert builder.max_fee_rate.text() == "0.001"
+    }
+}

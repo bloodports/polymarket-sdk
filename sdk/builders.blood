@@ -1,0 +1,117 @@
+namespace polymarket
+
+@derive(Eq, Show)
+pub struct BuilderCode { priv value: str }
+pub fn BuilderCode.parse(s: str) -> BuilderCode fails { Error } {
+    if s.len() != 66 || !valid_hex(s) { fail .Invalid("builder code") }
+    BuilderCode { value: s.clone() }
+}
+pub fn BuilderCode.text(c: BuilderCode) -> str { c.value.clone() }
+
+/// Exact decimal point shift with no intermediate multiplication or division.
+pub fn Decimal.from_bps(bps: Decimal) -> Decimal fails { Error } {
+    let v = bps.text()
+    let data = v[0..bps.point].clone()
+    if bps.scale() > 0 { data.push(v[bps.point + 1..v.len()]) }
+    if bps.point > 4 {
+        let i = bps.point - 4
+        return Decimal.parse("${data[0..i]}.${data[i..data.len()]}")?
+    }
+    let zeros = "0000"
+    Decimal.parse("0.${zeros[0..4 - bps.point]}$data")?
+}
+pub struct BuilderRates { pub maker: Decimal, pub taker: Decimal }
+pub fn builder_rates(code: BuilderCode) -> BuilderRates needs { Http } fails { Error } {
+    if code.text() == "0x0000000000000000000000000000000000000000000000000000000000000000" {
+        fail .Invalid("builder code is zero")
+    }
+    let body = fetch(.Clob, "/fees/builder-fees/${code.text()}") catch {
+        Error.Api { status: 404, .. } => fail .Invalid("unknown builder"),
+        e => fail e,
+    }
+    let doc = document(body)?
+    let row = doc.root()
+    BuilderRates {
+        maker: amount(required(row, "builder_maker_fee_rate_bps")?)?.from_bps()?,
+        taker: amount(required(row, "builder_taker_fee_rate_bps")?)?.from_bps()?,
+    }
+}
+
+/// CLOB legacy matches can be seconds, milliseconds, microseconds or RFC 3339.
+pub fn clob_time(raw: str) -> std.time.Timestamp fails { Error } {
+    if !digits(raw) {
+        return std.time.parse_rfc3339(raw) catch { _ => fail .Schema("timestamp") }
+    }
+    let value = std.num.parse_u64(raw) catch { _ => fail .Schema("timestamp") }
+    let scale: u64 = if value < 1000000000000 { 1000000000 } else if value < 1000000000000000 { 1000000 } else { 1000 }
+    if value > 9223372036854775807 / scale { fail .Schema("timestamp range") }
+    std.time.Timestamp { ns: (value * scale).to_i64() }
+}
+
+pub struct BuilderTrades {
+    pub code: BuilderCode, pub asset_id: Option<AssetId> = .None, pub condition_id: Option<ConditionId> = .None,
+    pub after: Option<str> = .None, pub before: Option<str> = .None,
+    pub id: Option<str> = .None, pub cursor: Option<str> = .None,
+}
+pub struct BuilderTrade {
+    pub id: str, pub trade_type: str, pub taker_order_hash: str, pub builder: str,
+    pub condition_id: ConditionId, pub asset_id: AssetId, pub side: TradeSide,
+    pub size: Decimal, pub usdc_size: Decimal, pub price: Price, pub status: str, pub outcome: str,
+    pub outcome_index: u64, pub owner: str, pub maker: str, pub transaction_hash: str,
+    pub matched_at: std.time.Timestamp, pub bucket: u64, pub fee: Decimal, pub fee_usdc: Decimal,
+    pub message: Option<str>, pub created_at: Option<str>, pub updated_at: Option<str>,
+}
+priv fn builder_trade(n: std.json.DocNode) -> BuilderTrade fails { Error } {
+    BuilderTrade {
+        id: required(n, "id")?, trade_type: required(n, "tradeType")?, taker_order_hash: required(n, "takerOrderHash")?,
+        builder: required(n, "builder")?, condition_id: condition(required(n, "market")?)?,
+        asset_id: asset(required(n, "assetId")?)?, side: trade_side(required(n, "side")?),
+        size: amount(required(n, "size")?)?, usdc_size: amount(required(n, "sizeUsdc")?)?,
+        price: price(required(n, "price")?)?, status: required(n, "status")?, outcome: scalar(field(n, "outcome")?)?,
+        outcome_index: integer(n, "outcomeIndex")?, owner: required(n, "owner")?, maker: required(n, "maker")?,
+        transaction_hash: scalar(field(n, "transactionHash")?)?, matched_at: clob_time(required(n, "matchTime")?)?,
+        bucket: integer(n, "bucketIndex")?, fee: amount(required(n, "fee")?)?, fee_usdc: amount(required(n, "feeUsdc")?)?,
+        message: optional(n, "err_msg")?, created_at: optional(n, "createdAt")?, updated_at: optional(n, "updatedAt")?,
+    }
+}
+priv fn clob_page<T>(body: str, cursor: Option<str>, parse: std.json.DocNode -> Result<T, Error>) -> Page<T> fails { Error } {
+    let doc = document(body)?
+    let n = doc.root()
+    let c = required(n, "next_cursor")?
+    if cursor == .Some(c.clone()) { fail .Pagination("stalled CLOB cursor") }
+    Page { items: collect(field(n, "data")?, parse)?, next: if c == "LTE=" { .None } else { .Some(c) } }
+}
+priv fn clob_cursor(c: Option<str>) fails { Error } {
+    check_cursor(c)?
+    if c == .Some("LTE=") { fail .Invalid("terminal CLOB cursor") }
+}
+pub fn builder_trades(q: BuilderTrades) -> Page<BuilderTrade> needs { Http } fails { Error } {
+    clob_cursor(q.cursor)?
+    let p = Query {}
+    p.maybe("after", q.after)
+    if q.asset_id is .Some(id) { p.add("asset_id", id.text()) }
+    p.maybe("before", q.before)
+    p.add("builder_code", q.code.text())
+    p.maybe("id", q.id)
+    if q.condition_id is .Some(m) { p.add("market", m.text()) }
+    p.maybe("next_cursor", q.cursor)
+    clob_page(fetch(.Clob, "/builder/trades${p.suffix()}")?, q.cursor, { row => try builder_trade(row) })?
+}
+
+pub struct PerpsBuilder {
+    pub address: Address, pub registered: bool, pub enabled: bool, pub admission_enabled: bool, pub max_fee_rate: Decimal,
+}
+pub fn perps_builder(address: Address) -> PerpsBuilder needs { Http } fails { Error } {
+    let doc = document(fetch(.Perps, "/v1/info/builder?address=${address.text()}")?)?
+    let n = doc.root()
+    let key = required(n, "address")?
+    if std.text.lower(key) != std.text.lower(address.text()) { fail .Schema("builder address mismatch") }
+    PerpsBuilder {
+        address: address.clone(), registered: boolean(n, "registered")?, enabled: boolean(n, "enabled")?,
+        admission_enabled: boolean(n, "admission_enabled")?, max_fee_rate: amount(required(n, "max_fee_rate")?)?,
+    }
+}
+pub fn perps_registered(address: Address) -> bool needs { Http } fails { Error } {
+    let doc = document(fetch(.Perps, "/v1/info/registered?address=${address.text()}")?)?
+    boolean(doc.root(), "registered")?
+}
