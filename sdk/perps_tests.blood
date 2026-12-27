@@ -1,0 +1,49 @@
+namespace polymarket
+
+// Reduced public responses from /v1/info. The negative rate and the
+// unrecognized category exercise signs and forwards compatibility.
+priv layer PerpsInfo: Http {
+    fn get(api: Api, path: str) -> Response fails { Error } {
+        if api != .Perps { fail .Transport("unexpected service") }
+        let body = match path {
+            "/v1/info/instruments?instrument_id=1&category=next%2Findex" => r#"[{"instrument_id":1,"instrument_type":"perpetual","category":"next/index","isolated_only":false,"symbol":"SP500-USD","display_symbol":"USA500-USD","close_only":false,"post_only":false,"base_asset":"SP500","quote_asset":"pUSD","funding_interval":"1h","quantity_decimals":5,"price_decimals":1,"price_bounds":"0.02","liquidation_fee":"0.01","max_order_count":200,"min_notional":"10","max_market_notional":"1000000","max_limit_notional":"5000000","max_leverage":50,"risk_tiers":[{"lower_bound":"0","max_leverage":50}],"ui_live_time":1785542400000,"fee_override":null,"funding_multiplier":null,"logo":{"light":"light.svg","dark":"dark.svg"}}]"#,
+            "/v1/info/fees" => r#"{"fee_schedule":[{"instrument_type":"perpetual","category":"equity","taker_fee_rate":"0.0005","maker_fee_rate":"0.0002","tiers":[{"min_volume_30d":"1000000000","taker_fee_rate":"0.0002","maker_fee_rate":"-0.0001"}]}]}"#,
+            "/v1/info/book?instrument_id=1&depth=100" => r#"{"instrument_id":1,"bids":[["7404.5","1.07017"]],"asks":[["7404.6","0.3"]],"timestamp":1798394465427,"sequence":151062772077}"#,
+            "/v1/info/tickers?instrument_id=1" => r#"[{"instrument_id":1,"symbol":"SP500-USD","index_price":"7403.53192","mark_price":"7403.9","last_price":"7405.8","mid_price":"7403.6","open_interest":"115.84939","funding_rate":"-0.00000625","next_funding":1798394400000,"timestamp":1798393560866}]"#,
+            "/v1/info/statistics?instrument_id=1" => r#"[{"instrument_id":2,"volume":"3","open_price":"2","klines":[]},{"instrument_id":1,"volume":"250228.102984","open_price":"7400.6","klines":[]}]"#,
+            "/v1/info/tickers?instrument_id=2" | "/v1/info/statistics?instrument_id=2" => "[]",
+            _ => fail .Transport("unexpected request"),
+        }
+        Response { status: 200, body }
+    }
+}
+test "perpetual instruments and rates preserve decimals and new categories" {
+    provide { PerpsInfo } {
+        let instruments = perps_instruments(.Some(1), .Some("next/index"))?
+        assert instruments[0].category == "next/index"
+        assert instruments[0].risk_tiers[0].max_leverage == 50
+        assert instruments[0].live_ms == .Some(1785542400000)
+        assert perps_fees()?[0].tiers[0].rates.maker.text() == "-0.0001"
+        assert (try perps_instruments(.None, .Some(""))).is_err()
+    }
+}
+test "perpetual books have constrained depth and prices above one" {
+    provide { PerpsInfo } {
+        assert PerpsDepth.check(20).is_none()
+        assert PerpsDepth.check(1000).is_some()
+        let b = perps_book(1)?
+        assert b.sequence == 151062772077
+        assert b.bids[0].price.text() == "7404.5"
+        assert b.asks[0].quantity.text() == "0.3"
+        assert (try perps_level(document("[1]")?.root())).is_err()
+    }
+}
+test "ticker joins statistics by instrument and detects an empty result" {
+    provide { PerpsInfo, std.tasks.Tasks.Deterministic } {
+        let value = perps_ticker(1)?
+        assert value.funding_rate.text() == "-0.00000625"
+        assert value.open_price is .Some(p) && p.text() == "7400.6"
+        assert value.volume_24h is .Some(v) && v.text() == "250228.102984"
+        assert (try perps_ticker(2)) is .Err(.Schema(_))
+    }
+}

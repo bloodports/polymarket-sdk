@@ -1,0 +1,179 @@
+namespace polymarket
+
+/// Experimental perpetuals have unbounded prices and signed rates. Never
+/// interpret one as a binary outcome probability.
+pub struct RiskTier { pub lower_bound: Decimal, pub max_leverage: u64 }
+pub struct PerpsSettlement {
+    pub sequence: u64, pub timestamp_ms: u64, pub price: Decimal, pub insurance_debit: SignedAmount,
+}
+pub struct PerpsRates { pub taker: SignedAmount, pub maker: SignedAmount }
+pub struct FeeOverride {
+    pub start_ms: u64, pub end_ms: Option<u64>, pub tiers: Vec<PerpsRates>,
+}
+pub struct FundingMultiplier {
+    pub start_ms: u64, pub end_ms: Option<u64>, pub multiplier: SignedAmount,
+}
+pub struct Instrument {
+    pub id: u64, pub instrument_type: str, pub category: str, pub symbol: str, pub display_symbol: Option<str>,
+    pub close_only: bool, pub post_only: bool, pub isolated_only: bool,
+    pub base: str, pub quote: str, pub funding_interval: str,
+    pub quantity_decimals: u64, pub price_decimals: u64, pub price_bounds: Decimal,
+    pub liquidation_fee: Decimal, pub max_order_count: u64, pub min_notional: Decimal,
+    pub max_market_notional: Decimal, pub max_limit_notional: Decimal,
+    pub max_leverage: u64, pub risk_tiers: Vec<RiskTier>, pub live_ms: Option<u64>,
+    pub settlement: Option<PerpsSettlement>, pub override_rates: Option<FeeOverride>,
+    pub multiplier: Option<FundingMultiplier>, pub logo_light: Option<str>, pub logo_dark: Option<str>,
+}
+priv fn positive(n: std.json.DocNode, key: str) -> u64 fails { Error } {
+    let v = integer(n, key)?
+    if v == 0 { fail .Schema(key.clone()) }
+    v
+}
+priv fn risk_tier(n: std.json.DocNode) -> RiskTier fails { Error } {
+    RiskTier { lower_bound: amount(required(n, "lower_bound")?)?, max_leverage: positive(n, "max_leverage")? }
+}
+priv fn perps_rates(n: std.json.DocNode) -> PerpsRates fails { Error } {
+    PerpsRates { taker: signed(required(n, "taker_fee_rate")?)?, maker: signed(required(n, "maker_fee_rate")?)? }
+}
+priv fn instrument(n: std.json.DocNode) -> Instrument fails { Error } {
+    let settlement: Option<PerpsSettlement> = .None
+    if n.get("settlement") is .Some(row) && !row.is_null() {
+        settlement = .Some(PerpsSettlement {
+            sequence: integer(row, "sequence")?, timestamp_ms: integer(row, "timestamp")?,
+            price: amount(required(row, "price")?)?, insurance_debit: signed(required(row, "insurance_debit")?)?,
+        })
+    }
+    let override_rates: Option<FeeOverride> = .None
+    if n.get("fee_override") is .Some(row) && !row.is_null() {
+        override_rates = .Some(FeeOverride {
+            start_ms: integer(row, "start_time")?, end_ms: optional_uint(row, "end_time")?,
+            tiers: collect(field(row, "tiers")?, { r => try perps_rates(r) })?,
+        })
+    }
+    let multiplier: Option<FundingMultiplier> = .None
+    if n.get("funding_multiplier") is .Some(row) && !row.is_null() {
+        multiplier = .Some(FundingMultiplier {
+            start_ms: integer(row, "start_time")?, end_ms: optional_uint(row, "end_time")?,
+            multiplier: signed(required(row, "multiplier")?)?,
+        })
+    }
+    let light: Option<str> = .None
+    let dark: Option<str> = .None
+    if n.get("logo") is .Some(row) && !row.is_null() {
+        light = .Some(required(row, "light")?)
+        dark = .Some(required(row, "dark")?)
+    }
+    Instrument {
+        id: integer(n, "instrument_id")?, instrument_type: required(n, "instrument_type")?,
+        category: required(n, "category")?, symbol: required(n, "symbol")?, display_symbol: optional(n, "display_symbol")?,
+        close_only: flag(n, "close_only")? ?? false, post_only: flag(n, "post_only")? ?? false,
+        isolated_only: boolean(n, "isolated_only")?, base: required(n, "base_asset")?, quote: required(n, "quote_asset")?,
+        funding_interval: required(n, "funding_interval")?, quantity_decimals: integer(n, "quantity_decimals")?,
+        price_decimals: integer(n, "price_decimals")?, price_bounds: amount(required(n, "price_bounds")?)?,
+        liquidation_fee: amount(required(n, "liquidation_fee")?)?, max_order_count: positive(n, "max_order_count")?,
+        min_notional: amount(required(n, "min_notional")?)?, max_market_notional: amount(required(n, "max_market_notional")?)?,
+        max_limit_notional: amount(required(n, "max_limit_notional")?)?, max_leverage: positive(n, "max_leverage")?,
+        risk_tiers: collect(field(n, "risk_tiers")?, { r => try risk_tier(r) })?, live_ms: optional_uint(n, "ui_live_time")?,
+        settlement, override_rates, multiplier, logo_light: light, logo_dark: dark,
+    }
+}
+priv fn instrument_query(id: Option<u64>) -> str {
+    if id is .Some(value) { return "?instrument_id=$value" }
+    ""
+}
+pub fn perps_instruments(id: Option<u64> = .None, category: Option<str> = .None) -> Vec<Instrument> needs { Http } fails { Error } {
+    let suffix = instrument_query(id)
+    if category is .Some(value) {
+        if value.is_empty() { fail .Invalid("category") }
+        suffix.push(if suffix.is_empty() { "?" } else { "&" })
+        suffix.push("category=")
+        suffix.push(component(value))
+    }
+    let doc = document(fetch(.Perps, "/v1/info/instruments$suffix")?)?
+    collect(doc.root(), { n => try instrument(n) })?
+}
+
+pub struct PerpsFeeTier { pub min_volume_30d: Decimal, pub rates: PerpsRates }
+pub struct PerpsFees { pub instrument_type: str, pub category: str, pub rates: PerpsRates, pub tiers: Vec<PerpsFeeTier> }
+priv fn perps_fee_tier(n: std.json.DocNode) -> PerpsFeeTier fails { Error } {
+    PerpsFeeTier { min_volume_30d: amount(required(n, "min_volume_30d")?)?, rates: perps_rates(n)? }
+}
+priv fn perps_fee(n: std.json.DocNode) -> PerpsFees fails { Error } {
+    PerpsFees {
+        instrument_type: required(n, "instrument_type")?, category: required(n, "category")?,
+        rates: perps_rates(n)?, tiers: collect(field(n, "tiers")?, { r => try perps_fee_tier(r) })?,
+    }
+}
+pub fn perps_fees() -> Vec<PerpsFees> needs { Http } fails { Error } {
+    let doc = document(fetch(.Perps, "/v1/info/fees")?)?
+    collect(field(doc.root(), "fee_schedule")?, { n => try perps_fee(n) })?
+}
+
+pub struct PerpsTicker {
+    pub instrument_id: u64, pub symbol: str, pub index_price: Decimal, pub mark_price: Decimal,
+    pub last_price: Decimal, pub mid_price: Decimal, pub open_interest: Decimal, pub funding_rate: SignedAmount,
+    pub next_funding_ms: u64, pub timestamp_ms: Option<u64>, pub open_price: Option<Decimal>, pub volume_24h: Option<Decimal>,
+}
+priv fn ticker(n: std.json.DocNode) -> PerpsTicker fails { Error } {
+    PerpsTicker {
+        instrument_id: integer(n, "instrument_id")?, symbol: required(n, "symbol")?,
+        index_price: amount(required(n, "index_price")?)?, mark_price: amount(required(n, "mark_price")?)?,
+        last_price: amount(required(n, "last_price")?)?, mid_price: amount(required(n, "mid_price")?)?,
+        open_interest: amount(required(n, "open_interest")?)?, funding_rate: signed(required(n, "funding_rate")?)?,
+        next_funding_ms: integer(n, "next_funding")?, timestamp_ms: optional_uint(n, "timestamp")?,
+        open_price: .None, volume_24h: .None,
+    }
+}
+pub fn perps_tickers(id: Option<u64> = .None) -> Vec<PerpsTicker> needs { Http, std.tasks.Tasks } fails { Error } {
+    let suffix = instrument_query(id)
+    let (ticks, stats) = all {
+        fetch(.Perps, "/v1/info/tickers$suffix")?,
+        fetch(.Perps, "/v1/info/statistics$suffix")?,
+    }
+    let data = document(ticks)?
+    let result = collect(data.root(), { row => try ticker(row) })?
+    let doc = document(stats)?
+    let n = doc.root()
+    let it = array(n)?
+    while it.next(n) is .Some(row) {
+        let key = integer(row, "instrument_id")?
+        let volume = amount(required(row, "volume")?)?
+        let open = amount(required(row, "open_price")?)?
+        for i in 0..result.len() {
+            if result[i].instrument_id == key {
+                result[i].open_price = .Some(open.clone())
+                result[i].volume_24h = .Some(volume.clone())
+            }
+        }
+    }
+    result
+}
+pub fn perps_ticker(id: u64) -> PerpsTicker needs { Http, std.tasks.Tasks } fails { Error } {
+    let rows = perps_tickers(.Some(id))?
+    for row in rows { if row.instrument_id == id { return row.clone() } }
+    fail .Schema("missing ticker")
+}
+
+pub struct PerpsLevel { pub price: Decimal, pub quantity: Decimal }
+pub struct PerpsBook {
+    pub instrument_id: u64, pub sequence: u64, pub timestamp_ms: u64,
+    pub bids: Vec<PerpsLevel>, pub asks: Vec<PerpsLevel>,
+}
+priv fn perps_level(n: std.json.DocNode) -> PerpsLevel fails { Error } {
+    if !n.is_array() || n.len() != 2 { fail .Schema("perps book level") }
+    PerpsLevel { price: amount(scalar(at(n, 0)?)?)?, quantity: amount(scalar(at(n, 1)?)?)? }
+}
+pub type PerpsDepth = u64 where self == 10 || self == 100 || self == 500 || self == 1000
+pub fn perps_book(id: u64, depth: PerpsDepth = 100) -> PerpsBook needs { Http } fails { Error } {
+    let path = "/v1/info/book?instrument_id=$id"
+    let d: u64 = depth
+    path.push("&depth=$d")
+    let doc = document(fetch(.Perps, path)?)?
+    let n = doc.root()
+    if integer(n, "instrument_id")? != id { fail .Schema("perps instrument mismatch") }
+    PerpsBook {
+        instrument_id: id, sequence: integer(n, "sequence")?, timestamp_ms: integer(n, "timestamp")?,
+        bids: collect(field(n, "bids")?, { r => try perps_level(r) })?,
+        asks: collect(field(n, "asks")?, { r => try perps_level(r) })?,
+    }
+}

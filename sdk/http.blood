@@ -1,13 +1,14 @@
 namespace polymarket
 
 @derive(Copy, Eq, Show)
-pub enum Api { Gamma, Clob, Data }
+pub enum Api { Gamma, Clob, Data, Perps }
 
 pub fn origin(api: Api) -> str {
     match api {
         .Gamma => "https://gamma-api.polymarket.com",
         .Clob => "https://clob.polymarket.com",
         .Data => "https://data-api.polymarket.com",
+        .Perps => "https://api.perpetuals.polymarket.com",
     }
 }
 
@@ -27,7 +28,7 @@ pub enum Error {
 
 pub struct Response { pub status: u64, pub body: str }
 
-pub service Http {
+pub shareable service Http {
     fn get(api: Api, path: str) -> Response fails { Error }
 }
 

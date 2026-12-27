@@ -55,3 +55,17 @@ priv fn collect<T>(rows: std.json.DocNode, parse: std.json.DocNode -> Result<T, 
     while it.next(rows) is .Some(row) { items.push(parse(row)?) }
     items
 }
+
+priv fn at(n: std.json.DocNode, index: u64) -> std.json.DocNode from { n } fails { Error } {
+    let .Some(v) = n.at(index) else { fail .Schema("tuple element") }
+    v
+}
+priv fn optional_uint(n: std.json.DocNode, key: str) -> Option<u64> fails { Error } {
+    let .Some(v) = n.get(key) else { return .None }
+    if v.is_null() { return .None }
+    .Some(integer(n, key)?)
+}
+priv fn boolean(n: std.json.DocNode, key: str) -> bool fails { Error } {
+    let .Some(b) = flag(n, key)? else { fail .Schema(key.clone()) }
+    b
+}
