@@ -1,0 +1,85 @@
+namespace polymarket
+
+// Vectors adapted from packages/client/src/actions/orders/{amounts,market}.test.ts.
+// Each expected pair is expressed in 10^-6 base units.
+priv fn amount_case(step: str, price: str, limit: str, buy: str) fails { Error } {
+    let tick = Tick.from_price(Price.parse(step)?)?
+    let p = Price.parse(price)?
+    let shares = Decimal.parse("12.3499999")?
+    let a = limit_amounts(tick, .Buy, p, shares)?
+    let b = limit_amounts(tick, .Sell, p, shares)?
+    assert a.offered.text() == limit && a.requested.text() == "12340000"
+    assert b.offered == a.requested && b.requested == a.offered
+    assert market_amounts(tick, .Sell, p, shares, true)? == b
+    let m = market_amounts(tick, .Buy, p, shares, true)?
+    assert m.requested.text() == buy && m.offered == b.offered
+}
+test "limit and market rounding at all six unified tick sizes" {
+    amount_case("0.1", "0.3", "3702000", "41133000")?
+    amount_case("0.01", "0.37", "4565800", "33351300")?
+    amount_case("0.005", "0.375", "4627500", "32906660")?
+    amount_case("0.0025", "0.3725", "4596650", "33127516")?
+    amount_case("0.001", "0.373", "4602820", "33083100")?
+    amount_case("0.0001", "0.3729", "4601586", "33091981")?
+    let size = Decimal.parse("2.01")?
+    assert limit_amounts(.Tenth, .Buy, Price.parse("0.5")?, size)?.offered.text() == "1005000"
+    assert market_amounts(.Cent, .Buy, Price.parse("0.07")?, Decimal.parse("1")?, true)?.requested.text() == "14285700"
+}
+test "protected buy checks effective execution bound after fee sizing" {
+    let price = Price.parse("0.7")?
+    let one = Decimal.parse("1")?
+    let gross = Decimal.parse("100")?
+    assert (try market_amounts(.Tenth, .Buy, price, one, true)) is .Err(.Invalid(_))
+    assert market_amounts(.BasisPoint, .Buy, price, one, true)?.requested.text() == "1428571"
+    let zero = Decimal.parse("0")?
+    let cap = BuyCap { max_spend: one.clone(), builder_rate: zero.clone(), platform_rate: zero.clone(), exponent: 0 }
+    assert (try market_amounts(.Tenth, .Buy, price, gross, true, .Some(cap.clone()))) is .Err(.Invalid(_))
+    assert market_amounts(.Tenth, .Buy, price, gross, true)?.offered.text() == "100000000"
+    assert (try market_amounts(.Cent, .Sell, price, gross, true, .Some(cap.clone()))) is .Err(.Invalid(_))
+    assert (try limit_amounts(.Cent, .Buy, price, Decimal.parse("0.0099")?)) is .Err(.Invalid(_))
+}
+test "buy caps account for platform and builder fees with exact rational arithmetic" {
+    let price = Price.parse("0.5")?
+    let ten = Decimal.parse("10")?
+    let cap = BuyCap {
+        max_spend: Decimal.parse("11")?, platform_rate: Decimal.parse("0.02")?,
+        exponent: 1, builder_rate: Decimal.parse("0")?,
+    }
+    assert market_amounts(.Cent, .Buy, price, ten, true, .Some(cap.clone()))?.offered.text() == "10000000"
+    cap.max_spend = ten.clone()
+    assert market_amounts(.Cent, .Buy, price, ten, true, .Some(cap.clone()))?.offered.text() == "9900000"
+    cap.builder_rate = Decimal.parse("0.01")?
+    assert market_amounts(.Cent, .Buy, price, ten, true, .Some(cap.clone()))?.offered.text() == "9800000"
+    cap.max_spend = Decimal.parse("10.2000000001")?
+    assert market_amounts(.Cent, .Buy, price, ten, true, .Some(cap.clone()))?.offered.text() == "10000000"
+    cap.exponent = 9999
+    assert (try market_amounts(.Cent, .Buy, price, ten, true, .Some(cap.clone()))) is .Err(.Precision)
+}
+test "tick bounds reject unsupported subgrids and prices" {
+    for s in ["0", "1", "0.3751", "0.0001", "0.9999"] {
+        assert (try Tick.QuarterCent.validate(Price.parse(s)?)).is_err()
+    }
+    assert (try Tick.from_price(Price.parse("0.02")?)).is_err()
+    assert (try Tick.Cent.validate(Price.parse("0.49000001")?)).is_err()
+    assert Tick.QuarterCent.validate(Price.parse("0.9975")?)? == 997500
+}
+test "wide base units are exact up to uint256 max" {
+    let max = "115792089237316195423570985008687907853269984665640564039457584007913129639935"
+    let v = Units.parse(max)?
+    assert v.text() == max && v.decimal()?.units()? == v
+    assert Units.parse("0")?.is_zero()
+    assert (try Units.parse("${max}0")).is_err()
+    assert (try Decimal.parse("0.0000001")?.units()) is .Err(.Precision)
+    let large = Decimal.parse("18446744073709551616.00")?
+    assert limit_amounts(.Cent, .Buy, Price.parse("0.50")?, large)?.offered.text() == "9223372036854775808000000"
+}
+test "integer market buy never rounds requested shares up" (seed: u64) {
+    let cents = seed % 1000000 + 1
+    let ticks = seed % 99 + 1
+    let price = Price.parse(Units.parse("$ticks")?.decimal(2)?.text())?
+    let cash = Units.parse("$cents")?.decimal(2)?
+    let result = market_amounts(.Cent, .Buy, price, cash, false)?
+    let expected = cents * 10000 / ticks * 100
+    assert result.requested.text() == "$expected"
+    assert result.offered.decimal()?.atoms(6)? == cents * 10000
+}

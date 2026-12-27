@@ -1,0 +1,147 @@
+namespace polymarket
+
+/// Whole base units used in EIP-712 order messages. No conversion through
+/// floating point or a machine-sized JSON number.
+@derive(Copy, Eq, Show)
+pub struct Units { priv value: uint.U256 }
+
+pub fn Units.parse(s: str) -> Units fails { Error } {
+    if !digits(s) { fail .Invalid("unsigned base units") }
+    let value = uint.U256.parse_dec(s) catch { _ => fail .Invalid("base unit overflow") }
+    Units { value }
+}
+pub fn Units.text(v: Units) -> str { "${v.value}" }
+pub fn Units.is_zero(v: Units) -> bool { v.value == uint.U256.ZERO }
+pub fn Units.decimal(v: Units, places: u64 = 6) -> Decimal fails { Error } {
+    if places > 77 { fail .Precision }
+    let raw = v.text()
+    if places == 0 { return Decimal.parse(raw)? }
+    if raw.len() > places {
+        let i = raw.len() - places
+        return Decimal.parse("${raw[0..i]}.${raw[i..raw.len()]}")?
+    }
+    let out = "0."
+    for _ in raw.len()..places { out.push("0") }
+    out.push(raw)
+    Decimal.parse(out)?
+}
+priv fn scaled(d: Decimal, places: u64, truncate: bool) -> uint.U256 fails { Error } {
+    if places > 77 { fail .Precision }
+    let number = d.value[0..d.point].clone()
+    for i in 0..std.num.max(places, d.scale()) {
+        if i >= d.scale() { number.push("0") }
+        else {
+            let at = d.point + 1 + i
+            if i < places { number.push(d.value[at..at + 1]) }
+            else if !truncate && d.value.byte(at) != 48 { fail .Precision }
+        }
+    }
+    uint.U256.parse_dec(number) catch { _ => fail .Precision }
+}
+pub fn Decimal.units(d: Decimal, places: u64 = 6) -> Units fails { Error } {
+    Units { value: scaled(d, places, false)? }
+}
+priv fn big(n: u64) -> uint.U256 { uint.U256.from_u64(n) }
+priv fn mul(a: uint.U256, b: uint.U256) -> uint.U256 fails { Error } {
+    a.checked_mul(b) catch { _ => fail .Precision }
+}
+priv fn add(a: uint.U256, b: uint.U256) -> uint.U256 fails { Error } {
+    a.checked_add(b) catch { _ => fail .Precision }
+}
+priv fn power(a: uint.U256, b: u64) -> uint.U256 fails { Error } {
+    a.checked_pow(b) catch { _ => fail .Precision }
+}
+priv fn mul_div(a: uint.U256, b: uint.U256, divisor: uint.U256) -> uint.U256 fails { Error } {
+    let (result, _) = a.mul_wide(b).div_rem_u256(divisor) catch { _ => fail .Precision }
+    result
+}
+@derive(Copy, Eq, Show)
+pub enum Tick { Tenth, Cent, HalfCent, QuarterCent, Milli, BasisPoint }
+pub fn Tick.from_price(p: Price) -> Tick fails { Error } {
+    match p.atoms(6)? {
+        100000 => .Tenth, 10000 => .Cent, 5000 => .HalfCent,
+        2500 => .QuarterCent, 1000 => .Milli, 100 => .BasisPoint,
+        _ => fail .Invalid("unsupported tick"),
+    }
+}
+pub fn Tick.micros(t: Tick) -> u64 {
+    match t {
+        .Tenth => 100000, .Cent => 10000, .HalfCent => 5000,
+        .QuarterCent => 2500, .Milli => 1000, .BasisPoint => 100,
+    }
+}
+priv fn quantum(tick: Tick) -> u64 {
+    match tick { .Tenth => 1000, .Cent => 100, .HalfCent | .Milli => 10, .QuarterCent | .BasisPoint => 1 }
+}
+pub fn Tick.validate(t: Tick, p: Price) -> u64 fails { Error } {
+    let price = p.atoms(6)?
+    let step = t.micros()
+    if price < step || price > 1000000 - step || price % step != 0 { fail .Invalid("off tick grid") }
+    price
+}
+
+/// Amounts offered by the maker and requested from the taker, always six decimals.
+@derive(Copy, Eq, Show)
+pub struct OrderAmounts { pub offered: Units, pub requested: Units }
+priv fn order_amounts(offered: uint.U256, requested: uint.U256) -> OrderAmounts fails { Error } {
+    if offered == uint.U256.ZERO || requested == uint.U256.ZERO { fail .Invalid("order rounds to zero") }
+    OrderAmounts { offered: Units { value: offered }, requested: Units { value: requested } }
+}
+priv fn floor_lots(v: uint.U256) -> uint.U256 fails { Error } {
+    let (lots, _) = v.div_rem_u64(10000) catch { _ => fail .Precision }
+    mul(lots, big(10000))?
+}
+priv fn fill_units(input: uint.U256, p: u64, tick: Tick, divide: bool) -> uint.U256 fails { Error } {
+    let q = quantum(tick)
+    let factor = if divide { 1000000 } else { p }
+    let denominator = if divide { p } else { 1000000 }
+    mul(mul_div(input, big(factor), big(denominator * q))?, big(q))?
+}
+pub fn limit_amounts(tick: Tick, side: Side, price: Price, shares: Decimal) -> OrderAmounts fails { Error } {
+    let p = tick.validate(price)?
+    let size = floor_lots(scaled(shares, 6, true)?)?
+    let cost = fill_units(size, p, tick, false)?
+    if side == .Buy { return order_amounts(cost, size)? }
+    order_amounts(size, cost)?
+}
+
+pub struct BuyCap {
+    pub max_spend: Decimal, pub platform_rate: Decimal, pub exponent: u64, pub builder_rate: Decimal,
+}
+/// Floor only after evaluating the complete rational fee factor. The price
+/// and both rates enter as scaled integers. A nonrepresentable ratio fails.
+priv fn fee_ceiling(p: u64, cap: BuyCap) -> uint.U256 fails { Error } {
+    let places = std.num.max(cap.platform_rate.scale(), cap.builder_rate.scale())
+    if places > 77 || cap.exponent > 32 { fail .Precision }
+    let unit = power(big(10), places)?
+    let rate = scaled(cap.platform_rate, places, false)?
+    let builder = scaled(cap.builder_rate, places, false)?
+    let exp = if rate == uint.U256.ZERO { 0 } else { cap.exponent }
+    let a = mul(big(p), power(big(1000000000000), exp)?)?
+    let b = power(big(p * (1000000 - p)), exp)?
+    let denominator = mul(unit, a)?
+    let numerator = add(mul(add(unit, builder)?, a)?, mul(mul(rate, b)?, big(1000000))?)?
+    let scale = std.num.max(6, cap.max_spend.scale())
+    let spend = scaled(cap.max_spend, scale, false)?
+    let divisor = mul(numerator, power(big(10), scale - 6)?)?
+    mul_div(spend, denominator, divisor)?
+}
+
+/// Protected buys must stay strictly below the next possible book price,
+/// even on coarse ticks. The check is on exact units after rounding.
+pub fn market_amounts(tick: Tick, side: Side, price: Price, amount: Decimal, protected: bool, cap: Option<BuyCap> = .None) -> OrderAmounts fails { Error } {
+    let p = tick.validate(price)?
+    let input = scaled(amount, 6, true)?
+    if cap is .Some(fees) {
+        if side != .Buy { fail .Invalid("max spend requires buy") }
+        let max = fee_ceiling(p, fees)?
+        if max < input { input = max }
+    }
+    let offered = floor_lots(input)?
+    let requested = fill_units(offered, p, tick, side == .Buy)?
+    let result = order_amounts(offered, requested)?
+    if protected && side == .Buy && offered.mul_wide(big(1000000)) >= requested.mul_wide(big(p + 100)) {
+        fail .Invalid("max price cannot be preserved")
+    }
+    result
+}
