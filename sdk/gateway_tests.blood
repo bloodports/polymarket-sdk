@@ -1,0 +1,30 @@
+namespace polymarket
+
+test "builder proofs bind exact bytes and a clock without exposing relayer keys" {
+    let keys = Credentials {
+        key: std.Redacted.new("fake"), passphrase: std.Redacted.new("test"), secret: std.Redacted.new("YnVpbGRlcg=="),
+    }
+    let body = std.Redacted.new("{\"x\":1}")
+    provide { LocalBuilder(keys), BuilderGateway, std.sys.Clock.Test } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        let .Builder(p) = GatewayAuthorizer.proof(.Post, "/submit", body)? else { fail Error.Signing }
+        assert p.timestamp_s == 1700000000 && p.key.eq_str("fake") && p.passphrase.eq_str("test")
+        assert p.signature.eq_str(keys.hmac("1700000000POST/submit{\"x\":1}")?.expose())
+        assert (try BuilderSigner.sign(.Get, "/submit?x=1", body)) is .Err(.Invalid(_))
+    }
+    let empty = std.Redacted.new("")
+    provide { PublicGateway } { assert GatewayAuthorizer.proof(.Get, "/deployed", empty)? is .Public }
+    let address = demo_account(1)?
+    provide { RelayerKey(address, empty) } { assert (try GatewayAuthorizer.proof(.Get, "/deployed", empty)) is .Err(.Signing) }
+    assert builder_signing_request(.Get, "/deployed", empty)?.eq_str(r#"{"method":"GET","path":"/deployed"}"#)
+    assert builder_signing_request(.Post, "/submit", body)?.eq_str(r#"{"body":"{\"x\":1}","method":"POST","path":"/submit"}"#)
+    assert (try builder_signing_request(.Post, "//a?key", body)).is_err()
+}
+test "malformed remote builder signatures are never usable headers" {
+    for s in ["", "01", "oops", "-1"] {
+        let v = "{\"POLY_BUILDER_TIMESTAMP\":\"$s\"}"
+        assert (try BuilderProof.decode(std.Redacted.new(v))).is_err()
+    }
+    let invalid = r#"{"POLY_BUILDER_TIMESTAMP":"1","POLY_BUILDER_API_KEY":"a\nb","POLY_BUILDER_PASSPHRASE":"p","POLY_BUILDER_SIGNATURE":"s"}"#
+    assert (try BuilderProof.decode(std.Redacted.new(invalid))) is .Err(.Signing)
+}

@@ -1,10 +1,9 @@
 namespace polymarket_native
 
 priv fn builder_headers(move req: http.ClientRequest, keys: polymarket.Credentials, timestamp_s: u64, signature: std.Redacted<str>) -> http.ClientRequest fails { polymarket.Error } {
-    let a = header(move req, "POLY_BUILDER_API_KEY", keys.key.expose())?
-    let b = header(move a, "POLY_BUILDER_PASSPHRASE", keys.passphrase.expose())?
-    let c = header(move b, "POLY_BUILDER_SIGNATURE", signature.expose())?
-    header(move c, "POLY_BUILDER_TIMESTAMP", "$timestamp_s")?
+    proof_headers(move req, polymarket.BuilderProof {
+        key: keys.key.clone(), passphrase: keys.passphrase.clone(), signature: signature.clone(), timestamp_s,
+    })?
 }
 
 /// Opt-in builder credentials. The builder key never travels in account headers.

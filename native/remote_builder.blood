@@ -1,0 +1,47 @@
+namespace polymarket_native
+
+/// Header values are kept redacted. The application's own signing endpoint
+/// receives only the builder request and these explicit headers.
+pub struct SignerHeader { pub name: str, pub value: std.Redacted<str> }
+
+priv fn https_endpoint(url: str) -> bool {
+    if !url.starts_with("https://") || url.len() <= 8 || url.contains("#") || url.contains("\\") { return false }
+    let authority = true
+    for i in 8..url.len() {
+        let b = url.byte(i)
+        if b <= 32 || b == 127 { return false }
+        if b == 47 || b == 63 {
+            if i == 8 { return false }
+            authority = false
+        }
+        if authority && b == 64 { return false }
+    }
+    true
+}
+
+pub layer RemoteBuilder(endpoint: std.Redacted<str>, headers: Vec<SignerHeader>): polymarket.BuilderSigner needs { http.Client } {
+    fn sign(method: polymarket.Method, path: str, body: std.Redacted<str>) -> polymarket.BuilderProof fails { polymarket.Error } {
+        let local = endpoint.clone()
+        let url = local.into_inner()
+        defer std.text.zeroize(mut url)
+        if !https_endpoint(url) { fail .Invalid("remote builder endpoint") }
+        let payload = polymarket.builder_signing_request(method, path, body)?
+        let req = http.ClientRequest.post(url).with_max_response_bytes(65536)
+        for h in headers {
+            match std.text.lower(h.name) {
+                "host" | "content-type" | "content-length" | "transfer-encoding" | "connection" => fail .Invalid("reserved signing header"),
+                _ => req = header(move req, h.name, h.value.expose())?,
+            }
+        }
+        let r = private_json(move req, payload) catch { _ => fail .Signing }
+        if r.status < 200 || r.status >= 300 { fail .Signing }
+        polymarket.BuilderProof.decode(std.Redacted.new(r.body)) catch { _ => fail .Signing }
+    }
+}
+
+priv fn proof_headers(move req: http.ClientRequest, p: polymarket.BuilderProof) -> http.ClientRequest fails { polymarket.Error } {
+    let a = header(move req, "POLY_BUILDER_API_KEY", p.key.expose())?
+    let b = header(move a, "POLY_BUILDER_PASSPHRASE", p.passphrase.expose())?
+    let c = header(move b, "POLY_BUILDER_SIGNATURE", p.signature.expose())?
+    header(move c, "POLY_BUILDER_TIMESTAMP", "${p.timestamp_s}")?
+}

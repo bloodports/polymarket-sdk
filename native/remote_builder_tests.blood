@@ -1,0 +1,34 @@
+namespace polymarket_native
+
+test "remote signer sees only its explicit headers and request, failures are redacted" {
+    let url = "https://signer.invalid/api"
+    let conf = http.ClientStubConfig.empty()
+    let h = SignerHeader { name: "Authorization", value: std.Redacted.new("Bearer mock") }
+    let headers: Vec<SignerHeader> = [h]
+    let endpoint = std.Redacted.new(url.clone())
+    let body = std.Redacted.new("{\"a\":1}")
+    provide { http.Client.Stub(move conf), RemoteBuilder(endpoint, headers) } {
+        let reply = r#"{"POLY_BUILDER_TIMESTAMP":"1700000000","POLY_BUILDER_API_KEY":"demo","POLY_BUILDER_PASSPHRASE":"test","POLY_BUILDER_SIGNATURE":"mac","untrusted":"ignored"}"#
+        http.ClientStubCtrl.on(.Post, .Url(url.clone()), 200, reply)
+        let proof = polymarket.BuilderSigner.sign(.Post, "/submit", body)?
+        assert proof.key.eq_str("demo") && proof.signature.eq_str("mac") && proof.timestamp_s == 1700000000
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 1 && sent[0].headers.get("Authorization") == .Some("Bearer mock")
+        assert !sent[0].headers.contains("POLY_SIGNATURE")
+        assert sent[0].body is .Json { data: raw } && raw == r#"{"body":"{\"a\":1}","method":"POST","path":"/submit"}"#
+        for status in [200u16, 403u16] {
+            http.ClientStubCtrl.clear_routes()
+            http.ClientStubCtrl.on(.Post, .Url(url.clone()), status, "private")
+            assert (try polymarket.BuilderSigner.sign(.Post, "/submit", body)) is .Err(.Signing)
+        }
+    }
+    for bad in ["https://", "https://?q", "https:///x", "https://x@y", "https://x#y", "https://x y", "http://x"] {
+        assert !https_endpoint(bad)
+    }
+    let next = http.ClientStubConfig.empty()
+    let reserved: Vec<SignerHeader> = [SignerHeader { name: "Host", value: std.Redacted.new("malicious.invalid") }]
+    provide { http.Client.Stub(move next), RemoteBuilder(endpoint, reserved) } {
+        assert (try polymarket.BuilderSigner.sign(.Post, "/submit", body)) is .Err(.Invalid(_))
+        assert http.ClientStubCtrl.request_count() == 0
+    }
+}

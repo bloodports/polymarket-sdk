@@ -1,0 +1,75 @@
+namespace polymarket
+
+/// Builder proof for one exact request. Keep these fields out of diagnostic
+/// text. A signer may be local, on another service or supplied by the host.
+pub struct BuilderProof {
+    pub key: std.Redacted<str>, pub passphrase: std.Redacted<str>,
+    pub signature: std.Redacted<str>, pub timestamp_s: u64,
+}
+pub service BuilderSigner {
+    fn sign(method: Method, path: str, body: std.Redacted<str>) -> BuilderProof fails { Error }
+}
+
+pub layer LocalBuilder(keys: Credentials): BuilderSigner needs { std.sys.Clock } {
+    fn sign(method: Method, path: str, body: std.Redacted<str>) -> BuilderProof fails { Error } {
+        let now = seconds_now()?
+        let data = signing_input(now, method, path, body.expose())?
+        defer std.text.zeroize(mut data)
+        BuilderProof {
+            key: keys.key.clone(), passphrase: keys.passphrase.clone(),
+            signature: keys.hmac(data)?, timestamp_s: now,
+        }
+    }
+}
+
+/// Encodes the unified remote-builder request. Query parameters are excluded
+/// from the signature. An absent HTTP body is omitted from this JSON object.
+pub fn builder_signing_request(method: Method, path: str, body: std.Redacted<str>) -> std.Redacted<str> fails { Error } {
+    if !path.starts_with("/") || path.contains("?") || path.contains("#") { fail .Invalid("signing path") }
+    let verb = match method { .Get => "GET", .Post => "POST", .Delete => "DELETE", .Patch => "PATCH" }
+    let prefix = if body.eq_str("") { "" } else { "\"body\":${std.json.encode<str>(body.expose())}," }
+    defer std.text.zeroize(mut prefix)
+    std.Redacted.new("{$prefix\"method\":\"$verb\",\"path\":${std.json.encode(path)}}")
+}
+priv fn builder_field(n: std.json.DocNode, key: str) -> str fails { Error } {
+    let v = wire_string(n, key)?
+    if v.is_empty() || v.contains("\r") || v.contains("\n") { fail .Signing }
+    v
+}
+pub fn BuilderProof.decode(response: std.Redacted<str>) -> BuilderProof fails { Error } {
+    let doc = document(response.expose()) catch { _ => fail .Signing }
+    let n = doc.root()
+    let raw = builder_field(n, "POLY_BUILDER_TIMESTAMP")?
+    let stamp = std.num.parse_u64(raw) catch { _ => fail .Signing }
+    if "$stamp" != raw { fail .Signing }
+    BuilderProof {
+        key: std.Redacted.new(builder_field(n, "POLY_BUILDER_API_KEY")?),
+        passphrase: std.Redacted.new(builder_field(n, "POLY_BUILDER_PASSPHRASE")?),
+        signature: std.Redacted.new(builder_field(n, "POLY_BUILDER_SIGNATURE")?), timestamp_s: stamp,
+    }
+}
+
+/// Relayer keys and builder signatures are alternatives. Neither grants
+/// CLOB account access. Unsigned access is restricted to reads by the adapter.
+pub enum GatewayProof {
+    Public,
+    Relayer { address: Address, key: std.Redacted<str> },
+    Builder(BuilderProof),
+}
+pub service GatewayAuthorizer {
+    fn proof(method: Method, path: str, body: std.Redacted<str>) -> GatewayProof fails { Error }
+}
+pub layer PublicGateway: GatewayAuthorizer {
+    fn proof(method: Method, path: str, body: std.Redacted<str>) -> GatewayProof { .Public }
+}
+pub layer RelayerKey(address: Address, key: std.Redacted<str>): GatewayAuthorizer {
+    fn proof(method: Method, path: str, body: std.Redacted<str>) -> GatewayProof fails { Error } {
+        if key.eq_str("") { fail .Signing }
+        .Relayer { address: address.clone(), key: key.clone() }
+    }
+}
+pub layer BuilderGateway: GatewayAuthorizer needs { BuilderSigner } {
+    fn proof(method: Method, path: str, body: std.Redacted<str>) -> GatewayProof fails { Error } {
+        .Builder(BuilderSigner.sign(method, path, body)?)
+    }
+}
