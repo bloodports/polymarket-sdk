@@ -383,4 +383,11 @@ node scripts/sports_stream.mjs "$ts" > build/ts-sports_stream.txt
 blood --frozen run discover.sports_stream.main > build/blood-sports_stream.txt
 diff -u fixtures/sports_stream-ts.txt build/ts-sports_stream.txt
 diff -u fixtures/sports_stream-py.txt build/py-sports_stream.txt
+
+(cd "$ts" && node_modules/.bin/tsup packages/client/src/websockets/realtime/{protocol,session,socket}.ts --format esm --out-dir .compare/price_stream --no-dts)
+node scripts/price_stream.mjs "$ts" > build/ts-price_stream.txt
+"$py/.venv/bin/python" scripts/price_stream.py > build/py-price_stream.txt
+blood --frozen run discover.price_stream.main > build/blood-price_stream.txt
+diff -u fixtures/price_stream-ts.txt build/ts-price_stream.txt
+diff -u fixtures/price_stream-py.txt build/py-price_stream.txt
 scripts/evidence --record

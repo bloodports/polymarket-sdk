@@ -1,0 +1,64 @@
+namespace discover.price_stream
+
+priv fn code(status: Option<polymarket.EquityStatus>) -> str {
+    let .Some(s) = status else { return "-" }
+    match s { .Open => "open", .Closed => "closed", .Unknown => "unknown", .Other(name) => name.clone() }
+}
+priv fn num(value: Option<u64>) -> str { match value { .Some(n) => "$n", .None => "-" } }
+priv fn point(p: polymarket.PricePoint) -> str { "${p.timestamp_ms}=${p.value.text()}" }
+priv fn project(e: polymarket.PriceEvent) -> str {
+    let out = "${e.channel.wire()} ${e.timestamp_ms} ${e.sequence} ${num(e.dropped)} ${std.text.lower(e.symbol)} ${e.source}"
+    out.push(" ${code(e.market_status)} ${num(e.window_seconds)}")
+    match e.data {
+        .Snapshot(points) => {
+            out.push(" - - subscribe")
+            for p in points { out.push(" ${point(p)}") }
+        },
+        .Update { point: value, received_ms, carried } => {
+            let tag = match carried { .Some(flag) => "$flag", .None => "-" }
+            out.push(" ${num(received_ms)} $tag update ${point(value)}")
+        },
+    }
+    out
+}
+priv fn run_case(row: std.json.DocNode, op: str) -> str fails { polymarket.Error } {
+    if op != "subscribe" { fail .Schema("subscription") }
+    let history = polymarket.PriceHistory.new()
+    let frames = discover.replay.need(row.get("frames"))?
+    let it = frames.elems()
+    let shown = ""
+    let count: u64 = 0
+    while it.next(frames) is .Some(n) {
+        let raw = std.bytes.to_str(n.raw_bytes()) catch { _ => fail .Schema("fixture") }
+        let decoded = polymarket.PriceEvent.decode(raw) catch {
+            polymarket.Error.Schema(_) => return "drop",
+            _ => ?,
+        }
+        let .Some(e) = decoded else { return "drop" }
+        history.apply(e)?
+        shown = project(e)
+        count += 1
+    }
+    if count == 1 { return shown }
+    project(discover.replay.need(history.current())?)
+}
+
+pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/price_stream.json")?)?
+    let rows = doc.root()
+    let it = rows.elems()
+    let lines = ""
+    while it.next(rows) is .Some(row) {
+        let op = discover.replay.read(row, "operation")?
+        let result = run_case(row, op)?
+        if result != discover.replay.read(row, "expected")? { fail .Schema("price_stream replay $op $result") }
+        lines.push("$op $result\n")
+    }
+    lines
+}
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } { std.sys.Stdio.write_out(cases()?)? }
+}
+test "Polybolt spot and TWAP snapshots, late status, provider changes and invalid payloads" {
+    provide { std.sys.Host } { assert !cases()?.is_empty() }
+}

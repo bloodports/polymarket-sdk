@@ -47,6 +47,7 @@ Each comparison checks selected behavior. A row may exercise a binding, a public
 | Sports result times | Blood and Python fall back from an empty `finishedTimestamp` to `finished_timestamp` and reject invalid dates. TypeScript treats the empty field as missing without falling back and passes through invalid date-like text. |
 | Sports field types | Python coerces a textual game ID or live flag. Blood and TypeScript require a number and a boolean. |
 | Partial sports updates | Both clients discard updates missing expanded game fields. The AsyncAPI requires only `slug`. Blood emits `RealtimeEvent.SportsPatch`, preserving optional fields and the server's last update time. |
+| Polybolt prices | TypeScript accepts a nonnumeric `full_accuracy_value` or `"NaN"` in the approximate field. Blood and Python reject the message. Blood keeps an unrecognized textual equity state as `EquityStatus.Other` so clients can decide whether to act on it. Both references discard that message. |
 | Missing `fenced` in a revocation response | Python rejects the incomplete response. TypeScript and Blood follow the SDK section of the [session key guide](https://docs.polymarket.com/trading/session-keys.md) and wait for the signer to leave the active registry. For the raw API’s additional chain confirmation, pass the handle from `revoke_session_key_tracked` to `wait_for_relay`. |
 | Deployment parameters | `/deployed` defaults to `SAFE`. TypeScript and Blood supply `type=WALLET` for deposit wallets only. Python also sends `SAFE` or `PROXY`. The relayer spec lists `SAFE` and `WALLET`. Offline checks cover all three wallet types, and live proxy support is unverified. |
 | Proxy relay parameters | Blood follows Python and the relayer OpenAPI for the proxy nonce and relay address at `/relay-payload`. TypeScript obtains the same fields through `/v1/account/transactions/params`. Deposit wallets and Safe use the latter route in both SDKs. |
@@ -75,6 +76,7 @@ The following mutable pages were read on 2026-12-27. SHA-256 identifies the exac
 | [Market stream](https://docs.polymarket.com/api-reference/wss/market.md) | `42082cc882c3a5882510a0c58bf594df56222330e9751386677eec97cb92fe8f` |
 | [User WebSocket](https://docs.polymarket.com/api-reference/wss/user.md) | `7406c0870be926e3829e4a62f7075287112236dae4a7f35d582d9c8fa81e263a` |
 | [Sports WebSocket](https://docs.polymarket.com/api-reference/wss/sports.md) | `09fefab7d31bc4f233c937b0998917981c7b5d7c78bae6e7d95b0bfcca83a537` |
+| [Real-time data](https://docs.polymarket.com/market-data/realtime-data.md) | `e853a816fe5200f61d1c4cd3a373fee7a1c5afc7cd7fdf687e962ecde2a6b97e` |
 | [Real-time order updates](https://docs.polymarket.com/trading/realtime-order-updates.md) | `739ad847851deccb6fb9f022dbc104aad4b786db94fe16fd64d443c37ae69f40` |
 | [Session keys](https://docs.polymarket.com/trading/session-keys.md) | `9662d9893b40f3c16eb6740ebd7ae72fce6d61595658e88bba2b24c753049d6a` |
 | [Combos for builders](https://docs.polymarket.com/trading/combos/builders.md) | `6650646bbf644a24307c508f81457b9d9c8fef742c8ad328c75efe536c15cb70` |
