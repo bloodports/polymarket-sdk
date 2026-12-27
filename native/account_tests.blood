@@ -1,0 +1,52 @@
+namespace polymarket_native
+
+priv fn fake_authorization() -> polymarket.Authorization fails { polymarket.Error } {
+    polymarket.Authorization {
+        address: polymarket.Address.parse("0x0000000000000000000000000000000000000001")?,
+        api_key: std.Redacted.new("fake-key"), signature: std.Redacted.new("fake-signature"),
+        passphrase: std.Redacted.new("fake-passphrase"),
+    }
+}
+test "native signed adapters keep L1 and L2 headers separate" {
+    let conf = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move conf), SignedReads, SignedCommands, KeyExchange } {
+        http.ClientStubCtrl.on(.Get, .Url("https://clob.polymarket.com/auth/derive-api-key"), 200, "{}")
+        http.ClientStubCtrl.on(.Get, .Url("https://clob.polymarket.com/data/orders?id=1"), 200, "{}")
+        http.ClientStubCtrl.on(.Post, .Url("https://clob.polymarket.com/orders-scoring"), 200, "{}")
+        let a = fake_authorization()?
+        let proof = polymarket.Proof {
+            message: polymarket.Attestation { address: a.address.clone(), chain_id: 137, timestamp_s: 9, nonce: 12 },
+            signature: std.Redacted.new("fake-wallet"),
+        }
+        let _ = polymarket.KeyExchange.request(.Get, "/auth/derive-api-key", proof)?
+        let _ = polymarket.AccountHttp.get("/data/orders?id=1", 10, a)?
+        let data = "[ \"1\" ]"
+        let request = polymarket.AuthorizedRequest {
+            method: .Post, target: "/orders-scoring", timestamp_s: 11,
+            body: std.Redacted.new(data.clone()), auth: fake_authorization()?,
+        }
+        let _ = polymarket.AccountCommands.send(request)?
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 3
+        assert sent[0].headers.get("POLY_NONCE") == .Some("12") && !sent[0].headers.contains("POLY_API_KEY")
+        assert sent[0].headers.get("POLY_SIGNATURE") == .Some("fake-wallet")
+        assert sent[1].headers.get("POLY_TIMESTAMP") == .Some("10") && !sent[1].headers.contains("POLY_NONCE")
+        assert sent[1].headers.get("POLY_ADDRESS") == .Some(a.address.text())
+        assert sent[1].headers.get("POLY_API_KEY") == .Some("fake-key")
+        assert sent[2].headers.get("POLY_PASSPHRASE") == .Some("fake-passphrase")
+        assert sent[2].headers.get("POLY_SIGNATURE") == .Some("fake-signature")
+        assert sent[2].body is .Json { data: encoded } && encoded == data
+    }
+}
+test "invalid signed targets and headers never reach the HTTP provider" {
+    let conf = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move conf), SignedReads } {
+        let a = fake_authorization()?
+        for target in ["//example.test", "https://example.test", "/ok#bad", "/\\bad"] {
+            assert (try polymarket.AccountHttp.get(target, 10, a)) is .Err(.Invalid(_))
+        }
+        a.signature = std.Redacted.new("fake\r\nX-Header: bad")
+        assert (try polymarket.AccountHttp.get("/ok", 10, a)) is .Err(.Signing)
+        assert http.ClientStubCtrl.request_count() == 0
+    }
+}

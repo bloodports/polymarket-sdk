@@ -1,0 +1,63 @@
+namespace polymarket_native
+
+// Opt-in authenticated adapters. Use an HTTP stack without logging, retries
+// or redirects. Never put headers, payloads or raw transport errors in Error.
+priv fn clob_request(method: polymarket.Method, target: str) -> http.ClientRequest fails { polymarket.Error } {
+    if !target.starts_with("/") || target.starts_with("//") || target.contains("\\") || target.contains("#") {
+        fail .Invalid("CLOB target")
+    }
+    let url = "${polymarket.origin(.Clob)}$target"
+    let req = match method {
+        .Get => http.ClientRequest.get(url), .Post => http.ClientRequest.post(url),
+        .Delete => http.ClientRequest.delete(url), .Patch => http.ClientRequest.patch(url),
+    }
+    req.with_max_response_bytes(16777216)
+}
+priv fn header(move req: http.ClientRequest, key: str, value: str) -> http.ClientRequest fails { polymarket.Error } {
+    if value.is_empty() { fail .Signing }
+    req.with_header(key, value) catch { _ => fail .Signing }
+}
+priv fn signed_headers(move req: http.ClientRequest, seconds: u64, auth: polymarket.Authorization) -> http.ClientRequest fails { polymarket.Error } {
+    let a = header(move req, "POLY_ADDRESS", auth.address.text())?
+    let b = header(move a, "POLY_API_KEY", auth.api_key.expose())?
+    let c = header(move b, "POLY_PASSPHRASE", auth.passphrase.expose())?
+    let d = header(move c, "POLY_SIGNATURE", auth.signature.expose())?
+    header(move d, "POLY_TIMESTAMP", "$seconds")?
+}
+priv fn private_call(request: http.ClientRequest) -> polymarket.Response needs { http.Client } fails { polymarket.Error } {
+    let result = http.Client.execute(request) catch { _ => fail .Transport("authenticated HTTP request failed") }
+    let body = result.body.to_str() catch { _ => fail .Schema("response encoding") }
+    polymarket.Response { status: result.status.to_u64(), body }
+}
+
+pub layer SignedReads: polymarket.AccountHttp needs { http.Client } {
+    fn get(target: str, timestamp_s: u64, auth: polymarket.Authorization) -> polymarket.Response fails { polymarket.Error } {
+        let request = clob_request(.Get, target)?
+        private_call(signed_headers(move request, timestamp_s, auth)?)?
+    }
+}
+pub layer SignedCommands: polymarket.AccountCommands needs { http.Client } {
+    fn send(request: polymarket.AuthorizedRequest) -> polymarket.Response fails { polymarket.Error } {
+        let raw = clob_request(request.method, request.target)?
+        let req = signed_headers(move raw, request.timestamp_s, request.auth)?
+        if request.body.eq_str("") { return private_call(req)? }
+        let copy = request.body.clone()
+        let payload = copy.into_inner()
+        defer std.text.zeroize(mut payload)
+        let signed = req.with_json_body(payload)
+        private_call(signed)?
+    }
+}
+pub layer KeyExchange: polymarket.KeyExchange needs { http.Client } {
+    fn request(method: polymarket.Method, path: str, proof: polymarket.Proof) -> polymarket.Response fails { polymarket.Error } {
+        if !(method == .Get && path == "/auth/derive-api-key" || method == .Post && path == "/auth/api-key") {
+            fail .Invalid("key exchange")
+        }
+        let req = clob_request(method, path)?
+        let a = header(move req, "POLY_ADDRESS", proof.message.address.text())?
+        let b = header(move a, "POLY_NONCE", "${proof.message.nonce}")?
+        let c = header(move b, "POLY_SIGNATURE", proof.signature.expose())?
+        let d = header(move c, "POLY_TIMESTAMP", "${proof.message.timestamp_s}")?
+        private_call(d)?
+    }
+}
