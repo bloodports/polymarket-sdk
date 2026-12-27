@@ -89,16 +89,23 @@ test "default wallet prefers deployed UUPS and only allows owner beacon creation
             assert default_wallet(c, addr)?.funder == uups.funder
             let ready = setup_gasless_wallet(c, uups)?
             assert ready.is_gasless_ready() && ready.wallet().funder == uups.funder
+            assert ready.uses_relayer() && ready.setup() is .Existing
             assert RelayCount.requests() == 0
         }
         provide { RelayStub(8) } {
             let eoa = Wallet.derive(c, addr, .Eoa)?
             assert !is_wallet_deployed(eoa)?
-            assert !setup_gasless_wallet(c, eoa)?.is_gasless_ready()
+            let direct = setup_gasless_wallet(c, eoa)?
+            assert direct.is_gasless_ready() && !direct.uses_relayer() && direct.setup() is .Direct
+            eoa.funder = demo_account(9)?
+            assert (try setup_gasless_wallet(c, eoa)) is .Err(.Invalid(_))
             assert (try setup_gasless_wallet(c, uups)).is_err()
             let w = default_wallet(c, addr)?
             assert w.funder == Wallet.derive(c, addr, .Beacon)?.funder
-            assert setup_gasless_wallet(c, w, RelayPolicy { poll_ms: 1 })?.is_gasless_ready()
+            let made = setup_gasless_wallet(c, w, RelayPolicy { poll_ms: 1 })?
+            assert made.uses_relayer() && made.is_gasless_ready()
+            let .Deployed(receipt) = made.setup() else { fail Error.Schema("expected deployment") }
+            assert receipt.hash == BUILDER_A
             assert RelayCount.requests() == 1
         }
     }
