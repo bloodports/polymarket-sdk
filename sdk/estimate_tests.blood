@@ -1,0 +1,18 @@
+namespace polymarket
+
+priv fn depth_fixture() -> Book fails { Error } {
+    parse_book(r#"{"market":"0xa467b14d51f01b957109d9cbb1d6c124fab2a089d52ed8f471d23c2812e743b7","asset_id":"3","tick_size":"0.01","min_order_size":"1","neg_risk":false,"bids":[{"size":"10","price":"0.08"},{"size":"2","price":"0.09"}],"asks":[{"size":"10","price":"0.2"},{"size":"3","price":"0.1"}]}"#)?
+}
+test "depth walks best first and distinguishes USD from shares" {
+    let book = depth_fixture()?
+    assert book.estimate(.Buy(Decimal.parse("0.3")?), .Full)?.text() == "0.1"
+    assert book.estimate(.Buy(Decimal.parse("0.300000000000000001")?), .Full)?.text() == "0.2"
+    assert book.estimate(.Sell(Decimal.parse("2.0")?), .Full)?.text() == "0.09"
+    assert book.estimate(.Sell(Decimal.parse("2.01")?), .Full)?.text() == "0.08"
+    assert book.estimate(.Buy(Decimal.parse("3")?), .Partial)?.text() == "0.2"
+    assert (try book.estimate(.Buy(Decimal.parse("3")?), .Full)) == .Err(.InsufficientLiquidity)
+}
+test "depth refuses inexact scale reduction" {
+    let a = exact("0.0000000000000000000000000001")?
+    assert (try product(a, a)) == .Err(.Precision)
+}

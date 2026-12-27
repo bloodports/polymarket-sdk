@@ -16,6 +16,11 @@ pub fn projection() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Mal
         text.push("${item.timestamp_s * 1000} ${item.price.text()} ${item.resolution_seconds}\n")
     }
     text.push("${history.next ?? ""}\n")
+    let small = polymarket.Decimal.parse("100")?
+    let large = polymarket.Decimal.parse("140")?
+    text.push("${book.estimate(.Buy(small.clone()), .Full)?.text()}\n")
+    text.push("${book.estimate(.Buy(large), .Full)?.text()}\n")
+    text.push("${book.estimate(.Sell(small), .Full)?.text()}\n")
     text
 }
 

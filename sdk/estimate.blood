@@ -1,0 +1,52 @@
+namespace polymarket
+
+/// Buying consumes collateral, selling consumes shares.
+pub enum Depth { Buy(Decimal), Sell(Decimal) }
+@derive(Copy, Eq)
+pub enum Fill { Full, Partial }
+
+priv fn exact(s: str) -> decimal.Decimal fails { Error } {
+    decimal.Decimal.parse_exact(s) catch { _ => fail .Precision }
+}
+
+// Blood decimal.checked_* may reduce scale to fit 96 bits. Detect that
+// explicitly so liquidity boundaries can never move through rounding.
+priv fn product(a: decimal.Decimal, b: decimal.Decimal) -> decimal.Decimal fails { Error } {
+    let v = a.checked_mul(b) catch { _ => fail .Precision }
+    if v.scale() < a.scale() + b.scale() { fail .Precision }
+    v
+}
+priv fn total(a: decimal.Decimal, b: decimal.Decimal) -> decimal.Decimal fails { Error } {
+    let v = a.checked_add(b) catch { _ => fail .Precision }
+    if v.scale() < std.num.max(a.scale(), b.scale()) { fail .Precision }
+    v
+}
+priv fn depth_price(rows: Vec<Level>, target: Decimal, buy: bool, fill: Fill) -> Price fails { Error } {
+    let need = exact(target.text())?
+    if need == decimal.Decimal.ZERO { fail .Invalid("zero depth") }
+    if rows.is_empty() { fail .InsufficientLiquidity }
+    let used = decimal.Decimal.ZERO
+    for i in 0..rows.len() {
+        let row = rows[rows.len() - 1 - i]
+        let size = exact(row.size.text())?
+        let value = if buy { product(size, exact(row.price.text())?)? } else { size }
+        used = total(used, value)?
+        if used >= need { return row.price.clone() }
+    }
+    if fill == .Full { fail .InsufficientLiquidity }
+    rows[0].price.clone()
+}
+
+/// Marginal price at the requested depth, not a volume-weighted average.
+pub fn Book.estimate(book: Book, depth: Depth, fill: Fill) -> Price fails { Error } {
+    let result = match depth {
+        .Buy(v) => depth_price(book.asks, v, true, fill)?,
+        .Sell(v) => depth_price(book.bids, v, false, fill)?,
+    }
+    let tick = exact(book.tick_size.text())?
+    let p = exact(result.text())?
+    if tick == decimal.Decimal.ZERO || p < tick || total(p, tick)? > decimal.Decimal.ONE {
+        fail .Schema("price outside tick bounds")
+    }
+    result
+}

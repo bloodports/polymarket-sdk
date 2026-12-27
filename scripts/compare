@@ -6,6 +6,7 @@ py=${2:?path to py-sdk}
 test "$(git -C "$ts" rev-parse HEAD)" = 4e6c363532876956054865efe5648f4b5e4e2f93
 test "$(git -C "$py" rev-parse HEAD)" = 8d7f6a75524375a5fcbf08cea9d137c0d262021a
 mkdir -p build
+(cd "$ts" && node_modules/.bin/tsup packages/client/src/actions/orders/estimate.ts --format esm --out-dir .compare --no-dts)
 node --input-type=module - "$ts" > build/ts.txt <<'JS'
 import {readFileSync} from "node:fs"
 import {resolve} from "node:path"
@@ -20,6 +21,10 @@ const [units, fraction = ""] = bid.size.split(".")
 console.log(b.assetId, b.timestamp, bid.price, b.asks.at(-1).price, BigInt(units+fraction.padEnd(6,"0")).toString())
 for (const p of h.items) console.log(p.timestamp, p.price, p.resolutionSeconds)
 console.log(h.nextCursor)
+const { resolveMarketPriceFromOrderBook } = await import(resolve(process.argv[2], ".compare/estimate.js"))
+for (const [side,amount] of [["BUY",100],["BUY",140],["SELL",100]]) {
+  console.log(resolveMarketPriceFromOrderBook({orderBook:b, amount, orderType:"FOK", side}))
+}
 JS
 "$py/.venv/bin/python" - > build/py.txt <<'PY'
 import json
@@ -38,6 +43,10 @@ for row in h["data"]:
     p = PriceHistoryPoint.parse_response(row)
     print(int(p.timestamp.timestamp()*1000), p.price, p.resolution_seconds)
 print(h["pagination"]["next_cursor"])
+from decimal import Decimal
+from polymarket._internal.actions.orders.estimate import _resolve_market_price_context
+for side, amount in [("BUY",100), ("BUY",140), ("SELL",100)]:
+    print(_resolve_market_price_context(b, token_id=b.asset_id, side=side, notional=Decimal(amount), order_type="FOK").price)
 PY
 blood --frozen run discover.compare.main >build/blood.txt
 for lang in ts py blood; do diff -u fixtures/expected.txt "build/$lang.txt"; done
