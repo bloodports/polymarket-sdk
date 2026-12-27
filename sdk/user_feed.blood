@@ -56,10 +56,10 @@ pub struct UserEvent {
 }
 priv fn user_maker(n: std.json.DocNode) -> UserMaker fails { Error } {
     UserMaker {
-        order_id: required(n, "order_id")?, owner: required(n, "owner")?, maker: optional(n, "maker_address")?,
+        order_id: nonempty_string(n, "order_id")?, owner: nonempty_string(n, "owner")?, maker: optional_string(n, "maker_address")?,
         matched: amount(required(n, "matched_amount")?)?, price: price(required(n, "price")?)?,
-        fee_bps: optional_amount(n, "fee_rate_bps")?, asset_id: exchange_asset(n)?, outcome: optional(n, "outcome")?,
-        outcome_index: optional_uint(n, "outcome_index")?, side: trade_side(std.text.upper(required(n, "side")?)),
+        fee_bps: optional_amount(n, "fee_rate_bps")?, asset_id: exchange_asset(n)?, outcome: optional_string(n, "outcome")?,
+        outcome_index: optional_uint(n, "outcome_index")?, side: trade_side(std.text.upper(nonempty_string(n, "side")?)),
     }
 }
 priv fn user_time(n: std.json.DocNode, key: str) -> Option<std.time.Timestamp> fails { Error } {
@@ -68,40 +68,47 @@ priv fn user_time(n: std.json.DocNode, key: str) -> Option<std.time.Timestamp> f
     .Some(clob_time(s)?)
 }
 priv fn user_order(n: std.json.DocNode) -> UserOrder fails { Error } {
-    let action: UserOrderAction = match required(n, "type")? {
+    let action: UserOrderAction = match nonempty_string(n, "type")? {
         "PLACEMENT" => .Placement, "UPDATE" => .Update, "CANCELLATION" => .Cancellation, other => .Unknown(other.clone()),
     }
+    let trades: Vec<str> = []
+    if n.get("associate_trades") is .Some(ids) && !ids.is_null() { trades = string_list(ids)? }
     UserOrder {
-        action, owner: optional(n, "order_owner")?, original_size: amount(required(n, "original_size")?)?,
-        size_matched: amount(required(n, "size_matched")?)?, associate_trades: children(n, "associate_trades", { v => try scalar(v) })?,
+        action, owner: optional_string(n, "order_owner")?, original_size: amount(required(n, "original_size")?)?,
+        size_matched: amount(required(n, "size_matched")?)?, associate_trades: trades,
         created_at: user_time(n, "created_at")?, expires_at: user_time(n, "expiration")?,
-        order_type: optional(n, "order_type")?, status: optional(n, "status")?,
+        order_type: optional_string(n, "order_type")?, status: optional_string(n, "status")?,
     }
 }
 priv fn user_trade(n: std.json.DocNode) -> UserTrade fails { Error } {
-    if required(n, "type")? != "TRADE" { fail .Schema("user trade type") }
+    if nonempty_string(n, "type")? != "TRADE" { fail .Schema("user trade type") }
     let matched_at = user_time(n, "match_time_micro")?
     if matched_at.is_none() { matched_at = user_time(n, "match_time")? }
     if matched_at.is_none() { matched_at = user_time(n, "matchtime")? }
     UserTrade {
-        taker_order_id: required(n, "taker_order_id")?, size: amount(required(n, "size")?)?,
-        fee_bps: optional_amount(n, "fee_rate_bps")?, status: required(n, "status")?, matched_at,
-        updated_at: user_time(n, "last_update")?, owner: optional(n, "trade_owner")?,
-        transaction_hash: optional(n, "transaction_hash")?, bucket: optional_uint(n, "bucket_index")?,
-        maker_orders: children(n, "maker_orders", { row => try user_maker(row) })?, trader_side: optional(n, "trader_side")?,
+        taker_order_id: nonempty_string(n, "taker_order_id")?, size: amount(required(n, "size")?)?,
+        fee_bps: optional_amount(n, "fee_rate_bps")?, status: nonempty_string(n, "status")?, matched_at,
+        updated_at: user_time(n, "last_update")?, owner: optional_string(n, "trade_owner")?,
+        transaction_hash: optional_string(n, "transaction_hash")?, bucket: optional_uint(n, "bucket_index")?,
+        maker_orders: children(n, "maker_orders", { row => try user_maker(row) })?, trader_side: optional_string(n, "trader_side")?,
     }
 }
 priv fn user_event(n: std.json.DocNode) -> Option<UserEvent> fails { Error } {
-    let update: UserUpdate = match optional(n, "event_type")? {
+    let update: UserUpdate = match optional_string(n, "event_type")? {
         .Some("order") => .Order(user_order(n)?),
         .Some("trade") => .Trade(user_trade(n)?),
         _ => return .None,
     }
+    // The channel schema uses milliseconds. The official raw examples
+    // also contain ten-digit Unix seconds, as accepted by the Python SDK.
+    let stamp = required(n, "timestamp")?
+    let time = std.num.parse_u64(stamp) catch { _ => fail .Schema("user timestamp") }
+    let timestamp_ms = if stamp.len() == 10 && stamp.byte(0) != 48 { time * 1000 } else { time }
     .Some(UserEvent {
-        id: required(n, "id")?, condition_id: condition(required(n, "market")?)?, asset_id: exchange_asset(n)?,
-        owner: required(n, "owner")?, side: trade_side(std.text.upper(required(n, "side")?)),
-        price: price(required(n, "price")?)?, outcome: optional(n, "outcome")?, maker: optional(n, "maker_address")?,
-        timestamp_ms: integer(n, "timestamp")?, update,
+        id: nonempty_string(n, "id")?, condition_id: condition(nonempty_string(n, "market")?)?, asset_id: exchange_asset(n)?,
+        owner: nonempty_string(n, "owner")?, side: trade_side(std.text.upper(nonempty_string(n, "side")?)),
+        price: price(required(n, "price")?)?, outcome: optional_string(n, "outcome")?, maker: optional_string(n, "maker_address")?,
+        timestamp_ms, update,
     })
 }
 pub fn UserSubscription.decode(q: UserSubscription, text: str) -> Vec<UserEvent> fails { Error } {

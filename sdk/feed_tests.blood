@@ -67,3 +67,19 @@ test "perps depth quote and candle streams carry the instrument, sequence and ho
     assert bar.data is .Candles { instrument_id: 7, interval: .Minute, .. }
     assert (try q.decode(event_frame("bbo::7", 3, r#"{"iid":9}"#))) is .Err(.Schema(_))
 }
+test "typed user stream distinguishes malformed records from new status names" {
+    let q = UserSubscription.new()
+    let prefix = r#"{"asset_id":"7","id":"a","market":"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","owner":"owner","event_type":"order","type":"UPDATE","side":"BUY","price":"0.4","original_size":"10","size_matched":"2","timestamp":"1672290687","#
+    let ok = prefix.clone()
+    ok.push(r#""status":"FUTURE"}"#)
+    let invalid = prefix.clone()
+    invalid.push(r#""status":42}"#)
+    assert (try q.decode(invalid)) is .Err(.Schema(_))
+    let batch = q.decode_batch("[$invalid,$ok]")?
+    assert batch.dropped == 1 && batch.events.len() == 1 && batch.events[0].timestamp_ms == 1672290687000
+    let .Order(info) = batch.events[0].update else { fail Error.Schema("order") }
+    assert info.order_status() == .Some(.Unknown("FUTURE"))
+    let bad = prefix.clone()
+    bad.push(r#""associate_trades":[42]}"#)
+    assert q.decode_batch(bad)?.dropped == 1
+}

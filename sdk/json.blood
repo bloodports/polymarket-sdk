@@ -22,6 +22,19 @@ priv fn optional(n: std.json.DocNode, key: str) -> Option<str> fails { Error } {
     if v.is_null() { return .None }
     .Some(scalar(v)?)
 }
+/// For textual schema fields that must never coerce a JSON number into
+/// an identifier, status or other string.
+priv fn optional_string(n: std.json.DocNode, key: str) -> Option<str> fails { Error } {
+    let .Some(v) = n.get(key) else { return .None }
+    if v.is_null() { return .None }
+    let .Some(s) = v.as_str() else { fail .Schema(key.clone()) }
+    .Some(s)
+}
+priv fn nonempty_string(n: std.json.DocNode, key: str) -> str fails { Error } {
+    let .Some(s) = optional_string(n, key)? else { fail .Schema(key.clone()) }
+    if s.is_empty() { fail .Schema(key.clone()) }
+    s
+}
 priv fn flag(n: std.json.DocNode, key: str) -> Option<bool> fails { Error } {
     let .Some(v) = n.get(key) else { return .None }
     if v.is_null() { return .None }
