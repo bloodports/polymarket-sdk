@@ -1,0 +1,77 @@
+namespace polymarket
+
+/// Optional snapshot fields can change independently of the price levels.
+pub struct SnapshotInfo {
+    pub hash: Option<str>, pub minimum: Option<Decimal>, pub tick: Option<Price>,
+    pub neg_risk: Option<bool>, pub last_trade: Option<Price>,
+}
+priv fn snapshot_info(n: std.json.DocNode) -> SnapshotInfo fails { Error } {
+    SnapshotInfo {
+        hash: legacy_book_hash(n), minimum: optional_amount(n, "min_order_size")?,
+        tick: maybe_price(n, "tick_size")?, neg_risk: flag(n, "neg_risk")?,
+        last_trade: maybe_price(n, "last_trade_price")?,
+    }
+}
+
+pub struct EventMessage {
+    pub id: str, pub ticker: Option<str>, pub slug: Option<str>, pub title: Option<str>, pub description: Option<str>,
+}
+priv fn event_message(n: std.json.DocNode) -> Option<EventMessage> fails { Error } {
+    let .Some(m) = n.get("event_message") else { return .None }
+    if m.is_null() { return .None }
+    .Some(EventMessage {
+        id: required(m, "id")?, ticker: optional(m, "ticker")?, slug: optional(m, "slug")?,
+        title: optional(m, "title")?, description: optional(m, "description")?,
+    })
+}
+pub struct MarketAnnouncement {
+    pub assets: Vec<AssetId>, pub tags: Vec<str>, pub event: Option<EventMessage>,
+}
+priv fn announcement(n: std.json.DocNode) -> MarketAnnouncement fails { Error } {
+    let field_name = if n.get("assets_ids").is_some() { "assets_ids" }
+        else if n.get("asset_ids").is_some() { "asset_ids" } else { "token_ids" }
+    let ids: Vec<AssetId> = []
+    for key in strings(n, field_name)? { ids.push(asset(key)?) }
+    MarketAnnouncement { assets: ids, tags: strings(n, "tags")?, event: event_message(n)? }
+}
+
+pub struct Listing {
+    pub announcement: MarketAnnouncement, pub active: Option<bool>, pub slug: Option<str>,
+    pub condition_id: Option<ConditionId>, pub description: Option<str>,
+    pub outcomes: Vec<str>, pub clob_token_ids: Vec<str>, pub sports_market_type: Option<str>,
+    pub game_start: Option<std.time.Timestamp>, pub line: Option<SignedAmount>, pub group_title: Option<str>,
+    pub min_tick: Option<Price>, pub taker_base_fee: Option<Decimal>, pub fees_enabled: Option<bool>,
+    /// Uninterpreted nested JSON, including any fields added in future versions.
+    pub fee_schedule_json: Option<str>,
+}
+
+priv fn game_start(n: std.json.DocNode) -> Option<std.time.Timestamp> fails { Error } {
+    let .Some(s) = nonempty(n, "game_start_time")? else { return .None }
+    // Gamma also sends PostgreSQL dates such as 2026-10-17 23:30:00+00.
+    if s.len() >= 19 && s.byte(10) == 32 {
+        let wire = "${s[0..10]}T${s[11..s.len()]}"
+        let i = s.len() - 3
+        if s.byte(i) == 43 || s.byte(i) == 45 { wire.push(":00") }
+        return .Some(clob_time(wire)?)
+    }
+    .Some(clob_time(s)?)
+}
+priv fn listing(n: std.json.DocNode) -> Listing fails { Error } {
+    let schedule: Option<str> = .None
+    if n.get("fee_schedule") is .Some(v) && !v.is_null() {
+        let raw = std.bytes.to_str(v.raw_bytes()) catch { _ => fail .Schema("fee schedule") }
+        schedule = .Some(raw)
+    }
+    let condition_id: Option<ConditionId> = .None
+    if nonempty(n, "condition_id")? is .Some(id) { condition_id = .Some(condition(id)?) }
+    Listing {
+        announcement: announcement(n)?, active: flag(n, "active")?, slug: optional(n, "slug")?,
+        condition_id, description: optional(n, "description")?,
+        outcomes: strings(n, "outcomes")?, clob_token_ids: strings(n, "clob_token_ids")?,
+        sports_market_type: optional(n, "sports_market_type")?, game_start: game_start(n)?,
+        line: optional_signed(n, "line")?, group_title: optional(n, "group_item_title")?,
+        min_tick: maybe_price(n, "order_price_min_tick_size")?,
+        taker_base_fee: optional_amount(n, "taker_base_fee")?, fees_enabled: flag(n, "fees_enabled")?,
+        fee_schedule_json: schedule,
+    }
+}

@@ -94,7 +94,7 @@ pub fn LiveBook.apply(mut b: LiveBook, event: MarketEvent) -> BookState fails { 
     if event.market != .Some(b.market.text()) || b.state == .Resolved { return b.state }
     errdefer invalidate(mut b, .Gap)
     match event.update {
-        .Snapshot { asset_id, bids, asks, sequence } if asset_id == b.id => {
+        .Snapshot { asset_id, bids, asks, sequence, .. } if asset_id == b.id => {
             b.bids = ranked(bids, true)?
             b.asks = ranked(asks, false)?
             b.cursor = sequence.clone()

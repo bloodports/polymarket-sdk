@@ -36,10 +36,14 @@ pub fn Sequence.compare(previous: Sequence, incoming: Sequence) -> Continuity {
     if incoming.value <= previous.value { return .Stale }
     if incoming.value - previous.value == 1 { .Next } else { .Gap }
 }
-priv fn sequence(n: std.json.DocNode) -> Option<Sequence> fails { Error } {
-    let .Some(epoch) = optional(n, "epoch")? else { return .None }
-    if epoch.is_empty() || optional(n, "seq")?.is_none() { return .None }
-    .Some(Sequence { epoch, value: integer(n, "seq")? })
+// A broken optional cursor must never discard an otherwise valid snapshot.
+priv fn sequence(n: std.json.DocNode) -> Option<Sequence> {
+    let .Some(e) = n.get("epoch") else { return .None }
+    let .Some(epoch) = e.as_str() else { return .None }
+    if epoch.is_empty() { return .None }
+    let .Ok(s) = try required(n, "seq") else { return .None }
+    let .Some(value) = safe_wire_uint(s) else { return .None }
+    .Some(Sequence { epoch, value })
 }
 priv fn maybe_price(n: std.json.DocNode, key: str) -> Option<Price> fails { Error } {
     let .Some(s) = optional(n, key)? else { return .None }
@@ -48,24 +52,24 @@ priv fn maybe_price(n: std.json.DocNode, key: str) -> Option<Price> fails { Erro
 }
 pub struct Change {
     pub asset_id: AssetId, pub side: TradeSide, pub price: Price, pub size: Decimal,
-    pub best_bid: Option<Price>, pub best_ask: Option<Price>, pub sequence: Option<Sequence>,
+    pub best_bid: Option<Price>, pub best_ask: Option<Price>, pub sequence: Option<Sequence>, pub hash: Option<str> = .None,
 }
 priv fn change(n: std.json.DocNode) -> Change fails { Error } {
     Change {
         asset_id: asset(required(n, "asset_id")?)?, side: trade_side(required(n, "side")?),
         price: price(required(n, "price")?)?, size: amount(required(n, "size")?)?,
         best_bid: maybe_price(n, "best_bid")?, best_ask: maybe_price(n, "best_ask")?,
-        sequence: sequence(n)?,
+        sequence: sequence(n), hash: legacy_book_hash(n),
     }
 }
 pub enum Update {
-    Snapshot { asset_id: AssetId, bids: Vec<Level>, asks: Vec<Level>, sequence: Option<Sequence> },
+    Snapshot { asset_id: AssetId, bids: Vec<Level>, asks: Vec<Level>, sequence: Option<Sequence>, info: SnapshotInfo },
     Changes(Vec<Change>),
-    Trade { asset_id: AssetId, side: TradeSide, price: Price, size: Option<Decimal> },
+    Trade { asset_id: AssetId, side: TradeSide, price: Price, size: Option<Decimal>, fee_bps: Option<Decimal>, transaction_hash: Option<str> },
     Tick { asset_id: AssetId, old: Option<Price>, current: Price },
     Best { asset_id: AssetId, bid: Option<Price>, ask: Option<Price>, spread: Option<Price> },
-    Listed { id: str, question: Option<str> },
-    Resolved { id: str, asset_ids: Vec<AssetId>, winner: Option<str>, outcome: Option<str> },
+    Listed { id: str, question: Option<str>, details: Listing },
+    Resolved { id: str, winner: Option<str>, outcome: Option<str>, announcement: MarketAnnouncement },
     Unknown { name: str, raw: str },
 }
 pub struct MarketEvent {
@@ -80,12 +84,13 @@ priv fn market_event(n: std.json.DocNode) -> MarketEvent fails { Error } {
     if optional(n, "timestamp")?.is_some() { timestamp_ms = .Some(integer(n, "timestamp")?) }
     let update: Update = match name {
         "book" => .Snapshot {
-            asset_id: stream_asset(n)?, bids: levels(n, "bids")?, asks: levels(n, "asks")?, sequence: sequence(n)?,
+            asset_id: stream_asset(n)?, bids: levels(n, "bids")?, asks: levels(n, "asks")?, sequence: sequence(n), info: snapshot_info(n)?,
         },
         "price_change" => .Changes(collect(field(n, "price_changes")?, { row => try change(row) })?),
         "last_trade_price" => .Trade {
             asset_id: stream_asset(n)?, side: trade_side(required(n, "side")?),
             price: price(required(n, "price")?)?,
+            fee_bps: optional_amount(n, "fee_rate_bps")?, transaction_hash: optional(n, "transaction_hash")?,
             size: if optional(n, "size")? is .Some(s) && !s.is_empty() { .Some(amount(s)?) } else { .None },
         },
         "tick_size_change" => .Tick {
@@ -94,8 +99,8 @@ priv fn market_event(n: std.json.DocNode) -> MarketEvent fails { Error } {
         "best_bid_ask" => .Best {
             asset_id: stream_asset(n)?, bid: maybe_price(n, "best_bid")?, ask: maybe_price(n, "best_ask")?, spread: maybe_price(n, "spread")?,
         },
-        "new_market" => .Listed { id: required(n, "id")?, question: optional(n, "question")? },
-        "market_resolved" => .Resolved { id: required(n, "id")?, asset_ids: children(n, "assets_ids", { v => try stream_id(v) })?, winner: optional(n, "winning_asset_id")?, outcome: optional(n, "winning_outcome")? },
+        "new_market" => .Listed { id: required(n, "id")?, question: optional(n, "question")?, details: listing(n)? },
+        "market_resolved" => .Resolved { id: required(n, "id")?, winner: optional(n, "winning_asset_id")?, outcome: optional(n, "winning_outcome")?, announcement: announcement(n)? },
         _ => .Unknown { name: name.clone(), raw: std.bytes.to_str(n.raw_bytes()) catch { _ => fail .Schema("frame") } },
     }
     if !(update is .Unknown { .. }) && market.is_none() { fail .Schema("market") }
@@ -107,5 +112,3 @@ pub fn parse_frame(text: str) -> Vec<MarketEvent> fails { Error } {
     if root.is_array() { return collect(root, { row => try market_event(row) })? }
     [market_event(root)?]
 }
-
-priv fn stream_id(n: std.json.DocNode) -> AssetId fails { Error } { asset(scalar(n)?)? }

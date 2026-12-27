@@ -1,0 +1,47 @@
+namespace polymarket
+
+// Adapted from packages/bindings/src/subscriptions/clob.test.ts.
+test "damaged optional sequence or legacy hash never discards a usable snapshot" {
+    let bad = [
+        r#""epoch":"e","seq":"""#, r#""epoch":"e","seq":-1"#, r#""epoch":"e","seq":1.5"#,
+        r#""epoch":"e","seq":"18446744073709551615""#, r#""epoch":1,"seq":1"#,
+        r#""epoch":"e","seq":true"#, r#""epoch":"","seq":0"#,
+    ]
+    for cursor in bad {
+        let n = feed_event("\"event_type\":\"book\",\"asset_id\":\"1\",\"asks\":[],\"bids\":[],\"hash\":\"hash-1\",$cursor", 1)?
+        if n.update is .Snapshot { sequence, info, .. } {
+            assert sequence.is_none() && info.hash.is_none()
+        } else { assert false }
+    }
+}
+test "market books changes and trades retain optional exchange context" {
+    let frame = feed_event(r#""event_type":"book","asset_id":"1","bids":[],"asks":[],"min_order_size":"5.00","tick_size":"0.001","neg_risk":false,"last_trade_price":"0.071","hash":"cccccccccccccccccccccccccccccccccccccccc","epoch":"e","seq":"0""#, 2)?
+    if frame.update is .Snapshot { sequence, info, .. } {
+        assert sequence is .Some(s) && s.value == 0
+        assert info.hash.is_some() && info.neg_risk == .Some(false)
+        assert info.minimum is .Some(m) && m.text() == "5.00"
+        assert info.last_trade is .Some(p) && p.text() == "0.071"
+        assert info.tick is .Some(t) && t.text() == "0.001"
+    } else { assert false }
+    let trade = feed_event(r#""event_type":"last_trade_price","asset_id":"1","price":"0.1","size":"","fee_rate_bps":"1.0","transaction_hash":"tx","side":"sell""#, 3)?
+    if trade.update is .Trade { size, fee_bps, transaction_hash, .. } {
+        assert size.is_none() && transaction_hash == .Some("tx")
+        assert fee_bps is .Some(fee) && fee.text() == "1.0"
+    } else { assert false }
+    let b = local_book()?
+    let _ = b.apply(snapshot()?)?
+    let missing = feed_event(r#""event_type":"price_change","price_changes":[{"asset_id":"1","side":"BUY","price":"0.3","size":"40","epoch":"a","seq":-1}]"#, 4)?
+    assert b.apply(missing)? == .Gap && b.best_bid().is_none()
+}
+test "listing and resolution announcements retain participants game time and future fees" {
+    let listing = feed_event(r#""event_type":"new_market","id":"5290391","assets_ids":["1","2"],"condition_id":"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","outcomes":["Over","Under"],"game_start_time":"2026-10-17 23:30:00+00","fees_enabled":true,"fee_schedule":{"unknown":12},"line":"-1.25","tags":["sport"],"event_message":{"id":"3","title":"Match"}"#, 5)?
+    if listing.update is .Listed { details, .. } {
+        assert details.game_start == .Some(std.time.parse_rfc3339("2026-10-17T23:30:00Z")?)
+        assert details.line is .Some(line) && line.text() == "-1.25"
+        assert details.fee_schedule_json == .Some(r#"{"unknown":12}"#) && details.fees_enabled == .Some(true)
+        assert details.announcement.assets[1].text() == "2" && details.announcement.tags[0] == "sport"
+        assert details.announcement.event is .Some(e) && e.title == .Some("Match")
+    } else { assert false }
+    let res = feed_event(r#""event_type":"market_resolved","id":"3","assets_ids":["2"],"winning_asset_id":"2","winning_outcome":"Under""#, 6)?
+    assert res.update is .Resolved { announcement, .. } && announcement.assets[0].text() == "2"
+}

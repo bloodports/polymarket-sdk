@@ -73,9 +73,9 @@ pub fn Subscription.matches(q: Subscription, event: MarketEvent) -> bool {
             false
         },
         .Listed { .. } => q.custom,
-        .Resolved { asset_ids, .. } => {
+        .Resolved { announcement, .. } => {
             if !q.custom { return false }
-            for id in asset_ids { if q.ids.contains(id.text()) { return true } }
+            for id in announcement.assets { if q.ids.contains(id.text()) { return true } }
             false
         },
         .Unknown { .. } => false,
