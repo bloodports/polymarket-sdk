@@ -28,6 +28,7 @@ test "wallet orders use cursor and session_keys while CLOB orders use next_curso
         assert page.items[0].order.expiration.is_none() && page.next.is_none()
         let market = ConditionId.parse("0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")?
         let live = open_orders(condition_id: .Some(market), asset_id: .Some(asset_id.clone()), id: .Some("a"))?
+        assert live.items[0].order_status() == .Live
         assert live.items[0].size_matched.text() == "1.0" && live.next == .Some("TQ==")
         assert (try list_open_orders(live.next)) is .Err(.Pagination(_))
         assert require_order("a")?.id == "a"
@@ -39,6 +40,7 @@ test "account fills prefer microseconds and preserve maker allocations" {
         std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
         let page = account_trades(after: .Some("10"), asset_id: .Some(AssetId.parse("3")?), before: .Some("50"), id: .Some("t"), cursor: .Some("TQ=="))?
         let trade = page.items[0]
+        assert trade.trade_status() == .Matched
         assert page.next.is_none() && trade.matched_at.ns == 1777996829000042000
         assert trade.transaction_hash.is_none() && trade.maker_orders[0].fee_bps.is_none()
         assert trade.maker_orders[0].asset_id == trade.asset_id && trade.maker_orders[0].order_id == "a"

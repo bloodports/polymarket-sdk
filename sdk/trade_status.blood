@@ -1,0 +1,48 @@
+namespace polymarket
+
+/// CLOB REST uses TRADE_STATUS_* while the user stream can send plain
+/// names. Raw status strings stay available on the original records.
+@derive(Eq, Show)
+pub enum TradeStatus {
+    Matched, MatchedNotBroadcasted, Mined, Confirmed, Retrying, Failed, Unknown(str),
+}
+pub fn TradeStatus.parse(value: str) -> TradeStatus {
+    match value {
+        "MATCHED" | "TRADE_STATUS_MATCHED" => .Matched,
+        "MATCHED_NOT_BROADCASTED" | "TRADE_STATUS_MATCHED_NOT_BROADCASTED" => .MatchedNotBroadcasted,
+        "MINED" | "TRADE_STATUS_MINED" => .Mined,
+        "CONFIRMED" | "TRADE_STATUS_CONFIRMED" => .Confirmed,
+        "RETRYING" | "TRADE_STATUS_RETRYING" => .Retrying,
+        "FAILED" | "TRADE_STATUS_FAILED" => .Failed,
+        _ => .Unknown(value.clone()),
+    }
+}
+/// Plain name, preserving the complete wire value for unknown statuses.
+pub fn TradeStatus.text(s: TradeStatus) -> str {
+    match s {
+        .Matched => "MATCHED", .MatchedNotBroadcasted => "MATCHED_NOT_BROADCASTED",
+        .Mined => "MINED", .Confirmed => "CONFIRMED", .Retrying => "RETRYING",
+        .Failed => "FAILED", .Unknown(v) => v.clone(),
+    }
+}
+pub fn TradeStatus.is_terminal(s: TradeStatus) -> bool { s == .Confirmed || s == .Failed }
+pub fn AccountTrade.trade_status(t: AccountTrade) -> TradeStatus { TradeStatus.parse(t.status) }
+pub fn BuilderTrade.trade_status(t: BuilderTrade) -> TradeStatus { TradeStatus.parse(t.status) }
+pub fn UserTrade.trade_status(t: UserTrade) -> TradeStatus { TradeStatus.parse(t.status) }
+
+@derive(Eq, Show)
+pub enum UserOrderStatus { Live, Matched, Delayed, Unmatched, Canceled(Option<str>), Invalid, Unknown(str) }
+pub fn UserOrderStatus.parse(value: str) -> UserOrderStatus {
+    if value.starts_with("CANCELED_") { return .Canceled(.Some(value[9..value.len()].clone())) }
+    match value {
+        "LIVE" => .Live, "MATCHED" => .Matched, "DELAYED" => .Delayed, "UNMATCHED" => .Unmatched,
+        "CANCELED" => .Canceled(.None), "INVALID" => .Invalid, _ => .Unknown(value.clone()),
+    }
+}
+pub fn UserOrder.order_status(o: UserOrder) -> Option<UserOrderStatus> {
+    match o.status { .Some(s) => .Some(UserOrderStatus.parse(s)), .None => .None }
+}
+pub fn OpenOrder.order_status(o: OpenOrder) -> UserOrderStatus { UserOrderStatus.parse(o.status) }
+pub fn UserOrderAction.text(a: UserOrderAction) -> str {
+    match a { .Placement => "PLACEMENT", .Update => "UPDATE", .Cancellation => "CANCELLATION", .Unknown(s) => s.clone() }
+}

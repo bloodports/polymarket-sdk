@@ -44,3 +44,16 @@ test "wait for settlement handles pending fills timeout all failed and empty fil
         assert (try wait_for_order_fill_settlement(accepted([])?, 0)).is_err()
     }
 }
+test "trade status aliases preserve finality and unknown wire values" (seed: u64) {
+    for name in ["MATCHED", "MATCHED_NOT_BROADCASTED", "MINED", "CONFIRMED", "RETRYING", "FAILED"] {
+        let status = TradeStatus.parse(name)
+        assert status == TradeStatus.parse("TRADE_STATUS_$name") && status.text() == name
+        assert status.is_terminal() == (name == "CONFIRMED" || name == "FAILED")
+    }
+    let raw = "TRADE_STATUS_FUTURE_$seed"
+    let future = TradeStatus.parse(raw)
+    assert !future.is_terminal() && future.text() == raw
+    assert UserOrderStatus.parse("CANCELED_$seed") == .Canceled(.Some("$seed"))
+    assert UserOrderStatus.parse("CANCELED") == .Canceled(.None)
+    assert UserOrderStatus.parse("NEW_$seed") == .Unknown("NEW_$seed")
+}

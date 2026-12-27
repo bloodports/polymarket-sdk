@@ -23,6 +23,7 @@ test "builder trade cursor, exact basis points and legacy trade time" {
     provide { Attribution } {
         let c = BuilderCode.parse("0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")?
         let page = builder_trades(code: c.clone(), asset_id: .Some(AssetId.parse("1")?), after: .Some("1"), before: .Some("2"), id: .Some("x+y"), cursor: .Some("QQ=="))?
+        assert page.items[0].trade_status() == .Confirmed
         assert page.items[0].matched_at.ns == 1777996829000000000
         assert page.items[0].created_at == .Some("2026-05-05T16:00:30.00756Z")
         assert page.next.is_none()

@@ -17,14 +17,14 @@ pub fn Settlement.pending(s: Settlement) -> Vec<str> {
 }
 pub fn Settlement.observe(mut s: Settlement, id: str, status: str, hash: Option<str>) fails { Error } {
     if !s.ids.contains(id) || s.completed.contains(id) { return }
-    match status {
-        "CONFIRMED" | "TRADE_STATUS_CONFIRMED" => {
+    match TradeStatus.parse(status) {
+        .Confirmed => {
             let .Some(h) = hash else { fail .Schema("confirmed trade without hash") }
             if h.len() != 66 || !valid_hex(h) { fail .Schema("confirmed trade hash") }
             if !s.hashes.contains(h) { s.hashes.push(h.clone()) }
             s.successes += 1
         },
-        "FAILED" | "TRADE_STATUS_FAILED" => {},
+        .Failed => {},
         _ => return,
     }
     s.completed.push(id.clone())
