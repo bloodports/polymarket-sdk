@@ -19,7 +19,10 @@ priv fn demo_batch(kind: WalletKind) -> Transaction fails { Error } {
 priv const EVM_FIXTURE: str = "0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab1b"
 priv layer RelayFixture: RelayReads {
     fn get(path: str) -> Response fails { Error } {
-        if !path.starts_with("/v1/account/transactions/params?address=0x0000000000000000000000000000000000000001&type=") { fail .Transport("unexpected relay read") }
+        let owner = demo_account(1)?.text()
+        if path.ends_with("type=PROXY") {
+            if path != "/relay-payload?address=$owner&type=PROXY" { fail .Transport("unexpected proxy lookup") }
+        } else if !path.starts_with("/v1/account/transactions/params?address=$owner&type=") { fail .Transport("unexpected relay read") }
         Response { status: 200, body: r#"{"address":"0x0000000000000000000000000000000000000006","nonce":"5"}"# }
     }
 }

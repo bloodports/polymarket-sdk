@@ -23,7 +23,9 @@ priv fn relay_type(kind: WalletKind) -> str fails { Error } {
     }
 }
 pub fn relay_parameters(w: Wallet) -> RelayParams needs { RelayReads } fails { Error } {
-    let path = "/v1/account/transactions/params?address=${w.signer.text()}&type=${relay_type(w.kind)?}"
+    // The documented proxy route returns both the relay address and nonce.
+    let route = if w.kind == .Proxy { "/relay-payload" } else { "/v1/account/transactions/params" }
+    let path = "$route?address=${w.signer.text()}&type=${relay_type(w.kind)?}"
     let doc = document(account_body(RelayReads.get(path)?)?)?
     let n = doc.root()
     let nonce = Units.parse(wire_string(n, "nonce")?) catch { _ => fail .Schema("relay nonce") }

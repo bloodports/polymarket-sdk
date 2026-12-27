@@ -6,6 +6,7 @@ priv fn relay_query(target: str) -> str fails { polymarket.Error } {
         let c = target.byte(i)
         if c < 33 || c > 126 || c == 35 || c == 92 { fail .Invalid("relay read target") }
     }
+    if target.starts_with("/relay-payload?address=") && target.ends_with("&type=PROXY") { return "/relay-payload" }
     if target.starts_with("/deployed?address=") { return "/deployed" }
     if target.starts_with("${RELAY_TRANSACTIONS}params?address=") { return "${RELAY_TRANSACTIONS}params" }
     if !target.starts_with(RELAY_TRANSACTIONS) { fail .Invalid("relay read target") }

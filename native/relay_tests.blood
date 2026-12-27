@@ -75,3 +75,22 @@ test "builder-signed relay reads sign the path and omit parameters" {
         assert !sent[0].headers.contains("RELAYER_API_KEY") && !sent[0].headers.contains("POLY_PASSPHRASE")
     }
 }
+
+test "proxy nonce lookup signs the documented relay payload route" {
+    let conf = http.ClientStubConfig.empty()
+    let owner = polymarket.Address.parse("0x0000000000000000000000000000000000000001")?
+    let keys = polymarket.Credentials {
+        key: std.Redacted.new("builder"), secret: std.Redacted.new("YnVpbGRlcg=="), passphrase: std.Redacted.new("mock"),
+    }
+    let url = "https://relayer-v2.polymarket.com/relay-payload?address=${owner.text()}&type=PROXY"
+    provide { http.Client.Stub(move conf), std.sys.Clock.Test, polymarket.LocalBuilder(keys), polymarket.BuilderGateway, RelayQueries, polymarket.BloodKeccak } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        http.ClientStubCtrl.on(.Get, .Url(url), 200, r#"{"address":"0x0000000000000000000000000000000000000002","nonce":"152"}"#)
+        let proxy = polymarket.Wallet.derive(polymarket.Contracts.polygon()?, owner, .Proxy)?
+        assert polymarket.relay_parameters(proxy)?.nonce.text() == "152"
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 1
+        let .Some(signature) = sent[0].headers.get("POLY_BUILDER_SIGNATURE") else { fail polymarket.Error.Signing }
+        assert keys.hmac("1700000000GET/relay-payload")?.eq_str(signature)
+    }
+}
