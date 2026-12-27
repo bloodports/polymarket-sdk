@@ -1,0 +1,68 @@
+[
+  {
+    "key": "python/execute_transaction",
+    "operation": "execute_transaction",
+    "params": {
+      "calls": [
+        {
+          "to": "0x0000000000000000000000000000000000000002",
+          "data": "0x0102",
+          "value": "0"
+        }
+      ]
+    },
+    "expected": "send/0x0000000000000000000000000000000000000002/0x0102/0"
+  },
+  {
+    "key": "python/execute_transaction",
+    "operation": "execute_transaction",
+    "params": {
+      "calls": [
+        {
+          "to": "0x0000000000000000000000000000000000000002",
+          "data": "0x0102",
+          "value": "0"
+        },
+        {
+          "to": "0x0000000000000000000000000000000000000004",
+          "data": "0xfef001",
+          "value": "123456789012345678901234567890"
+        }
+      ]
+    },
+    "expected": "send/0x0000000000000000000000000000000000000002/0x0102/0 wait send/0x0000000000000000000000000000000000000004/0xfef001/123456789012345678901234567890"
+  },
+  {
+    "key": "python/execute_transaction",
+    "operation": "execute_transaction",
+    "params": {
+      "calls": [
+        {
+          "to": "0x0000000000000000000000000000000000000002",
+          "data": "0x0102",
+          "value": "0"
+        },
+        {
+          "to": "0x0000000000000000000000000000000000000004",
+          "data": "0xfef001",
+          "value": "123456789012345678901234567890"
+        },
+        {
+          "to": "0x0000000000000000000000000000000000000005",
+          "data": "0x",
+          "value": "1"
+        }
+      ]
+    },
+    "expected": "send/0x0000000000000000000000000000000000000002/0x0102/0 wait send/0x0000000000000000000000000000000000000004/0xfef001/123456789012345678901234567890 wait send/0x0000000000000000000000000000000000000005/0x/1"
+  },
+  {
+    "key": "python/execute_transaction",
+    "operation": "execute_transaction",
+    "params": {
+      "calls": []
+    },
+    "failure": "input",
+    "expected": "input"
+  }
+]

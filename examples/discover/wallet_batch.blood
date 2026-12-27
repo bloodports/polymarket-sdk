@@ -1,0 +1,46 @@
+namespace discover.wallet_batch
+
+priv fn act(c: polymarket.Contracts, w: polymarket.Wallet, op: str, p: std.json.DocNode) -> str needs { polymarket.WalletExecution } fails { polymarket.Error } {
+    if op != "execute_transaction" { fail .Schema("fixture operation") }
+    let h = polymarket.execute_transaction(polymarket.Transaction {
+        chain_id: c.chain_id, wallet: w.clone(), calls: discover.execution.calls(p)?,
+    })?
+    discover.execution.check_handle(h)?
+    ""
+}
+priv fn run_case(row: std.json.DocNode, op: str) -> str fails { polymarket.Error } {
+    let p = discover.replay.need(row.get("params"))?
+    provide { discover.execution.Inspect } {
+        let c = polymarket.Contracts.polygon()?
+        let w = discover.execution.account()?
+        let summary = match try act(c, w, op, p) {
+            .Ok(result) => result.clone(),
+            .Err(.Invalid(_)) => "input",
+            .Err(e) => fail e.clone(),
+        }
+        let trace = discover.execution.Trace.result()
+        if summary.is_empty() { return trace }
+        if !trace.is_empty() { fail .Schema("unexpected wallet submission") }
+        return summary
+    }
+}
+
+pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/wallet_batch.json")?)?
+    let rows = doc.root()
+    let it = rows.elems()
+    let lines = ""
+    while it.next(rows) is .Some(row) {
+        let op = discover.replay.read(row, "operation")?
+        let result = run_case(row, op)?
+        if result != discover.replay.read(row, "expected")? { fail .Schema("wallet_batch replay $op $result") }
+        lines.push("$op $result\n")
+    }
+    lines
+}
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } { std.sys.Stdio.write_out(cases()?)? }
+}
+test "batch execution confirms preceding calls before the final EOA handle" {
+    provide { std.sys.Host } { assert !cases()?.is_empty() }
+}
