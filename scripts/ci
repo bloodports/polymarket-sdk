@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Full native gate. Fetch package dependencies separately during setup.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+if [[ $# != 0 && ( $# != 3 || $1 != --upstreams ) ]]; then
+    echo "Usage: scripts/ci [--upstreams ../ts-sdk ../py-sdk]" >&2
+    exit 2
+fi
+export BLOOD_NO_VERDICT_CACHE=1
+scripts/parity "$@"
+scripts/check
+scripts/coverage
+if [[ $# == 3 ]]; then
+    scripts/compare "$2" "$3"
+fi

@@ -1,0 +1,60 @@
+# Contributing
+
+Start with one observable behavior. Pick a row in [the operation inventory](docs/methods.csv), write a fixture for the request or failing response, then exercise the public Blood function a consumer would call.
+
+## Set up the compiler once
+
+Use Linux x86-64, Linux arm64 or macOS arm64 with a native C toolchain, Bash, Git, curl, tar, shasum and Python 3. Blood **0.0.25** is pinned in the workspace. The installer checks the official archive against the platform digest before extraction. It takes an unused destination.
+
+```bash
+toolchain="$(mktemp -d)/blood"
+scripts/install-blood "$toolchain"
+export PATH="$toolchain:$PATH"
+blood --version
+blood pkg fetch
+```
+
+Dependency setup needs network access. The ordinary local checks run offline once the package store is populated. No Polymarket account, wallet, RPC URL or secrets are needed.
+
+## Run CI locally
+
+```bash
+scripts/ci
+```
+
+This runs the operation inventory, frozen check, lint, tests, 64-seed property cases, example builds and library function coverage. Test verdict caching is disabled. To iterate on one change use `blood --frozen check` and `blood --frozen test`. Use `scripts/check` for the same checks and builds as the ARM runners.
+
+Batch small local commits before pushing. The hosted matrix checks the main branch and pull requests. Please include the compiler version, the commands you ran and any checks you skipped with the reason. Keep the Git history free of local compiler installations, dependency checkouts, captures with private headers and build products.
+
+## Compare against upstream
+
+Use the exact commits in [the matrix](docs/parity.md). Fetch the two reference checkouts outside this repository. For example, with Node 24, pnpm 10.33.0 and uv installed, run the following from the SDK root.
+
+```bash
+git clone https://github.com/Polymarket/ts-sdk.git ../ts-sdk
+git -C ../ts-sdk checkout --detach 4e6c363532876956054865efe5648f4b5e4e2f93
+git clone https://github.com/Polymarket/py-sdk.git ../py-sdk
+git -C ../py-sdk checkout --detach 8d7f6a75524375a5fcbf08cea9d137c0d262021a
+(
+  cd ../ts-sdk
+  pnpm install --frozen-lockfile --ignore-scripts
+  pnpm --filter @polymarket/types --filter @polymarket/bindings run build
+)
+(cd ../py-sdk && uv sync --frozen --all-extras --all-groups)
+scripts/ci --upstreams ../ts-sdk ../py-sdk
+```
+
+The optional comparison reads local fixtures and runs the reference implementations in their own environments. The package has no runtime dependency on Node, Python or Rust. Run `scripts/parity --require-complete` to check the release criterion. It intentionally fails while any operation lacks verification.
+
+## Change a protocol
+
+1. Locate the unified TypeScript action, binding and tests. Cross-check the corresponding Python cases. Resolve disagreements against the official API and record your decision. Preserve applicable attribution in [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES).
+2. Add the smallest synthetic or redacted public fixture that shows the behavior. Include an error path. For money, compare exact strings or integer units. For pagination include the terminal page and a repeated cursor. For streaming include a disconnect or a time advance under the test clock.
+3. Keep request construction and decoding in `sdk/`. Put platform I/O in `native/`. Prefer a typed service when a platform primitive is missing. Update the inventory and the relevant consumer example.
+4. Run the gate and inspect the staged diff. Include lockfile updates only for intentional dependency changes. Leave visibility, publishing and releases to the repository owner.
+
+## Safety
+
+Read [SECURITY.md](SECURITY.md) before touching auth, signing, wallet execution or streaming. Use offline doubles for every authenticated operation. Keep public smoke tests opt-in. Never use live orders, wallet transactions, real account credentials or asset transfers for development or CI.
+
+Report security problems privately. For ordinary bugs include a small offline reproduction, platform, expected wire data, observed behavior and Blood version.
