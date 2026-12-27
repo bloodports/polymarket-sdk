@@ -9,7 +9,7 @@ Use [methods.csv](methods.csv) for the operation-by-operation inventory. Each ro
 | tested | Public request, response and relevant control flow work on offline fixtures. Further comparison or independent review remains. |
 | verified | Full scoped behavior has been cross-checked against the pinned references, including rejection paths. |
 
-Run `scripts/parity` offline to validate mappings. Run `scripts/parity --upstreams ../ts-sdk ../py-sdk` to enumerate the pinned TypeScript decorators, client methods and RFQ and perpetuals session methods, and Python public and secure clients and sessions. Add `--require-complete` for the release gate. It fails if any entry remains below verified. Test names are references, so run the tests too. The script cannot prove semantic equivalence by inspecting source text.
+Run `scripts/parity` offline to validate mappings. Run `scripts/parity --upstreams ../ts-sdk ../py-sdk` after [installing the pinned development dependencies](../CONTRIBUTING.md). It inspects both TypeScript client factories and their session classes using the upstream type checker. It also walks the Python client and session classes with the Python AST. Add `--require-complete` for the release gate. It fails if any entry remains below verified. Test names are references, so run the tests too. The script cannot prove semantic equivalence by inspecting source text.
 
 ## Capability matrix
 

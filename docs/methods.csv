@@ -127,9 +127,15 @@ perps-session,updateLeverage,update_leverage,PerpsSession.update_leverage,tested
 perps-session,updateLeverages,update_leverages,PerpsSession.update_leverages,tested,perps leverage matches each instrument and margin distinguishes request rejection
 perps-session,updateMargin,update_margin,PerpsSession.update_margin,tested,perps leverage matches each instrument and margin distinguishes request rejection
 rewards,fetchCurrentRebates,get_current_rebates,rebates,tested,reward pagination and daily rebates
+rewards,fetchOrderScoring,get_order_scoring,order_scoring,tested,order scoring signs the same escaped bytes it posts
+rewards,fetchOrdersScoring,get_orders_scoring,orders_scoring,tested,order scoring signs the same escaped bytes it posts
+rewards,fetchRewardPercentages,get_reward_percentages,reward_percentages,tested,"account rewards preserve fractions, signature types and page limits"
+rewards,fetchTotalEarningsForUserForDay,get_total_earnings_for_user_for_day,total_earnings,tested,"account rewards preserve fractions, signature types and page limits"
 rewards,listCurrentRewards,list_current_rewards,rewards,tested,reward directory repeats tag and event filters and retains signed price changes
 rewards,listMarketRewards,list_market_rewards,rewards,tested,reward pagination and daily rebates
 rewards,listRewardMarkets,list_reward_markets,reward_markets,tested,reward directory repeats tag and event filters and retains signed price changes
+rewards,listUserEarningsAndMarketsConfig,list_user_earnings_and_markets_config,market_earnings,tested,"account rewards preserve fractions, signature types and page limits"
+rewards,listUserEarningsForDay,list_user_earnings_for_day,earnings_for_day,tested,"account rewards preserve fractions, signature types and page limits"
 rfq,acceptComboQuote,accept_combo_quote,accept_combo_quote,tested,RFQ acceptance retries one identical request and polls maker outcome separately from fill
 rfq,openRfqSession,open_rfq_session,open_rfq_session,tested,RFQ quoter correlates acknowledgements while buffering confirmation requests and closes once
 rfq,requestComboQuote,request_combo_quote,request_combo_quote,tested,RFQ quotes verify numerical leg order maker identity size and sell proceeds
@@ -188,13 +194,7 @@ python,,fetch_builder_api_keys,builder_keys,tested,"key management reuses creden
 python,,fetch_rfq_status,fetch_rfq_status,tested,RFQ status retains evolving states and refuses missing transaction hashes
 python,,get_balance_allowance,BalanceQuery.fetch,tested,balance query preserves optional identifiers signature kinds and exact base units
 python,,get_builder_fee_rates,builder_rates,tested,"builder trade cursor, exact basis points and legacy trade time"
-python,,get_order_scoring,order_scoring,tested,order scoring signs the same escaped bytes it posts
-python,,get_orders_scoring,orders_scoring,tested,order scoring signs the same escaped bytes it posts
-python,,get_reward_percentages,reward_percentages,tested,"account rewards preserve fractions, signature types and page limits"
-python,,get_total_earnings_for_user_for_day,total_earnings,tested,"account rewards preserve fractions, signature types and page limits"
 python,,is_gasless_ready,ReadyWallet.is_gasless_ready,tested,default wallet prefers deployed UUPS and only allows owner beacon creation
-python,,list_user_earnings_and_markets_config,market_earnings,tested,"account rewards preserve fractions, signature types and page limits"
-python,,list_user_earnings_for_day,earnings_for_day,tested,"account rewards preserve fractions, signature types and page limits"
 python,,merge_multiple_positions,merge_multiple_positions,tested,multiple merges validate all conditions and disallow reusing complementary balances
 python,,revoke_builder_api_key,revoke_builder_key,tested,"key management reuses credentials, checks builder keys and releases the host scope"
 python,,setup_gasless_wallet,setup_gasless_wallet,tested,default wallet prefers deployed UUPS and only allows owner beacon creation

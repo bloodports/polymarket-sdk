@@ -13,12 +13,6 @@ OUT = ROOT / "build" / "comparisons.json"
 # Additional low-level TS actions exposed as client methods only in Python.
 ALIASES = {
     "fetchBalanceAllowance": "python/get_balance_allowance",
-    "fetchOrderScoring": "python/get_order_scoring",
-    "fetchOrdersScoring": "python/get_orders_scoring",
-    "fetchRewardPercentages": "python/get_reward_percentages",
-    "listUserEarningsForDay": "python/list_user_earnings_for_day",
-    "fetchTotalEarningsForUserForDay": "python/get_total_earnings_for_user_for_day",
-    "listUserEarningsAndMarketsConfig": "python/list_user_earnings_and_markets_config",
 }
 # One output row per case. Low-level ABI, typed-data and stream fixtures
 # support multiple workflows and are counted separately from named actions.
@@ -87,6 +81,12 @@ def inventory():
     return keys
 
 
+def check_inventory(exercised):
+    expected = set(inventory().values())
+    if set(exercised) != expected:
+        fail(f"Missing comparisons {sorted(expected - set(exercised))}, unexpected {sorted(set(exercised) - expected)}")
+
+
 def direct_cases():
     keys = inventory()
     for suite in SUITES:
@@ -142,6 +142,7 @@ def record():
             if any(not rows[i - 1].startswith(name + " ") for rows in lines.values()):
                 fail(f"{suite} row {i} did not execute {name} in every applicable SDK")
             report["operations"][key].append(f"{suite}:{i}")
+    check_inventory(report["operations"])
     report["compiler"] = subprocess.check_output(["blood", "--version"], text=True).strip()
     OUT.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
     return report
@@ -159,6 +160,7 @@ def main():
         if not OUT.exists():
             fail("Missing comparisons. Run scripts/ci --upstreams TS PYTHON.")
         report = json.loads(OUT.read_text())
+        check_inventory(report["operations"])
         if report["input_sha256"] != fingerprint():
             fail("Comparison inputs changed. Run scripts/ci --upstreams TS PYTHON.")
         for suite in (*SUITES, *AUXILIARY):
@@ -166,6 +168,7 @@ def main():
                 fail(f"Comparison results changed for {suite}")
     else:
         direct = Counter(item[3] for item in direct_cases())
+        check_inventory(direct)
         print(f"{sum(direct.values())} named action fixtures spanning {len(direct)} operations")
         return
     comparisons = report["comparisons"]

@@ -5,6 +5,7 @@ import ast
 from collections import Counter
 import csv
 from pathlib import Path
+import json
 import re
 import subprocess
 
@@ -13,22 +14,15 @@ TABLE = ROOT / "docs" / "methods.csv"
 TS = '4e6c363532876956054865efe5648f4b5e4e2f93'
 PYTHON = '8d7f6a75524375a5fcbf08cea9d137c0d262021a'
 COLUMNS = ["group", "typescript", "python", "blood", "status", "evidence"]
-METHOD = re.compile(r'^  (?:async )?([a-z][A-Za-z0-9]+)[<(]', re.M)
 
 def typescript(root):
-    src = root / 'packages/client/src'
-    groups = {}
-    for path in sorted((src / 'decorators').glob('*.ts')):
-        if 'test' not in path.name and path.stem != 'index':
-            groups[path.stem] = set(METHOD.findall(path.read_text()))
-    groups['base'] = set(METHOD.findall((src / 'clients.ts').read_text())) - {'constructor'}
-    for group, path, start in [
-        ('perps-session', 'perps/session.ts', 'export class PerpsSession '),
-        ('rfq-session', 'rfq/quoter.ts', 'class RfqWebSocketSession '),
-    ]:
-        body = (src / 'websockets' / path).read_text().split(start)[1].split('\n}')[0]
-        groups[group] = set(METHOD.findall(body)) - {'constructor'}
-    return {(group, name) for group, names in groups.items() for name in names}
+    actions = json.loads(subprocess.check_output([
+        'node', ROOT / 'scripts' / 'client-methods.mjs', root,
+    ], text=True))
+    for surface in ('createPublicClient', 'createSecureClient', 'PerpsSession', 'RfqWebSocketSession'):
+        if not actions.get(surface):
+            raise SystemExit(f'No TypeScript methods found on {surface}')
+    return {(group, name) for api in actions.values() for name, group in api.items()}
 
 def python(root):
     src = root / 'src/polymarket'
