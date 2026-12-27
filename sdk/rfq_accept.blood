@@ -1,0 +1,69 @@
+namespace polymarket
+
+// The RFQ wire uses seconds and a quoted 64-bit salt. The CLOB wire uses
+// milliseconds and a JSON-safe integer salt, so these envelopes stay distinct.
+priv fn rfq_salt() -> u64 needs { std.sys.Random } fails { Error } {
+    let bs = std.sys.Random.bytes(8) catch { _ => fail .Signing }
+    if bs.len() != 8 { fail .Signing }
+    let value: u64 = 0
+    for i in 0..8 { value = value * 256 + bs[i].to_u64() }
+    value
+}
+priv fn sign_rfq(c: Contracts, w: Wallet, id: AssetId, side: Side, amounts: OrderAmounts, builder: BuilderCode) -> std.Redacted<str> needs { EthereumHash, TypedSigner, std.sys.Clock, std.sys.Random } fails { Error } {
+    rfq_owner(w)?
+    if !digits(id.value) { fail .Invalid("RFQ position id") }
+    let m = ExchangeMessage {
+        chain_id: c.chain_id, version: .V3, exchange: c.exchange_v3.clone(), wallet: w.clone(),
+        signer: rfq_signer(w), asset_id: id.clone(), side, amounts, builder: builder.clone(),
+        salt: rfq_salt()?, timestamp: seconds_now()?,
+    }
+    let raw = TypedSigner.sign_typed_data(w.signer, exchange_typed_data(m)?)?
+    let signature = exchange_signature(m, raw)?
+    let s = "{\"builder\":\"${m.builder.text()}\",\"maker\":\"${w.funder.text()}\",\"makerAmount\":\"${amounts.offered.text()}\",\"metadata\":\"$ZERO_WORD\","
+    s.push("\"salt\":\"${m.salt}\",\"side\":${side_code(m.side)},\"signature\":\"${signature.expose()}\",\"signatureType\":${w.kind.signature_type()},")
+    s.push("\"signer\":\"${m.signer.text()}\",\"takerAmount\":\"${amounts.requested.text()}\",\"timestamp\":\"${m.timestamp}\",\"tokenId\":\"${id.text()}\"}")
+    std.Redacted.new(move s)
+}
+pub fn ComboQuote.signed_acceptance(q: ComboQuote, c: Contracts, w: Wallet) -> std.Redacted<str> needs { EthereumHash, TypedSigner, std.sys.Clock, std.sys.Random } fails { Error } {
+    let _ = rfq_path(q.rfq_id)?
+    if q.quote_id.is_empty() { fail .Invalid("quote id") }
+    let amounts = OrderAmounts { offered: rfq_units(q.maker_amount)?, requested: rfq_units(q.taker_amount)? }
+    let signed = sign_rfq(c, w, q.position_id, q.direction, amounts, q.builder)?
+    let body = "{\"quote_id\":${std.json.encode(q.quote_id)},\"signed_order\":${signed.expose()}}"
+    std.Redacted.new(move body)
+}
+priv fn post_acceptance(id: str, body: std.Redacted<str>) -> RfqStatus needs { RfqAcceptance } fails { Error } {
+    let r = RfqAcceptance.accept("${rfq_path(id)?}/accept", body, 30000)?
+    RfqStatus.decode(rfq_body(move r)?, id)?
+}
+/// Only RFQ acceptance is idempotent on this gateway. Replay its signed
+/// bytes at most once on an interrupted request or unparseable response.
+priv fn submit_acceptance(id: str, body: std.Redacted<str>) -> RfqStatus needs { RfqAcceptance } fails { Error } {
+    post_acceptance(id, body) catch {
+        Error.Transport(_) | Error.Schema(_) => post_acceptance(id, body)?,
+        _ => ?,
+    }
+}
+pub fn accept_combo_quote(c: Contracts, w: Wallet, q: ComboQuote) -> Acceptance needs { RfqAcceptance, RfqStatusReader, TypedSigner, EthereumHash, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { Error } {
+    let body = q.signed_acceptance(c, w)?
+    let s = submit_acceptance(q.rfq_id, body) catch {
+        Error.RfqRejected { code: "EXPIRED_RFQ", .. } => return .Failed {
+            id: q.rfq_id.clone(), reason: .WindowExpired, error: .Some(RfqProblem { code: "EXPIRED_RFQ", message: "Window expired" }),
+        },
+        _ => ?,
+    }
+    let taker_order_hash = s.taker_order_hash.clone()
+    let budget = poll_budget(30000, 500)?
+    scope {
+        while s.state is .AwaitingMaker {
+            if std.tasks.scope_token().is_cancelled() { fail .Cancelled }
+            poll_pause(mut budget, q.rfq_id)?
+            s = fetch_rfq_status(w, q.rfq_id)?
+        }
+    }
+    if rfq_terminal(s.state) {
+        return .Failed { id: q.rfq_id.clone(), reason: acceptance_reason(s), error: s.error }
+    }
+    if s.state is .Unknown(_) { fail .Schema("unknown RFQ acceptance state") }
+    .Executing { id: q.rfq_id.clone(), taker_order_hash }
+}

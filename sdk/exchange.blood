@@ -25,13 +25,29 @@ priv fn typed_data_json(q: TypedPayload) -> str {
     let TypedPayload { domain, message, primary, fields } = q
     "{\"domain\":$domain,\"message\":$message,\"primaryType\":\"$primary\",\"types\":{\"EIP712Domain\":$DOMAIN_FIELDS,$fields}}"
 }
+// CLOB and RFQ share EIP-712 order fields but use different clocks and
+// wire encodings. Keep trading instructions out of the signed message.
+priv struct ExchangeMessage {
+    chain_id: u64, exchange: Address, version: ExchangeVersion, wallet: Wallet,
+    signer: Address, asset_id: AssetId, amounts: OrderAmounts, side: Side,
+    salt: u64, timestamp: u64, builder: BuilderCode,
+}
+priv fn exchange_message(a: OrderReview) -> ExchangeMessage {
+    ExchangeMessage {
+        chain_id: a.chain_id, exchange: a.exchange.clone(), version: a.version, wallet: a.wallet.clone(),
+        signer: a.signer.clone(), asset_id: a.asset_id.clone(), amounts: a.amounts, side: a.side,
+        salt: a.salt, timestamp: a.timestamp_ms, builder: a.builder.clone(),
+    }
+}
 /// Integer strings preserve uint256 values for JSON-based external signers.
 pub fn UnsignedOrder.typed_data(order: UnsignedOrder) -> str fails { Error } {
-    let a = order.fields.clone()
+    exchange_typed_data(exchange_message(order.fields))?
+}
+priv fn exchange_typed_data(a: ExchangeMessage) -> str fails { Error } {
     let domain = domain_json(EXCHANGE_NAME, version_text(a.version), a.chain_id, a.exchange)
     let msg = "{\"builder\":\"${a.builder.text()}\",\"maker\":\"${a.wallet.funder.text()}\",\"makerAmount\":\"${a.amounts.offered.text()}\",\"metadata\":\"$ZERO_WORD\","
     msg.push("\"salt\":\"${a.salt}\",\"side\":${side_code(a.side)},\"signatureType\":${a.wallet.kind.signature_type()},\"signer\":\"${a.signer.text()}\",")
-    msg.push("\"takerAmount\":\"${a.amounts.requested.text()}\",\"timestamp\":\"${a.timestamp_ms}\",\"tokenId\":\"${a.asset_id.decimal()?}\"}")
+    msg.push("\"takerAmount\":\"${a.amounts.requested.text()}\",\"timestamp\":\"${a.timestamp}\",\"tokenId\":\"${a.asset_id.decimal()?}\"}")
     let fields = "\"Order\":$ORDER_FIELDS"
     if a.wallet.kind != .Deposit { return typed_data_json(domain: domain, message: msg, primary: "Order", fields: fields) }
     let wrapped = "{\"chainId\":${a.chain_id},\"contents\":$msg,\"name\":\"DepositWallet\",\"salt\":\"$ZERO_WORD\",\"verifyingContract\":\"${a.signer.text()}\",\"version\":\"1\"}"
@@ -44,18 +60,18 @@ priv fn text_hash(s: str) -> str needs { EthereumHash } {
 priv fn domain_hash(name: str, version: str, chain: u64, contract: Address) -> str needs { EthereumHash } fails { Error } {
     digest("${text_hash(DOMAIN_TYPE)}${text_hash(name)}${text_hash(version)}${word_u64(chain)}${address_word(contract)}")?
 }
-priv fn exchange_separator(a: OrderReview) -> str needs { EthereumHash } fails { Error } {
+priv fn exchange_separator(a: ExchangeMessage) -> str needs { EthereumHash } fails { Error } {
     domain_hash(EXCHANGE_NAME, version_text(a.version), a.chain_id, a.exchange)?
 }
-priv fn order_hash(a: OrderReview) -> str needs { EthereumHash } fails { Error } {
+priv fn order_hash(a: ExchangeMessage) -> str needs { EthereumHash } fails { Error } {
     let data = "${text_hash(ORDER_TYPE)}${word_u64(a.salt)}${address_word(a.wallet.funder)}${address_word(a.signer)}"
     data.push("${word(asset_number(a.asset_id)?)}${word(a.amounts.offered.value)}${word(a.amounts.requested.value)}")
-    data.push("${word_u64(side_code(a.side))}${word_u64(a.wallet.kind.signature_type())}${word_u64(a.timestamp_ms)}")
+    data.push("${word_u64(side_code(a.side))}${word_u64(a.wallet.kind.signature_type())}${word_u64(a.timestamp)}")
     data.push("${word_u64(0)}${a.builder.value[2..66]}")
     digest(data)?
 }
 pub fn UnsignedOrder.signing_digest(order: UnsignedOrder) -> str needs { EthereumHash } fails { Error } {
-    let a = order.fields.clone()
+    let a = exchange_message(order.fields)
     let domain = exchange_separator(a)?
     let contents = order_hash(a)?
     if a.wallet.kind != .Deposit { return "0x${digest("1901$domain$contents")?}" }
@@ -74,13 +90,16 @@ pub fn SignedOrder.review(order: SignedOrder) -> OrderReview { order.fields.clon
 pub fn SignedOrder.signature(order: SignedOrder) -> std.Redacted<str> { order.signature.clone() }
 /// Attach a raw 65-byte EVM signature. Syntax checks do not prove ownership.
 pub fn UnsignedOrder.attach(order: UnsignedOrder, signature: std.Redacted<str>) -> SignedOrder needs { EthereumHash } fails { Error } {
+    let wrapped = exchange_signature(exchange_message(order.fields), signature)?
+    SignedOrder { fields: order.fields.clone(), signature: wrapped }
+}
+priv fn exchange_signature(a: ExchangeMessage, signature: std.Redacted<str>) -> std.Redacted<str> needs { EthereumHash } fails { Error } {
     check_signature(signature)?
-    let a = order.fields.clone()
-    if a.wallet.kind != .Deposit { return SignedOrder { fields: a, signature: signature.clone() } }
+    if a.wallet.kind != .Deposit { return signature.clone() }
     let size = word_u64(ORDER_TYPE.len())
     let payload = "${signature.expose()}${exchange_separator(a)?}${order_hash(a)?}${std.enc.hex_str(ORDER_TYPE)}${size[60..64]}"
     let wrapped = session_wrap(a.wallet, payload)?
-    SignedOrder { fields: a, signature: std.Redacted.new(move wrapped) }
+    std.Redacted.new(move wrapped)
 }
 pub fn UnsignedOrder.sign(order: UnsignedOrder) -> SignedOrder needs { EthereumHash, TypedSigner } fails { Error } {
     let signature = TypedSigner.sign_typed_data(order.fields.wallet.signer, order.typed_data()?)?

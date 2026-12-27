@@ -1,0 +1,132 @@
+namespace polymarket
+
+// Request shapes, unavailable results and last-look polling follow the
+// upstream RFQ requester tests. All addresses, hashes and quotes are fixtures.
+priv fn quote_query() -> ComboRequest fails { Error } {
+    ComboRequest { legs: [AssetId.parse("100")?, AssetId.parse("9")?], intent: .Buy(amount("2.50")?) }
+}
+priv fn ready_body(side: Side, include_net: bool) -> str {
+    let v = "{\"rfq_id\":\"r/1\",\"builder_code\":\"$BUILDER_A\",\"status\":\"AWAITING_REQUESTER_ACCEPTANCE\",\"expires_at\":1700000020000,"
+    v.push(r#""request":{"rfq_id":"r/1","leg_position_ids":["9","100"],"condition_id":"0x0300112233445566778899001122334455667788990011223344556677889900","yes_position_id":"1","no_position_id":"2","side":"YES","#)
+    let unit = if side == .Buy { "notional" } else { "shares" }
+    v.push("\"direction\":\"${side.wire()}\",\"requested_size\":{\"unit\":\"$unit\",\"value_e6\":\"2500000\"}},")
+    v.push(r#""quote":{"quote_id":"q","blended_price_e6":"500000","maker_amount_e6":"2500000","taker_amount_e6":"5000000","total_required_e6":"2500010""#)
+    if include_net { v.push(",\"net_receive_e6\":\"999999\"") }
+    v.push("}}")
+    v
+}
+priv layer BuilderQuotes: RfqRequester {
+    fn request(path: str, body: str, timeout_ms: u64) -> Response fails { Error } {
+        if path != "/v1/builder/rfq/requests" || timeout_ms != 30000 { fail .Transport("unexpected RFQ") }
+        let doc = document(body)?
+        let n = doc.root()
+        if address_field(n, "signer_address")? != demo_account(2)? || integer(n, "signature_type")? != 3 { fail .Signing }
+        let legs = string_list(field(n, "leg_position_ids")?)?
+        if legs.len() != 2 || legs[0] != "9" || legs[1] != "100" { fail .Schema("numerical order") }
+        let size = field(n, "requested_size")?
+        if wire_string(size, "value_e6")? != "2500000" || wire_string(size, "unit")? != "notional" { fail .Schema("size") }
+        Response { status: 200, body: ready_body(.Buy, false) }
+    }
+}
+test "RFQ quotes verify numerical leg order maker identity size and sell proceeds" {
+    provide { BuilderQuotes } {
+        let w = demo_batch(.Deposit)?.wallet
+        let q = quote_query()?
+        let .Ready(bid) = request_combo_quote(w, q)? else { fail Error.Schema("bid") }
+        assert bid.builder.text() == BUILDER_A && bid.blended_price.text() == "0.5"
+        assert bid.maker_amount.text() == "2.5" && bid.total_required.text() == "2.50001"
+        q.intent = .Sell(amount("2.5")?)
+        assert (try q.decode(ready_body(.Buy, false))) is .Err(.Schema(_))
+        assert (try q.decode(ready_body(.Sell, false))) is .Err(.Schema(_))
+        let .Ready(ask) = q.decode(ready_body(.Sell, true))? else { fail Error.Schema("sell") }
+        assert ask.net_receive == .Some(amount("0.999999")?)
+        assert q.payload(w)?.contains("shares")
+        q.intent = .Buy(amount("0.0000001")?)
+        assert (try q.payload(w)) is .Err(.Precision)
+        q = quote_query()?
+        q.legs.push(asset("9")?)
+        assert (try q.payload(w)) is .Err(.Invalid(_))
+        w.session_key = true
+        assert (try request_combo_quote(w, quote_query()?)) is .Err(.Invalid(_))
+    }
+}
+test "RFQ no quotes and oversized requests stay distinct from protocol failures" {
+    let q = quote_query()?
+    let none = r#"{"rfq_id":"r","status":"FAILED","error":{"code":"NO_QUOTES","message":"none"}}"#
+    assert q.decode(none)? is .Unavailable { reason: .NoQuotes, .. }
+    let large = r#"{"rfq_id":"r","status":"EXPIRED","error":{"code":"SIZE_TOO_LARGE","message":"size"}}"#
+    assert q.decode(large)? is .Unavailable { reason: .SizeTooLarge, .. }
+    let denied = r#"{"rfq_id":"r","status":"FAILED","error":{"code":"INVALID_SIGNATURE","message":"rejected"}}"#
+    assert (try q.decode(denied)) is .Err(.RfqRejected { status: 200, code: "INVALID_SIGNATURE" })
+}
+
+priv layer LastLook(mode: u64): RfqStatusReader, RfqAcceptance, TypedSigner, RelayCount {
+    let posts: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    let reads: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn requests() -> u64 { posts.load(.SeqCst) }
+    fn sign_typed_data(signer: Address, typed_data: str) -> std.Redacted<str> fails { Error } {
+        let doc = document(typed_data)?
+        let n = doc.root()
+        if required(field(n, "domain")?, "version")? != "3" || required(n, "primaryType")? != "Order" { fail .Signing }
+        if wire_string(field(n, "message")?, "timestamp")? != "1700000000" { fail .Signing }
+        std.Redacted.new(EVM_FIXTURE.clone())
+    }
+    fn accept(path: str, body: std.Redacted<str>, timeout_ms: u64) -> Response fails { Error } {
+        if path != "/v1/builder/rfq/requests/r%2F1/accept" || timeout_ms != 30000 { fail .Signing }
+        let doc = document(body.expose())?
+        let o = field(doc.root(), "signed_order")?
+        if wire_string(o, "makerAmount")? != "2500000" || wire_string(o, "takerAmount")? != "5000000" { fail .Signing }
+        if wire_string(o, "salt")?.is_empty() || integer(o, "side")? != 0 || wire_string(o, "signature")? != EVM_FIXTURE { fail .Signing }
+        let attempt = posts.fetch_add(1, .SeqCst)
+        if mode == 1 { return Response { status: 400, body: r#"{"code":"EXPIRED_RFQ","message":"expired"}"# } }
+        if attempt == 0 && mode == 0 { fail .Transport("interrupted") }
+        if attempt == 0 && mode == 2 { return Response { status: 200, body: "{" } }
+        Response { status: 200, body: r#"{"rfq_id":"r/1","status":"AWAITING_MAKER_CONFIRMATION","taker_order_hash":"keep"}"# }
+    }
+    fn get(path: str) -> Response fails { Error } {
+        if path != "/v1/builder/rfq/requests/r%2F1" { fail .Transport("unexpected status") }
+        let i = reads.fetch_add(1, .SeqCst)
+        if mode == 2 { return Response { status: 200, body: r#"{"rfq_id":"r/1","status":"FAILED","error":{"code":"MAKER_DECLINED","message":"declined"}}"# } }
+        if mode == 3 { return Response { status: 200, body: r#"{"rfq_id":"r/1","status":"NEW_PENDING"}"# } }
+        if mode == 4 { return Response { status: 200, body: r#"{"rfq_id":"r/1","status":"FILLED"}"# } }
+        let status = if i == 0 { "EXECUTING" } else if i == 1 { "RETRYING" } else { "CONFIRMED" }
+        Response { status: 200, body: "{\"rfq_id\":\"r/1\",\"status\":\"$status\",\"tx_hash\":\"$BUILDER_A\"}" }
+    }
+}
+test "RFQ acceptance retries one identical request and polls maker outcome separately from fill" {
+    provide { std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.Tasks.Deterministic, BloodKeccak } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        let c = Contracts.polygon()?
+        let w = demo_wallet()?
+        let .Ready(q) = quote_query()?.decode(ready_body(.Buy, false))? else { fail Error.Schema("quote") }
+        provide { LastLook(0) } {
+            let r = accept_combo_quote(c, w, q)?
+            assert r is .Executing { taker_order_hash: .Some("keep"), .. }
+            assert RelayCount.requests() == 2
+            let .Filled { hash, .. } = wait_for_combo_fill(w, q.rfq_id)? else { fail Error.Schema("fill") }
+            assert hash == BUILDER_A
+        }
+        provide { LastLook(1) } {
+            assert accept_combo_quote(c, w, q)? is .Failed { reason: .WindowExpired, .. }
+            assert RelayCount.requests() == 1
+        }
+        provide { LastLook(2) } {
+            assert accept_combo_quote(c, w, q)? is .Failed { reason: .MakerDeclined, .. }
+            assert RelayCount.requests() == 2
+            assert wait_for_combo_fill(w, q.rfq_id)? is .Failed(_)
+        }
+    }
+}
+test "RFQ status retains evolving states and refuses missing transaction hashes" {
+    provide { std.sys.Clock.Test, std.tasks.Tasks.Deterministic } {
+        let w = demo_wallet()?
+        provide { LastLook(3) } {
+            assert fetch_rfq_status(w, "r/1")?.state is .Unknown("NEW_PENDING")
+            assert (try wait_for_combo_fill(w, "r/1", 1, 1)) is .Err(.Timeout(_))
+        }
+        provide { LastLook(4) } {
+            assert (try wait_for_combo_fill(w, "r/1")) is .Err(.Schema(_))
+            assert (try fetch_rfq_status(w, "..")) is .Err(.Invalid(_))
+        }
+    }
+}

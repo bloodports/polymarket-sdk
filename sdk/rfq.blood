@@ -1,0 +1,141 @@
+namespace polymarket
+
+/// Builder-gateway authorization is supplied by the host. A status reader
+/// cannot ask makers for quotes or accept an order.
+pub service RfqStatusReader {
+    fn get(path: str) -> Response fails { Error }
+}
+pub service RfqRequester {
+    fn request(path: str, body: str, timeout_ms: u64) -> Response fails { Error }
+}
+pub service RfqAcceptance {
+    fn accept(path: str, body: std.Redacted<str>, timeout_ms: u64) -> Response fails { Error }
+}
+priv const RFQ_PATH: str = "/v1/builder/rfq/requests"
+pub enum ComboIntent { Buy(Decimal), Sell(Decimal) }
+pub struct ComboRequest { pub legs: Vec<AssetId>, pub intent: ComboIntent }
+pub struct ComboQuote {
+    pub rfq_id: str, pub quote_id: str, pub builder: BuilderCode, pub expires_at_ms: u64,
+    pub direction: Side, pub position_id: AssetId, pub blended_price: Decimal,
+    pub maker_amount: Decimal, pub taker_amount: Decimal,
+    pub total_required: Decimal, pub net_receive: Option<Decimal> = .None,
+}
+@derive(Copy, Eq, Show)
+pub enum Unavailable { NoQuotes, SizeTooLarge }
+pub enum QuoteResult { Ready(ComboQuote), Unavailable { rfq_id: str, reason: Unavailable } }
+
+priv fn rfq_owner(w: Wallet) fails { Error } {
+    if w.session_key { fail .Invalid("RFQ requires an owner signer") }
+}
+priv fn rfq_signer(w: Wallet) -> Address {
+    if w.kind == .Deposit { w.funder.clone() } else { w.signer.clone() }
+}
+priv fn rfq_units(d: Decimal) -> Units fails { Error } {
+    if d.scale() > 6 { fail .Precision }
+    let v = d.units()?
+    if v.is_zero() { fail .Invalid("zero RFQ amount") }
+    v
+}
+priv struct RequestTerms { legs: Vec<str>, size: Units, unit: str, side: Side }
+priv fn request_terms(q: ComboRequest) -> RequestTerms fails { Error } {
+    if q.legs.len() < 2 || q.legs.len() > 50 { fail .Invalid("RFQ leg count") }
+    let sorted: Vec<uint.U256> = []
+    for id in q.legs {
+        if !digits(id.value) { fail .Invalid("RFQ requires numeric position ids") }
+        sorted.push(asset_number(id)?)
+    }
+    sorted.sort()
+    for i in 1..sorted.len() {
+        if sorted[i - 1] == sorted[i] { fail .Invalid("duplicate RFQ leg") }
+    }
+    let legs = sorted.map { n => "$n" }
+    match q.intent {
+        .Buy(amount) => RequestTerms { legs, size: rfq_units(amount)?, unit: "notional", side: .Buy },
+        .Sell(shares) => RequestTerms { legs, size: rfq_units(shares)?, unit: "shares", side: .Sell },
+    }
+}
+pub fn ComboRequest.payload(q: ComboRequest, w: Wallet) -> str fails { Error } {
+    rfq_owner(w)?
+    let t = request_terms(q)?
+    let body = "{\"direction\":\"${t.side.wire()}\",\"leg_position_ids\":${std.json.encode(t.legs)},\"maker_address\":\"${w.funder.text()}\","
+    body.push("\"requested_size\":{\"unit\":\"${t.unit}\",\"value_e6\":\"${t.size.text()}\"},\"side\":\"YES\",")
+    body.push("\"signature_type\":${w.kind.signature_type()},\"signer_address\":\"${rfq_signer(w).text()}\"}")
+    body
+}
+
+priv fn rfq_rejection(n: std.json.DocNode, status: u64) -> Error {
+    let code = n.get("code")
+    if code is .Some(k) {
+        if k.as_str() is .Some(s) {
+            if s.len() > 0 && s.len() <= 100 {
+                let valid = true
+                for i in 0..s.len() {
+                    let b = s.byte(i)
+                    if b != 95 && (b < 65 || b > 90) { valid = false }
+                }
+                if valid { return .RfqRejected { status, code: s.clone() } }
+            }
+        }
+    }
+    .RfqRejected { status, code: "REQUEST_FAILED" }
+}
+priv fn rfq_body(move r: Response) -> str fails { Error } {
+    if r.status >= 200 && r.status < 300 { return r.body }
+    if r.status == 429 || r.status >= 500 { fail .AccountStatus(r.status) }
+    if (try document(r.body)) is .Ok(doc) {
+        let n = doc.root()
+        if n.get("error") is .Some(e) {
+            if e.get("code").is_some() { fail rfq_rejection(e, r.status) }
+        }
+        fail rfq_rejection(n, r.status)
+    }
+    fail .RfqRejected { status: r.status, code: "REQUEST_FAILED" }
+}
+priv fn quote_failure(n: std.json.DocNode, rfq_id: str) -> QuoteResult fails { Error } {
+    let status = required(n, "status")?
+    if status != "FAILED" && status != "CANCELED" && status != "EXPIRED" { fail .Schema("RFQ quote status") }
+    let .Some(e) = n.get("error") else { fail .RfqRejected { status: 200, code: "REQUEST_FAILED" } }
+    let _ = wire_string(e, "message")?
+    let reason: Unavailable = match wire_string(e, "code")? {
+        "NO_QUOTES" => .NoQuotes, "SIZE_TOO_LARGE" => .SizeTooLarge,
+        _ => fail rfq_rejection(e, 200),
+    }
+    .Unavailable { rfq_id: rfq_id.clone(), reason }
+}
+pub fn ComboRequest.decode(q: ComboRequest, body: str) -> QuoteResult fails { Error } {
+    let doc = document(body)?
+    let n = doc.root()
+    let id = wire_string(n, "rfq_id")?
+    if id.is_empty() { fail .Schema("rfq_id") }
+    if wire_string(n, "status")? != "AWAITING_REQUESTER_ACCEPTANCE" { return quote_failure(n, id)? }
+    let t = request_terms(q)?
+    let echo = field(n, "request")?
+    let size = field(echo, "requested_size")?
+    if wire_string(echo, "rfq_id")? != id || wire_string(echo, "side")? != "YES" || wire_string(echo, "direction")? != t.side.wire() {
+        fail .Schema("RFQ identity or direction mismatch")
+    }
+    let legs = string_list(field(echo, "leg_position_ids")?)?
+    if legs != t.legs || wire_string(size, "unit")? != t.unit || wire_units(size, "value_e6")? != t.size {
+        fail .Schema("RFQ legs or size mismatch")
+    }
+    let _ = ComboId.parse(wire_string(echo, "condition_id")?) catch { _ => fail .Schema("RFQ condition") }
+    let _ = asset(wire_string(echo, "no_position_id")?)?
+    let p = asset(wire_string(echo, "yes_position_id")?)?
+    let v = field(n, "quote")?
+    let net: Option<Decimal> = if v.get("net_receive_e6").is_some() { .Some(wire_e6(v, "net_receive_e6")?) } else { .None }
+    if t.side == .Sell && net.is_none() { fail .Schema("SELL RFQ without net proceeds") }
+    let builder = BuilderCode.parse(wire_string(n, "builder_code")?) catch { _ => fail .Schema("builder_code") }
+    let quote_id = wire_string(v, "quote_id")?
+    if quote_id.is_empty() { fail .Schema("quote_id") }
+    .Ready(ComboQuote {
+        rfq_id: id, quote_id, builder, expires_at_ms: integer(n, "expires_at")?,
+        direction: t.side, position_id: p, blended_price: wire_e6(v, "blended_price_e6")?,
+        maker_amount: wire_e6(v, "maker_amount_e6")?, taker_amount: wire_e6(v, "taker_amount_e6")?,
+        total_required: wire_e6(v, "total_required_e6")?, net_receive: if t.side == .Sell { net } else { .None },
+    })
+}
+pub fn request_combo_quote(w: Wallet, q: ComboRequest) -> QuoteResult needs { RfqRequester } fails { Error } {
+    let body = q.payload(w)?
+    let response = RfqRequester.request(RFQ_PATH, body, 30000)?
+    q.decode(rfq_body(move response)?)?
+}
