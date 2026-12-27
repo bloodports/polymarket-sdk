@@ -1,25 +1,6 @@
 namespace discover.rfq_requests
 
-priv const ADDRESS: str = "0x0000000000000000000000000000000000000001"
 priv const ROOT: str = "https://combos-rfq-gateway-builder.polymarket.com"
-priv const SIGNATURE: str = "0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab1b"
-
-priv service Signatures { fn count() -> u64 }
-priv layer Fixture: polymarket.TypedSigner, Signatures, std.sys.Random {
-    let calls: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
-    fn bytes(n: u64) -> Vec<u8> {
-        if n != 8 { return [] }
-        [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 42u8]
-    }
-    fn count() -> u64 { calls.load(.SeqCst) }
-    fn sign_typed_data(signer: polymarket.Address, typed_data: str) -> std.Redacted<str> fails { polymarket.Error } {
-        if calls.fetch_add(1, .SeqCst) != 0 || signer.text() != ADDRESS { fail .Signing }
-        let doc = discover.replay.parse(typed_data)?
-        let domain = discover.replay.need(doc.root().get("domain"))?
-        if discover.replay.number(domain, "chainId")? != 137 || discover.replay.read(doc.root(), "primaryType")? != "Order" { fail .Signing }
-        std.Redacted.new(SIGNATURE.clone())
-    }
-}
 priv struct Step { path: str, body: str, response: str }
 priv fn parse_steps(row: std.json.DocNode) -> Vec<Step> fails { polymarket.Error } {
     let steps: Vec<Step> = []
@@ -45,7 +26,7 @@ priv layer Sequence(keys: polymarket.Credentials, steps: Vec<Step>): polymarket.
         http.ClientStubCtrl.clear_routes()
         http.ClientStubCtrl.on(method, .Url("$ROOT${step.path}"), 200, step.response)
         polymarket.Authorization {
-            address: polymarket.Address.parse(ADDRESS)?, api_key: keys.key.clone(),
+            address: polymarket.Address.parse(discover.offline_wallet.ADDRESS)?, api_key: keys.key.clone(),
             passphrase: keys.passphrase.clone(), signature: keys.hmac(payload)?,
         }
     }
@@ -117,7 +98,7 @@ priv fn act(op: str, p: std.json.DocNode, w: polymarket.Wallet) -> str needs { p
 }
 
 priv fn run_case(row: std.json.DocNode, op: str) -> str needs { std.sys.Clock } fails { polymarket.Error } {
-    let signer = polymarket.Address.parse(ADDRESS)?
+    let signer = polymarket.Address.parse(discover.offline_wallet.ADDRESS)?
     let w = polymarket.Wallet { signer: signer.clone(), funder: signer.clone(), kind: .Eoa }
     let creds = polymarket.Credentials {
         key: std.Redacted.new("fixture"), secret: std.Redacted.new("dGVzdC1zZWNyZXQ="), passphrase: std.Redacted.new("mock"),
@@ -128,7 +109,7 @@ priv fn run_case(row: std.json.DocNode, op: str) -> str needs { std.sys.Clock } 
     let conf = http.ClientStubConfig.empty()
     let steps = parse_steps(row)?
     provide {
-        std.tasks.Tasks.Deterministic, Fixture, http.Client.Stub(move conf),
+        std.tasks.Tasks.Deterministic, discover.offline_wallet.Fixed, http.Client.Stub(move conf),
         Sequence(creds, steps), polymarket.BloodKeccak, polymarket_native.RfqStatus,
         polymarket_native.QuoteRequests(builder), polymarket_native.QuoteAcceptances(builder),
     } {
@@ -141,7 +122,7 @@ priv fn run_case(row: std.json.DocNode, op: str) -> str needs { std.sys.Clock } 
             _ => ?,
         }
         check_requests(steps, creds, builder)?
-        if Signatures.count() != (if op == "acceptComboQuote" { 1 } else { 0 }) { fail .Signing }
+        if discover.offline_wallet.Signatures.count() != (if op == "acceptComboQuote" { 1 } else { 0 }) { fail .Signing }
         return result
     }
 }

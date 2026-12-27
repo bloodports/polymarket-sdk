@@ -294,4 +294,11 @@ node scripts/rfq_requests.mjs "$ts" > build/ts-rfq_requests.txt
 blood --frozen run discover.rfq_requests.main > build/blood-rfq_requests.txt
 diff -u build/ts-rfq_requests.txt build/py-rfq_requests.txt
 diff -u build/ts-rfq_requests.txt build/blood-rfq_requests.txt
+
+(cd "$ts" && node_modules/.bin/tsup packages/client/src/{clients,node,workflow}.ts --format esm --out-dir .compare/rfq_ws --no-dts)
+node scripts/rfq_ws.mjs "$ts" > build/ts-rfq_ws.txt
+"$py/.venv/bin/python" scripts/rfq_ws.py > build/py-rfq_ws.txt
+blood --frozen run discover.rfq_ws.main > build/blood-rfq_ws.txt
+diff -u build/ts-rfq_ws.txt build/py-rfq_ws.txt
+diff -u build/ts-rfq_ws.txt build/blood-rfq_ws.txt
 scripts/evidence --record
