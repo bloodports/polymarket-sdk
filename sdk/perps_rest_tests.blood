@@ -1,0 +1,98 @@
+namespace polymarket
+
+priv service Attempts { fn count() -> u64 }
+priv layer ScheduledCommands(mode: u64): PerpsWrites, Attempts {
+    let calls: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn count() -> u64 { calls.load(.SeqCst) }
+    fn send(method: Method, path: str, body: std.Redacted<str>, auth: PerpsCredentials) -> Response fails { Error } {
+        let index = calls.fetch_add(1, .SeqCst)
+        let doc = document(body.expose())?
+        if auth.secret.expose() != "stub only" || required(doc.root(), "sig")? != EVM_FIXTURE { fail .Signing }
+        let op = field(doc.root(), "op")?
+        let args = field(op, "args")?
+        let kind = required(op, "type")?
+        if mode == 1 { fail .Transport("ambiguous response") }
+        if mode == 2 { return Response { status: 400, body: r#"{"status":"err","error":"auto_cancel_daily_limit_reached"}"# } }
+        if mode == 3 { return Response { status: 200, body: r#"{"status":"err","error":"schedule_unavailable"}"# } }
+        if mode == 4 { return Response { status: 200, body: r#"{"status":"ok","deadline":999}"# } }
+        let ok = r#"{"status":"ok"}"#
+        let response = match path {
+            "/v1/trade/orders/all" => {
+                if kind != "cancelAll" || method != .Delete || integer(args, "iid")? != 7 { fail .Signing }
+                ok.clone()
+            },
+            "/v1/trade/auto-cancel" => {
+                if kind != "autoCancel" || method != .Patch { fail .Signing }
+                let deadline = integer(args, "time")?
+                "{\"status\":\"ok\",\"deadline\":$deadline}"
+            },
+            "/v1/trade/chases" => {
+                if method == .Post && kind == "createChase" {
+                    r#"{"status":"ok","chid":89,"ts":123}"#
+                } else {
+                    if method != .Delete || kind != "cancelChase" || integer(args, "chid")? != 89 { fail .Signing }
+                    ok.clone()
+                }
+            },
+            "/v1/trade/twaps" => {
+                if method == .Post && kind == "createTwap" {
+                    r#"{"status":"ok","twid":37,"ts":200}"#
+                } else {
+                    if integer(args, "twid")? != 37 { fail .Signing }
+                    if method == .Patch && kind == "controlTwap" {
+                        let act = if index == 1 { "pause" } else { "resume" }
+                        if required(args, "act")? != act { fail .Signing }
+                    } else if method != .Delete || kind != "cancelTwap" { fail .Signing }
+                    ok.clone()
+                }
+            },
+            _ => fail .Transport("unexpected schedule endpoint"),
+        }
+        Response { status: 200, body: response }
+    }
+}
+test "perps REST schedules route accepted identifiers, control updates and cancellations" {
+    provide { ScheduledCommands(0), ProxySigner, BloodKeccak, std.sys.Random.Fixed, std.sys.Clock.Test } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        let s = PerpsSession.new(137, synthetic_perps()?)?
+        let q = TwapInput { instrument_id: 7, side: .Sell, quantity: amount("30")?, duration_ms: 300000 }
+        let twap = s.create_twap(q)?
+        assert twap.timestamp_ms == 200
+        s.pause_twap(twap.id)?
+        s.resume_twap(twap.id)?
+        s.cancel_twap(twap.id)?
+        let chase = s.create_chase(ChaseInput { instrument_id: 7, side: .Buy, quantity: amount("1.0")? })?
+        assert chase.timestamp_ms == 123
+        s.cancel_chase(chase.id)?
+        s.cancel_all_orders(.Some(7))?
+        assert Attempts.count() == 7
+    }
+}
+test "perps auto cancel verifies deadline echo and sends a zero deadline when disarmed" {
+    provide { ScheduledCommands(0), ProxySigner, BloodKeccak, std.sys.Random.Fixed, std.sys.Clock.Test } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        let s = PerpsSession.new(137, synthetic_perps()?)?
+        assert (try s.arm_auto_cancel(1700000004999)) is .Err(.Invalid(_))
+        s.arm_auto_cancel(1700000005000)?
+        s.disarm_auto_cancel()?
+        assert Attempts.count() == 2
+    }
+}
+test "perps REST command never resubmits a failed create and classifies a daily limit" {
+    for mode in 1..5 {
+        provide { ScheduledCommands(mode), ProxySigner, BloodKeccak, std.sys.Random.Fixed, std.sys.Clock.Test } {
+            std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+            let s = PerpsSession.new(137, synthetic_perps()?)?
+            if mode == 1 {
+                let op = ChaseInput { instrument_id: 7, side: .Sell, quantity: amount("1")? }
+                assert (try s.create_chase(op)) is .Err(.Transport(_))
+            } else {
+                let result = try s.arm_auto_cancel(1700000010000)
+                if mode == 2 { assert result is .Err(.PerpsRejected(.AutoCancelDailyLimit)) }
+                else if mode == 3 { assert result is .Err(.PerpsRejected(.Other)) }
+                else { assert result is .Err(.Schema(_)) }
+            }
+            assert Attempts.count() == 1
+        }
+    }
+}
