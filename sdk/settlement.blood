@@ -1,0 +1,61 @@
+namespace polymarket
+
+/// The order's initial fills only. Later matches on a resting order belong
+/// to a different snapshot. A mined hash may be replaced before confirmation.
+pub struct Settlement {
+    priv order_id: str, priv ids: Vec<str>, priv hashes: Vec<str>,
+    priv completed: Vec<str>, priv successes: u64,
+}
+pub fn Settlement.start(order: AcceptedOrder) -> Settlement {
+    let ids: Vec<str> = []
+    for id in order.trade_ids { if !ids.contains(id) { ids.push(id.clone()) } }
+    let hashes: Vec<str> = if ids.is_empty() { order.transaction_hashes.clone() } else { [] }
+    Settlement { order_id: order.id.clone(), ids, hashes, completed: [], successes: 0 }
+}
+pub fn Settlement.pending(s: Settlement) -> Vec<str> {
+    s.ids.filter { id => !s.completed.contains(id) }
+}
+pub fn Settlement.observe(mut s: Settlement, id: str, status: str, hash: Option<str>) fails { Error } {
+    if !s.ids.contains(id) || s.completed.contains(id) { return }
+    match status {
+        "CONFIRMED" | "TRADE_STATUS_CONFIRMED" => {
+            let .Some(h) = hash else { fail .Schema("confirmed trade without hash") }
+            if h.len() != 66 || !valid_hex(h) { fail .Schema("confirmed trade hash") }
+            if !s.hashes.contains(h) { s.hashes.push(h.clone()) }
+            s.successes += 1
+        },
+        "FAILED" | "TRADE_STATUS_FAILED" => {},
+        _ => return,
+    }
+    s.completed.push(id.clone())
+}
+pub fn Settlement.result(s: Settlement) -> Option<Vec<str>> fails { Error } {
+    if s.completed.len() != s.ids.len() { return .None }
+    if !s.ids.is_empty() && s.successes == 0 { fail .TransactionFailed(s.order_id.clone()) }
+    .Some(s.hashes.clone())
+}
+/// Monotonic time plus a lower bound from completed waits keeps the timeout
+/// finite even when tests inject a stationary clock.
+pub fn wait_for_order_fill_settlement(order: AcceptedOrder, timeout_ms: u64 = 30000) -> Vec<str> needs { AccountSigner, AccountHttp, std.sys.Clock, std.tasks.Tasks } fails { Error } {
+    if timeout_ms == 0 { fail .Invalid("settlement timeout") }
+    let s = Settlement.start(order)
+    let start = std.sys.Clock.now()
+    let waited: u64 = 0
+    scope {
+        loop {
+            if std.tasks.scope_token().is_cancelled() { fail .Cancelled }
+            if s.result()? is .Some(done) { return done.clone() }
+            for id in s.pending() {
+                let page = account_trades(id: .Some(id.clone()))?
+                for t in page.items { s.observe(t.id, t.status, t.transaction_hash)? }
+            }
+            if s.result()? is .Some(done) { return done.clone() }
+            let now = std.sys.Clock.now()
+            let elapsed = if now < start { timeout_ms } else { std.num.max(waited, (now - start) / 1000000) }
+            if elapsed >= timeout_ms { fail .Timeout(std.text.join(s.pending(), ", ")) }
+            let delay = std.num.min(250, timeout_ms - elapsed)
+            std.tasks.sleep(std.time.millis(delay.to_i64())) catch { _ => fail .Cancelled }
+            waited = elapsed + delay
+        }
+    }
+}

@@ -1,0 +1,46 @@
+namespace polymarket
+
+priv fn accepted(ids: Vec<str>) -> AcceptedOrder fails { Error } {
+    AcceptedOrder {
+        id: "sample", trade_ids: ids.clone(), transaction_hashes: [ZERO_WORD.clone()],
+        status: .Matched, making: amount("1")?, taking: amount("2")?,
+    }
+}
+test "fill snapshot ignores replacements and deduplicates settlement hashes across confirmations" {
+    let a = accepted(["one", "two", "two", "three"])?
+    let s = Settlement.start(a)
+    s.observe("one", "TRADE_STATUS_MINED", .Some(ZERO_WORD.clone()))?
+    s.observe("two", "FUTURE", .None)?
+    s.observe("unrelated", "CONFIRMED", .None)?
+    assert s.pending().len() == 3 && s.result()?.is_none()
+    assert (try s.observe("one", "CONFIRMED", .None)).is_err()
+    s.observe("one", "CONFIRMED", .Some(BUILDER_A.clone()))?
+    s.observe("two", "TRADE_STATUS_CONFIRMED", .Some(BUILDER_A.clone()))?
+    s.observe("three", "FAILED", .None)?
+    let .Some(hashes) = s.result()? else { fail Error.Schema("incomplete") }
+    assert hashes.len() == 1 && hashes[0] == BUILDER_A
+}
+priv layer SettlementStub: AccountHttp {
+    let calls: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn get(target: str, timestamp_s: u64, auth: Authorization) -> Response fails { Error } {
+        let id = match target {
+            "/data/trades?id=t" => "t", "/data/trades?id=fail" => "fail", "/data/trades?id=slow" => "slow",
+            _ => fail .Transport("unexpected settlement request"),
+        }
+        let status = if id == "fail" { "FAILED" } else if id == "slow" || calls.fetch_add(1, .SeqCst) == 0 { "MINED" } else { "CONFIRMED" }
+        let row = "{\"id\":\"$id\",\"status\":\"$status\",\"transaction_hash\":\"$BUILDER_A\",\"market\":\"$BUILDER_A\","
+        row.push(r#""asset_id":"3","bucket_index":0,"fee_rate_bps":"0","last_update":"1777996831","maker_address":"maker","maker_orders":[],"match_time":"1777996829","outcome":"Yes","owner":"sample","price":"0.4","side":"SELL","size":"1","taker_order_id":"b","trader_side":"TAKER"}"#)
+        Response { status: 200, body: "{\"next_cursor\":\"LTE=\",\"data\":[$row]}" }
+    }
+}
+test "wait for settlement handles pending fills timeout all failed and empty fills" {
+    provide { SettlementStub, std.sys.Clock.Test, FixtureSigner, std.tasks.Tasks.Deterministic } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        assert wait_for_order_fill_settlement(accepted([])?)?[0] == ZERO_WORD
+        let hashes = wait_for_order_fill_settlement(accepted(["t", "fail", "t"])?)?
+        assert hashes.len() == 1 && hashes[0] == BUILDER_A
+        assert (try wait_for_order_fill_settlement(accepted(["fail"])?)) is .Err(.TransactionFailed(_))
+        assert (try wait_for_order_fill_settlement(accepted(["slow"])?, 1)) is .Err(.Timeout("slow"))
+        assert (try wait_for_order_fill_settlement(accepted([])?, 0)).is_err()
+    }
+}

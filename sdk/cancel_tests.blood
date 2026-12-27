@@ -1,0 +1,69 @@
+namespace polymarket
+
+priv layer CancelStub: AccountCommands {
+    fn send(request: AuthorizedRequest) -> Response fails { Error } {
+        let path = request.target.clone()
+        let body = request.body.expose().clone()
+        let payload = signing_input(request.timestamp_s, request.method, path, body)?
+        if !request.auth.signature.eq_str(vector(payload)) { fail .Signing }
+        if path == "/v1/heartbeats" && request.method == .Post {
+            return match body {
+                r#"{"heartbeat_id":""}"# => Response { status: 200, body: r#"{"heartbeat_id":"first"}"# },
+                r#"{"heartbeat_id":"first"}"# => Response { status: 400, body: r#"{"error_msg":"Invalid Heartbeat ID","heartbeat_id":"expected"}"# },
+                r#"{"heartbeat_id":"expected"}"# => Response { status: 200, body: r#"{"heartbeat_id":"next"}"# },
+                _ => fail .Transport("ambiguous response"),
+            }
+        }
+        let ok = match path {
+            "/order" => body == r#"{"orderID":"a\"b"}"#,
+            "/orders" => body == r#"["a","b"]"#,
+            "/cancel-all" => body.is_empty(),
+            "/cancel-market-orders" => body == "{\"asset_id\":\"1\",\"market\":\"$BUILDER_A\"}" || body == "{\"market\":\"$BUILDER_A\"}" || body == r#"{"asset_id":"1"}"#,
+            "/cancel-wallet-orders" => body == "{\"order_ids\":[\"$BUILDER_A\"]}" || body == r#"{"all":true}"#,
+            _ => false,
+        }
+        if request.method != .Delete || !ok { fail .Transport("unexpected cancel") }
+        Response { status: 200, body: r#"{"canceled":["a"],"not_canceled":{"b":"already filled"}}"# }
+    }
+}
+test "cancel single batch market and all orders keep distinct request scopes" {
+    provide { CancelStub, std.sys.Clock.Test, FixtureSigner } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        assert cancel_order("a\"b")?.canceled[0] == "a"
+        let results = cancel_orders(["a", "b"])?
+        assert results.not_canceled[0].reason == "already filled" && results.not_canceled[0].id == "b"
+        assert (try cancel_orders([])).is_err()
+        let ids: Vec<str> = []
+        for _ in 0..3001 { ids.push("x") }
+        assert (try cancel_orders(ids)) is .Err(.Invalid(_))
+        let market = ConditionId.parse(BUILDER_A)?
+        let asset_id = AssetId.parse("1")?
+        let _ = cancel_market_orders(.Asset(asset_id.clone()))?
+        let _ = cancel_market_orders(.Market(market.clone()))?
+        let _ = cancel_market_orders(.Both { market, asset_id })?
+        assert cancel_all()?.canceled.len() == 1
+    }
+}
+test "deposit wallet cancellation requires owner and 32 byte hashes" {
+    provide { CancelStub, std.sys.Clock.Test, FixtureSigner } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        let w = demo_wallet()?
+        assert (try cancel_all_wallet_orders(w)).is_err()
+        w.kind = .Deposit
+        w.session_key = true
+        assert (try cancel_wallet_orders(w, [BUILDER_A.clone()])).is_err()
+        w.session_key = false
+        assert (try cancel_wallet_orders(w, ["0x1"])).is_err()
+        assert cancel_wallet_orders(w, [BUILDER_A.clone()])?.canceled.len() == 1
+        assert cancel_all_wallet_orders(w)?.not_canceled.len() == 1
+    }
+}
+test "heartbeat reports mismatch and leaves recovery to the caller" {
+    provide { CancelStub, std.sys.Clock.Test, FixtureSigner } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        assert send_order_heartbeat()? == "first"
+        assert (try send_order_heartbeat("first")) is .Err(.HeartbeatMismatch("expected"))
+        assert send_order_heartbeat("expected")? == "next"
+        assert (try send_order_heartbeat("lost")) is .Err(.Transport(_))
+    }
+}
