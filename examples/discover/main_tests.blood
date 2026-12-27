@@ -8,3 +8,13 @@ test "consumer traverses keyset to order book through native transport" {
         assert summary()? == "Xi Jinping out before 2027?\nYes  bid 0.001  ask 0.002\n"
     }
 }
+
+test "live snapshot fixture keeps the per-asset cursor" {
+    provide { std.sys.Host } {
+        let events = polymarket.parse_frame(std.sys.Fs.read_text("fixtures/snapshot.json")?)?
+        if events[0].update is .Snapshot { sequence: .Some(s), bids, .. } {
+            assert s.value == 175339
+            assert bids[0].size.text() == "393350.144985"
+        } else { assert false }
+    }
+}

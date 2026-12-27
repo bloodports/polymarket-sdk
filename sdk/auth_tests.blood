@@ -1,0 +1,57 @@
+namespace polymarket
+
+// Public test inputs from py-sdk/tests/unit/test_hmac.py. std.crypto is
+// used in tests only. Expected outputs cross-checked with TS WebCrypto.
+priv fn vector(input: str) -> str {
+    let mac = std.crypto.hmac_sha256("test-secret", input)
+    std.enc.base64_str(mac, .Url)
+}
+
+test "L2 GET and serialized body vectors" {
+    assert vector(signing_input(1700000000, .Get, "/auth/api-keys", "")?) == "Gxzzyak5iW9YNMcgUjtCnGa5ycb3qyGjVZgL9RKgMjU="
+    assert vector(signing_input(1700000000, .Post, "/orders", r#"{"a":1}"#)?) == "K0QOZh7A84VaW3rVuHtQSx1tl68hmsMXVzkzHlP__qo="
+    assert (try signing_input(1, .Get, "/x?a=b", "")).is_err()
+}
+priv layer FixtureSigner: AccountSigner {
+    fn authorize(timestamp_s: u64, payload: str) -> Authorization fails { Error } {
+        if timestamp_s != 1700000000 || payload.contains("?") { fail .Signing }
+        Authorization {
+            address: Address.parse("0x0000000000000000000000000000000000000001")?,
+            api_key: std.Redacted.new("fixture"),
+            passphrase: std.Redacted.new("fixture"),
+            signature: std.Redacted.new(vector(payload)),
+        }
+    }
+}
+priv layer Accounts: AccountHttp {
+    fn get(target: str, timestamp_s: u64, auth: Authorization) -> Response fails { Error } {
+        if timestamp_s != 1700000000 { fail .Signing }
+        let body = match target {
+            "/auth/ban-status/closed-only" => {
+                if !auth.signature.eq_str("2T2FmBxcwm1vWqDmQ90CBLDc_UOthSk5MRxGFA3oHyM=") { fail .Signing }
+                r#"{"closed_only":false}"#
+            },
+            "/data/orders?next_cursor=YQ%3D%3D" => r#"{"data":[{"id":"a","market":"0xa467b14d51f01b957109d9cbb1d6c124fab2a089d52ed8f471d23c2812e743b7","asset_id":"123","price":"0.4","original_size":"10","size_matched":"3.25","status":"NEW_STATUS","side":"BUY","created_at":1700000000}],"next_cursor":"LTE="}"#,
+            "/data/order/missing" => "null",
+            "/balance-allowance?asset_type=CONDITIONAL-V2&token_id=1&signature_type=3" => r#"{"balance":"123456789012345678901","allowances":{"0x0000000000000000000000000000000000000001":"999"}}"#,
+            _ => return Response { status: 403, body: "untrusted diagnostic" },
+        }
+        Response { status: 200, body }
+    }
+}
+test "read-only account boundary uses injected time and keeps error bodies private" {
+    provide { std.sys.Clock.Test, FixtureSigner, Accounts } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        assert !closed_only()?
+        let page = list_open_orders(.Some("YQ=="))?
+        assert page.items[0].status == "NEW_STATUS" && page.next.is_none()
+        assert fetch_order("missing")?.is_none()
+        let funds = balance(.Deposit, .ConditionalV2(AssetId.parse("1")?))?
+        assert funds.units == "123456789012345678901"
+        assert funds.allowances[0].units == "999"
+        assert (try closed_only()).is_ok()
+        if (try fetch_order("unauthorized")) is .Err(e) {
+            assert e == .AccountStatus(403)
+        } else { assert false }
+    }
+}

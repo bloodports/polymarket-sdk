@@ -1,0 +1,62 @@
+namespace polymarket
+
+@derive(Copy, Eq, Show)
+pub enum WalletKind { Eoa, Proxy, Safe, Deposit }
+pub fn WalletKind.signature_type(k: WalletKind) -> u64 {
+    match k { .Eoa => 0, .Proxy => 1, .Safe => 2, .Deposit => 3 }
+}
+
+pub struct Wallet {
+    pub signer: Address,
+    pub funder: Address,
+    pub kind: WalletKind,
+}
+
+pub struct Attestation {
+    pub address: Address, pub chain_id: u64,
+    pub timestamp_s: u64, pub nonce: u64 = 0,
+}
+
+/// EIP-712 data for external L1 signers. No private key or signing algorithm here.
+pub fn Attestation.typed_data(a: Attestation) -> str {
+    let domain = "{\"chainId\":${a.chain_id},\"name\":\"ClobAuthDomain\",\"version\":\"1\"}"
+    let message = "{\"address\":\"${a.address.text()}\",\"message\":\"This message attests that I control the given wallet\",\"nonce\":${a.nonce},\"timestamp\":\"${a.timestamp_s}\"}"
+    let types = r#"{"EIP712Domain":[{"name":"name","type":"string"},{"name":"version","type":"string"},{"name":"chainId","type":"uint256"}],"ClobAuth":[{"name":"address","type":"address"},{"name":"timestamp","type":"string"},{"name":"nonce","type":"uint256"},{"name":"message","type":"string"}]}"#
+    "{\"domain\":$domain,\"message\":$message,\"primaryType\":\"ClobAuth\",\"types\":$types}"
+}
+pub service WalletSigner {
+    fn attest(request: Attestation) -> std.Redacted<str> fails { Error }
+}
+
+@derive(Copy)
+pub enum Method { Get, Post, Delete, Patch }
+pub fn signing_input(timestamp_s: u64, method: Method, path: str, body: str) -> str fails { Error } {
+    if !path.starts_with("/") || path.contains("?") || path.contains("#") { fail .Invalid("signing path") }
+    let verb = match method { .Get => "GET", .Post => "POST", .Delete => "DELETE", .Patch => "PATCH" }
+    "$timestamp_s$verb$path$body"
+}
+
+/// L2 credentials are provided per call by the host. Never derive Show or Json here.
+pub struct Authorization {
+    pub address: Address,
+    pub api_key: std.Redacted<str>,
+    pub passphrase: std.Redacted<str>,
+    pub signature: std.Redacted<str>,
+}
+pub service AccountSigner {
+    fn authorize(timestamp_s: u64, payload: str) -> Authorization fails { Error }
+}
+pub service AccountHttp {
+    fn get(target: str, timestamp_s: u64, auth: Authorization) -> Response fails { Error }
+}
+
+priv fn account_read(path: str, query_string: str) -> str needs { AccountSigner, AccountHttp, std.sys.Clock } fails { Error } {
+    let ns = std.sys.Clock.wall().ns
+    if ns < 0 { fail .Invalid("wall clock") }
+    let seconds = ns.to_u64() / 1000000000
+    let payload = signing_input(seconds, .Get, path, "")?
+    let auth = AccountSigner.authorize(seconds, payload)?
+    let response = AccountHttp.get("$path$query_string", seconds, auth)?
+    if response.status < 200 || response.status >= 300 { fail .AccountStatus(response.status) }
+    response.body
+}

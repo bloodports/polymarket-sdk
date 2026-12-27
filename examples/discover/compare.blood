@@ -28,3 +28,15 @@ test "shared differential projection" {
         assert projection()? == std.sys.Fs.read_text("fixtures/expected.txt")?
     }
 }
+
+test "typed data uses the upstream domain, ordered fields and string timestamp" {
+    let a = polymarket.Attestation {
+        address: polymarket.Address.parse("0x0000000000000000000000000000000000000001")?,
+        timestamp_s: 1700000000, chain_id: 137,
+    }
+    provide { std.sys.Host } {
+        let expected = std.json.Doc.parse(std.sys.Fs.read_text("fixtures/attestation.json")?)?
+        let actual = std.json.Doc.parse(a.typed_data())?
+        assert actual.root().to_value() == expected.root().to_value()
+    }
+}
