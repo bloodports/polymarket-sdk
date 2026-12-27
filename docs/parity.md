@@ -41,6 +41,9 @@ Each comparison checks selected behavior. A row may exercise a binding, a public
 | Marginal buy at `0.300000000000000001` | On the [depth fixture](../fixtures/depth.json), the first level covers exactly `0.3`. TypeScript accepts that level at `0.1` after binary rounding. Python and Blood reach the next level at `0.2`. Blood uses checked integer coefficients and fails on unrepresentable scales. |
 | Invalid perpetuals BBO | The TypeScript binding retains the string `invalid`. Python and Blood reject the malformed price. |
 | Legacy CLOB book hash | Python keeps a nonempty invalid hash. TypeScript and Blood ignore it. Only a valid epoch and sequence establish continuity. |
+| User feed prices | TypeScript accepts a malformed maker or trade price as text. Python and Blood discard the affected event and count it as dropped. Valid siblings still reach the caller. |
+| User feed timestamps | The specification says milliseconds, and the raw examples use ten-digit Unix seconds. Blood and Python convert those seconds to milliseconds. TypeScript preserves the smaller integer. Trade match times retain microseconds. |
+| Evolving user records | Blood and Python keep new order status strings and accept the deprecated `token_id` alias. TypeScript discards those events. Blood retains cancellation reasons and exposes unrecognized states through `UserOrderStatus.Unknown`. |
 | Missing `fenced` in a revocation response | Python rejects the incomplete response. TypeScript and Blood follow the SDK section of the [session key guide](https://docs.polymarket.com/trading/session-keys.md) and wait for the signer to leave the active registry. For the raw API’s additional chain confirmation, pass the handle from `revoke_session_key_tracked` to `wait_for_relay`. |
 | Deployment parameters | `/deployed` defaults to `SAFE`. TypeScript and Blood supply `type=WALLET` for deposit wallets only. Python also sends `SAFE` or `PROXY`. The relayer spec lists `SAFE` and `WALLET`. Offline checks cover all three wallet types, and live proxy support is unverified. |
 | Proxy relay parameters | Blood follows Python and the relayer OpenAPI for the proxy nonce and relay address at `/relay-payload`. TypeScript obtains the same fields through `/v1/account/transactions/params`. Deposit wallets and Safe use the latter route in both SDKs. |
@@ -67,6 +70,8 @@ The following mutable pages were read on 2026-12-27. SHA-256 identifies the exac
 | [Prediction APIs](https://docs.polymarket.com/_llms/en/api-reference/predictions.txt) | `8b497131ae1cb2b08530d6743d8d234bef47d92ecda6e0bc04bc2e08628465a0` |
 | [Migration](https://docs.polymarket.com/migrate/clob-sdk-to-unified-sdk.md) | `06e4524b3f513d72d5114663ca9be790671fc35fa6f1dd259a82db570d6626de` |
 | [Market stream](https://docs.polymarket.com/api-reference/wss/market.md) | `42082cc882c3a5882510a0c58bf594df56222330e9751386677eec97cb92fe8f` |
+| [User WebSocket](https://docs.polymarket.com/api-reference/wss/user.md) | `7406c0870be926e3829e4a62f7075287112236dae4a7f35d582d9c8fa81e263a` |
+| [Real-time order updates](https://docs.polymarket.com/trading/realtime-order-updates.md) | `739ad847851deccb6fb9f022dbc104aad4b786db94fe16fd64d443c37ae69f40` |
 | [Session keys](https://docs.polymarket.com/trading/session-keys.md) | `9662d9893b40f3c16eb6740ebd7ae72fce6d61595658e88bba2b24c753049d6a` |
 | [Combos for builders](https://docs.polymarket.com/trading/combos/builders.md) | `6650646bbf644a24307c508f81457b9d9c8fef742c8ad328c75efe536c15cb70` |
 | [Relayer OpenAPI](https://docs.polymarket.com/api-spec/relayer-openapi.yaml) | `bc166abe718228203d6d479af36eae5901d77f807a1e73444fc380ee5ae385a8` |

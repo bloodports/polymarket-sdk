@@ -1,0 +1,84 @@
+namespace discover.user_stream
+
+priv fn micros(t: Option<std.time.Timestamp>) -> str {
+    match t { .Some(stamp) => "${stamp.ns / 1000}", .None => "-" }
+}
+priv fn fee(n: Option<polymarket.Decimal>) -> str { match n { .Some(v) => v.text(), .None => "-" } }
+priv fn side(s: polymarket.TradeSide) -> str {
+    match s { .Buy => "BUY", .Sell => "SELL", .Unknown(name) => name.clone() }
+}
+priv fn project(e: polymarket.UserEvent) -> str {
+    let common = "${e.id} ${std.text.lower(e.condition_id.text())} ${e.asset_id.text()} ${side(e.side)} ${e.price.text()} ${e.timestamp_ms}"
+    match e.update {
+        .Order(o) => {
+            let ids = if o.associate_trades.is_empty() { "-" } else { std.text.join(o.associate_trades, ",") }
+            let a = "order $common ${o.action.text()} ${o.status ?? "-"} ${o.original_size.text()} ${o.size_matched.text()}"
+            "$a ${micros(o.created_at)} ${micros(o.expires_at)} $ids"
+        },
+        .Trade(t) => {
+            let v = "trade $common ${t.trade_status().text()} ${t.size.text()} ${micros(t.matched_at)} ${micros(t.updated_at)}"
+            v.push(" ${fee(t.fee_bps)} ${t.trader_side ?? "-"}")
+            for m in t.maker_orders {
+                v.push(" ${m.order_id} ${m.asset_id.text()} ${side(m.side)} ${m.price.text()} ${m.matched.text()} ${fee(m.fee_bps)}")
+            }
+            v
+        },
+    }
+}
+priv fn strings(list: std.json.DocNode) -> Vec<str> fails { polymarket.Error } {
+    let it = list.elems()
+    let ids: Vec<str> = []
+    while it.next(list) is .Some(n) { ids.push(discover.replay.need(n.as_str())?) }
+    ids
+}
+priv fn query(row: std.json.DocNode, key: str) -> polymarket.UserSubscription fails { polymarket.Error } {
+    let ids: Vec<polymarket.ConditionId> = []
+    let markets = strings(discover.replay.need(row.get(key))?)?
+    for id in markets { ids.push(polymarket.ConditionId.parse(id)?) }
+    polymarket.UserSubscription.new(ids)
+}
+priv fn run_case(row: std.json.DocNode, op: str) -> str fails { polymarket.Error } {
+    if op != "subscribe" { fail .Invalid("user workflow") }
+    if row.get("initial").is_some() {
+        let q = query(row, "initial")?
+        let keys = polymarket.Credentials {
+            key: std.Redacted.new("fixture"), secret: std.Redacted.new("mock"), passphrase: std.Redacted.new("offline"),
+        }
+        let msg = q.initial(keys)?
+        let doc = discover.replay.parse(msg.expose())?
+        let n = doc.root()
+        let auth = discover.replay.need(n.get("auth"))?
+        if !keys.key.eq_str(discover.replay.read(auth, "apiKey")?) || !keys.secret.eq_str(discover.replay.read(auth, "secret")?) { fail .Signing }
+        if !keys.passphrase.eq_str(discover.replay.read(auth, "passphrase")?) { fail .Signing }
+        let filter = match n.get("markets") { .Some(ids) => std.text.join(strings(ids)?, ","), .None => "all" }
+        return "${discover.replay.read(n, "type")?} $filter"
+    }
+    if row.get("before").is_some() {
+        let updates = query(row, "before")?.changes(query(row, "after")?)
+        return "[${std.text.join(updates, ",")}]"
+    }
+    let batch = query(row, "markets")?.decode_batch(discover.replay.raw(row, "frame")?)?
+    let out = "${batch.dropped}"
+    for e in batch.events { out.push(" | ${project(e)}") }
+    out
+}
+
+pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/user_stream.json")?)?
+    let rows = doc.root()
+    let it = rows.elems()
+    let lines = ""
+    while it.next(rows) is .Some(row) {
+        let op = discover.replay.read(row, "operation")?
+        let result = run_case(row, op)?
+        if result != discover.replay.read(row, "expected")? { fail .Schema("user_stream replay $op $result") }
+        lines.push("$op $result\n")
+    }
+    lines
+}
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } { std.sys.Stdio.write_out(cases()?)? }
+}
+test "user channel credentials, deltas, filtering, dropped siblings and exact trade timestamps" {
+    provide { std.sys.Host } { assert !cases()?.is_empty() }
+}

@@ -1,0 +1,865 @@
+[
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "initial": [],
+    "expected": "user all"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "initial": [
+      "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ],
+    "expected": "user 0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "initial": [
+      "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ],
+    "expected": "user 0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "before": [],
+    "after": [],
+    "expected": "[]"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "before": [],
+    "after": [
+      "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ],
+    "expected": "[{\"markets\":[\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"],\"operation\":\"subscribe\"}]"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "before": [
+      "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    ],
+    "after": [],
+    "expected": "[{\"markets\":[\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"],\"operation\":\"unsubscribe\"}]"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "before": [
+      "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    ],
+    "after": [
+      "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    ],
+    "expected": "[{\"markets\":[\"0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"],\"operation\":\"subscribe\"},{\"markets\":[\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"],\"operation\":\"unsubscribe\"}]"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "before": [
+      "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ],
+    "after": [
+      "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ],
+    "expected": "[]"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "before": [
+      "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    ],
+    "after": [
+      "0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    ],
+    "expected": "[{\"markets\":[\"0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"],\"operation\":\"subscribe\"},{\"markets\":[\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"],\"operation\":\"unsubscribe\"}]"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "frame": {
+      "asset_id": "1",
+      "market": "0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "id": "q1",
+      "side": "buy",
+      "price": "0.51",
+      "owner": "test",
+      "timestamp": "1700000000123",
+      "event_type": "order",
+      "type": "CANCELLATION",
+      "status": "CANCELED_CUSTOM_REASON",
+      "original_size": "10",
+      "size_matched": "1.30000",
+      "expiration": "0",
+      "created_at": "1700000000",
+      "associate_trades": [
+        "t1"
+      ],
+      "order_owner": "bob",
+      "maker_address": "0x0000000000000000000000000000000000000001",
+      "outcome": "YES",
+      "order_type": "GTC"
+    },
+    "markets": [
+      "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ],
+    "expected": "0 | order q1 0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 1 BUY 0.51 1700000000123 CANCELLATION CANCELED_CUSTOM_REASON 10 1.30000 1700000000000000 - t1"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "frame": {
+      "asset_id": "1",
+      "market": "0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "id": "q1",
+      "side": "buy",
+      "price": "0.51",
+      "owner": "test",
+      "timestamp": "1700000000123",
+      "event_type": "order",
+      "type": "UPDATE",
+      "status": "MATCHED",
+      "original_size": "10",
+      "size_matched": "1.30000",
+      "expiration": "1700003800",
+      "created_at": "1700000000",
+      "associate_trades": null,
+      "order_owner": "bob",
+      "maker_address": "0x0000000000000000000000000000000000000001",
+      "outcome": "YES",
+      "order_type": "GTD"
+    },
+    "markets": [],
+    "expected": "0 | order q1 0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 1 BUY 0.51 1700000000123 UPDATE MATCHED 10 1.30000 1700000000000000 1700003800000000 -"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "frame": {
+      "asset_id": "1",
+      "market": "0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "id": "q1",
+      "side": "buy",
+      "price": "0.000000000000000015",
+      "owner": "test",
+      "timestamp": "1700000000123",
+      "event_type": "order",
+      "type": "PLACEMENT",
+      "status": "LIVE",
+      "original_size": "900719925474099300001.000001",
+      "size_matched": "1.30000",
+      "expiration": "0",
+      "created_at": "1700000000",
+      "associate_trades": [],
+      "order_owner": "bob",
+      "maker_address": "0x0000000000000000000000000000000000000001",
+      "outcome": "YES",
+      "order_type": "GTC"
+    },
+    "markets": [],
+    "expected": "0 | order q1 0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 1 BUY 0.000000000000000015 1700000000123 PLACEMENT LIVE 900719925474099300001.000001 1.30000 1700000000000000 - -"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "frame": {
+      "asset_id": "1",
+      "market": "0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "id": "t3",
+      "side": "buy",
+      "price": "0.51",
+      "owner": "test",
+      "timestamp": "1700000000123",
+      "event_type": "trade",
+      "type": "TRADE",
+      "taker_order_id": "t",
+      "size": "2.00",
+      "fee_rate_bps": "0.1",
+      "status": "MATCHED",
+      "match_time_micro": "1700000000123456",
+      "match_time": "1700000000",
+      "maker_orders": [
+        {
+          "order_id": "m",
+          "owner": "other",
+          "matched_amount": "2",
+          "price": "0.49",
+          "asset_id": "9",
+          "outcome_index": 1,
+          "side": "sell"
+        }
+      ],
+      "bucket_index": 7,
+      "trader_side": "TAKER",
+      "trade_owner": "other",
+      "outcome": "No",
+      "last_update": "1700000001",
+      "transaction_hash": "0x0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "markets": [],
+    "expected": "0 | trade t3 0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 1 BUY 0.51 1700000000123 MATCHED 2.00 1700000000123456 1700000001000000 0.1 TAKER m 9 SELL 0.49 2 -"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "frame": {
+      "asset_id": "1",
+      "market": "0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "id": "t3",
+      "side": "buy",
+      "price": "0.51",
+      "owner": "test",
+      "timestamp": "1700000000123",
+      "event_type": "trade",
+      "type": "TRADE",
+      "taker_order_id": "t",
+      "size": "2.00",
+      "fee_rate_bps": "0.1",
+      "status": "TRADE_STATUS_CONFIRMED",
+      "maker_orders": null,
+      "bucket_index": 7,
+      "trader_side": "MAKER",
+      "trade_owner": "other",
+      "outcome": "No",
+      "last_update": "1700000001",
+      "transaction_hash": "0x0000000000000000000000000000000000000000000000000000000000000000",
+      "matchtime": "1700000003"
+    },
+    "markets": [],
+    "expected": "0 | trade t3 0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 1 BUY 0.51 1700000000123 CONFIRMED 2.00 1700000003000000 1700000001000000 0.1 MAKER"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "frame": {
+      "asset_id": "1",
+      "market": "0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "id": "t3",
+      "side": "buy",
+      "price": "0.51",
+      "owner": "test",
+      "timestamp": "1700000000123",
+      "event_type": "trade",
+      "type": "TRADE",
+      "taker_order_id": "t",
+      "size": "2.00",
+      "fee_rate_bps": null,
+      "status": "FAILED",
+      "maker_orders": [],
+      "bucket_index": 7,
+      "trader_side": "TAKER",
+      "trade_owner": "other",
+      "outcome": "No",
+      "last_update": "1700000001",
+      "transaction_hash": "0x0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "markets": [],
+    "expected": "0 | trade t3 0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 1 BUY 0.51 1700000000123 FAILED 2.00 - 1700000001000000 - TAKER"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "frame": {
+      "asset_id": "1",
+      "market": "0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "id": "t3",
+      "side": "buy",
+      "price": "0.51",
+      "owner": "test",
+      "timestamp": "1700000000123",
+      "event_type": "trade",
+      "type": "TRADE",
+      "taker_order_id": "t",
+      "size": "2.00",
+      "fee_rate_bps": "0.1",
+      "status": "RETRYING",
+      "match_time_micro": "1700000000123456",
+      "match_time": "1700000000",
+      "maker_orders": [
+        {
+          "order_id": "m",
+          "owner": "other",
+          "matched_amount": "2",
+          "price": "0.49",
+          "asset_id": "9",
+          "outcome_index": 1,
+          "side": "sell",
+          "maker_address": "0x0000000000000000000000000000000000000001",
+          "fee_rate_bps": "0.400",
+          "outcome": "YES"
+        }
+      ],
+      "bucket_index": 7,
+      "trader_side": "TAKER",
+      "trade_owner": "other",
+      "outcome": "No",
+      "last_update": "1700000001",
+      "transaction_hash": "0x0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "markets": [],
+    "expected": "0 | trade t3 0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 1 BUY 0.51 1700000000123 RETRYING 2.00 1700000000123456 1700000001000000 0.1 TAKER m 9 SELL 0.49 2 0.400"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "frame": {
+      "asset_id": "1",
+      "market": "0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "id": "t3",
+      "side": "buy",
+      "price": "0.20000000000000001",
+      "owner": "test",
+      "timestamp": "1700000000123",
+      "event_type": "trade",
+      "type": "TRADE",
+      "taker_order_id": "t",
+      "size": "2.00",
+      "fee_rate_bps": "0.1",
+      "status": "MINED",
+      "match_time_micro": "1700000000123001",
+      "match_time": "1700000000",
+      "maker_orders": [
+        {
+          "order_id": "m",
+          "owner": "other",
+          "matched_amount": "2",
+          "price": "0.49",
+          "asset_id": "9",
+          "outcome_index": 1,
+          "side": "sell"
+        }
+      ],
+      "bucket_index": 7,
+      "trader_side": "TAKER",
+      "trade_owner": "other",
+      "outcome": "No",
+      "last_update": "1700000001",
+      "transaction_hash": "0x0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "markets": [],
+    "expected": "0 | trade t3 0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 1 BUY 0.20000000000000001 1700000000123 MINED 2.00 1700000000123001 1700000001000000 0.1 TAKER m 9 SELL 0.49 2 -"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "frame": [
+      {
+        "asset_id": "1",
+        "market": "0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "id": "q1",
+        "side": "buy",
+        "price": "0.51",
+        "owner": "test",
+        "timestamp": "1700000000123",
+        "event_type": "order",
+        "type": "CANCELLATION",
+        "status": "CANCELED_CUSTOM_REASON",
+        "original_size": "10",
+        "size_matched": "1.30000",
+        "expiration": "0",
+        "created_at": "1700000000",
+        "associate_trades": [
+          "t1"
+        ],
+        "order_owner": "bob",
+        "maker_address": "0x0000000000000000000000000000000000000001",
+        "outcome": "YES",
+        "order_type": "GTC"
+      },
+      {
+        "event_type": "future"
+      },
+      {
+        "asset_id": "1",
+        "market": "0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "id": "t3",
+        "side": "buy",
+        "price": "0.51",
+        "owner": "test",
+        "timestamp": "1700000000123",
+        "event_type": "trade",
+        "type": "TRADE",
+        "taker_order_id": "t",
+        "size": "2.00",
+        "fee_rate_bps": "0.1",
+        "status": "MATCHED",
+        "match_time_micro": "1700000000123456",
+        "match_time": "1700000000",
+        "maker_orders": [
+          {
+            "order_id": "m",
+            "owner": "other",
+            "matched_amount": "2",
+            "price": "0.49",
+            "asset_id": "9",
+            "outcome_index": 1,
+            "side": "sell"
+          }
+        ],
+        "bucket_index": 7,
+        "trader_side": "TAKER",
+        "trade_owner": "other",
+        "outcome": "No",
+        "last_update": "1700000001",
+        "transaction_hash": "0x0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      null,
+      {
+        "asset_id": "1",
+        "market": "0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "side": "buy",
+        "price": "0.51",
+        "owner": "test",
+        "timestamp": "1700000000123",
+        "event_type": "order",
+        "type": "CANCELLATION",
+        "status": "CANCELED_CUSTOM_REASON",
+        "original_size": "10",
+        "size_matched": "1.30000",
+        "expiration": "0",
+        "created_at": "1700000000",
+        "associate_trades": [
+          "t1"
+        ],
+        "order_owner": "bob",
+        "maker_address": "0x0000000000000000000000000000000000000001",
+        "outcome": "YES",
+        "order_type": "GTC"
+      }
+    ],
+    "markets": [
+      "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ],
+    "expected": "3 | order q1 0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 1 BUY 0.51 1700000000123 CANCELLATION CANCELED_CUSTOM_REASON 10 1.30000 1700000000000000 - t1 | trade t3 0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 1 BUY 0.51 1700000000123 MATCHED 2.00 1700000000123456 1700000001000000 0.1 TAKER m 9 SELL 0.49 2 -"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "frame": [
+      {
+        "asset_id": "1",
+        "market": "0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "id": "q1",
+        "side": "buy",
+        "price": "0.51",
+        "owner": "test",
+        "timestamp": "1700000000123",
+        "event_type": "order",
+        "type": "CANCELLATION",
+        "status": "CANCELED_CUSTOM_REASON",
+        "original_size": "10",
+        "size_matched": "1.30000",
+        "expiration": "0",
+        "created_at": "1700000000",
+        "associate_trades": [
+          "t1"
+        ],
+        "order_owner": "bob",
+        "maker_address": "0x0000000000000000000000000000000000000001",
+        "outcome": "YES",
+        "order_type": "GTC"
+      },
+      {
+        "asset_id": "1",
+        "market": "0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "id": "t3",
+        "side": "buy",
+        "price": "0.51",
+        "owner": "test",
+        "timestamp": "1700000000123",
+        "event_type": "trade",
+        "type": "TRADE",
+        "taker_order_id": "t",
+        "size": "2.00",
+        "fee_rate_bps": "0.1",
+        "status": "MATCHED",
+        "match_time_micro": "1700000000123456",
+        "match_time": "1700000000",
+        "maker_orders": [
+          {
+            "order_id": "m",
+            "owner": "other",
+            "matched_amount": "2",
+            "price": "0.49",
+            "asset_id": "9",
+            "outcome_index": 1,
+            "side": "sell"
+          }
+        ],
+        "bucket_index": 7,
+        "trader_side": "TAKER",
+        "trade_owner": "other",
+        "outcome": "No",
+        "last_update": "1700000001",
+        "transaction_hash": "0x0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    ],
+    "markets": [
+      "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    ],
+    "expected": "0"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "frame": [
+      {
+        "asset_id": "1",
+        "market": "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "id": "q1",
+        "side": "buy",
+        "price": "0.51",
+        "owner": "test",
+        "timestamp": "1700000000123",
+        "event_type": "order",
+        "type": "CANCELLATION",
+        "status": "CANCELED_CUSTOM_REASON",
+        "original_size": "10",
+        "size_matched": "1.30000",
+        "expiration": "0",
+        "created_at": "1700000000",
+        "associate_trades": [
+          "t1"
+        ],
+        "order_owner": "bob",
+        "maker_address": "0x0000000000000000000000000000000000000001",
+        "outcome": "YES",
+        "order_type": "GTC"
+      },
+      {
+        "asset_id": "1",
+        "market": "0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "id": "t3",
+        "side": "buy",
+        "price": "0.51",
+        "owner": "test",
+        "timestamp": "1700000000123",
+        "event_type": "trade",
+        "type": "TRADE",
+        "taker_order_id": "t",
+        "size": "2.00",
+        "fee_rate_bps": "0.1",
+        "status": "MATCHED",
+        "match_time_micro": "1700000000123456",
+        "match_time": "1700000000",
+        "maker_orders": [
+          {
+            "order_id": "m",
+            "owner": "other",
+            "matched_amount": "2",
+            "price": "0.49",
+            "asset_id": "9",
+            "outcome_index": 1,
+            "side": "sell"
+          }
+        ],
+        "bucket_index": 7,
+        "trader_side": "TAKER",
+        "trade_owner": "other",
+        "outcome": "No",
+        "last_update": "1700000001",
+        "transaction_hash": "0x0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    ],
+    "markets": [
+      "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ],
+    "expected": "0 | trade t3 0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 1 BUY 0.51 1700000000123 MATCHED 2.00 1700000000123456 1700000001000000 0.1 TAKER m 9 SELL 0.49 2 -"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "frame": {
+      "event_type": "future"
+    },
+    "markets": [],
+    "expected": "1"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "frame": {
+      "asset_id": "1",
+      "market": "0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "id": "t3",
+      "side": "buy",
+      "price": "0.51",
+      "owner": "test",
+      "timestamp": "1700000000123",
+      "event_type": "trade",
+      "type": "TRADE",
+      "taker_order_id": "t",
+      "size": "2.00",
+      "fee_rate_bps": "0.1",
+      "status": "MATCHED",
+      "match_time_micro": "1700000000123456",
+      "match_time": "1700000000",
+      "maker_orders": [
+        {
+          "order_id": "m",
+          "owner": "other",
+          "matched_amount": "2",
+          "price": "wrong",
+          "asset_id": "9",
+          "outcome_index": 1,
+          "side": "sell"
+        }
+      ],
+      "bucket_index": 7,
+      "trader_side": "TAKER",
+      "trade_owner": "other",
+      "outcome": "No",
+      "last_update": "1700000001",
+      "transaction_hash": "0x0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "markets": [],
+    "expected": "1"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "frame": {
+      "asset_id": "1",
+      "market": "0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "id": "q1",
+      "side": "buy",
+      "price": "0.51",
+      "owner": "test",
+      "timestamp": "1700000000123",
+      "event_type": "order",
+      "type": "CANCELLATION",
+      "status": "CANCELED_CUSTOM_REASON",
+      "original_size": "10",
+      "size_matched": "1.30000",
+      "expiration": "0",
+      "created_at": "1700000000",
+      "associate_trades": [
+        42
+      ],
+      "order_owner": "bob",
+      "maker_address": "0x0000000000000000000000000000000000000001",
+      "outcome": "YES",
+      "order_type": "GTC"
+    },
+    "markets": [],
+    "expected": "1"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "frame": {
+      "asset_id": "1",
+      "market": "0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "id": "q1",
+      "side": "buy",
+      "price": "0.51",
+      "owner": "test",
+      "timestamp": "1700000000123",
+      "event_type": "order",
+      "type": "CANCELLATION",
+      "status": 42,
+      "original_size": "10",
+      "size_matched": "1.30000",
+      "expiration": "0",
+      "created_at": "1700000000",
+      "associate_trades": [
+        "t1"
+      ],
+      "order_owner": "bob",
+      "maker_address": "0x0000000000000000000000000000000000000001",
+      "outcome": "YES",
+      "order_type": "GTC"
+    },
+    "markets": [],
+    "expected": "1"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "frame": {
+      "asset_id": "1",
+      "market": "0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "id": "t3",
+      "side": "buy",
+      "price": "0.51",
+      "owner": "test",
+      "timestamp": "1700000000123",
+      "event_type": "trade",
+      "type": "TRADE",
+      "taker_order_id": "t",
+      "size": "2.00",
+      "fee_rate_bps": "0.1",
+      "status": "MATCHED",
+      "match_time_micro": "bad",
+      "match_time": "wrong",
+      "maker_orders": [
+        {
+          "order_id": "m",
+          "owner": "other",
+          "matched_amount": "2",
+          "price": "0.49",
+          "asset_id": "9",
+          "outcome_index": 1,
+          "side": "sell"
+        }
+      ],
+      "bucket_index": 7,
+      "trader_side": "TAKER",
+      "trade_owner": "other",
+      "outcome": "No",
+      "last_update": "1700000001",
+      "transaction_hash": "0x0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "markets": [],
+    "expected": "1"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "frame": {
+      "asset_id": "1",
+      "market": "0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "id": "t3",
+      "side": "buy",
+      "price": "bad",
+      "owner": "test",
+      "timestamp": "1700000000123",
+      "event_type": "trade",
+      "type": "TRADE",
+      "taker_order_id": "t",
+      "size": "2.00",
+      "fee_rate_bps": "0.1",
+      "status": "MATCHED",
+      "match_time_micro": "1700000000123456",
+      "match_time": "1700000000",
+      "maker_orders": [
+        {
+          "order_id": "m",
+          "owner": "other",
+          "matched_amount": "2",
+          "price": "0.49",
+          "asset_id": "9",
+          "outcome_index": 1,
+          "side": "sell"
+        }
+      ],
+      "bucket_index": 7,
+      "trader_side": "TAKER",
+      "trade_owner": "other",
+      "outcome": "No",
+      "last_update": "1700000001",
+      "transaction_hash": "0x0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "markets": [],
+    "expected": "1"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "frame": {
+      "asset_id": "1",
+      "market": "0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "id": "q1",
+      "side": "buy",
+      "price": "0.51",
+      "owner": "test",
+      "timestamp": "1672290687",
+      "event_type": "order",
+      "type": "CANCELLATION",
+      "status": "CANCELED_CUSTOM_REASON",
+      "original_size": "10",
+      "size_matched": "1.30000",
+      "expiration": "0",
+      "created_at": "1700000000",
+      "associate_trades": [
+        "t1"
+      ],
+      "order_owner": "bob",
+      "maker_address": "0x0000000000000000000000000000000000000001",
+      "outcome": "YES",
+      "order_type": "GTC"
+    },
+    "markets": [],
+    "expected": "0 | order q1 0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 1 BUY 0.51 1672290687000 CANCELLATION CANCELED_CUSTOM_REASON 10 1.30000 1700000000000000 - t1"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "frame": {
+      "asset_id": "1",
+      "market": "0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "id": "q1",
+      "side": "buy",
+      "price": "0.51",
+      "owner": "test",
+      "timestamp": "1700000000123",
+      "event_type": "order",
+      "type": "CANCELLATION",
+      "status": "FUTURE_STATUS",
+      "original_size": "10",
+      "size_matched": "1.30000",
+      "expiration": "0",
+      "created_at": "1700000000",
+      "associate_trades": [
+        "t1"
+      ],
+      "order_owner": "bob",
+      "maker_address": "0x0000000000000000000000000000000000000001",
+      "outcome": "YES",
+      "order_type": "GTC"
+    },
+    "markets": [],
+    "expected": "0 | order q1 0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 1 BUY 0.51 1700000000123 CANCELLATION FUTURE_STATUS 10 1.30000 1700000000000000 - t1"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "frame": {
+      "market": "0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "id": "t3",
+      "side": "buy",
+      "price": "0.51",
+      "owner": "test",
+      "timestamp": "1700000000123",
+      "event_type": "trade",
+      "type": "TRADE",
+      "taker_order_id": "t",
+      "size": "2.00",
+      "fee_rate_bps": "0.1",
+      "status": "MATCHED",
+      "match_time_micro": "1700000000123456",
+      "match_time": "1700000000",
+      "maker_orders": [
+        {
+          "order_id": "m",
+          "owner": "other",
+          "matched_amount": "2",
+          "price": "0.49",
+          "asset_id": "9",
+          "outcome_index": 1,
+          "side": "sell"
+        }
+      ],
+      "bucket_index": 7,
+      "trader_side": "TAKER",
+      "trade_owner": "other",
+      "outcome": "No",
+      "last_update": "1700000001",
+      "transaction_hash": "0x0000000000000000000000000000000000000000000000000000000000000000",
+      "token_id": "7"
+    },
+    "markets": [],
+    "expected": "0 | trade t3 0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 7 BUY 0.51 1700000000123 MATCHED 2.00 1700000000123456 1700000001000000 0.1 TAKER m 9 SELL 0.49 2 -"
+  }
+]
