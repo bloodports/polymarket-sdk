@@ -1,0 +1,46 @@
+namespace polymarket
+
+priv layer Community: Http {
+    fn get(api: Api, path: str) -> Response fails { Error } {
+        let c = "0xa467b14d51f01b957109d9cbb1d6c124fab2a089d52ed8f471d23c2812e743b7"
+        let u = "0x0000000000000000000000000000000000000001"
+        let data = if api == .Gamma {
+            if path == "/tags/1/related-tags" { r#"[{"id":"7","tagID":1,"relatedTagID":8,"rank":2}]"# }
+            else if path == "/market-clarifications?market_id=1&limit=20&offset=0" { r#"[{"id":2,"marketId":1,"state":"future","clearBook":true}]"# }
+            else if path == "/comments/keyset?parent_entity_type=Event&parent_entity_id=1&order=createdAt&ascending=false&limit=20" { r#"{"comments":[{"id":"4","body":"Hi"}],"next_cursor":"a"}"# }
+            else if path == "/comments/4" || path == "/comments/user_address/$u?limit=20&offset=0" { r#"[{"id":"4","body":"Hi"}]"# }
+            else { fail .Transport("unexpected Gamma path") }
+        } else if api == .Clob {
+            if path == "/rewards/markets/current" || path == "/rewards/markets/$c" || path == "/rewards/markets/multi?next_cursor=a%3D" {
+                "{\"data\":[{\"condition_id\":\"$c\",\"rewards_max_spread\":2.5,\"rewards_config\":[{\"asset_address\":\"$u\",\"start_date\":\"2026-12-27\",\"rate_per_day\":20}]}],\"next_cursor\":\"LTE=\"}"
+            } else if path == "/rebates/current?date=2026-12-27&maker_address=$u" {
+                "[{\"condition_id\":\"$c\",\"maker_address\":\"$u\",\"date\":\"2026-12-27\",\"rebated_fees_usdc\":\"5.05\"}]"
+            } else { fail .Transport("unexpected CLOB path") }
+        } else { fail .Transport("unexpected service") }
+        Response { status: 200, body: data }
+    }
+}
+
+test "comments and related resources use distinct pagination policies" {
+    provide { Community } {
+        let user = Address.parse("0x0000000000000000000000000000000000000001")?
+        assert list_comments(.Event(1))?.next == .Some("a")
+        assert comments_by_id(4)?[0].body == .Some("Hi")
+        assert comments_by_user(user)?.items[0].id == "4"
+        assert (try comments_by_user(user, offset: 201)).is_err()
+        assert related_tags(.Id(1))?[0].related_id == .Some(8)
+        assert clarifications(1)?.items[0].clear_book == .Some(true)
+    }
+}
+test "reward pagination and daily rebates" {
+    provide { Community } {
+        let page = rewards(.Current)?
+        assert page.next.is_none()
+        assert page.items[0].rates[0].daily.text() == "20"
+        assert rewards(.Market(page.items[0].condition_id.clone()))?.items.len() == 1
+        assert rewards(.Directory, .Some("a="))?.items.len() == 1
+        let user = Address.parse("0x0000000000000000000000000000000000000001")?
+        assert rebates(user, std.time.date(2026, 12, 27)?)?[0].usdc.text() == "5.05"
+        assert (try rewards(.Current, .Some("LTE="))).is_err()
+    }
+}

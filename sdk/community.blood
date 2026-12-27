@@ -1,0 +1,63 @@
+namespace polymarket
+
+pub struct RelatedTag { pub id: str, pub tag_id: Option<u64>, pub related_id: Option<u64>, pub rank: Option<u64> }
+priv fn relation(n: std.json.DocNode) -> RelatedTag fails { Error } {
+    RelatedTag {
+        id: required(n, "id")?, tag_id: optional_integer(n, "tagID")?,
+        related_id: optional_integer(n, "relatedTagID")?, rank: optional_integer(n, "rank")?,
+    }
+}
+pub fn related_tags(key: Lookup) -> Vec<RelatedTag> needs { Http } fails { Error } {
+    let doc = document(fetch(.Gamma, "/tags/${lookup(key)?}/related-tags")?)?
+    collect(doc.root(), { row => try relation(row) })?
+}
+
+pub struct Clarification {
+    pub id: u64, pub market_id: Option<str>, pub event_id: Option<str>,
+    pub state: Option<str>, pub content: Option<str>, pub clear_book: Option<bool>,
+}
+priv fn clarification(n: std.json.DocNode) -> Clarification fails { Error } {
+    Clarification {
+        id: integer(n, "id")?, market_id: optional(n, "marketId")?, event_id: optional(n, "eventId")?,
+        state: optional(n, "state")?, content: optional(n, "content")?, clear_book: flag(n, "clearBook")?,
+    }
+}
+pub fn clarifications(market_id: u64, q: Offset = Offset {}) -> Slice<Clarification> needs { Http } fails { Error } {
+    catalog("/market-clarifications?market_id=$market_id", q, { row => try clarification(row) })?
+}
+
+pub struct Comment {
+    pub id: str, pub body: Option<str>, pub created_at: Option<str>,
+    pub parent_comment: Option<str>, pub author: Option<str>,
+}
+priv fn comment(n: std.json.DocNode) -> Comment fails { Error } {
+    Comment {
+        id: required(n, "id")?, body: optional(n, "body")?, created_at: optional(n, "createdAt")?,
+        parent_comment: optional(n, "parentCommentID")?, author: optional(n, "userAddress")?,
+    }
+}
+@derive(Copy)
+pub enum Parent { Event(u64), Series(u64) }
+pub fn list_comments(parent: Parent, q: Paging = Paging {}) -> Page<Comment> needs { Http } fails { Error } {
+    if q.limit == 0 || q.limit > 100 { fail .Invalid("comments limit") }
+    let key = match parent {
+        .Event(id) => "Event&parent_entity_id=$id",
+        .Series(id) => "Series&parent_entity_id=$id",
+    }
+    let path = "/comments/keyset?parent_entity_type=$key&order=createdAt&ascending=false&limit=${q.limit}"
+    if q.cursor is .Some(c) {
+        if c.is_empty() { fail .Invalid("cursor") }
+        path.push("&after_cursor=${component(c)}")
+    }
+    let doc = document(fetch(.Gamma, path)?)?
+    let n = doc.root()
+    Page { items: collect(field(n, "comments")?, { row => try comment(row) })?, next: optional(n, "next_cursor")? }
+}
+pub fn comments_by_id(id: u64) -> Vec<Comment> needs { Http } fails { Error } {
+    let doc = document(fetch(.Gamma, "/comments/$id")?)?
+    collect(doc.root(), { row => try comment(row) })?
+}
+pub fn comments_by_user(user: Address, q: Offset = Offset {}) -> Slice<Comment> needs { Http } fails { Error } {
+    if q.offset > 200 { fail .Invalid("comments offset") }
+    catalog("/comments/user_address/${user.text()}", q, { row => try comment(row) })?
+}

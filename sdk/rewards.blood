@@ -1,0 +1,63 @@
+namespace polymarket
+
+pub struct RewardRate {
+    pub asset: str, pub daily: Decimal, pub start: str, pub end: Option<str>,
+}
+pub struct Reward {
+    pub condition_id: ConditionId, pub question: Option<str>, pub minimum_size: Option<Decimal>,
+    pub max_spread: Option<Decimal>, pub daily_total: Option<Decimal>, pub rates: Vec<RewardRate>,
+}
+priv fn optional_amount(n: std.json.DocNode, key: str) -> Option<Decimal> fails { Error } {
+    if optional(n, key)? is .Some(s) && !s.is_empty() { return .Some(amount(s)?) }
+    .None
+}
+priv fn reward_rate(n: std.json.DocNode) -> RewardRate fails { Error } {
+    RewardRate {
+        asset: required(n, "asset_address")?, daily: amount(required(n, "rate_per_day")?)?,
+        start: required(n, "start_date")?, end: optional(n, "end_date")?,
+    }
+}
+priv fn reward(n: std.json.DocNode) -> Reward fails { Error } {
+    let rates: Vec<RewardRate> = []
+    if n.get("rewards_config") is .Some(a) && !a.is_null() {
+        rates = collect(a, { row => try reward_rate(row) })?
+    }
+    Reward {
+        condition_id: condition(required(n, "condition_id")?)?, question: optional(n, "question")?,
+        minimum_size: optional_amount(n, "rewards_min_size")?, max_spread: optional_amount(n, "rewards_max_spread")?,
+        daily_total: optional_amount(n, "total_daily_rate")?, rates,
+    }
+}
+pub enum Rewards { Current, Market(ConditionId), Directory }
+pub fn rewards(source: Rewards, cursor: Option<str> = .None) -> Page<Reward> needs { Http } fails { Error } {
+    let suffix = match source {
+        .Current => "current", .Market(id) => id.text(), .Directory => "multi",
+    }
+    let path = "/rewards/markets/$suffix"
+    if cursor is .Some(c) {
+        if c.is_empty() || c == "LTE=" { fail .Invalid("CLOB cursor") }
+        path.push("?next_cursor=${component(c)}")
+    }
+    let doc = document(fetch(.Clob, path)?)?
+    let n = doc.root()
+    let c = required(n, "next_cursor")?
+    Page {
+        items: collect(field(n, "data")?, { row => try reward(row) })?,
+        next: if c == "LTE=" { .None } else { .Some(c) },
+    }
+}
+pub struct Rebate { pub condition_id: ConditionId, pub maker: Address, pub date: str, pub usdc: Decimal }
+priv fn rebate(n: std.json.DocNode) -> Rebate fails { Error } {
+    let maker_text = required(n, "maker_address")?
+    let maker = Address.parse(maker_text) catch { _ => fail .Schema("maker") }
+    Rebate {
+        condition_id: condition(required(n, "condition_id")?)?, maker,
+        date: required(n, "date")?, usdc: amount(required(n, "rebated_fees_usdc")?)?,
+    }
+}
+pub fn rebates(maker: Address, date: std.time.Date) -> Vec<Rebate> needs { Http } fails { Error } {
+    if date.year < 1 || date.year > 9999 || maker.text() == "0x0000000000000000000000000000000000000000" { fail .Invalid("rebate parameters") }
+    let doc = document(fetch(.Clob, "/rebates/current?date=${std.time.format_date(date)}&maker_address=${maker.text()}")?)?
+    if doc.root().is_null() { return [] }
+    collect(doc.root(), { row => try rebate(row) })?
+}
