@@ -1,0 +1,85 @@
+// The only I/O paths are the explicit fake fetch and an in-memory typed signer.
+import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import { createRequire } from "node:module"
+import { resolve } from "node:path"
+
+const root = process.argv[2]
+const load = name => import(resolve(root, ".compare/trading", name + ".js"))
+const { createPublicClient } = await load("clients")
+const { authenticateWith } = await load("workflow")
+const { fetchBuilderFeeRates } = await load("actions/clob")
+const require = createRequire(resolve(root, "packages/client/package.json"))
+const TypedData = require("ox/TypedData")
+const address = "0x" + "0".repeat(39) + "1"
+const creds = { key: "fixture", secret: "dGVzdC1zZWNyZXQ=", passphrase: "mock" }
+const context = JSON.parse(readFileSync("fixtures/trading_context.json"))
+Date.now = () => 1700000000000
+globalThis.crypto.getRandomValues = bytes => { bytes.fill(0); bytes[bytes.length - 1] = 42; return bytes }
+globalThis.fetch = () => { throw new Error("external fetch forbidden") }
+
+async function run(row) {
+  const reads = [], writes = [], signatures = []
+  const op = row.operation
+  const signer = {
+    getAddress: async () => address,
+    signTypedData: async t => {
+      assert.equal(t.domain.chainId, 137)
+      assert.equal(t.primaryType, "Order")
+      signatures.push(TypedData.getSignPayload(t))
+      return "0x" + "ab".repeat(64) + "1b"
+    },
+  }
+  const fetch = async (input, init) => {
+    const req = new Request(input, init)
+    const url = new URL(req.url)
+    assert.equal(url.origin, "https://clob.polymarket.com")
+    const path = url.pathname + url.search
+    if (path === "/auth/api-keys") return Response.json({ apiKeys: [creds.key] })
+    if (req.method === "GET") {
+      const fixture = context.find(item => item.path === path)
+      assert.ok(fixture, "unexpected read " + path)
+      reads.push(path)
+      return Response.json(fixture.response)
+    }
+    assert.equal(req.method, "POST")
+    assert.equal(path, op === "postOrders" ? "/orders" : "/order")
+    assert.equal(req.headers.get("poly_api_key"), creds.key)
+    const auth = req.headers.get("poly_signature")
+    assert.ok(auth)
+    writes.push(auth)
+    return Response.json(row.response)
+  }
+  const c = createPublicClient({ fetch })
+  const s = await c.beginAuthentication({ wallet: address, credentials: creds }, signer).then(authenticateWith(signer))
+  try {
+    let v
+    const input = row.params
+    if (op === "get_builder_fee_rates") {
+      const rates = await fetchBuilderFeeRates(s, input)
+      return [rates.maker, rates.taker].join(" ")
+    }
+    if (op === "postOrder" || op === "postOrders") {
+      const signed = await s.createLimitOrder(input)
+      v = op === "postOrder" ? await s.postOrder(signed) : await s.postOrders([signed, signed])
+    } else if (op === "waitForOrderFillSettlement") {
+      v = await s.waitForOrderFillSettlement(await s.placeMarketOrder(input))
+    } else {
+      v = await s[op](input)
+    }
+    assert.equal(signatures.length, 1)
+    if (op.startsWith("create")) {
+      return [signatures[0], v.orderType, v.makerAmount, v.takerAmount].join(" ")
+    }
+    const project = r => r.ok ? r.orderId + "/" + r.status : "rejected/" + r.message
+    const result = op === "waitForOrderFillSettlement" ? v : (Array.isArray(v) ? v : [v]).map(project)
+    return [...writes, ...result].join(" ")
+  } finally {
+    await s.closeSubscriptions()
+    assert.deepEqual(reads.sort(), row.reads.slice().sort(), op)
+    assert.equal(writes.length, row.response ? 1 : 0, op)
+  }
+}
+for (const row of JSON.parse(readFileSync("fixtures/trading.json"))) {
+  console.log(row.operation, await run(row))
+}

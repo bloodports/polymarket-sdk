@@ -280,4 +280,11 @@ diff -u build/ts-extensions.txt build/blood-extensions.txt
 "$py/.venv/bin/python" -B scripts/perps_overflow.py > build/py-perps_overflow.txt
 blood --frozen run discover.perps_overflow.main > build/blood-perps_overflow.txt
 diff -u build/py-perps_overflow.txt build/blood-perps_overflow.txt
+
+(cd "$ts" && node_modules/.bin/tsup packages/client/src/{clients,actions/clob,workflow}.ts --format esm --out-dir .compare/trading --no-dts)
+node scripts/trading.mjs "$ts" > build/ts-trading.txt
+"$py/.venv/bin/python" -B scripts/trading.py > build/py-trading.txt
+blood --frozen run discover.trading.main > build/blood-trading.txt
+diff -u build/ts-trading.txt build/py-trading.txt
+diff -u build/ts-trading.txt build/blood-trading.txt
 scripts/evidence --record
