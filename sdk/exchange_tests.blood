@@ -1,0 +1,78 @@
+namespace polymarket
+
+// Public digest vectors from py-sdk/tests/unit/test_order_typed_data_golden.py.
+// These are deliberately synthetic protocol messages, not market instructions.
+priv fn golden(kind: WalletKind) -> UnsignedOrder fails { Error } {
+    let a = Address.parse("0x57ffbc34de23124faeb8387fcd689d314e57accd")?
+    UnsignedOrder { fields: OrderReview {
+        chain_id: 137, exchange: Address.parse("0x4bfb41d5b3570defd03c39a9a4d8de6bd8b8982e")?, version: .V2,
+        wallet: Wallet { signer: a.clone(), funder: a.clone(), kind }, signer: a,
+        asset_id: AssetId.parse("1")?, side: .Buy, kind: .Gtc, post_only: false,
+        amounts: OrderAmounts { offered: Units.parse("1000000")?, requested: Units.parse("500000")? },
+        salt: 1, timestamp_ms: 0, expiration_s: 0, builder: BuilderCode.parse(ZERO_WORD)?,
+    } }
+}
+priv const FAKE_SIG: str = "0xababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab"
+priv layer OrderSignerStub: TypedSigner {
+    fn sign_typed_data(signer: Address, typed_data: str) -> std.Redacted<str> fails { Error } {
+        if signer != demo_wallet()?.signer { fail .Signing }
+        let doc = document(typed_data)?
+        let root = doc.root()
+        if required(root, "primaryType")? != "Order" { fail .Signing }
+        if required(field(root, "message")?, "tokenId")? != "1" { fail .Signing }
+        if required(field(root, "domain")?, "version")? != "3" { fail .Signing }
+        std.Redacted.new(FAKE_SIG.clone())
+    }
+}
+test "Python golden EIP712 digests for owner proxy and deposit" {
+    provide { BloodKeccak } {
+        assert golden(.Eoa)?.signing_digest()? == "0xa511aa6ff25ecfc36227717b080802396f686a8cf012fe38b4c30153b91be7a5"
+        assert golden(.Proxy)?.signing_digest()? == "0x6c1e2461f1aceb08efa25fbd99c6087f86ee7e67dab570dc7a0aad194bd9c653"
+        assert golden(.Deposit)?.signing_digest()? == "0x1b9566eedd9589a73275df23a3a9d9e2e9897e76d31cd46d436f1b824d161b33"
+        let doc = document(golden(.Deposit)?.typed_data()?)?
+        assert required(doc.root(), "primaryType")? == "TypedDataSign"
+        assert integer(field(field(doc.root(), "message")?, "contents")?, "signatureType")? == 3
+        assert (try golden(.Safe)?.attach(std.Redacted.new("0x00"))) is .Err(.Signing)
+    }
+}
+test "deposit and session signature bytes agree with TypeScript exchange and wallet" {
+    provide { OrderFixture, BloodKeccak, std.sys.Random.Fixed, std.sys.Clock.Test } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        let cache = OrderCache.new()
+        let w = demo_wallet()?
+        w.kind = .Deposit
+        w.funder = Address.parse("0x0000000000000000000000000000000000000002")?
+        let d = cache.prepare_limit(Contracts.polygon()?, w, sample_limit()?)?
+        d.fields.salt = 42
+        assert d.review().signer == w.funder
+        let sig = d.attach(std.Redacted.new(FAKE_SIG.clone()))?.signature()
+        assert sig.expose().len() == 636 && sig.expose().ends_with("00ba")
+        assert sig.expose()[132..196] == "466c63910185bbd55e8679264200c4e0abdcbb0c6264eb3d41d13326022e095b"
+        assert sig.expose()[196..260] == "f2d8b978f9db1892c98facc7b4053f48a24721000aac4a093768fa0cdce260eb"
+        d.fields.wallet.session_key = true
+        let session = d.attach(std.Redacted.new(FAKE_SIG.clone()))?.signature()
+        assert session.expose().len() == 962 && session.expose().ends_with(SESSION_MAGIC)
+        assert digest(session.expose()[2..962])? == "4b98b664d683c8f514252b00dd673b7f49801e39234edc60b00415eeb39d9d76"
+    }
+}
+test "create signed limit order with explicit signer and no command authority" {
+    provide { OrderFixture, BloodKeccak, OrderSignerStub, std.sys.Random.Fixed, std.sys.Clock.Test } {
+        let cache = OrderCache.new()
+        let w = demo_wallet()?
+        let a = cache.create_limit_order(Contracts.polygon()?, w, sample_limit()?)?
+        assert a.signature().eq_str(FAKE_SIG) && a.review().wallet.signer == w.signer
+        w.session_key = true
+        assert (try cache.create_limit_order(Contracts.polygon()?, w, sample_limit()?)).is_err()
+    }
+}
+test "create signed market order with explicit signer and no command authority" {
+    provide { OrderFixture, BloodKeccak, OrderSignerStub, std.sys.Random.Fixed, std.sys.Clock.Test } {
+        let cache = OrderCache.new()
+        let q = MarketOrder { asset_id: AssetId.parse("1")?, intent: .Sell { shares: Decimal.parse("5")?, min_price: .None } }
+        let a = cache.create_market_order(Contracts.polygon()?, demo_wallet()?, q)?
+        assert a.signature().eq_str(FAKE_SIG) && a.review().side == .Sell
+        let wrong = demo_wallet()?
+        wrong.signer = Address.parse(ZERO_ADDRESS)?
+        assert (try cache.create_market_order(Contracts.polygon()?, wrong, q)) is .Err(.Signing)
+    }
+}
