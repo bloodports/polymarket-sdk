@@ -8,6 +8,7 @@ pub struct FeedDriver {
     priv last_request: u64, priv sequences: Vec<ChannelSequence> = [],
 }
 pub struct FeedStep {
+    pub dropped: u64 = 0,
     pub send: Option<std.Redacted<str>> = .None, pub events: Vec<RealtimeEvent> = [],
 }
 pub fn FeedDriver.start(feed: Feed) -> FeedDriver needs { std.sys.Clock } {
@@ -132,7 +133,9 @@ pub fn FeedDriver.receive(mut d: FeedDriver, raw: str) -> FeedStep needs { std.s
             for event in q.decode(raw)? { step.events.push(.User(event.clone())) }
         },
         .Market(_, queries) => {
-            for event in parse_frame(raw)? {
+            let batch = parse_market_batch(raw)?
+            step.dropped = batch.dropped
+            for event in batch.events {
                 for q in queries {
                     if q.matches(event) {
                         step.events.push(.Market(event.clone()))

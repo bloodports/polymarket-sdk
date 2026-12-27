@@ -41,8 +41,6 @@ priv fn credentials_for_stream(client: Client) -> Credentials fails { Error } {
 priv fn plan_feeds(client: Client, topics: Vec<Topic>) -> Vec<Feed> fails { Error } {
     if topics.is_empty() { fail .Invalid("empty subscriptions") }
     let markets: Vec<Subscription> = []
-    let ids: Vec<str> = []
-    let custom = false
     let sports = false
     let user = false
     let all_user = false
@@ -51,11 +49,7 @@ priv fn plan_feeds(client: Client, topics: Vec<Topic>) -> Vec<Feed> fails { Erro
     let prices: Vec<PriceSubscription> = []
     for topic in topics {
         match topic {
-            .Market(q) => {
-                markets.push(q.clone())
-                custom = custom || q.custom
-                for id in q.ids { if !ids.contains(id) { ids.push(id.clone()) } }
-            },
+            .Market(q) => markets.push(q.clone()),
             .User(q) => {
                 user = true
                 all_user = all_user || q.markets.is_empty()
@@ -68,7 +62,7 @@ priv fn plan_feeds(client: Client, topics: Vec<Topic>) -> Vec<Feed> fails { Erro
     }
     let feeds: Vec<Feed> = []
     if !markets.is_empty() {
-        let q = Subscription { ids, custom }
+        let q = Subscription.combine(markets)?
         feeds.push(Feed { route: .Market(q, markets), endpoint: client.env.socket(.Market) })
     }
     if sports { feeds.push(Feed { route: .Sports, endpoint: client.env.socket(.Sports) }) }

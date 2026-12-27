@@ -1,0 +1,54 @@
+namespace polymarket
+
+test "market interests replace additions first and toggle custom frames on a retained asset" {
+    let a = Subscription.new([AssetId.parse("1")?, AssetId.parse("2")?], false)?
+    let b = Subscription.new([AssetId.parse("2")?, AssetId.parse("3")?], true)?
+    let c = Subscription.new([AssetId.parse("2")?], false)?
+    assert (try Subscription.combine([])) is .Err(.Invalid(_))
+    let feed = Feed { route: .Market(a.clone(), [a.clone()]), endpoint: "fixture" }
+    provide { std.sys.Clock.Test } {
+        let d = FeedDriver.start(feed)
+        assert d.replace_markets([a.clone(), a])?.is_empty()
+        let frames = d.replace_markets([b, c.clone()])?
+        assert frames.len() == 2
+        assert frames[0] == r#"{"assets_ids":["3"],"custom_feature_enabled":true,"operation":"subscribe"}"#
+        assert frames[1] == r#"{"assets_ids":["1"],"operation":"unsubscribe"}"#
+        let batch = r#"[{"event_type":"best_bid_ask","market":"m","asset_id":"3","best_bid":"0.40"},{"event_type":"book","market":"m"},{"event_type":"future"},{"event_type":"book","market":"m","asset_id":"1","bids":[],"asks":[]}]"#
+        assert (try parse_frame(batch)) is .Err(.Schema(_))
+        let step = d.receive(batch)?
+        assert step.dropped == 1 && step.events.len() == 1
+        let remove = d.replace_markets([c.clone()])?
+        assert remove.len() == 2 && remove[0] == c.update(true)
+        assert remove[1] == r#"{"assets_ids":["3"],"operation":"unsubscribe"}"#
+        assert d.receive(batch)?.events.is_empty()
+        assert (try d.replace_user(UserSubscription { markets: [] })) is .Err(.Invalid(_))
+        assert (try d.replace_markets([])) is .Err(.Invalid(_))
+        let reconnected = FeedDriver.start(d.feed())
+        assert reconnected.initial()? is .Some(s) && s.expose() == c.initial()
+    }
+    assert parse_market_batch("null")?.dropped == 1
+    assert (try parse_market_batch("{")) is .Err(.Schema(_))
+}
+test "user all markets transitions do not repeat auth except on reconnect" {
+    let keys = Credentials { key: std.Redacted.new("k"), secret: std.Redacted.new("s"), passphrase: std.Redacted.new("p") }
+    let a = UserSubscription { markets: [] }
+    let b = UserSubscription { markets: ["a", "b"] }
+    let c = UserSubscription { markets: ["b", "c"] }
+    let feed = Feed { route: .User(a.clone(), keys.clone()), endpoint: "fixture" }
+    provide { std.sys.Clock.Test } {
+        let d = FeedDriver.start(feed)
+        assert d.replace_user(a)?.is_empty()
+        let one = d.replace_user(b)?
+        assert one.len() == 1 && one[0] == r#"{"markets":["a","b"],"operation":"subscribe"}"#
+        let two = d.replace_user(c)?
+        assert two.len() == 2
+        assert two[0] == r#"{"markets":["c"],"operation":"subscribe"}"#
+        assert two[1] == r#"{"markets":["a"],"operation":"unsubscribe"}"#
+        assert (try d.replace_markets([])) is .Err(.Invalid(_))
+        let reconnected = FeedDriver.start(d.feed())
+        let expected = c.initial(keys)?
+        assert reconnected.initial()? is .Some(s) && s.expose() == expected.expose()
+        let three = d.replace_user(a)?
+        assert three.len() == 1 && three[0] == r#"{"markets":["b","c"],"operation":"unsubscribe"}"#
+    }
+}

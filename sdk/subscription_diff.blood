@@ -1,0 +1,96 @@
+namespace polymarket
+
+priv fn only_in(left: Vec<str>, right: Vec<str>) -> Vec<str> {
+    let ids: Vec<str> = []
+    for id in left { if !right.contains(id) { ids.push(id.clone()) } }
+    ids
+}
+
+/// Combines a physical connection's active interests in stable first-seen order.
+pub fn Subscription.combine(queries: Vec<Subscription>) -> Subscription fails { Error } {
+    let ids: Vec<str> = []
+    let custom = false
+    for q in queries {
+        for id in q.ids { if !ids.contains(id) { ids.push(id.clone()) } }
+        custom = custom || q.custom
+    }
+    if ids.is_empty() { fail .Invalid("no market interests") }
+    Subscription { ids, custom }
+}
+
+/// Emit additions before removals. When only custom features change, CLOB
+/// applies the flag on a subscribe for an already active asset.
+pub fn Subscription.changes(before: Subscription, after: Subscription) -> Vec<str> {
+    let added = only_in(after.ids, before.ids)
+    let removed = only_in(before.ids, after.ids)
+    let frames: Vec<str> = []
+    if added.is_empty() && before.custom != after.custom { added.push(after.ids[0].clone()) }
+    if !added.is_empty() {
+        let q = Subscription { ids: added, custom: after.custom }
+        frames.push(q.update(true))
+    }
+    if !removed.is_empty() {
+        let q = Subscription { ids: removed, custom: false }
+        frames.push(q.update(false))
+    }
+    frames
+}
+
+priv fn user_update(ids: Vec<str>, op: str) -> str {
+    "{\"markets\":${std.json.encode(ids)},\"operation\":\"$op\"}"
+}
+/// An empty user market set means all markets. Transitioning to that
+/// state unsubscribes the previous finite filter.
+pub fn UserSubscription.changes(before: UserSubscription, after: UserSubscription) -> Vec<str> {
+    let added = only_in(after.markets, before.markets)
+    let removed = only_in(before.markets, after.markets)
+    let frames: Vec<str> = []
+    if !added.is_empty() { frames.push(user_update(added, "subscribe")) }
+    if !removed.is_empty() { frames.push(user_update(removed, "unsubscribe")) }
+    frames
+}
+
+/// Recover immediately after a reconnect from this Feed. The desired
+/// interests survive, but the new driver must start with an empty sequence table.
+pub fn FeedDriver.feed(d: FeedDriver) -> Feed { d.feed.clone() }
+
+/// Apply the returned frames in order before receiving more events. On a
+/// failed write, discard the socket and send initial() on a fresh driver.
+pub fn FeedDriver.replace_markets(mut d: FeedDriver, queries: Vec<Subscription>) -> Vec<str> fails { Error } {
+    let .Market(old, _) = d.feed.route else { fail .Invalid("expected a market connection") }
+    let next = Subscription.combine(queries)?
+    let frames = old.changes(next)
+    d.feed.route = .Market(next, queries.clone())
+    frames
+}
+pub fn FeedDriver.replace_user(mut d: FeedDriver, query: UserSubscription) -> Vec<str> fails { Error } {
+    let .User(old, keys) = d.feed.route else { fail .Invalid("expected a user connection") }
+    let frames = old.changes(query)
+    d.feed.route = .User(query.clone(), keys.clone())
+    frames
+}
+
+/// The loss-tolerant consumer API reports malformed siblings. parse_frame
+/// remains strict for callers that require the complete batch.
+pub struct MarketBatch { pub events: Vec<MarketEvent>, pub dropped: u64 }
+pub fn parse_market_batch(raw: str) -> MarketBatch fails { Error } {
+    let doc = document(raw)?
+    let root = doc.root()
+    let events: Vec<MarketEvent> = []
+    let dropped: u64 = 0
+    if root.is_array() {
+        let it = root.elems()
+        while it.next(root) is .Some(row) {
+            match try market_event(row) {
+                .Ok(event) => events.push(event),
+                .Err(_) => { dropped += 1 },
+            }
+        }
+    } else {
+        match try market_event(root) {
+            .Ok(event) => events.push(event),
+            .Err(_) => { dropped = 1 },
+        }
+    }
+    MarketBatch { events, dropped }
+}
