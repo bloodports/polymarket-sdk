@@ -1,0 +1,62 @@
+namespace polymarket
+
+priv service RetryStats {
+    fn attempts() -> u64
+    fn reads() -> u64
+}
+priv layer MissingAllowance: AccountHttp, AccountCommands, RetryStats {
+    let count: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    let n: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn attempts() -> u64 { count.load(.SeqCst) }
+    fn reads() -> u64 { n.load(.SeqCst) }
+    fn get(target: str, timestamp_s: u64, auth: Authorization) -> Response fails { Error } {
+        let _ = n.fetch_add(1, .SeqCst)
+        if target == "/balance-allowance/update?asset_type=COLLATERAL&signature_type=0" {
+            return Response { status: 404, body: "" }
+        }
+        if target == "/balance-allowance/update?asset_type=CONDITIONAL-V2&token_id=1&signature_type=0" {
+            return Response { status: 204, body: "" }
+        }
+        if target == "/balance-allowance?asset_type=COLLATERAL&signature_type=0" || target == "/balance-allowance?asset_type=CONDITIONAL-V2&token_id=1&signature_type=0" {
+            return Response { status: 200, body: r#"{"allowances":{},"balance":"100000000"}"# }
+        }
+        fail .Transport("unexpected balance request")
+    }
+    fn send(request: AuthorizedRequest) -> Response fails { Error } {
+        if request.target != "/order" { fail .Transport("unexpected command") }
+        let attempt = count.fetch_add(1, .SeqCst)
+        if attempt == 0 { return Response { status: 400, body: r#"{"error":"allowance is not enough"}"# } }
+        if attempt > 1 { fail .Transport("excessive retries") }
+        Response { status: 200, body: RESTING.clone() }
+    }
+}
+test "limit placement opts in to one approval and tolerates absent refresh endpoint" {
+    provide { OrderFixture, BloodKeccak, LocalStore, OrderSignerStub, FixtureSigner, MissingAllowance, TxStub, AllowanceRecovery.Approve, std.sys.Random.Fixed, std.sys.Clock.Test } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        enable_fixture()?
+        let cache = OrderCache.new()
+        assert cache.place_limit_order(Contracts.polygon()?, demo_wallet()?, sample_limit()?)? is .Accepted(_)
+        assert RetryStats.attempts() == 2 && RetryStats.reads() == 2
+        assert WalletStats.submitted() == 1 && WalletStats.confirmed() == 1
+    }
+}
+test "market placement routes sell allowance through conditional V2 and waits for confirmation" {
+    provide { OrderFixture, BloodKeccak, LocalStore, OrderSignerStub, FixtureSigner, MissingAllowance, TxStub, AllowanceRecovery.Approve, std.sys.Random.Fixed, std.sys.Clock.Test } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        enable_fixture()?
+        let cache = OrderCache.new()
+        let q = MarketOrder { asset_id: AssetId.parse("1")?, intent: .Sell { shares: Decimal.parse("1")?, min_price: .None } }
+        assert cache.place_market_order(Contracts.polygon()?, demo_wallet()?, q)? is .Accepted(_)
+        assert RetryStats.attempts() == 2 && RetryStats.reads() == 3
+        assert WalletStats.submitted() == 1 && WalletStats.confirmed() == 1
+    }
+}
+test "no allowance policy means no approval reads or order retries" {
+    provide { OrderFixture, BloodKeccak, LocalStore, OrderSignerStub, FixtureSigner, MissingAllowance, AllowanceRecovery.Never, std.sys.Random.Fixed, std.sys.Clock.Test } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        enable_fixture()?
+        let cache = OrderCache.new()
+        assert (try cache.place_limit_order(Contracts.polygon()?, demo_wallet()?, sample_limit()?)) is .Err(.AllowanceRequired)
+        assert RetryStats.attempts() == 1 && RetryStats.reads() == 0
+    }
+}

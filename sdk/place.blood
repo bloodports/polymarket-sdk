@@ -1,0 +1,63 @@
+namespace polymarket
+
+/// Explicit policy for the unified client's single allowance retry. Prefer
+/// Never when a strategy has no authority to grant token approvals.
+pub service AllowanceRecovery {
+    fn ensure(c: Contracts, order: OrderReview) -> bool fails { Error }
+}
+pub layer AllowanceRecovery.Never: AllowanceRecovery {
+    fn ensure(c: Contracts, order: OrderReview) -> bool { false }
+}
+pub layer AllowanceRecovery.Approve: AllowanceRecovery needs { AccountSigner, AccountHttp, WalletExecution, EthereumHash, std.sys.Clock } {
+    fn ensure(c: Contracts, order: OrderReview) -> bool fails { Error } {
+        recover_approval(c, order)?
+    }
+}
+
+pub fn update_balance_allowance(kind: WalletKind, token: BalanceAsset) -> Balance needs { AccountSigner, AccountHttp, std.sys.Clock } fails { Error } {
+    let _ = account_read("/balance-allowance/update", balance_query(kind, token))?
+    balance(kind, token)?
+}
+priv fn recover_approval(c: Contracts, a: OrderReview) -> bool needs { AccountSigner, AccountHttp, WalletExecution, EthereumHash, std.sys.Clock } fails { Error } {
+    let asset: BalanceAsset = if a.side == .Buy { .Collateral } else if a.version == .V3 {
+        .ConditionalV2(a.asset_id.clone())
+    } else { .Conditional(a.asset_id.clone()) }
+    let b = balance(a.wallet.kind, asset)?
+    for entry in b.allowances {
+        if same_address(entry.spender, a.exchange) {
+            let allowance = Units.parse(entry.units) catch { _ => fail .Schema("allowance") }
+            if allowance.value >= a.amounts.offered.value { return false }
+            break
+        }
+    }
+    let handle = if a.side == .Buy {
+        approve_erc20(c, a.wallet, Approve {
+            token: c.collateral_token.clone(), spender: a.exchange.clone(), amount: Units.maximum(),
+        })?
+    } else {
+        let token = if a.version == .V3 { c.position_manager.clone() } else { c.conditional_tokens.clone() }
+        approve_erc1155_for_all(c, a.wallet, ApproveAll { token, operator: a.exchange.clone() })?
+    }
+    let _ = handle.wait()?
+    if (try update_balance_allowance(a.wallet.kind, asset)) is .Err(e) {
+        if e != Error.AccountStatus(404) { fail e.clone() }
+    }
+    true
+}
+priv fn place_signed(c: Contracts, order: SignedOrder) -> Placement needs { CredentialStore, AccountSigner, AccountCommands, AllowanceRecovery, std.sys.Clock } fails { Error } {
+    post_order(order) catch {
+        Error.AllowanceRequired => {
+            if !AllowanceRecovery.ensure(c, order.fields)? { fail .AllowanceRequired }
+            post_order(order)?
+        },
+        _ => ?,
+    }
+}
+pub fn OrderCache.place_limit_order(mut cache: OrderCache, c: Contracts, wallet: Wallet, order: LimitOrder) -> Placement needs { Http, std.sys.Clock, std.sys.Random, EthereumHash, TypedSigner, CredentialStore, AccountSigner, AccountCommands, AllowanceRecovery } fails { Error } {
+    let signed = cache.create_limit_order(c, wallet, order)?
+    place_signed(c, signed)?
+}
+pub fn OrderCache.place_market_order(mut cache: OrderCache, c: Contracts, wallet: Wallet, order: MarketOrder) -> Placement needs { Http, std.sys.Clock, std.sys.Random, EthereumHash, TypedSigner, CredentialStore, AccountSigner, AccountCommands, AllowanceRecovery } fails { Error } {
+    let signed = cache.create_market_order(c, wallet, order)?
+    place_signed(c, signed)?
+}

@@ -95,13 +95,16 @@ priv fn units(n: std.json.DocNode) -> str fails { Error } {
     if !digits(s) { fail .Schema("base units") }
     s
 }
-pub fn balance(kind: WalletKind, token: BalanceAsset) -> Balance needs { AccountSigner, AccountHttp, std.sys.Clock } fails { Error } {
+priv fn balance_query(kind: WalletKind, token: BalanceAsset) -> str {
     let key = match token {
         .Collateral => "COLLATERAL",
         .Conditional(id) => "CONDITIONAL&token_id=${id.text()}",
         .ConditionalV2(id) => "CONDITIONAL-V2&token_id=${id.text()}",
     }
-    let doc = document(account_read("/balance-allowance", "?asset_type=$key&signature_type=${kind.signature_type()}")?)?
+    "?asset_type=$key&signature_type=${kind.signature_type()}"
+}
+pub fn balance(kind: WalletKind, token: BalanceAsset) -> Balance needs { AccountSigner, AccountHttp, std.sys.Clock } fails { Error } {
+    let doc = document(account_read("/balance-allowance", balance_query(kind, token))?)?
     let n = doc.root()
     let a = field(n, "allowances")?
     if !a.is_object() { fail .Schema("allowances") }
