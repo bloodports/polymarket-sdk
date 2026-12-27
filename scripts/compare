@@ -212,3 +212,10 @@ node scripts/depth.mjs "$ts" > build/ts-depth.txt
 blood --frozen run discover.depth.main > build/blood-depth.txt
 diff -u fixtures/depth-ts.txt build/ts-depth.txt
 diff -u build/py-depth.txt build/blood-depth.txt
+
+(cd "$ts" && node_modules/.bin/tsup packages/client/src/actions/{comments,builders,markets,activity,portfolio}.ts --format esm --out-dir .compare/community --no-dts)
+node scripts/community.mjs "$ts" > build/ts-community.txt
+"$py/.venv/bin/python" scripts/community.py > build/py-community.txt
+blood --frozen run discover.community.main > build/blood-community.txt
+diff -u build/ts-community.txt build/py-community.txt
+diff -u build/ts-community.txt build/blood-community.txt

@@ -1,0 +1,364 @@
+[
+  {
+    "operation": "listComments",
+    "module": "comments",
+    "api": "gamma",
+    "params": {
+      "parentEntityType": "Event",
+      "parentEntityId": "3",
+      "pageSize": 2
+    },
+    "target": "/comments/keyset?parent_entity_type=Event&parent_entity_id=3&order=createdAt&ascending=false&limit=2",
+    "response": {
+      "comments": [
+        {
+          "id": "7",
+          "body": "Test",
+          "parentEntityType": "Event",
+          "parentEntityID": "3",
+          "profile": {
+            "name": "Sample",
+            "positions": [
+              {
+                "tokenId": "2",
+                "positionSize": "120000"
+              }
+            ]
+          },
+          "reactionCount": 3
+        },
+        {
+          "id": "8",
+          "parentCommentID": "7",
+          "body": "Reply"
+        }
+      ],
+      "next_cursor": "next"
+    },
+    "expected": "7 Test Sample 120000 3",
+    "page": "keyset",
+    "next": true
+  },
+  {
+    "operation": "listComments",
+    "module": "comments",
+    "api": "gamma",
+    "params": {
+      "parentEntityType": "Event",
+      "parentEntityId": "3",
+      "pageSize": 2,
+      "getPositions": true,
+      "holdersOnly": true
+    },
+    "target": "/comments?parent_entity_type=Event&parent_entity_id=3&get_positions=true&holders_only=true&limit=2&offset=0",
+    "response": [
+      {
+        "id": "7",
+        "body": "Test",
+        "parentEntityType": "Event",
+        "parentEntityID": "3",
+        "profile": {
+          "name": "Sample",
+          "positions": [
+            {
+              "tokenId": "2",
+              "positionSize": "120000"
+            }
+          ]
+        },
+        "reactionCount": 3
+      },
+      {
+        "id": "8",
+        "parentCommentID": "7",
+        "body": "Reply"
+      }
+    ],
+    "expected": "7 Test Sample 120000 3",
+    "page": "offset",
+    "next": false
+  },
+  {
+    "operation": "listCommentsByUserAddress",
+    "module": "comments",
+    "api": "gamma",
+    "params": {
+      "address": "0x0000000000000000000000000000000000000001",
+      "pageSize": 2,
+      "ascending": false,
+      "order": "id"
+    },
+    "target": "/comments/user_address/0x0000000000000000000000000000000000000001?ascending=false&limit=2&offset=0&order=id",
+    "response": [
+      {
+        "id": "7",
+        "body": "Test",
+        "parentEntityType": "Event",
+        "parentEntityID": "3",
+        "profile": {
+          "name": "Sample",
+          "positions": [
+            {
+              "tokenId": "2",
+              "positionSize": "120000"
+            }
+          ]
+        },
+        "reactionCount": 3
+      },
+      {
+        "id": "8",
+        "parentCommentID": "7",
+        "body": "Reply"
+      }
+    ],
+    "expected": "7 Test Sample 120000 3",
+    "page": "offset",
+    "next": true
+  },
+  {
+    "operation": "fetchCommentsById",
+    "module": "comments",
+    "api": "gamma",
+    "params": {
+      "id": "7",
+      "getPositions": true
+    },
+    "target": "/comments/7?get_positions=true",
+    "response": [
+      {
+        "id": "7",
+        "body": "Test",
+        "parentEntityType": "Event",
+        "parentEntityID": "3",
+        "profile": {
+          "name": "Sample",
+          "positions": [
+            {
+              "tokenId": "2",
+              "positionSize": "120000"
+            }
+          ]
+        },
+        "reactionCount": 3
+      },
+      {
+        "id": "8",
+        "parentCommentID": "7",
+        "body": "Reply"
+      }
+    ],
+    "expected": "7 Test Sample 120000 3",
+    "page": "single",
+    "next": false
+  },
+  {
+    "operation": "listBuilderTrades",
+    "module": "builders",
+    "api": "clob",
+    "params": {
+      "after": "1",
+      "assetId": "1",
+      "before": "2",
+      "builderCode": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "id": "x+y",
+      "cursor": "QQ=="
+    },
+    "target": "/builder/trades?after=1&asset_id=1&before=2&builder_code=0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&id=x%2By&next_cursor=QQ%3D%3D",
+    "response": {
+      "next_cursor": "LTE=",
+      "data": [
+        {
+          "id": "trade-1",
+          "tradeType": "TAKER",
+          "takerOrderHash": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "builder": "builder-code",
+          "market": "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "assetId": "1",
+          "side": "BUY",
+          "size": "1.5",
+          "sizeUsdc": "0.75",
+          "price": "0.5",
+          "status": "TRADE_STATUS_CONFIRMED",
+          "outcome": "Yes",
+          "outcomeIndex": 0,
+          "owner": "owner-1",
+          "maker": "0xcccccccccccccccccccccccccccccccccccccccc",
+          "transactionHash": "0xdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "bucketIndex": 7,
+          "fee": "0",
+          "feeUsdc": "0.01",
+          "matchTime": "1777996829",
+          "createdAt": "2026-05-05T16:00:30.00756Z"
+        }
+      ],
+      "count": 1,
+      "limit": 100
+    },
+    "expected": "trade-1 1 1.5 0.75 0.01 1777996829",
+    "page": "clob",
+    "next": false
+  },
+  {
+    "operation": "listComboMarkets",
+    "module": "markets",
+    "api": "rfq",
+    "params": {
+      "exclude": [
+        "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ],
+      "pageSize": 1
+    },
+    "target": "/v1/rfq/combo-markets?exclude=0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&limit=1",
+    "response": {
+      "markets": [
+        {
+          "id": "665374",
+          "condition_id": "0x5db999fad322cea2914535aae5517060c3f80ad6d8c0231cde2124a434d16846",
+          "position_ids": [
+            "798559951534518479645224261511384773234863312866932338530531601041078616064",
+            "798559951534518479645224261511384773234863312866932338530531601041078616065"
+          ],
+          "pending": false,
+          "slug": "test",
+          "title": "Test",
+          "outcomes": [
+            "Yes",
+            "No"
+          ],
+          "outcome_prices": [
+            "0.0045",
+            "0.9955"
+          ],
+          "image": "",
+          "volume": 85540594.900394,
+          "tags": [
+            "example"
+          ]
+        }
+      ],
+      "next_cursor": "MQ"
+    },
+    "expected": "665374 0.0045 0.9955 85540594.900394",
+    "page": "keyset",
+    "next": true
+  },
+  {
+    "operation": "listComboActivity",
+    "module": "activity",
+    "api": "data",
+    "params": {
+      "user": "0x0000000000000000000000000000000000000001",
+      "conditionId": "0x03001122334455667788990011223344556677889900112233445566778899"
+    },
+    "target": "/v2/activity/combos?user=0x0000000000000000000000000000000000000001&condition_id=0x03001122334455667788990011223344556677889900112233445566778899&limit=100",
+    "response": {
+      "data": [
+        {
+          "proxy_wallet": "0x0000000000000000000000000000000000000001",
+          "combo_condition_id": "0x03001122334455667788990011223344556677889900112233445566778899",
+          "combo_position_id": "1",
+          "legs": [
+            {
+              "leg_index": 0,
+              "leg_position_id": "15",
+              "leg_condition_id": "0x5db999fad322cea2914535aae5517060c3f80ad6d8c0231cde2124a434d16846",
+              "leg_outcome_index": 1,
+              "leg_status": "OPEN",
+              "leg_current_price": 0.95,
+              "market": {
+                "event": {
+                  "event_slug": "event"
+                },
+                "line": -1.25
+              }
+            }
+          ],
+          "id": "row",
+          "type": "REDEEM",
+          "amount_usdc": null,
+          "payout_usdc": "1.25",
+          "timestamp": 100,
+          "block_number": 101,
+          "transaction_hash": "0x000000000000000000000000000000000000000000000000000000000000000a"
+        }
+      ],
+      "pagination": {
+        "limit": 100,
+        "offset": 0,
+        "has_more": false,
+        "next_cursor": null
+      }
+    },
+    "expected": "row 0x03001122334455667788990011223344556677889900112233445566778899 1 101 1.25",
+    "page": "keyset",
+    "next": false
+  },
+  {
+    "operation": "listComboPositions",
+    "module": "portfolio",
+    "api": "data",
+    "params": {
+      "user": "0x0000000000000000000000000000000000000001",
+      "conditionId": "0x03001122334455667788990011223344556677889900112233445566778899",
+      "status": [
+        "OPEN",
+        "PARTIAL"
+      ],
+      "sortBy": "UPDATED",
+      "sortDirection": "DESC",
+      "updatedAfter": 40,
+      "updatedBefore": 60
+    },
+    "target": "/v2/positions/combos?user=0x0000000000000000000000000000000000000001&condition_id=0x03001122334455667788990011223344556677889900112233445566778899&status=OPEN%2CPARTIAL&sort_by=UPDATED&sort_direction=DESC&updated_after=40&updated_before=60&limit=100",
+    "response": {
+      "data": [
+        {
+          "proxy_wallet": "0x0000000000000000000000000000000000000001",
+          "combo_condition_id": "0x03001122334455667788990011223344556677889900112233445566778899",
+          "combo_position_id": "1",
+          "legs": [
+            {
+              "leg_index": 0,
+              "leg_position_id": "15",
+              "leg_condition_id": "0x5db999fad322cea2914535aae5517060c3f80ad6d8c0231cde2124a434d16846",
+              "leg_outcome_index": 1,
+              "leg_status": "OPEN",
+              "leg_current_price": 0.95,
+              "market": {
+                "event": {
+                  "event_slug": "event"
+                },
+                "line": -1.25
+              }
+            }
+          ],
+          "outcome_index": 1,
+          "outcome_label": "No",
+          "current_size": "1.25",
+          "entry_avg_price_usdc": 0.5,
+          "entry_cost_usdc": "0.5",
+          "gross_entry_cost_usdc": 0.51,
+          "entry_fees_usdc": 0.01,
+          "realized_payout_usdc": 0,
+          "status": "OPEN",
+          "redeemable": false,
+          "first_entry_at": "2026-10-10T00:00:00Z",
+          "legs_total": 1,
+          "legs_resolved": 0,
+          "legs_pending": 1,
+          "updated_at": "2026-10-10T00:00:00Z"
+        }
+      ],
+      "pagination": {
+        "limit": 100,
+        "offset": 0,
+        "has_more": false,
+        "next_cursor": null
+      }
+    },
+    "expected": "0x03001122334455667788990011223344556677889900112233445566778899 1 1.25 0.01 OPEN",
+    "page": "keyset",
+    "next": false
+  }
+]
