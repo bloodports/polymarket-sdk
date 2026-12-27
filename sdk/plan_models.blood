@@ -1,0 +1,95 @@
+namespace polymarket
+
+@derive(Copy, Eq, Show)
+pub enum PlanScope { Combo, Directional, DirectionalSplit }
+pub struct Plan {
+    pub scope: PlanScope, pub hash: str, pub chain_id: u64,
+    pub wallet: Address, pub router_calls: Vec<Call>,
+}
+pub struct PlanPosition { pub id: AssetId, pub amount: Decimal }
+pub struct MergeSource {
+    pub transaction_hash: str, pub log_index: u64,
+    pub original: Decimal, pub outstanding: Decimal,
+}
+pub struct PlanOperation {
+    pub kind: str, pub amount: Decimal,
+    pub condition: Option<ConditionId> = .None, pub event_id: Option<str> = .None,
+    pub position: Option<AssetId> = .None, pub condition_index: u64 = 0,
+    pub low_line: Option<u64> = .None, pub high_line: Option<u64> = .None,
+    pub outcome: Option<BinaryOutcome> = .None, pub pusd_out: Option<Decimal> = .None,
+    pub pusd_in: Option<Decimal> = .None, pub source_merge: Option<MergeSource> = .None,
+}
+pub struct PlanReport {
+    pub plan: Plan, pub block: Units, pub starting_pusd: Decimal, pub net_pusd_out: SignedAmount,
+    pub final_pusd: Decimal, pub operations: Vec<PlanOperation>, pub operation_count: u64,
+    pub truncated: bool, pub estimated_cost: Decimal, pub required_pusd_input: Decimal,
+    pub required_positions: Vec<PlanPosition>, pub consumed: Vec<PlanPosition>,
+    pub created: Vec<PlanPosition>, pub candidates: Vec<AssetId>,
+}
+
+pub fn Decimal.normalized(d: Decimal) -> str {
+    let start: u64 = 0
+    while start + 1 < d.point && d.value.byte(start) == 48 { start += 1 }
+    let end = d.value.len()
+    while end > d.point + 1 && d.value.byte(end - 1) == 48 { end -= 1 }
+    if end == d.point + 1 { end -= 1 }
+    d.value[start..end].clone()
+}
+priv fn wire_units(n: std.json.DocNode, key: str) -> Units fails { Error } {
+    Units.parse(wire_string(n, key)?) catch { _ => fail .Schema(key.clone()) }
+}
+priv fn wire_e6(n: std.json.DocNode, key: str) -> Decimal fails { Error } {
+    amount(wire_units(n, key)?.decimal()?.normalized())?
+}
+priv fn plan_position(n: std.json.DocNode) -> PlanPosition fails { Error } {
+    PlanPosition { id: asset(wire_string(n, "position_id")?)?, amount: wire_e6(n, "amount")? }
+}
+priv fn plan_call(n: std.json.DocNode) -> Call fails { Error } {
+    let data = wire_string(n, "data")?
+    if !valid_hex(data) || data.len() % 2 != 0 { fail .Schema("plan call data") }
+    Call { to: address_field(n, "to")?, data, value: Units { value: uint.U256.ZERO } }
+}
+priv fn combo_operation(n: std.json.DocNode) -> PlanOperation fails { Error } {
+    let op = PlanOperation {
+        kind: wire_string(n, "kind")?, amount: wire_e6(n, "amount")?,
+        condition_index: optional_uint(n, "condition_index")? ?? 0, event_id: optional(n, "event_id")?,
+    }
+    if optional(n, "condition_id")? is .Some(id) {
+        let c = ComboId.parse(id) catch { _ => fail .Schema("combo condition") }
+        op.condition = .Some(condition(c.text())?)
+    }
+    if optional(n, "position_id")? is .Some(id) { op.position = .Some(asset(id)?) }
+    op
+}
+priv fn merge_source(n: std.json.DocNode) -> MergeSource fails { Error } {
+    let transaction_hash = wire_string(n, "transaction_hash")?
+    if transaction_hash.len() != 66 || !valid_hex(transaction_hash) { fail .Schema("merge hash") }
+    MergeSource {
+        transaction_hash, log_index: integer(n, "log_index")?,
+        original: wire_e6(n, "original_amount")?, outstanding: wire_e6(n, "outstanding_amount")?,
+    }
+}
+priv fn directional_operation(n: std.json.DocNode) -> PlanOperation fails { Error } {
+    let ev = DirectionalEvent.parse(wire_string(n, "event_id")?) catch { _ => fail .Schema("directional event") }
+    let op = PlanOperation {
+        kind: wire_string(n, "kind")?, amount: wire_e6(n, "amount")?, event_id: .Some(ev.text()),
+        low_line: optional_uint(n, "low_line")?, high_line: optional_uint(n, "high_line")?,
+        pusd_out: .Some(wire_e6(n, "pusd_out")?),
+    }
+    if op.low_line == .Some(0) || op.high_line == .Some(0) { fail .Schema("directional line") }
+    if optional(n, "condition_id")? is .Some(id) {
+        let c = condition(id)?
+        let _ = c.directional() catch { _ => fail .Schema("directional condition") }
+        op.condition = .Some(c)
+    }
+    if optional_uint(n, "outcome")? is .Some(v) {
+        if v > 1 { fail .Schema("directional outcome") }
+        op.outcome = if v == 0 { .Some(.Yes) } else { .Some(.No) }
+    }
+    if n.get("pusd_in").is_some() { op.pusd_in = .Some(wire_e6(n, "pusd_in")?) }
+    if n.get("source_merge") is .Some(s) { op.source_merge = .Some(merge_source(s)?) }
+    op
+}
+priv fn candidate_position(n: std.json.DocNode) -> AssetId fails { Error } {
+    asset(scalar(n)?)?
+}

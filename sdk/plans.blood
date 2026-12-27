@@ -1,0 +1,87 @@
+namespace polymarket
+
+/// Read-only planning can take longer than a usual Data API query. Responses
+/// are untrusted until the caller has reviewed the proposed router calls.
+pub service PlanReader {
+    fn plan(path: str, body: str, timeout_ms: u64) -> Response fails { Error }
+}
+
+pub fn PlanReport.decode(body: str, expected: PlanScope) -> PlanReport fails { Error } {
+    let doc = document(body)?
+    let n = doc.root()
+    let hash = wire_string(n, "plan_hash")?
+    if !valid_hex(hash) || hash.len() <= 2 { fail .Schema("plan hash") }
+    let combo = expected == .Combo
+    if !combo {
+        let name = if expected == .DirectionalSplit { "directional_split" } else { "directional" }
+        if wire_string(n, "scope")? != name { fail .Schema("plan scope") }
+    }
+    let calls: Vec<Call> = if combo { [plan_call(field(n, "router_call")?)?] } else { collect(field(n, "router_calls")?, { r => try plan_call(r) })? }
+    let plan = Plan {
+        scope: expected, hash, chain_id: integer(n, "chain_id")?, wallet: address_field(n, "wallet")?, router_calls: calls,
+    }
+    let operations = field(n, "operations")?
+    let consumed: Vec<PlanPosition> = []
+    let created: Vec<PlanPosition> = []
+    if n.get("position_summary") is .Some(summary) {
+        consumed = collect(field(summary, "consumed")?, { r => try plan_position(r) })?
+        created = collect(field(summary, "created")?, { r => try plan_position(r) })?
+    } else if !combo { fail .Schema("position_summary") }
+    PlanReport {
+        plan, block: wire_units(n, "block_number")?, starting_pusd: amount(wire_string(n, "starting_pusd")?)?,
+        net_pusd_out: signed(wire_string(n, "net_pusd_out")?)?, final_pusd: amount(wire_string(n, "final_pusd")?)?,
+        operations: if combo { collect(operations, { r => try combo_operation(r) })? } else { collect(operations, { r => try directional_operation(r) })? },
+        operation_count: integer(n, "operation_count")?, truncated: boolean(n, "truncated")?,
+        estimated_cost: amount(required(n, "estimated_cost")?)?,
+        required_pusd_input: amount(wire_string(n, "required_pusd_input")?)?,
+        required_positions: collect(field(n, "required_positions")?, { r => try plan_position(r) })?, consumed, created,
+        candidates: collect(field(n, "candidate_position_ids")?, { r => try candidate_position(r) })?,
+    }
+}
+priv fn request_plan(w: Wallet, mode: PlanScope, suffix: str) -> PlanReport needs { PlanReader } fails { Error } {
+    if w.kind == .Eoa { fail .Invalid("plan requires a gasless wallet") }
+    let combo = mode == .Combo
+    let path = if combo { "/v1/collateral-return/plan" } else { "/v1/positions/plan" }
+    let body = "{\"wallet\":\"${w.funder.text()}\""
+    if !combo {
+        let operation = if mode == .DirectionalSplit { "split" } else { "collateral_return" }
+        body.push(",\"operation\":\"$operation\",\"scope\":\"directional\"$suffix")
+    }
+    body.push("}")
+    let response = PlanReader.plan(path, body, 120000)?
+    let report = PlanReport.decode(account_body(move response)?, mode)?
+    if !same_address(w.funder, report.plan.wallet) { fail .Schema("plan wallet") }
+    report
+}
+pub fn plan_collateral_return(w: Wallet, directional: bool = false) -> PlanReport needs { PlanReader } fails { Error } {
+    request_plan(w, if directional { .Directional } else { .Combo }, "")?
+}
+pub fn plan_directional_split(w: Wallet, max_spend: Decimal, market: Option<ConditionId> = .None) -> PlanReport needs { PlanReader } fails { Error } {
+    if w.session_key { fail .Invalid("split requires owner signer") }
+    let value = max_spend.units()?
+    if value.is_zero() || value.value > big(1000000000000000) { fail .Invalid("directional split max spend") }
+    let suffix = ",\"max_pusd_input\":\"${max_spend.normalized()}\""
+    if market is .Some(id) { suffix.push(",\"event_id\":\"${id.directional()?.event.text()}000000\"") }
+    request_plan(w, .DirectionalSplit, suffix)?
+}
+
+/// Both the current executePlan and the deprecated combo-specific entry
+/// point use this operation. Inspect addresses, calldata and plan amounts first.
+pub fn execute_plan(c: Contracts, w: Wallet, plan: Plan, policy: RelayPolicy = RelayPolicy {}) -> TransactionHandle needs { RelayReads, RelayCommands, PersonalSigner, TypedSigner, EthereumHash, GasEstimator, std.sys.Clock, std.tasks.Tasks } fails { Error } {
+    if w.kind == .Eoa || !same_address(w.funder, plan.wallet) || plan.chain_id != c.chain_id { fail .Invalid("plan wallet or chain") }
+    if plan.router_calls.is_empty() || !valid_hex(plan.hash) || plan.hash.len() <= 2 { fail .Invalid("plan calls or hash") }
+    if plan.scope == .DirectionalSplit && w.session_key { fail .Invalid("split requires owner signer") }
+    if plan.scope == .Combo && plan.router_calls.len() != 1 { fail .Invalid("combo router call") }
+    for call in plan.router_calls {
+        if !call.value.is_zero() { fail .Invalid("plan call value") }
+        if plan.scope != .Combo && !same_address(call.to, c.protocol_v2_router) { fail .Invalid("directional router") }
+    }
+    let route: RelayRoute = match plan.scope {
+        .Combo => .Combo(plan.hash.clone()),
+        _ => .Directional(plan.hash.clone(), plan.scope == .DirectionalSplit),
+    }
+    let tx = Transaction {
+        wallet: w.clone(), chain_id: c.chain_id, calls: plan.router_calls.clone(), metadata: "Collateral return",
+    }
+    submit_relay(c, tx, route, policy)?
+}
