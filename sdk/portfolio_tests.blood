@@ -13,11 +13,11 @@ priv layer Portfolio: Http {
         } else if path == "/v2/activity?user=$u&exclude_deposits_withdrawals=false&limit=100" {
             "[{\"proxy_wallet\":\"$u\",\"timestamp\":123,\"type\":\"SPLIT\",\"size\":5,\"usdc_size\":5,\"transaction_hash\":\"$QUERY_PADDED\",\"condition_id\":\"$QUERY_PADDED\",\"event_slug\":\"event\",\"title\":\"test\",\"slug\":\"market\"}]"
         } else if path == "/v2/leaderboard?user=$u" {
-            r#"{"rank_pnl":1,"rank_volume":null,"volume":40,"pnl":-5}"#
+            r#"{"user_id":"0x1111111111111111111111111111111111111111","volume":200,"pnl":-5,"user_name":"Test","verified":true,"profile_image":"","x_username":"test","rank_pnl":1,"rank_volume":null}"#
         } else if path == "/v2/value?user=$u" {
             "{\"proxy_wallet\":\"$u\",\"value\":100.5}"
         } else if path == "/v2/builders/volume?limit=1" {
-            r#"[{"date":"2026-12-27","rank":1,"builder_name":"sample","volume":20,"active_users":8}]"#
+            r#"[{"builder_name":"B","builder_code":"0x3333333333333333333333333333333333333333333333333333333333333333","rank":1,"active_users":8,"volume":200,"profile_image":"","verified":true,"date":"2026-03-22"}]"#
         } else if path.starts_with("/v2/resolutions?condition=") {
             r#"[{"status":"posed","price":"69","was_disputed":false}]"#
         } else { fail .Transport("unknown route") }

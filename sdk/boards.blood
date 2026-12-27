@@ -1,0 +1,223 @@
+namespace polymarket
+
+priv fn data_address(n: std.json.DocNode, key: str) -> Address fails { Error } {
+    let value = required(n, key)?
+    Address.parse(value) catch { _ => fail .Schema(key.clone()) }
+}
+priv fn builder_code_field(n: std.json.DocNode) -> BuilderCode fails { Error } {
+    let value = required(n, "builder_code")?
+    BuilderCode.parse(value) catch { _ => fail .Schema("builder_code") }
+}
+
+pub struct Trader {
+    pub rank: u64,
+    pub wallet: Address,
+    pub user_name: Option<str>,
+    pub profile_image: Option<str>,
+    pub x_username: Option<str>,
+    pub verified: bool,
+    pub pnl: SignedAmount,
+    pub volume: Decimal,
+}
+priv fn trader(n: std.json.DocNode) -> Trader fails { Error } {
+    Trader {
+        rank: integer(n, "rank")?,
+        wallet: data_address(n, "user_id")?,
+        user_name: data_text(n, "user_name")?,
+        profile_image: data_text(n, "profile_image")?,
+        x_username: data_text(n, "x_username")?,
+        verified: boolean(n, "verified")?,
+        pnl: signed(required(n, "pnl")?)?,
+        volume: amount(required(n, "volume")?)?,
+    }
+}
+
+pub struct Standing {
+    pub rank_pnl: Option<u64>,
+    pub rank_volume: Option<u64>,
+    pub wallet: Address,
+    pub user_name: Option<str>,
+    pub profile_image: Option<str>,
+    pub x_username: Option<str>,
+    pub verified: bool,
+    pub pnl: SignedAmount,
+    pub volume: Decimal,
+}
+priv fn board_standing(n: std.json.DocNode) -> Standing fails { Error } {
+    let row = Standing {
+        rank_pnl: optional_uint(n, "rank_pnl")?,
+        rank_volume: optional_uint(n, "rank_volume")?,
+        wallet: data_address(n, "user_id")?,
+        user_name: data_text(n, "user_name")?,
+        profile_image: data_text(n, "profile_image")?,
+        x_username: data_text(n, "x_username")?,
+        verified: boolean(n, "verified")?,
+        pnl: signed(required(n, "pnl")?)?,
+        volume: amount(required(n, "volume")?)?,
+    }
+    if row.rank_pnl == .Some(0) || row.rank_volume == .Some(0) { fail .Schema("standing rank") }
+    row
+}
+
+pub struct Builder {
+    pub rank: u64,
+    pub name: str,
+    pub code: BuilderCode,
+    pub profile_image: Option<str>,
+    pub verified: bool,
+    pub volume: Decimal,
+    pub active_users: u64,
+}
+priv fn builder(n: std.json.DocNode) -> Builder fails { Error } {
+    Builder {
+        rank: integer(n, "rank")?,
+        name: required(n, "builder_name")?,
+        code: builder_code_field(n)?,
+        profile_image: data_text(n, "profile_image")?,
+        verified: boolean(n, "verified")?,
+        volume: amount(required(n, "volume")?)?,
+        active_users: integer(n, "active_users")?,
+    }
+}
+
+pub struct BuilderVolume { pub date: str, pub builder: Builder }
+priv fn builder_point(n: std.json.DocNode) -> BuilderVolume fails { Error } {
+    BuilderVolume { date: required(n, "date")?, builder: builder(n)? }
+}
+
+pub enum WinningPosition {
+    Market { condition_id: ConditionId, asset_id: AssetId, event_id: str, slug: str },
+    Combo { condition_id: ComboId, position_id: AssetId },
+    Unknown { kind: str, raw_json: str },
+}
+priv fn winning_position(n: std.json.DocNode) -> WinningPosition fails { Error } {
+    let kind = required(n, "kind")?
+    match kind {
+        "market" => .Market {
+            condition_id: condition(required(n, "condition_id")?)?, asset_id: asset(required(n, "position_id")?)?,
+            event_id: required(n, "event_id")?, slug: required(n, "event_slug")?,
+        },
+        "combo" => {
+            if integer(n, "event_id")? != 0 || optional(n, "event_slug")? != .Some("") { fail .Schema("combo event") }
+            let raw = required(n, "condition_id")?
+            let id = ComboId.parse(raw) catch { _ => fail .Schema("combo winner") }
+            .Combo { condition_id: id, position_id: asset(required(n, "position_id")?)? }
+        },
+        _ => {
+            let raw = std.bytes.to_str(n.raw_bytes()) catch { _ => fail .Schema("winner encoding") }
+            .Unknown { kind, raw_json: raw }
+        },
+    }
+}
+pub struct Winner {
+    pub rank: u64,
+    pub wallet: Address,
+    pub pnl: SignedAmount,
+    pub initial_value: Decimal,
+    pub final_value: Decimal,
+    pub resolved_at_s: u64,
+    pub event_title: str,
+    pub user_name: Option<str>,
+    pub profile_image: Option<str>,
+    pub position: WinningPosition,
+}
+priv fn winner(n: std.json.DocNode) -> Winner fails { Error } {
+    let row = Winner {
+        rank: integer(n, "win_rank")?,
+        wallet: data_address(n, "user_id")?,
+        pnl: signed(required(n, "pnl")?)?,
+        initial_value: amount(required(n, "initial_value")?)?,
+        final_value: amount(required(n, "final_value")?)?,
+        resolved_at_s: integer(n, "resolved_at")?,
+        event_title: required(n, "event_title")?,
+        user_name: data_text(n, "user_name")?,
+        profile_image: data_text(n, "profile_image")?,
+        position: winning_position(n)?,
+    }
+    if row.rank == 0 { fail .Schema("winner rank") }
+    row
+}
+
+@derive(Copy, Eq)
+pub enum BoardWindow { Day, Week, Month, All }
+pub fn BoardWindow.wire(value: BoardWindow) -> str {
+    match value {
+        .Day => "day",
+        .Week => "week",
+        .Month => "month",
+        .All => "all",
+    }
+}
+
+@derive(Copy, Eq)
+pub enum TraderSort { Pnl, Volume }
+pub fn TraderSort.wire(value: TraderSort) -> str {
+    match value {
+        .Pnl => "PNL",
+        .Volume => "VOLUME",
+    }
+}
+
+pub struct Board {
+    pub category: Option<str> = .None, pub window: Option<BoardWindow> = .None,
+}
+priv fn Board.params(b: Board) -> Query fails { Error } {
+    if b.category is .Some(s) && s.is_empty() { fail .Invalid("empty category") }
+    let p = Query {}
+    p.maybe("category", b.category)
+    if b.window is .Some(w) { p.add("time_period", w.wire()) }
+    p
+}
+pub fn Board.traders(b: Board, sort: Option<TraderSort> = .None, page: Paging = Paging {}) -> Page<Trader> needs { Http } fails { Error } {
+    let p = b.params()?
+    if sort is .Some(s) { p.add("sort_by", s.wire()) }
+    data_page("/v2/leaderboard${p.suffix()}", page, { row => try trader(row) })?
+}
+pub fn Board.standing(b: Board, user: Address) -> Option<Standing> needs { Http } fails { Error } {
+    let p = b.params()?
+    p.add("user", user.text())
+    let doc = document(fetch(.Data, "/v2/leaderboard${p.suffix()}")?)?
+    let n = field(doc.root(), "data")?
+    if n.is_null() { return .None }
+    .Some(board_standing(n)?)
+}
+pub fn Board.winners(b: Board, page: Paging = Paging {}) -> Page<Winner> needs { Http } fails { Error } {
+    let p = b.params()?
+    data_page("/v2/biggest-winners${p.suffix()}", page, { row => try winner(row) })?
+}
+pub fn traders(q: Paging = Paging {}) -> Page<Trader> needs { Http } fails { Error } {
+    Board {}.traders(.None, q)?
+}
+pub fn standing(user: Address) -> Option<Standing> needs { Http } fails { Error } {
+    Board {}.standing(user)?
+}
+pub fn winners(q: Paging = Paging {}) -> Page<Winner> needs { Http } fails { Error } {
+    Board {}.winners(q)?
+}
+pub fn builder_standings(window: Option<BoardWindow>, page: Paging = Paging {}) -> Page<Builder> needs { Http } fails { Error } {
+    let p = Query {}
+    if window is .Some(w) { p.add("time_period", w.wire()) }
+    let rows = data_page("/v2/builders/leaderboard${p.suffix()}", page, { row => try builder(row) })?
+    for entry in rows.items {
+        if entry.rank == 0 { fail .Schema("builder rank") }
+    }
+    rows
+}
+pub fn builders(q: Paging = Paging {}) -> Page<Builder> needs { Http } fails { Error } {
+    builder_standings(.None, q)?
+}
+@derive(Copy)
+pub struct BuilderHistory {
+    pub interval: Option<BoardWindow> = .None, pub buckets: Option<u64> = .None,
+}
+pub fn BuilderHistory.fetch(q: BuilderHistory) -> Vec<BuilderVolume> needs { Http } fails { Error } {
+    let p = Query {}
+    if q.interval is .Some(i) { p.add("interval", i.wire()) }
+    if q.buckets is .Some(v) && (v == 0 || v > 90) { fail .Invalid("bucket count") }
+    p.number("limit", q.buckets)
+    let doc = document(fetch(.Data, "/v2/builders/volume${p.suffix()}")?)?
+    collect(field(doc.root(), "data")?, { row => try builder_point(row) })?
+}
+pub fn builder_volume(buckets: u64) -> Vec<BuilderVolume> needs { Http } fails { Error } {
+    BuilderHistory { buckets: .Some(buckets) }.fetch()?
+}

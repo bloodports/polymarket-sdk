@@ -1,0 +1,45 @@
+namespace polymarket
+
+priv layer BoardRequests: Http {
+    fn get(api: Api, path: str) -> Response fails { Error } {
+        if api != .Data { fail .Transport("unexpected service") }
+        let data = match path {
+            "/v2/leaderboard?category=A%20B&time_period=month&sort_by=VOLUME&limit=100" => r#"[{"user_id":"0x1111111111111111111111111111111111111111","volume":200,"pnl":-5,"user_name":"Test","verified":true,"profile_image":"","x_username":"test","rank":1}]"#,
+            "/v2/leaderboard?category=A%20B&time_period=month&user=0x1111111111111111111111111111111111111111" => r#"{"user_id":"0x1111111111111111111111111111111111111111","volume":200,"pnl":-5,"user_name":"Test","verified":true,"profile_image":"","x_username":"test","rank_pnl":1,"rank_volume":null}"#,
+            "/v2/leaderboard?user=0x0000000000000000000000000000000000000001" => "null",
+            "/v2/builders/leaderboard?time_period=week&limit=100" => r#"[{"builder_name":"B","builder_code":"0x3333333333333333333333333333333333333333333333333333333333333333","rank":1,"active_users":8,"volume":200,"profile_image":"","verified":true}]"#,
+            "/v2/biggest-winners?category=A%20B&time_period=month&limit=100" => r#"[{"win_rank":1,"kind":"combo","user_id":"0x1111111111111111111111111111111111111111","pnl":20,"resolved_at":100,"initial_value":10,"final_value":30,"condition_id":"0x03000000000000000000000000000000000000000000000000000000000000","position_id":"9","event_id":0,"event_slug":"","event_title":"Question","user_name":"Test","profile_image":""},{"win_rank":1,"kind":"market","user_id":"0x1111111111111111111111111111111111111111","pnl":20,"resolved_at":100,"initial_value":10,"final_value":30,"condition_id":"0x3333333333333333333333333333333333333333333333333333333333333333","position_id":"7","event_id":22,"event_slug":"demo","event_title":"Question","user_name":"Test","profile_image":""}]"#,
+            "/v2/builders/volume?interval=day&limit=90" => r#"[{"builder_name":"B","builder_code":"0x3333333333333333333333333333333333333333333333333333333333333333","rank":1,"active_users":8,"volume":200,"profile_image":"","verified":true,"date":"2026-03-22"}]"#,
+            _ => fail .Transport(path.clone()),
+        }
+        let body = "{\"data\":$data,\"pagination\":{\"limit\":100,\"offset\":0,\"has_more\":false,\"next_cursor\":null}}"
+        Response { status: 200, body }
+    }
+}
+
+test "leaderboard windows keep wallet ranks separate from builder and combo identifiers" {
+    let board = Board { category: .Some("A B"), window: .Some(.Month) }
+    let user = Address.parse("0x1111111111111111111111111111111111111111")?
+    provide { BoardRequests } {
+        let page = board.traders(.Some(.Volume))?
+        assert page.items[0].wallet == user && page.items[0].pnl.negative
+        assert page.items[0].profile_image.is_none()
+        let .Some(status) = board.standing(user)? else { fail Error.Schema("standing") }
+        assert status.rank_pnl == .Some(1) && status.verified
+        assert standing(Address.parse(QUERY_WALLET)?)?.is_none()
+        let best = board.winners()?
+        assert best.items[0].position is .Combo { .. }
+        assert best.items[1].position is .Market { .. }
+        let history = BuilderHistory { interval: .Some(.Day), buckets: .Some(90) }
+        let summary = builder_standings(.Some(.Week))?
+        assert summary.items[0].code == history.fetch()?[0].builder.code
+        let invalid = Board { category: .Some("") }
+        assert (try invalid.winners()) is .Err(.Invalid(_))
+    }
+}
+test "winner kinds are open and combo sentinels must agree" {
+    let bad = document(r#"{"win_rank":1,"kind":"combo","user_id":"0x1111111111111111111111111111111111111111","pnl":20,"resolved_at":100,"initial_value":10,"final_value":30,"condition_id":"0x03000000000000000000000000000000000000000000000000000000000000","position_id":"9","event_id":99,"event_slug":"","event_title":"Question","user_name":"Test","profile_image":""}"#)?
+    assert (try winner(bad.root())).is_err()
+    let future = document(r#"{"win_rank":1,"kind":"future","user_id":"0x1111111111111111111111111111111111111111","pnl":20,"resolved_at":100,"initial_value":10,"final_value":30,"condition_id":"0x3333333333333333333333333333333333333333333333333333333333333333","position_id":"7","event_id":22,"event_slug":"demo","event_title":"Question","user_name":"Test","profile_image":""}"#)?
+    assert winner(future.root())?.position is .Unknown { .. }
+}

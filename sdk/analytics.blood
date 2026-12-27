@@ -61,28 +61,6 @@ pub fn list_holders(id: ConditionId, q: Paging = Paging {}) -> Page<Holders> nee
     HolderQuery { conditions: [id.clone()], page: q.clone() }.fetch()?
 }
 
-pub struct Trader { pub rank: u64, pub user: str, pub pnl: SignedAmount, pub volume: Decimal }
-priv fn trader(n: std.json.DocNode) -> Trader fails { Error } {
-    Trader { rank: integer(n, "rank")?, user: required(n, "user_id")?, pnl: signed(required(n, "pnl")?)?, volume: amount(required(n, "volume")?)? }
-}
-pub fn traders(q: Paging = Paging {}) -> Page<Trader> needs { Http } fails { Error } {
-    data_page("/v2/leaderboard", q, { row => try trader(row) })?
-}
-pub struct Builder { pub rank: u64, pub name: str, pub volume: Decimal, pub active_users: u64 }
-priv fn builder(n: std.json.DocNode) -> Builder fails { Error } {
-    Builder { rank: integer(n, "rank")?, name: required(n, "builder_name")?, volume: amount(required(n, "volume")?)?, active_users: integer(n, "active_users")? }
-}
-pub fn builders(q: Paging = Paging {}) -> Page<Builder> needs { Http } fails { Error } {
-    data_page("/v2/builders/leaderboard", q, { row => try builder(row) })?
-}
-pub struct Winner { pub rank: u64, pub user: str, pub pnl: SignedAmount, pub resolved_at_s: u64 }
-priv fn winner(n: std.json.DocNode) -> Winner fails { Error } {
-    Winner { rank: integer(n, "win_rank")?, user: required(n, "user_id")?, pnl: signed(required(n, "pnl")?)?, resolved_at_s: integer(n, "resolved_at")? }
-}
-pub fn winners(q: Paging = Paging {}) -> Page<Winner> needs { Http } fails { Error } {
-    data_page("/v2/biggest-winners", q, { row => try winner(row) })?
-}
-
 pub struct Volume { pub total: Decimal, pub conditions: Vec<MarketVolume> }
 pub struct MarketVolume { pub condition_id: Option<ConditionId>, pub value: Decimal }
 priv fn market_volume(n: std.json.DocNode) -> MarketVolume fails { Error } {

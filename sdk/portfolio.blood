@@ -22,26 +22,6 @@ pub fn user_stats(user: Address) -> Option<UserStats> needs { Http } fails { Err
         all_time: if n.get("all_time_pnl") is .Some(p) && !p.is_null() { .Some(pnl_point(p)?) } else { .None },
     })
 }
-pub struct Standing { pub rank_pnl: Option<u64>, pub rank_volume: Option<u64>, pub pnl: SignedAmount, pub volume: Decimal }
-pub fn standing(user: Address) -> Option<Standing> needs { Http } fails { Error } {
-    let doc = document(user_data("leaderboard", user)?)?
-    let n = field(doc.root(), "data")?
-    if n.is_null() { return .None }
-    .Some(Standing {
-        rank_pnl: optional_uint(n, "rank_pnl")?, rank_volume: optional_uint(n, "rank_volume")?,
-        pnl: signed(required(n, "pnl")?)?, volume: amount(required(n, "volume")?)?,
-    })
-}
-pub struct BuilderVolume { pub date: str, pub builder: Builder }
-priv fn builder_point(n: std.json.DocNode) -> BuilderVolume fails { Error } {
-    BuilderVolume { date: required(n, "date")?, builder: builder(n)? }
-}
-pub fn builder_volume(buckets: u64) -> Vec<BuilderVolume> needs { Http } fails { Error } {
-    if buckets == 0 || buckets > 90 { fail .Invalid("bucket count") }
-    let doc = document(fetch(.Data, "/v2/builders/volume?limit=$buckets")?)?
-    collect(field(doc.root(), "data")?, { row => try builder_point(row) })?
-}
-
 /// Oracle price codes may exceed one. They are distinct from a CLOB price.
 pub struct Resolution {
     pub question_id: Option<str>, pub condition_id: Option<ConditionId>, pub status: str,

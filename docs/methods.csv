@@ -3,7 +3,7 @@ account,dropNotifications,drop_notifications,drop_notifications,tested,notificat
 account,fetchClosedOnlyMode,get_closed_only_mode,closed_only,partial,read-only account boundary uses injected time and keeps error bodies private
 account,fetchNotifications,get_notifications,notifications,tested,notification batch covers all eleven known kinds and omits new ones
 account,fetchPortfolioValue,get_portfolio_value,portfolio_snapshot,tested,portfolio and pnl distinguish uncovered intervals from zero
-account,fetchTraderLeaderboardStanding,get_trader_leaderboard_standing,standing,partial,public user reads distinguish zero from missing data
+account,fetchTraderLeaderboardStanding,get_trader_leaderboard_standing,Board.standing,tested,leaderboard windows keep wallet ranks separate from builder and combo identifiers
 account,fetchUserPnl,get_user_pnl,PnlQuery.fetch,tested,portfolio and pnl distinguish uncovered intervals from zero
 account,fetchUserStats,get_user_stats,user_stats,tested,portfolio and pnl distinguish uncovered intervals from zero
 account,fetchUserVolume,get_user_volume,user_volume_in,tested,portfolio and pnl distinguish uncovered intervals from zero
@@ -12,11 +12,11 @@ account,listActivity,list_activity,ActivityQuery.fetch,tested,"activity variants
 account,listComboActivity,list_combo_activity,combo_activity,tested,"combo portfolio keeps normalized keys, filters and partial leg metadata"
 account,listComboPositions,list_combo_positions,combo_positions,tested,"combo portfolio keeps normalized keys, filters and partial leg metadata"
 account,listPositions,list_positions,PositionQuery.fetch,tested,data requests distinguish feed filters from padded market lookups
-analytics,fetchBuilderVolume,get_builder_volumes,builder_volume,partial,builder history and oracle price codes retain wire meaning
-analytics,listBiggestWinners,list_biggest_winners,winners,partial,rankings keep trader and builder values distinct
-analytics,listBuilderLeaderboard,list_builder_leaderboard,builders,partial,rankings keep trader and builder values distinct
+analytics,fetchBuilderVolume,get_builder_volumes,BuilderHistory.fetch,tested,leaderboard windows keep wallet ranks separate from builder and combo identifiers
+analytics,listBiggestWinners,list_biggest_winners,Board.winners,tested,leaderboard windows keep wallet ranks separate from builder and combo identifiers
+analytics,listBuilderLeaderboard,list_builder_leaderboard,builder_standings,tested,leaderboard windows keep wallet ranks separate from builder and combo identifiers
 analytics,listBuilderTrades,list_builder_trades,builder_trades,tested,"builder trade cursor, exact basis points and legacy trade time"
-analytics,listTraderLeaderboard,list_trader_leaderboard,traders,partial,rankings keep trader and builder values distinct
+analytics,listTraderLeaderboard,list_trader_leaderboard,Board.traders,tested,leaderboard windows keep wallet ranks separate from builder and combo identifiers
 base,beginAuthentication,create,begin_authentication,tested,"key management reuses credentials, checks builder keys and releases the host scope"
 base,closeSubscriptions,close,Subscriptions.close,tested,structured subscription scopes close every connection and cannot restart after cancellation
 base,endAuthentication,end_authentication,end_authentication,tested,"key management reuses credentials, checks builder keys and releases the host scope"
