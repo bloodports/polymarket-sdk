@@ -1,0 +1,71 @@
+namespace polymarket
+
+priv layer Registry(mode: u64): AccountHttp, SessionKeyCommands {
+    let count: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn get(target: str, timestamp_s: u64, auth: Authorization) -> Response fails { Error } {
+        if target != "/v1/user/session-signers" { fail .Schema("session target") }
+        let i = count.fetch_add(1, .SeqCst)
+        let id: u64 = if mode == 2 { 8 } else { 2 }
+        let address = demo_account(10)?.text()
+        let scopes = if mode == 3 { r#"["FUTURE"]"# } else { r#"["COMBOSRFQ","CLOB"]"# }
+        let key = "{\"address\":\"$address\",\"valid_until\":1715534000,\"scopes\":$scopes}"
+        let rows = if mode != 0 || i == 1 || i == 2 { key } else { "" }
+        Response { status: 200, body: "{\"wallet\":\"${demo_account(id)?.text()}\",\"signers\":[$rows]}" }
+    }
+    fn send(path: str, payload: std.Redacted<str>, idempotency_key: str, timeout_ms: u64) -> Response fails { Error } {
+        let doc = document(payload.expose())?
+        let n = doc.root()
+        if timeout_ms != 300000 || required(n, "nonce")? != "5" || wire_string(n, "deadline")? != "1700000600" { fail .Schema("session request") }
+        if address_field(n, "sessionSignerAddress")? != demo_account(10)? || wire_string(n, "signature")? != EVM_FIXTURE { fail .Signing }
+        if path == "/v1/session-signers/revocations" {
+            if n.get("scopes").is_some() || n.get("validUntil").is_some() || idempotency_key.len() != 36 { fail .Schema("revoke request") }
+            return Response { status: 200, body: r#"{"transactionId":"r/1","status":"FENCED"}"# }
+        }
+        if path != "/v1/session-signers/authorizations" || idempotency_key != "grant-1" { fail .Schema("grant request") }
+        if wire_string(n, "validUntil")? != "1715534000" || string_list(field(n, "scopes")?)?.len() != 2 { fail .Schema("grant scopes") }
+        let status = if mode == 1 { "SUPERSEDED" } else { "REGISTRY_PENDING" }
+        Response { status: 200, body: "{\"status\":\"$status\",\"transactionId\":\"r/1\",\"transactionHash\":\"$BUILDER_A\"}" }
+    }
+}
+priv fn demo_grant() -> SessionGrant fails { Error } {
+    SessionGrant { address: demo_account(10)?, scopes: [.Clob, .CombosRfq], idempotency_key: .Some(" grant-1 ") }
+}
+test "session authorization checks transaction then reordered scopes expiry and registry disappearance" {
+    provide { Registry(0), RelayStub(0), RelaySigners, FixtureSigner, BloodKeccak, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.Tasks.Deterministic } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        let c = Contracts.polygon()?
+        let w = demo_batch(.Deposit)?.wallet
+        let p = RelayPolicy { max_polls: 2, poll_ms: 1 }
+        let a = authorize_session_key(c, w, demo_grant()?, p)?
+        assert a.key.address == demo_account(10)? && a.key.scopes[0] == .CombosRfq
+        assert a.key.valid_until_s == 1715534000 && a.receipt.hash == BUILDER_A
+        revoke_session_key(c, w, a.key.address, .None, p)?
+        assert fetch_session_keys(w)?.is_empty()
+    }
+}
+test "session owner wallet and venue restrictions reject mismatches while reading new scopes" {
+    provide { RelayStub(0), RelaySigners, FixtureSigner, BloodKeccak, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.Tasks.Deterministic } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        let c = Contracts.polygon()?
+        let w = demo_batch(.Deposit)?.wallet
+        let p = RelayPolicy { max_polls: 2, poll_ms: 1 }
+        provide { Registry(1) } {
+            let g = demo_grant()?
+            assert (try authorize_session_key(c, w, g, p)) is .Err(.TransactionFailed(_))
+            g.scopes = [.All, .Clob]
+            assert (try authorize_session_key(c, w, g, p)) is .Err(.Invalid(_))
+            g.scopes = [.All]
+            g.idempotency_key = .Some("no\r\nheader")
+            assert (try authorize_session_key(c, w, g, p)) is .Err(.Invalid(_))
+            assert (try revoke_session_key(c, w, demo_account(0)?)) is .Err(.Invalid(_))
+            assert (try fetch_session_keys(demo_batch(.Proxy)?.wallet)) is .Err(.Invalid(_))
+        }
+        provide { Registry(2) } { assert (try fetch_session_keys(w)) is .Err(.Schema(_)) }
+        provide { Registry(3) } {
+            assert fetch_session_keys(w)?[0].scopes[0].text() == "FUTURE"
+            assert (try authorize_session_key(c, w, demo_grant()?, p)) is .Err(.Timeout(_))
+            w.session_key = true
+            assert (try fetch_session_keys(w)) is .Err(.Invalid(_))
+        }
+    }
+}

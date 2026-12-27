@@ -1,0 +1,142 @@
+namespace polymarket
+
+/// An owner grant on a deposit wallet. This is a public address and access
+/// policy only. The session's private signing key stays with its provider.
+@derive(Eq, Show)
+pub enum SessionScope { All, Clob, CombosRfq, Other(str) }
+pub struct SessionKey { pub address: Address, pub scopes: Vec<SessionScope>, pub valid_until_s: u64 }
+pub struct SessionGrant {
+    pub address: Address, pub scopes: Vec<SessionScope> = [.All],
+    pub idempotency_key: Option<str> = .None,
+}
+pub struct AuthorizedSession {
+    pub key: SessionKey, pub transaction: TransactionHandle, pub receipt: Receipt,
+}
+pub service SessionKeyCommands {
+    fn send(path: str, payload: std.Redacted<str>, idempotency_key: str, timeout_ms: u64) -> Response fails { Error }
+}
+
+priv fn checked_owner(w: Wallet) fails { Error } {
+    if w.kind != .Deposit || w.session_key { fail .Invalid("requires deposit wallet owner") }
+}
+pub fn SessionScope.text(s: SessionScope) -> str {
+    match s { .All => "ALL", .Clob => "CLOB", .CombosRfq => "COMBOSRFQ", .Other(t) => t.clone() }
+}
+priv fn session_scope(n: std.json.DocNode) -> SessionScope fails { Error } {
+    let .Some(s) = n.as_str() else { fail .Schema("session scope") }
+    match s {
+        "ALL" => .All, "CLOB" => .Clob, "COMBOSRFQ" => .CombosRfq,
+        "" => fail .Schema("session scope"), _ => .Other(s),
+    }
+}
+priv fn parse_session_key(n: std.json.DocNode) -> SessionKey fails { Error } {
+    let scopes = collect(field(n, "scopes")?, { v => try session_scope(v) })?
+    if scopes.is_empty() { fail .Schema("session scopes") }
+    let address = Address.parse(std.text.lower(wire_string(n, "address")?)) catch { _ => fail .Schema("session address") }
+    SessionKey { address, scopes, valid_until_s: integer(n, "valid_until")? }
+}
+pub fn fetch_session_keys(owner: Wallet) -> Vec<SessionKey> needs { AccountHttp, AccountSigner, std.sys.Clock } fails { Error } {
+    checked_owner(owner)?
+    let doc = document(account_read("/v1/user/session-signers", "")?)?
+    let n = doc.root()
+    if !same_address(address_field(n, "wallet")?, owner.funder) { fail .Schema("session wallet") }
+    collect(field(n, "signers")?, { v => try parse_session_key(v) })?
+}
+priv fn session_scopes(scopes: Vec<SessionScope>) -> Vec<str> fails { Error } {
+    let names = scopes.map { s => s.text() }
+    if names.is_empty() || names.contains("") { fail .Invalid("empty session scope") }
+    if names.contains("ALL") {
+        for name in names { if name != "ALL" { fail .Invalid("ALL cannot be combined with other scopes") } }
+    }
+    names
+}
+priv fn same_scopes(a: Vec<SessionScope>, b: Vec<SessionScope>) -> bool {
+    let x = a.map { s => s.text() }
+    let y = b.map { s => s.text() }
+    for s in x { if !y.contains(s) { return false } }
+    for s in y { if !x.contains(s) { return false } }
+    true
+}
+priv fn request_key(key: Option<str>) -> str needs { std.sys.Random } fails { Error } {
+    if key is .Some(k) {
+        let v = std.text.trim(k)
+        if v.is_empty() { fail .Invalid("empty idempotency key") }
+        for i in 0..v.len() {
+            if v.byte(i) < 32 || v.byte(i) == 127 { fail .Invalid("idempotency header") }
+        }
+        return v.clone()
+    }
+    let id = std.Uuid.v4() catch { _ => fail .Signing }
+    id.text()
+}
+
+priv fn change_session(c: Contracts, owner: Wallet, key: SessionKey, idempotency: Option<str>, revoke: bool) -> TransactionHandle needs { RelayReads, SessionKeyCommands, EthereumHash, TypedSigner, std.sys.Clock, std.sys.Random } fails { Error } {
+    checked_owner(owner)?
+    if key.address.text() == ZERO_ADDRESS { fail .Invalid("zero session signer") }
+    let id = request_key(idempotency)?
+    let extra = if revoke { "" } else {
+        let names = session_scopes(key.scopes)?
+        ",\"scopes\":${std.json.encode(names)},\"validUntil\":\"${key.valid_until_s}\""
+    }
+    let call = if revoke { Call.revoke_session(owner.funder, key.address) }
+        else { Call.authorize_session(owner.funder, key.address, key.valid_until_s) }
+    let tx = Transaction { chain_id: c.chain_id, wallet: owner.clone(), calls: [call] }
+    let params = relay_parameters(owner)?
+    let deadline = seconds_now()? + 600
+    let sig = TypedSigner.sign_typed_data(owner.signer, tx.deposit_typed_data(params.nonce, deadline)?)?
+    check_signature(sig)?
+    let body = "{\"deadline\":\"$deadline\",\"nonce\":\"${params.nonce.text()}\",\"sessionSignerAddress\":\"${std.text.lower(key.address.text())}\","
+    body.push("\"signature\":\"${sig.expose()}\",\"walletAddress\":\"${owner.funder.text()}\"$extra}")
+    let path = if revoke { "/v1/session-signers/revocations" } else { "/v1/session-signers/authorizations" }
+    let r = SessionKeyCommands.send(path, std.Redacted.new(move body), id, 300000)?
+    let doc = document(account_body(move r)?)?
+    let n = doc.root()
+    let status = wire_string(n, "status")?
+    let transaction = wire_string(n, "transactionId")?
+    if transaction.is_empty() { fail .Schema("session transaction") }
+    if status == "FAILED" || status == "REPAIR_REQUIRED" || status == "SUPERSEDED" { fail .TransactionFailed(transaction) }
+    // A new status is not evidence that access was granted or revoked.
+    let allowed: Vec<str> = if revoke { ["PENDING", "FENCED", "SWEPT", "CHAIN_SUBMITTED", "CONFIRMED"] }
+        else { ["SUBMITTED", "REGISTRY_PENDING", "REGISTERED"] }
+    if !allowed.contains(status) { fail .Schema("session operation status") }
+    TransactionHandle {
+        id: .Relayed(transaction), chain_id: c.chain_id, hash: relay_hash(optional(n, "transactionHash")? ?? "")?,
+    }
+}
+priv fn wait_registry(owner: Wallet, key: SessionKey, revoke: bool, policy: RelayPolicy) -> Option<SessionKey> needs { AccountSigner, AccountHttp, std.sys.Clock, std.tasks.Tasks } fails { Error } {
+    scope {
+        for i in 0..policy.max_polls {
+            if std.tasks.scope_token().is_cancelled() { fail .Cancelled }
+            let active = false
+            for candidate in fetch_session_keys(owner)? {
+                if same_address(candidate.address, key.address) {
+                    active = true
+                    if !revoke && candidate.valid_until_s == key.valid_until_s && same_scopes(candidate.scopes, key.scopes) {
+                        return .Some(candidate.clone())
+                    }
+                }
+            }
+            if revoke && !active { return .None }
+            if i + 1 < policy.max_polls {
+                std.tasks.sleep(std.time.millis(policy.poll_ms.to_i64())) catch { _ => fail .Cancelled }
+            }
+        }
+        fail .Timeout(key.address.text())
+    }
+}
+/// Mirrors the upstream lifetime of 4,315 hours. Select explicit scopes
+/// for least privilege, since the unified SDK defaults to all venues.
+pub fn authorize_session_key(c: Contracts, owner: Wallet, grant: SessionGrant, policy: RelayPolicy = RelayPolicy {}) -> AuthorizedSession needs { RelayReads, SessionKeyCommands, AccountSigner, AccountHttp, TypedSigner, EthereumHash, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { Error } {
+    validate_relay_policy(policy)?
+    let expected = SessionKey { address: grant.address.clone(), valid_until_s: seconds_now()? + 15534000, scopes: grant.scopes.clone() }
+    let transaction = change_session(c, owner, expected, grant.idempotency_key, false)?
+    let receipt = wait_for_relay(transaction, policy)?
+    let .Some(key) = wait_registry(owner, expected, false, policy)? else { fail .Schema("session grant") }
+    AuthorizedSession { key: key.clone(), transaction, receipt }
+}
+pub fn revoke_session_key(c: Contracts, owner: Wallet, address: Address, idempotency_key: Option<str> = .None, policy: RelayPolicy = RelayPolicy {}) needs { RelayReads, SessionKeyCommands, AccountSigner, AccountHttp, TypedSigner, EthereumHash, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { Error } {
+    validate_relay_policy(policy)?
+    let key = SessionKey { address: address.clone(), scopes: [], valid_until_s: 0 }
+    let _ = change_session(c, owner, key, idempotency_key, true)?
+    let _ = wait_registry(owner, key, true, policy)?
+}
