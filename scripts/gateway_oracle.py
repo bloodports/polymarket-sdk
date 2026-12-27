@@ -31,6 +31,22 @@ def project_key(k):
     return f"{k.address.lower()}/{int(k.valid_until.timestamp())}/{','.join(k.scopes)}"
 
 
+async def plan(s, op, args):
+    p = await s.plan_directional_split(**args) if "max_spend" in args else await s.plan_collateral_return(**args)
+    if op.startswith("execute"):
+        h = await getattr(s, snake(op))(plan=p)
+        return f"{h.transaction_id} {h.transaction_hash}"
+    ops = []
+    for o in p.operations:
+        id_ = o.condition_id or o.event_id or getattr(o, "position_id", None) or "-"
+        merge = getattr(o, "source_merge", None)
+        remaining = format(merge.outstanding_amount.normalize(), "f") if merge else "-"
+        ops.append(f"{o.kind}/{o.amount.normalize():f}/{id_}/{remaining}")
+    return " ".join(map(str, (p.plan_hash, p.block_number, getattr(p, "scope", "combo"),
+                              p.net_pusd_out, p.final_pusd, p.required_pusd_input,
+                              p.operation_count, len(getattr(p, "router_calls", (None,))), *ops)))
+
+
 async def dispatch(s, row):
     p = {snake(k): v for k, v in row["params"].items()}
     op = row["operation"]
@@ -40,6 +56,8 @@ async def dispatch(s, row):
     if op == "is_gasless_ready":
         assert await s.is_gasless_ready() is True
         return s.wallet.lower()
+    if op in ("planCollateralReturn", "planDirectionalSplit", "executePlan", "executeCollateralReturnPlan"):
+        return await plan(s, op, p)
     if op == "fetchSessionKeys":
         return " ".join(map(project_key, await s.fetch_session_keys())) or "none"
     if op == "authorizeSessionKey":

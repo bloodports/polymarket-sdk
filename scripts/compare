@@ -355,4 +355,10 @@ node scripts/wallet_ready.mjs "$ts" > build/ts-wallet_ready.txt
 blood --frozen run discover.wallet_ready.main > build/blood-wallet_ready.txt
 diff -u build/ts-wallet_ready.txt build/py-wallet_ready.txt
 diff -u build/ts-wallet_ready.txt build/blood-wallet_ready.txt
+
+node scripts/wallet_plans.mjs "$ts" > build/ts-wallet_plans.txt
+"$py/.venv/bin/python" -B scripts/wallet_plans.py > build/py-wallet_plans.txt
+blood --frozen run discover.wallet_plans.main > build/blood-wallet_plans.txt
+diff -u build/ts-wallet_plans.txt build/py-wallet_plans.txt
+diff -u build/ts-wallet_plans.txt build/blood-wallet_plans.txt
 scripts/evidence --record

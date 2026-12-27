@@ -1,0 +1,876 @@
+[
+  {
+    "key": "wallet/planCollateralReturn",
+    "operation": "planCollateralReturn",
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "params": {},
+    "steps": [
+      {
+        "url": "https://combos-rfq-collateral-return.polymarket.com/v1/collateral-return/plan",
+        "wire": "{\"wallet\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\"}",
+        "response": {
+          "plan_hash": "0xabababababababababababababababababababababababababababababababab",
+          "chain_id": 137,
+          "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+          "block_number": "74000000",
+          "starting_pusd": "10.000000",
+          "net_pusd_out": "1.000000",
+          "final_pusd": "11.000000",
+          "operations": [
+            {
+              "kind": "merge",
+              "condition_id": "0x03ababababababababababababababababababababababababababababab0100",
+              "amount": "1000000"
+            },
+            {
+              "kind": "extract",
+              "position_id": "123",
+              "condition_index": 2,
+              "amount": "500000"
+            }
+          ],
+          "operation_count": 2,
+          "truncated": true,
+          "estimated_cost": 175000,
+          "required_pusd_input": "0.000000",
+          "required_positions": [
+            {
+              "position_id": "123",
+              "amount": "2000000"
+            }
+          ],
+          "position_summary": {
+            "consumed": [],
+            "created": []
+          },
+          "candidate_position_ids": [
+            "123"
+          ],
+          "router_call": {
+            "to": "0x12121212006e4CD160D18e3f00711DA5c3372600",
+            "data": "0xdeadbeef"
+          }
+        }
+      }
+    ],
+    "expected": "- 0xabababababababababababababababababababababababababababababababab 74000000 combo 1.000000 11.000000 0.000000 2 1 merge/1/0x03ababababababababababababababababababababababababababababab01/- extract/0.5/123/-"
+  },
+  {
+    "key": "wallet/planCollateralReturn",
+    "operation": "planCollateralReturn",
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "params": {
+      "scope": "directional"
+    },
+    "steps": [
+      {
+        "url": "https://combos-rfq-collateral-return.polymarket.com/v1/positions/plan",
+        "wire": "{\"wallet\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\",\"operation\":\"collateral_return\",\"scope\":\"directional\"}",
+        "response": {
+          "plan_hash": "0xabababababababababababababababababababababababababababababababab",
+          "chain_id": 137,
+          "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+          "block_number": "74000000",
+          "starting_pusd": "10.000000",
+          "net_pusd_out": "2.000000",
+          "final_pusd": "12.000000",
+          "operations": [
+            {
+              "kind": "merge_directional",
+              "event_id": "0x044f3ac2e5a585735d4292855e9eb6b238000600000000000000000000000000",
+              "low_line": 1,
+              "high_line": 2,
+              "amount": "2000000",
+              "pusd_out": "2000000"
+            }
+          ],
+          "operation_count": 1,
+          "truncated": false,
+          "estimated_cost": 175000,
+          "required_pusd_input": "0.000000",
+          "required_positions": [],
+          "position_summary": {
+            "consumed": [],
+            "created": []
+          },
+          "candidate_position_ids": [],
+          "scope": "directional",
+          "router_calls": [
+            {
+              "to": "0x12121212006e4CD160D18e3f00711DA5c3372600",
+              "data": "0xdeadbeef"
+            },
+            {
+              "to": "0x12121212006e4CD160D18e3f00711DA5c3372600",
+              "data": "0xfeedface"
+            }
+          ]
+        }
+      }
+    ],
+    "expected": "- 0xabababababababababababababababababababababababababababababababab 74000000 directional 2.000000 12.000000 0.000000 1 2 merge_directional/2/0x044f3ac2e5a585735d4292855e9eb6b238000600000000000000000000/-"
+  },
+  {
+    "key": "wallet/planDirectionalSplit",
+    "operation": "planDirectionalSplit",
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "params": {
+      "maxSpend": "2.5",
+      "conditionId": "0x044f3ac2e5a585735d4292855e9eb6b2380006000000000000000000008001"
+    },
+    "steps": [
+      {
+        "url": "https://combos-rfq-collateral-return.polymarket.com/v1/positions/plan",
+        "wire": "{\"wallet\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\",\"operation\":\"split\",\"scope\":\"directional\",\"max_pusd_input\":\"2.5\",\"event_id\":\"0x044f3ac2e5a585735d4292855e9eb6b238000600000000000000000000000000\"}",
+        "response": {
+          "plan_hash": "0xabababababababababababababababababababababababababababababababab",
+          "chain_id": 137,
+          "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+          "block_number": "74000000",
+          "starting_pusd": "10.000000",
+          "net_pusd_out": "-2.000000",
+          "final_pusd": "8.000000",
+          "operations": [
+            {
+              "kind": "split_directional",
+              "event_id": "0x044f3ac2e5a585735d4292855e9eb6b238000600000000000000000000000000",
+              "low_line": 1,
+              "high_line": 2,
+              "amount": "2000000",
+              "pusd_out": "0",
+              "pusd_in": "2000000",
+              "source_merge": {
+                "transaction_hash": "0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+                "log_index": 3,
+                "original_amount": "5000000",
+                "outstanding_amount": "2000000"
+              }
+            }
+          ],
+          "operation_count": 1,
+          "truncated": false,
+          "estimated_cost": 175000,
+          "required_pusd_input": "2.000000",
+          "required_positions": [],
+          "position_summary": {
+            "consumed": [],
+            "created": []
+          },
+          "candidate_position_ids": [],
+          "scope": "directional_split",
+          "router_calls": [
+            {
+              "to": "0x12121212006e4CD160D18e3f00711DA5c3372600",
+              "data": "0xdeadbeef"
+            },
+            {
+              "to": "0x12121212006e4CD160D18e3f00711DA5c3372600",
+              "data": "0xfeedface"
+            }
+          ]
+        }
+      }
+    ],
+    "expected": "- 0xabababababababababababababababababababababababababababababababab 74000000 directional_split -2.000000 8.000000 2.000000 1 2 split_directional/2/0x044f3ac2e5a585735d4292855e9eb6b238000600000000000000000000/2"
+  },
+  {
+    "key": "wallet/planCollateralReturn",
+    "operation": "planCollateralReturn",
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "params": {},
+    "steps": [
+      {
+        "url": "https://combos-rfq-collateral-return.polymarket.com/v1/collateral-return/plan",
+        "wire": "{\"wallet\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\"}",
+        "response": {
+          "plan_hash": "0xabababababababababababababababababababababababababababababababab",
+          "chain_id": 137,
+          "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+          "block_number": "74000000",
+          "starting_pusd": "10.000000",
+          "net_pusd_out": "1.000000",
+          "final_pusd": "11.000000",
+          "operations": [
+            {
+              "kind": "new_operation",
+              "amount": "7"
+            }
+          ],
+          "operation_count": 1,
+          "truncated": true,
+          "estimated_cost": 175000,
+          "required_pusd_input": "0.000000",
+          "required_positions": [
+            {
+              "position_id": "123",
+              "amount": "2000000"
+            }
+          ],
+          "candidate_position_ids": [
+            "123"
+          ],
+          "router_call": {
+            "to": "0x12121212006e4CD160D18e3f00711DA5c3372600",
+            "data": "0xdeadbeef"
+          }
+        }
+      }
+    ],
+    "expected": "- 0xabababababababababababababababababababababababababababababababab 74000000 combo 1.000000 11.000000 0.000000 1 1 new_operation/0.000007/-/-"
+  },
+  {
+    "key": "wallet/planDirectionalSplit",
+    "operation": "planDirectionalSplit",
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "params": {
+      "maxSpend": "0.000001"
+    },
+    "steps": [
+      {
+        "url": "https://combos-rfq-collateral-return.polymarket.com/v1/positions/plan",
+        "wire": "{\"wallet\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\",\"operation\":\"split\",\"scope\":\"directional\",\"max_pusd_input\":\"0.000001\"}",
+        "response": {
+          "plan_hash": "0xabababababababababababababababababababababababababababababababab",
+          "chain_id": 137,
+          "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+          "block_number": "74000000",
+          "starting_pusd": "10.000000",
+          "net_pusd_out": "-2.000000",
+          "final_pusd": "8.000000",
+          "operations": [
+            {
+              "kind": "split_directional",
+              "event_id": "0x044f3ac2e5a585735d4292855e9eb6b238000600000000000000000000000000",
+              "low_line": 1,
+              "high_line": 2,
+              "amount": "2000000",
+              "pusd_out": "0",
+              "pusd_in": "2000000",
+              "source_merge": {
+                "transaction_hash": "0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+                "log_index": 3,
+                "original_amount": "5000000",
+                "outstanding_amount": "2000000"
+              }
+            }
+          ],
+          "operation_count": 1,
+          "truncated": false,
+          "estimated_cost": 175000,
+          "required_pusd_input": "2.000000",
+          "required_positions": [],
+          "position_summary": {
+            "consumed": [],
+            "created": []
+          },
+          "candidate_position_ids": [],
+          "scope": "directional_split",
+          "router_calls": [
+            {
+              "to": "0x12121212006e4CD160D18e3f00711DA5c3372600",
+              "data": "0xdeadbeef"
+            },
+            {
+              "to": "0x12121212006e4CD160D18e3f00711DA5c3372600",
+              "data": "0xfeedface"
+            }
+          ]
+        }
+      }
+    ],
+    "expected": "- 0xabababababababababababababababababababababababababababababababab 74000000 directional_split -2.000000 8.000000 2.000000 1 2 split_directional/2/0x044f3ac2e5a585735d4292855e9eb6b238000600000000000000000000/2"
+  },
+  {
+    "key": "wallet/planDirectionalSplit",
+    "operation": "planDirectionalSplit",
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "params": {
+      "maxSpend": "1000000000"
+    },
+    "steps": [
+      {
+        "url": "https://combos-rfq-collateral-return.polymarket.com/v1/positions/plan",
+        "wire": "{\"wallet\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\",\"operation\":\"split\",\"scope\":\"directional\",\"max_pusd_input\":\"1000000000\"}",
+        "response": {
+          "plan_hash": "0xabababababababababababababababababababababababababababababababab",
+          "chain_id": 137,
+          "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+          "block_number": "74000000",
+          "starting_pusd": "10.000000",
+          "net_pusd_out": "-2.000000",
+          "final_pusd": "8.000000",
+          "operations": [
+            {
+              "kind": "split_directional",
+              "event_id": "0x044f3ac2e5a585735d4292855e9eb6b238000600000000000000000000000000",
+              "low_line": 1,
+              "high_line": 2,
+              "amount": "2000000",
+              "pusd_out": "0",
+              "pusd_in": "2000000",
+              "source_merge": {
+                "transaction_hash": "0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+                "log_index": 3,
+                "original_amount": "5000000",
+                "outstanding_amount": "2000000"
+              }
+            }
+          ],
+          "operation_count": 1,
+          "truncated": false,
+          "estimated_cost": 175000,
+          "required_pusd_input": "2.000000",
+          "required_positions": [],
+          "position_summary": {
+            "consumed": [],
+            "created": []
+          },
+          "candidate_position_ids": [],
+          "scope": "directional_split",
+          "router_calls": [
+            {
+              "to": "0x12121212006e4CD160D18e3f00711DA5c3372600",
+              "data": "0xdeadbeef"
+            },
+            {
+              "to": "0x12121212006e4CD160D18e3f00711DA5c3372600",
+              "data": "0xfeedface"
+            }
+          ]
+        }
+      }
+    ],
+    "expected": "- 0xabababababababababababababababababababababababababababababababab 74000000 directional_split -2.000000 8.000000 2.000000 1 2 split_directional/2/0x044f3ac2e5a585735d4292855e9eb6b238000600000000000000000000/2"
+  },
+  {
+    "key": "wallet/planDirectionalSplit",
+    "operation": "planDirectionalSplit",
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "params": {
+      "maxSpend": "0"
+    },
+    "steps": [],
+    "failure": "input",
+    "expected": "- input"
+  },
+  {
+    "key": "wallet/planDirectionalSplit",
+    "operation": "planDirectionalSplit",
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "params": {
+      "maxSpend": "0.0000001"
+    },
+    "steps": [],
+    "failure": "input",
+    "expected": "- input"
+  },
+  {
+    "key": "wallet/planDirectionalSplit",
+    "operation": "planDirectionalSplit",
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "params": {
+      "maxSpend": "1.0000001"
+    },
+    "steps": [],
+    "failure": "input",
+    "expected": "- input"
+  },
+  {
+    "key": "wallet/planDirectionalSplit",
+    "operation": "planDirectionalSplit",
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "params": {
+      "maxSpend": "1000000001"
+    },
+    "steps": [],
+    "failure": "input",
+    "expected": "- input"
+  },
+  {
+    "key": "wallet/planDirectionalSplit",
+    "operation": "planDirectionalSplit",
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "params": {
+      "maxSpend": "1",
+      "conditionId": "0x1234"
+    },
+    "steps": [],
+    "failure": "input",
+    "expected": "- input"
+  },
+  {
+    "key": "wallet/executePlan",
+    "operation": "executePlan",
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "params": {},
+    "steps": [
+      {
+        "url": "https://combos-rfq-collateral-return.polymarket.com/v1/collateral-return/plan",
+        "wire": "{\"wallet\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\"}",
+        "response": {
+          "plan_hash": "0xabababababababababababababababababababababababababababababababab",
+          "chain_id": 137,
+          "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+          "block_number": "74000000",
+          "starting_pusd": "10.000000",
+          "net_pusd_out": "1.000000",
+          "final_pusd": "11.000000",
+          "operations": [
+            {
+              "kind": "merge",
+              "condition_id": "0x03ababababababababababababababababababababababababababababab0100",
+              "amount": "1000000"
+            },
+            {
+              "kind": "extract",
+              "position_id": "123",
+              "condition_index": 2,
+              "amount": "500000"
+            }
+          ],
+          "operation_count": 2,
+          "truncated": true,
+          "estimated_cost": 175000,
+          "required_pusd_input": "0.000000",
+          "required_positions": [
+            {
+              "position_id": "123",
+              "amount": "2000000"
+            }
+          ],
+          "position_summary": {
+            "consumed": [],
+            "created": []
+          },
+          "candidate_position_ids": [
+            "123"
+          ],
+          "router_call": {
+            "to": "0x12121212006e4CD160D18e3f00711DA5c3372600",
+            "data": "0xdeadbeef"
+          }
+        }
+      },
+      {
+        "url": "https://relayer-v2.polymarket.com/v1/account/transactions/params?address=0x0000000000000000000000000000000000000001&type=WALLET",
+        "response": {
+          "address": "0x0000000000000000000000000000000000000001",
+          "nonce": "5"
+        }
+      },
+      {
+        "url": "https://combos-rfq-collateral-return.polymarket.com/v1/collateral-return/submit",
+        "wire": "{\"envelope\":{\"depositWalletParams\":{\"calls\":[{\"data\":\"0xdeadbeef\",\"target\":\"0x12121212006e4CD160D18e3f00711DA5c3372600\",\"value\":\"0\"}],\"deadline\":\"1700000600\",\"depositWallet\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\"},\"from\":\"0x0000000000000000000000000000000000000001\",\"metadata\":\"Collateral return\",\"nonce\":\"5\",\"signature\":\"0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab1b\",\"to\":\"0x00000000000Fb5C9ADea0298D729A0CB3823Cc07\",\"type\":\"WALLET\"},\"plan_hash\":\"0xabababababababababababababababababababababababababababababababab\"}",
+        "response": {
+          "transactionID": "p1",
+          "transactionHash": "0xabababababababababababababababababababababababababababababababab",
+          "state": "STATE_NEW"
+        }
+      }
+    ],
+    "expected": "0xa6dcc9fb492563313f211b1633dbc1aff9949ba2d197b3269b822163d8a6b095 p1 0xabababababababababababababababababababababababababababababababab",
+    "typed": "{\"domain\":{\"chainId\":137,\"name\":\"DepositWallet\",\"verifyingContract\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\",\"version\":\"1\"},\"message\":{\"calls\":[{\"data\":\"0xdeadbeef\",\"target\":\"0x12121212006e4CD160D18e3f00711DA5c3372600\",\"value\":\"0\"}],\"deadline\":\"1700000600\",\"nonce\":\"5\",\"wallet\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\"},\"primaryType\":\"Batch\",\"types\":{\"EIP712Domain\":[{\"name\":\"name\",\"type\":\"string\"},{\"name\":\"version\",\"type\":\"string\"},{\"name\":\"chainId\",\"type\":\"uint256\"},{\"name\":\"verifyingContract\",\"type\":\"address\"}],\"Batch\":[{\"name\":\"wallet\",\"type\":\"address\"},{\"name\":\"nonce\",\"type\":\"uint256\"},{\"name\":\"deadline\",\"type\":\"uint256\"},{\"name\":\"calls\",\"type\":\"Call[]\"}],\"Call\":[{\"name\":\"target\",\"type\":\"address\"},{\"name\":\"value\",\"type\":\"uint256\"},{\"name\":\"data\",\"type\":\"bytes\"}]}}"
+  },
+  {
+    "key": "wallet/executePlan",
+    "operation": "executePlan",
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "params": {
+      "scope": "directional"
+    },
+    "steps": [
+      {
+        "url": "https://combos-rfq-collateral-return.polymarket.com/v1/positions/plan",
+        "wire": "{\"wallet\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\",\"operation\":\"collateral_return\",\"scope\":\"directional\"}",
+        "response": {
+          "plan_hash": "0xabababababababababababababababababababababababababababababababab",
+          "chain_id": 137,
+          "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+          "block_number": "74000000",
+          "starting_pusd": "10.000000",
+          "net_pusd_out": "2.000000",
+          "final_pusd": "12.000000",
+          "operations": [
+            {
+              "kind": "merge_directional",
+              "event_id": "0x044f3ac2e5a585735d4292855e9eb6b238000600000000000000000000000000",
+              "low_line": 1,
+              "high_line": 2,
+              "amount": "2000000",
+              "pusd_out": "2000000"
+            }
+          ],
+          "operation_count": 1,
+          "truncated": false,
+          "estimated_cost": 175000,
+          "required_pusd_input": "0.000000",
+          "required_positions": [],
+          "position_summary": {
+            "consumed": [],
+            "created": []
+          },
+          "candidate_position_ids": [],
+          "scope": "directional",
+          "router_calls": [
+            {
+              "to": "0x12121212006e4CD160D18e3f00711DA5c3372600",
+              "data": "0xdeadbeef"
+            },
+            {
+              "to": "0x12121212006e4CD160D18e3f00711DA5c3372600",
+              "data": "0xfeedface"
+            }
+          ]
+        }
+      },
+      {
+        "url": "https://relayer-v2.polymarket.com/v1/account/transactions/params?address=0x0000000000000000000000000000000000000001&type=WALLET",
+        "response": {
+          "address": "0x0000000000000000000000000000000000000001",
+          "nonce": "5"
+        }
+      },
+      {
+        "url": "https://combos-rfq-collateral-return.polymarket.com/v1/positions/plan/submit",
+        "wire": "{\"envelope\":{\"depositWalletParams\":{\"calls\":[{\"data\":\"0xdeadbeef\",\"target\":\"0x12121212006e4CD160D18e3f00711DA5c3372600\",\"value\":\"0\"},{\"data\":\"0xfeedface\",\"target\":\"0x12121212006e4CD160D18e3f00711DA5c3372600\",\"value\":\"0\"}],\"deadline\":\"1700000600\",\"depositWallet\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\"},\"from\":\"0x0000000000000000000000000000000000000001\",\"metadata\":\"Collateral return\",\"nonce\":\"5\",\"signature\":\"0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab1b\",\"to\":\"0x00000000000Fb5C9ADea0298D729A0CB3823Cc07\",\"type\":\"WALLET\"},\"plan_hash\":\"0xabababababababababababababababababababababababababababababababab\",\"scope\":\"directional\"}",
+        "response": {
+          "transactionID": "p1",
+          "transactionHash": "0xabababababababababababababababababababababababababababababababab",
+          "state": "STATE_NEW"
+        }
+      }
+    ],
+    "expected": "0x5f33e08997cbf858196444b0576e987a64fa7c2af705780b161ba9116c177d45 p1 0xabababababababababababababababababababababababababababababababab",
+    "typed": "{\"domain\":{\"chainId\":137,\"name\":\"DepositWallet\",\"verifyingContract\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\",\"version\":\"1\"},\"message\":{\"calls\":[{\"data\":\"0xdeadbeef\",\"target\":\"0x12121212006e4CD160D18e3f00711DA5c3372600\",\"value\":\"0\"},{\"data\":\"0xfeedface\",\"target\":\"0x12121212006e4CD160D18e3f00711DA5c3372600\",\"value\":\"0\"}],\"deadline\":\"1700000600\",\"nonce\":\"5\",\"wallet\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\"},\"primaryType\":\"Batch\",\"types\":{\"EIP712Domain\":[{\"name\":\"name\",\"type\":\"string\"},{\"name\":\"version\",\"type\":\"string\"},{\"name\":\"chainId\",\"type\":\"uint256\"},{\"name\":\"verifyingContract\",\"type\":\"address\"}],\"Batch\":[{\"name\":\"wallet\",\"type\":\"address\"},{\"name\":\"nonce\",\"type\":\"uint256\"},{\"name\":\"deadline\",\"type\":\"uint256\"},{\"name\":\"calls\",\"type\":\"Call[]\"}],\"Call\":[{\"name\":\"target\",\"type\":\"address\"},{\"name\":\"value\",\"type\":\"uint256\"},{\"name\":\"data\",\"type\":\"bytes\"}]}}"
+  },
+  {
+    "key": "wallet/executePlan",
+    "operation": "executePlan",
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "params": {
+      "maxSpend": "2.5",
+      "conditionId": "0x044f3ac2e5a585735d4292855e9eb6b2380006000000000000000000008001"
+    },
+    "steps": [
+      {
+        "url": "https://combos-rfq-collateral-return.polymarket.com/v1/positions/plan",
+        "wire": "{\"wallet\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\",\"operation\":\"split\",\"scope\":\"directional\",\"max_pusd_input\":\"2.5\",\"event_id\":\"0x044f3ac2e5a585735d4292855e9eb6b238000600000000000000000000000000\"}",
+        "response": {
+          "plan_hash": "0xabababababababababababababababababababababababababababababababab",
+          "chain_id": 137,
+          "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+          "block_number": "74000000",
+          "starting_pusd": "10.000000",
+          "net_pusd_out": "-2.000000",
+          "final_pusd": "8.000000",
+          "operations": [
+            {
+              "kind": "split_directional",
+              "event_id": "0x044f3ac2e5a585735d4292855e9eb6b238000600000000000000000000000000",
+              "low_line": 1,
+              "high_line": 2,
+              "amount": "2000000",
+              "pusd_out": "0",
+              "pusd_in": "2000000",
+              "source_merge": {
+                "transaction_hash": "0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+                "log_index": 3,
+                "original_amount": "5000000",
+                "outstanding_amount": "2000000"
+              }
+            }
+          ],
+          "operation_count": 1,
+          "truncated": false,
+          "estimated_cost": 175000,
+          "required_pusd_input": "2.000000",
+          "required_positions": [],
+          "position_summary": {
+            "consumed": [],
+            "created": []
+          },
+          "candidate_position_ids": [],
+          "scope": "directional_split",
+          "router_calls": [
+            {
+              "to": "0x12121212006e4CD160D18e3f00711DA5c3372600",
+              "data": "0xdeadbeef"
+            },
+            {
+              "to": "0x12121212006e4CD160D18e3f00711DA5c3372600",
+              "data": "0xfeedface"
+            }
+          ]
+        }
+      },
+      {
+        "url": "https://relayer-v2.polymarket.com/v1/account/transactions/params?address=0x0000000000000000000000000000000000000001&type=WALLET",
+        "response": {
+          "address": "0x0000000000000000000000000000000000000001",
+          "nonce": "5"
+        }
+      },
+      {
+        "url": "https://combos-rfq-collateral-return.polymarket.com/v1/positions/plan/submit",
+        "wire": "{\"envelope\":{\"depositWalletParams\":{\"calls\":[{\"data\":\"0xdeadbeef\",\"target\":\"0x12121212006e4CD160D18e3f00711DA5c3372600\",\"value\":\"0\"},{\"data\":\"0xfeedface\",\"target\":\"0x12121212006e4CD160D18e3f00711DA5c3372600\",\"value\":\"0\"}],\"deadline\":\"1700000600\",\"depositWallet\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\"},\"from\":\"0x0000000000000000000000000000000000000001\",\"metadata\":\"Collateral return\",\"nonce\":\"5\",\"signature\":\"0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab1b\",\"to\":\"0x00000000000Fb5C9ADea0298D729A0CB3823Cc07\",\"type\":\"WALLET\"},\"plan_hash\":\"0xabababababababababababababababababababababababababababababababab\",\"scope\":\"directional_split\"}",
+        "response": {
+          "transactionID": "p1",
+          "transactionHash": "0xabababababababababababababababababababababababababababababababab",
+          "state": "STATE_NEW"
+        }
+      }
+    ],
+    "expected": "0x5f33e08997cbf858196444b0576e987a64fa7c2af705780b161ba9116c177d45 p1 0xabababababababababababababababababababababababababababababababab",
+    "typed": "{\"domain\":{\"chainId\":137,\"name\":\"DepositWallet\",\"verifyingContract\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\",\"version\":\"1\"},\"message\":{\"calls\":[{\"data\":\"0xdeadbeef\",\"target\":\"0x12121212006e4CD160D18e3f00711DA5c3372600\",\"value\":\"0\"},{\"data\":\"0xfeedface\",\"target\":\"0x12121212006e4CD160D18e3f00711DA5c3372600\",\"value\":\"0\"}],\"deadline\":\"1700000600\",\"nonce\":\"5\",\"wallet\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\"},\"primaryType\":\"Batch\",\"types\":{\"EIP712Domain\":[{\"name\":\"name\",\"type\":\"string\"},{\"name\":\"version\",\"type\":\"string\"},{\"name\":\"chainId\",\"type\":\"uint256\"},{\"name\":\"verifyingContract\",\"type\":\"address\"}],\"Batch\":[{\"name\":\"wallet\",\"type\":\"address\"},{\"name\":\"nonce\",\"type\":\"uint256\"},{\"name\":\"deadline\",\"type\":\"uint256\"},{\"name\":\"calls\",\"type\":\"Call[]\"}],\"Call\":[{\"name\":\"target\",\"type\":\"address\"},{\"name\":\"value\",\"type\":\"uint256\"},{\"name\":\"data\",\"type\":\"bytes\"}]}}"
+  },
+  {
+    "key": "wallet/executeCollateralReturnPlan",
+    "operation": "executeCollateralReturnPlan",
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "params": {},
+    "steps": [
+      {
+        "url": "https://combos-rfq-collateral-return.polymarket.com/v1/collateral-return/plan",
+        "wire": "{\"wallet\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\"}",
+        "response": {
+          "plan_hash": "0xabababababababababababababababababababababababababababababababab",
+          "chain_id": 137,
+          "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+          "block_number": "74000000",
+          "starting_pusd": "10.000000",
+          "net_pusd_out": "1.000000",
+          "final_pusd": "11.000000",
+          "operations": [
+            {
+              "kind": "merge",
+              "condition_id": "0x03ababababababababababababababababababababababababababababab0100",
+              "amount": "1000000"
+            },
+            {
+              "kind": "extract",
+              "position_id": "123",
+              "condition_index": 2,
+              "amount": "500000"
+            }
+          ],
+          "operation_count": 2,
+          "truncated": true,
+          "estimated_cost": 175000,
+          "required_pusd_input": "0.000000",
+          "required_positions": [
+            {
+              "position_id": "123",
+              "amount": "2000000"
+            }
+          ],
+          "position_summary": {
+            "consumed": [],
+            "created": []
+          },
+          "candidate_position_ids": [
+            "123"
+          ],
+          "router_call": {
+            "to": "0x12121212006e4CD160D18e3f00711DA5c3372600",
+            "data": "0xdeadbeef"
+          }
+        }
+      },
+      {
+        "url": "https://relayer-v2.polymarket.com/v1/account/transactions/params?address=0x0000000000000000000000000000000000000001&type=WALLET",
+        "response": {
+          "address": "0x0000000000000000000000000000000000000001",
+          "nonce": "5"
+        }
+      },
+      {
+        "url": "https://combos-rfq-collateral-return.polymarket.com/v1/collateral-return/submit",
+        "wire": "{\"envelope\":{\"depositWalletParams\":{\"calls\":[{\"data\":\"0xdeadbeef\",\"target\":\"0x12121212006e4CD160D18e3f00711DA5c3372600\",\"value\":\"0\"}],\"deadline\":\"1700000600\",\"depositWallet\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\"},\"from\":\"0x0000000000000000000000000000000000000001\",\"metadata\":\"Collateral return\",\"nonce\":\"5\",\"signature\":\"0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab1b\",\"to\":\"0x00000000000Fb5C9ADea0298D729A0CB3823Cc07\",\"type\":\"WALLET\"},\"plan_hash\":\"0xabababababababababababababababababababababababababababababababab\"}",
+        "response": {
+          "transactionID": "p1",
+          "transactionHash": "0xabababababababababababababababababababababababababababababababab",
+          "state": "STATE_NEW"
+        }
+      }
+    ],
+    "expected": "0xa6dcc9fb492563313f211b1633dbc1aff9949ba2d197b3269b822163d8a6b095 p1 0xabababababababababababababababababababababababababababababababab",
+    "typed": "{\"domain\":{\"chainId\":137,\"name\":\"DepositWallet\",\"verifyingContract\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\",\"version\":\"1\"},\"message\":{\"calls\":[{\"data\":\"0xdeadbeef\",\"target\":\"0x12121212006e4CD160D18e3f00711DA5c3372600\",\"value\":\"0\"}],\"deadline\":\"1700000600\",\"nonce\":\"5\",\"wallet\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\"},\"primaryType\":\"Batch\",\"types\":{\"EIP712Domain\":[{\"name\":\"name\",\"type\":\"string\"},{\"name\":\"version\",\"type\":\"string\"},{\"name\":\"chainId\",\"type\":\"uint256\"},{\"name\":\"verifyingContract\",\"type\":\"address\"}],\"Batch\":[{\"name\":\"wallet\",\"type\":\"address\"},{\"name\":\"nonce\",\"type\":\"uint256\"},{\"name\":\"deadline\",\"type\":\"uint256\"},{\"name\":\"calls\",\"type\":\"Call[]\"}],\"Call\":[{\"name\":\"target\",\"type\":\"address\"},{\"name\":\"value\",\"type\":\"uint256\"},{\"name\":\"data\",\"type\":\"bytes\"}]}}"
+  },
+  {
+    "key": "wallet/executePlan",
+    "operation": "executePlan",
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "params": {
+      "scope": "directional"
+    },
+    "steps": [
+      {
+        "url": "https://combos-rfq-collateral-return.polymarket.com/v1/positions/plan",
+        "wire": "{\"wallet\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\",\"operation\":\"collateral_return\",\"scope\":\"directional\"}",
+        "response": {
+          "plan_hash": "0xabababababababababababababababababababababababababababababababab",
+          "chain_id": 41,
+          "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+          "block_number": "74000000",
+          "starting_pusd": "10.000000",
+          "net_pusd_out": "2.000000",
+          "final_pusd": "12.000000",
+          "operations": [
+            {
+              "kind": "merge_directional",
+              "event_id": "0x044f3ac2e5a585735d4292855e9eb6b238000600000000000000000000000000",
+              "low_line": 1,
+              "high_line": 2,
+              "amount": "2000000",
+              "pusd_out": "2000000"
+            }
+          ],
+          "operation_count": 1,
+          "truncated": false,
+          "estimated_cost": 175000,
+          "required_pusd_input": "0.000000",
+          "required_positions": [],
+          "position_summary": {
+            "consumed": [],
+            "created": []
+          },
+          "candidate_position_ids": [],
+          "scope": "directional",
+          "router_calls": [
+            {
+              "to": "0x12121212006e4CD160D18e3f00711DA5c3372600",
+              "data": "0xdeadbeef"
+            },
+            {
+              "to": "0x12121212006e4CD160D18e3f00711DA5c3372600",
+              "data": "0xfeedface"
+            }
+          ]
+        }
+      }
+    ],
+    "failure": "input",
+    "expected": "- input"
+  },
+  {
+    "key": "wallet/planCollateralReturn",
+    "operation": "planCollateralReturn",
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "params": {},
+    "steps": [
+      {
+        "url": "https://combos-rfq-collateral-return.polymarket.com/v1/collateral-return/plan",
+        "wire": "{\"wallet\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\"}",
+        "response": {
+          "plan_hash": "0xabababababababababababababababababababababababababababababababab",
+          "chain_id": 137,
+          "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+          "block_number": "bad",
+          "starting_pusd": "10.000000",
+          "net_pusd_out": "1.000000",
+          "final_pusd": "11.000000",
+          "operations": [
+            {
+              "kind": "merge",
+              "condition_id": "0x03ababababababababababababababababababababababababababababab0100",
+              "amount": "1000000"
+            },
+            {
+              "kind": "extract",
+              "position_id": "123",
+              "condition_index": 2,
+              "amount": "500000"
+            }
+          ],
+          "operation_count": 2,
+          "truncated": true,
+          "estimated_cost": 175000,
+          "required_pusd_input": "0.000000",
+          "required_positions": [
+            {
+              "position_id": "123",
+              "amount": "2000000"
+            }
+          ],
+          "position_summary": {
+            "consumed": [],
+            "created": []
+          },
+          "candidate_position_ids": [
+            "123"
+          ],
+          "router_call": {
+            "to": "0x12121212006e4CD160D18e3f00711DA5c3372600",
+            "data": "0xdeadbeef"
+          }
+        }
+      }
+    ],
+    "failure": "schema",
+    "expected": "- schema"
+  },
+  {
+    "key": "wallet/planDirectionalSplit",
+    "operation": "planDirectionalSplit",
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "params": {
+      "maxSpend": "2.5",
+      "conditionId": "0x044f3ac2e5a585735d4292855e9eb6b2380006000000000000000000008001"
+    },
+    "steps": [
+      {
+        "url": "https://combos-rfq-collateral-return.polymarket.com/v1/positions/plan",
+        "wire": "{\"wallet\":\"0x94bf330955a0b957662feaf878de77bf25f76cd9\",\"operation\":\"split\",\"scope\":\"directional\",\"max_pusd_input\":\"2.5\",\"event_id\":\"0x044f3ac2e5a585735d4292855e9eb6b238000600000000000000000000000000\"}",
+        "response": {
+          "plan_hash": "0xabababababababababababababababababababababababababababababababab",
+          "chain_id": 137,
+          "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+          "block_number": "74000000",
+          "starting_pusd": "10.000000",
+          "net_pusd_out": "-2.000000",
+          "final_pusd": "8.000000",
+          "operations": [
+            {
+              "kind": "split_directional",
+              "event_id": "0x044f3ac2e5a585735d4292855e9eb6b238000600000000000000000000000000",
+              "low_line": 1,
+              "high_line": 2,
+              "amount": "2000000",
+              "pusd_out": "0",
+              "pusd_in": "2000000",
+              "source_merge": {
+                "transaction_hash": "0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+                "log_index": 3,
+                "original_amount": "5000000",
+                "outstanding_amount": "2000000"
+              }
+            }
+          ],
+          "operation_count": 1,
+          "truncated": false,
+          "estimated_cost": 175000,
+          "required_pusd_input": "2.000000",
+          "required_positions": [],
+          "position_summary": {
+            "consumed": [],
+            "created": []
+          },
+          "candidate_position_ids": [],
+          "scope": "directional",
+          "router_calls": [
+            {
+              "to": "0x12121212006e4CD160D18e3f00711DA5c3372600",
+              "data": "0xdeadbeef"
+            },
+            {
+              "to": "0x12121212006e4CD160D18e3f00711DA5c3372600",
+              "data": "0xfeedface"
+            }
+          ]
+        }
+      }
+    ],
+    "failure": "schema",
+    "expected": "- schema"
+  }
+]

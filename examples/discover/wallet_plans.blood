@@ -1,0 +1,94 @@
+namespace discover.wallet_plans
+
+// A deposit plan must never fall back to another signing or execution mechanism.
+priv layer DepositOnly: polymarket.PersonalSigner, polymarket.GasEstimator {
+    fn sign_bytes(signer: polymarket.Address, hex: str) -> std.Redacted<str> fails { polymarket.Error } { fail .Signing }
+    fn estimate(chain_id: u64, sender: polymarket.Address, request: polymarket.Call) -> polymarket.Units fails { polymarket.Error } { fail .Signing }
+}
+
+priv fn project(p: polymarket.PlanReport) -> str {
+    let name = match p.plan.scope { .Combo => "combo", .Directional => "directional", .DirectionalSplit => "directional_split" }
+    let out = "${p.plan.hash} ${p.block.text()} $name ${p.net_pusd_out.text()} ${p.final_pusd.text()} ${p.required_pusd_input.text()}"
+    out.push(" ${p.operation_count} ${p.plan.router_calls.len()}")
+    for op in p.operations {
+        let id = "-"
+        if op.position is .Some(pos) { id = pos.text() }
+        if op.event_id is .Some(event) { id = event.clone() }
+        if op.condition is .Some(c) { id = c.text() }
+        let remaining = match op.source_merge { .None => "-", .Some(m) => m.outstanding.normalized() }
+        out.push(" ${op.kind}/${op.amount.normalized()}/$id/$remaining")
+    }
+    out
+}
+priv fn read_plan(p: std.json.DocNode, w: polymarket.Wallet) -> polymarket.PlanReport needs { polymarket.PlanReader } fails { polymarket.Error } {
+    if p.get("maxSpend").is_none() {
+        let scope = p.get("scope").and_then { move x => x.as_str() }
+        return polymarket.plan_collateral_return(w, scope == .Some("directional"))?
+    }
+    let id: Option<polymarket.ConditionId> = .None
+    if p.get("conditionId").is_some() { id = .Some(polymarket.ConditionId.parse(discover.replay.read(p, "conditionId")?)?) }
+    let spend = polymarket.Decimal.parse(discover.replay.read(p, "maxSpend")?)?
+    polymarket.plan_directional_split(w, spend, id)?
+}
+priv fn act(op: str, p: std.json.DocNode, w: polymarket.Wallet) -> str needs {
+    polymarket.PlanReader, polymarket.RelayReads, polymarket.RelayCommands, polymarket.PersonalSigner, polymarket.GasEstimator,
+    polymarket.TypedSigner, polymarket.EthereumHash, std.sys.Clock, std.tasks.Tasks,
+} fails { polymarket.Error } {
+    let report = read_plan(p, w)?
+    if op == "planCollateralReturn" || op == "planDirectionalSplit" { return project(report) }
+    if op != "executePlan" && op != "executeCollateralReturnPlan" { fail .Schema("plan operation") }
+    let h = polymarket.execute_plan(polymarket.Contracts.polygon()?, w, report.plan)?
+    let .Relayed(id) = h.id else { fail .Signing }
+    "$id ${discover.replay.need(h.hash)?}"
+}
+
+priv fn run_case(row: std.json.DocNode, op: str) -> str needs { std.sys.Clock } fails { polymarket.Error } {
+    let typed = discover.gateway_replay.typed(row)?
+    let conf = http.ClientStubConfig.empty()
+    provide { polymarket.BloodKeccak } {
+        let w = discover.gateway_replay.wallet(row)?
+        provide {
+            http.Client.Stub(move conf), polymarket_native.PlanQueries, polymarket_native.RelaySubmissions, DepositOnly,
+            polymarket.RelayerKey(w.signer, std.Redacted.new("relay-key")), polymarket_native.RelayQueries,
+            discover.gateway_replay.Fixed(typed), std.tasks.Tasks.Deterministic,
+        } {
+            discover.gateway_replay.install(row)?
+            let p = discover.replay.need(row.get("params"))?
+            let result = match try act(op, p, w) {
+                .Ok(v) => v.clone(), .Err(.Invalid(_)) | .Err(.Precision) => "input", .Err(.Schema(_)) => "schema", .Err(e) => fail e.clone(),
+            }
+            discover.gateway_replay.check(row)?
+            return "${discover.gateway_replay.digest(w, typed)?} $result"
+        }
+    }
+}
+
+pub fn cases() -> str needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/wallet_plans.json")?)?
+    let rows = doc.root()
+    let it = rows.elems()
+    let lines = ""
+    while it.next(rows) is .Some(row) {
+        let op = discover.replay.read(row, "operation")?
+        let result = run_case(row, op)?
+        if result != discover.replay.read(row, "expected")? { fail .Schema("wallet_plans replay $op $result") }
+        lines.push("$op $result\n")
+    }
+    lines
+}
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } {
+        provide { std.sys.Clock.Test } {
+            std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+            std.sys.Stdio.write_out(cases()?)?
+        }
+    }
+}
+test "collateral and directional planning, limits, typed calls and execution routes" {
+    provide { std.sys.Host } {
+        provide { std.sys.Clock.Test } {
+            std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+            assert !cases()?.is_empty()
+        }
+    }
+}

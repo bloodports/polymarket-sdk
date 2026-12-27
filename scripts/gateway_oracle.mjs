@@ -21,12 +21,29 @@ function projectKey(k) {
   return [k.address.toLowerCase(), k.validUntil, k.scopes.join(",")].join("/")
 }
 
+async function plan(s, row) {
+  const request = { ...row.params }
+  if (request.maxSpend !== undefined) request.maxSpend = Number(request.maxSpend)
+  const p = request.maxSpend === undefined ? await s.planCollateralReturn(request) : await s.planDirectionalSplit(request)
+  if (row.operation.startsWith("execute")) {
+    const handle = await s[row.operation]({ plan: p })
+    return [handle.transactionId, handle.transactionHash].join(" ")
+  }
+  const ops = p.operations.map(o => [
+    o.kind, o.amount, o.conditionId ?? o.eventId ?? o.positionId ?? "-", o.sourceMerge?.outstandingAmount ?? "-",
+  ].join("/"))
+  return [p.planHash, p.blockNumber, p.scope ?? "combo", p.netPusdOut, p.finalPusd, p.requiredPusdInput,
+    p.operationCount, p.routerCalls?.length ?? 1, ...ops].join(" ")
+}
+
 async function act(s, row) {
   const p = row.params
   switch (row.operation) {
     // Both SDKs prepare the selected wallet in createSecureClient.
     // Python also exposes the two deprecated readiness methods.
     case "setup_gasless_wallet": case "is_gasless_ready": return s.account.wallet.toLowerCase()
+    case "planCollateralReturn": case "planDirectionalSplit":
+    case "executePlan": case "executeCollateralReturnPlan": return plan(s, row)
     case "fetchSessionKeys": return (await s.fetchSessionKeys()).map(projectKey).join(" ") || "none"
     case "authorizeSessionKey": {
       const result = await s.authorizeSessionKey(p)
