@@ -7,11 +7,11 @@ priv layer Analytics: Http {
         let wallet_id = "0x0000000000000000000000000000000000000001"
         let identity = "\"proxy_wallet\":\"$wallet_id\",\"condition_id\":\"$cid\",\"token_id\":\"1\""
         let row = if path == "/v2/trades?condition=$cid&limit=5&cursor=a%2Bb" {
-            "{$identity,\"side\":\"SELL\",\"price\":0.5199999792,\"size\":9.615385,\"timestamp\":1798392772,\"transaction_hash\":\"tx\"}"
+            "{$identity,\"side\":\"SELL\",\"price\":0.5199999792,\"size\":9.615385,\"timestamp\":1798392772,\"transaction_hash\":\"$cid\"}"
         } else if path == "/v2/positions?user=$wallet_id&limit=100" {
-            "{$identity,\"current_size\":2,\"total_pnl\":-0.123400,\"status\":\"OPEN\",\"redeemable\":true}"
+            "{$identity,\"current_size\":2,\"avg_price\":0.6,\"current_price\":0.5,\"current_value\":1,\"total_size\":2,\"entry_cost_usdc\":1.2,\"entry_fees_usdc\":0,\"total_cost_usdc\":1.2,\"realized_pnl\":0.0766,\"unrealized_pnl\":-0.2,\"total_pnl\":-0.123400,\"percent_pnl\":-2,\"percent_realized_pnl\":1,\"status\":\"OPEN\",\"redeemable\":true,\"negative_risk\":false,\"mergeable\":false,\"verified\":false,\"archived\":false}"
         } else if path == "/v2/holders?condition=$cid&limit=100" {
-            "{\"token_id\":\"1\",\"holders\":[{\"proxy_wallet\":\"$wallet_id\",\"amount\":2}]}"
+            "{\"token_id\":\"1\",\"holders\":[{\"proxy_wallet\":\"$wallet_id\",\"amount\":2,\"token_id\":\"1\",\"display_username_public\":true,\"verified\":true}]}"
         } else if path == "/v2/leaderboard?limit=100" {
             r#"{"user_id":"x","rank":1,"pnl":-5,"volume":200}"#
         } else if path == "/v2/builders/leaderboard?limit=100" {

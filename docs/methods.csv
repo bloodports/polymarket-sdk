@@ -11,7 +11,7 @@ account,listAccountTrades,list_account_trades,account_trades,tested,account fill
 account,listActivity,list_activity,list_activity,partial,public user reads distinguish zero from missing data
 account,listComboActivity,list_combo_activity,combo_activity,tested,"combo portfolio keeps normalized keys, filters and partial leg metadata"
 account,listComboPositions,list_combo_positions,combo_positions,tested,"combo portfolio keeps normalized keys, filters and partial leg metadata"
-account,listPositions,list_positions,list_positions,partial,data pages retain filters and exact signed quantities
+account,listPositions,list_positions,PositionQuery.fetch,tested,data requests distinguish feed filters from padded market lookups
 analytics,fetchBuilderVolume,get_builder_volumes,builder_volume,partial,builder history and oracle price codes retain wire meaning
 analytics,listBiggestWinners,list_biggest_winners,winners,partial,rankings keep trader and builder values distinct
 analytics,listBuilderLeaderboard,list_builder_leaderboard,builders,partial,rankings keep trader and builder values distinct
@@ -29,7 +29,7 @@ data,fetchLastTradePrice,get_last_trade_price,fetch_last_trade,tested,"CLOB requ
 data,fetchLastTradePrices,get_last_trade_prices,fetch_last_trades,tested,"CLOB requests, public response fields and malformed shapes match shared vectors"
 data,fetchMidpoint,get_midpoint,fetch_midpoint,tested,"CLOB requests, public response fields and malformed shapes match shared vectors"
 data,fetchMidpoints,get_midpoints,fetch_midpoints,tested,"CLOB requests, public response fields and malformed shapes match shared vectors"
-data,fetchOpenInterest,get_open_interests,open_interest,partial,market metadata and exact global interest
+data,fetchOpenInterest,get_open_interests,open_interest,tested,data requests distinguish feed filters from padded market lookups
 data,fetchOrderBook,get_order_book,fetch_book,tested,"CLOB requests, public response fields and malformed shapes match shared vectors"
 data,fetchOrderBooks,get_order_books,fetch_books,tested,"CLOB requests, public response fields and malformed shapes match shared vectors"
 data,fetchPrice,get_price,fetch_price,tested,"CLOB requests, public response fields and malformed shapes match shared vectors"
@@ -38,9 +38,9 @@ data,fetchResolutions,get_resolutions,resolutions,partial,builder history and or
 data,fetchSpread,get_spread,fetch_spread,tested,"CLOB requests, public response fields and malformed shapes match shared vectors"
 data,fetchSpreads,get_spreads,fetch_spreads,tested,"CLOB requests, public response fields and malformed shapes match shared vectors"
 data,fetchTokenReferences,get_token_references,token_references,partial,data pages retain filters and exact signed quantities
-data,listMarketHolders,list_market_holders,list_holders,partial,data pages retain filters and exact signed quantities
+data,listMarketHolders,list_market_holders,HolderQuery.fetch,tested,data requests distinguish feed filters from padded market lookups
 data,listPriceHistory,list_price_history,list_history,partial,shared differential projection
-data,listTrades,list_trades,list_trades,partial,data pages retain filters and exact signed quantities
+data,listTrades,list_trades,TradeQuery.fetch,tested,data requests distinguish feed filters from padded market lookups
 discovery,fetchCommentsById,get_comment_thread,comments_by_id,tested,comment keysets bind explicit sort and load nested account-free media
 discovery,fetchEvent,get_event,fetch_event,tested,Gamma HTTP targets responses and errors through the imported package
 discovery,fetchEventTags,get_event_tags,tags_for,tested,Gamma HTTP targets responses and errors through the imported package

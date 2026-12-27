@@ -1,0 +1,238 @@
+namespace polymarket
+
+priv fn data_text(n: std.json.DocNode, key: str) -> Option<str> fails { Error } {
+    if optional(n, key)? is .Some(s) && !s.is_empty() { return .Some(s) }
+    .None
+}
+priv fn data_hash(n: std.json.DocNode, key: str) -> str fails { Error } {
+    let value = required(n, key)?
+    if value.len() != 66 || !valid_hex(value) { fail .Schema(key.clone()) }
+    value
+}
+priv fn outcome_index(n: std.json.DocNode) -> Option<u64> fails { Error } {
+    let index = optional_uint(n, "outcome_index")?
+    if index == .Some(999) { .None } else { index }
+}
+priv fn data_asset(n: std.json.DocNode, key: str) -> Option<AssetId> fails { Error } {
+    let .Some(s) = data_text(n, key)? else { return .None }
+    .Some(asset(s)?)
+}
+priv fn data_price(n: std.json.DocNode, key: str) -> Option<Price> fails { Error } {
+    let .Some(s) = optional(n, key)? else { return .None }
+    .Some(price(s)?)
+}
+priv fn event_seconds(n: std.json.DocNode, key: str) -> Option<u64> fails { Error } {
+    let value = optional_uint(n, key)?
+    if value == .Some(0) { .None } else { value }
+}
+
+pub struct DataProfile {
+    pub name: Option<str>,
+    pub pseudonym: Option<str>,
+    pub bio: Option<str>,
+    pub profile_image: Option<str>,
+    pub profile_image_optimized: Option<str>,
+}
+priv fn data_profile(n: std.json.DocNode) -> DataProfile fails { Error } {
+    DataProfile {
+        name: data_text(n, "name")?,
+        pseudonym: data_text(n, "pseudonym")?,
+        bio: data_text(n, "bio")?,
+        profile_image: data_text(n, "profile_image")?,
+        profile_image_optimized: data_text(n, "profile_image_optimized")?,
+    }
+}
+
+pub struct MarketSummary {
+    pub title: Option<str>,
+    pub slug: Option<str>,
+    pub icon: Option<str>,
+    pub event_id: Option<str>,
+    pub event_slug: Option<str>,
+    pub outcome: Option<str>,
+    pub outcome_index: Option<u64>,
+}
+priv fn market_summary(n: std.json.DocNode) -> MarketSummary fails { Error } {
+    MarketSummary {
+        title: data_text(n, "title")?,
+        slug: data_text(n, "slug")?,
+        icon: data_text(n, "icon")?,
+        event_id: data_text(n, "event_id")?,
+        event_slug: data_text(n, "event_slug")?,
+        outcome: data_text(n, "outcome")?,
+        outcome_index: outcome_index(n)?,
+    }
+}
+
+pub struct Trade {
+    pub wallet: Address,
+    pub asset_id: AssetId,
+    pub condition_id: ConditionId,
+    pub side: TradeSide,
+    pub size: Decimal,
+    pub price: Price,
+    pub timestamp_s: u64,
+    pub transaction_hash: str,
+    pub market: MarketSummary,
+    pub profile: DataProfile,
+}
+priv fn trade(n: std.json.DocNode) -> Trade fails { Error } {
+    Trade {
+        wallet: wallet(n)?,
+        asset_id: asset(required(n, "token_id")?)?,
+        condition_id: condition(required(n, "condition_id")?)?,
+        side: trade_side(required(n, "side")?),
+        size: amount(required(n, "size")?)?,
+        price: price(required(n, "price")?)?,
+        timestamp_s: integer(n, "timestamp")?,
+        transaction_hash: data_hash(n, "transaction_hash")?,
+        market: market_summary(n)?,
+        profile: data_profile(n)?,
+    }
+}
+
+pub struct PositionInstrument {
+    pub kind: str,
+    pub index: u64,
+    pub bucket_count: u64,
+}
+priv fn position_instrument(n: std.json.DocNode) -> PositionInstrument fails { Error } {
+    let instrument = PositionInstrument {
+        kind: required(n, "kind")?,
+        index: integer(n, "index")?,
+        bucket_count: integer(n, "bucket_count")?,
+    }
+    if instrument.index > 65535 || instrument.bucket_count > 65535 { fail .Schema("instrument width") }
+    instrument
+}
+
+pub struct PositionMetadata {
+    pub module_name: str,
+    pub module_id: u64,
+    pub instrument: Option<PositionInstrument>,
+}
+priv fn position_metadata(n: std.json.DocNode) -> PositionMetadata fails { Error } {
+    let meta = PositionMetadata {
+        module_name: required(n, "module")?,
+        module_id: integer(n, "module_id")?,
+        instrument: child(n, "instrument", { item => try position_instrument(item) })?,
+    }
+    let expected: u64 = match meta.module_name {
+        "v1_ctf" => 0, "binary" => 1, "neg_risk" => 2, "combo" => 3, "directional" => 4,
+        _ => meta.module_id,
+    }
+    if expected != meta.module_id { fail .Schema("position module id") }
+    meta
+}
+
+pub struct Position {
+    pub wallet: Address,
+    pub asset_id: AssetId,
+    pub condition_id: ConditionId,
+    pub status: str,
+    pub size: Decimal,
+    pub average_price: Price,
+    pub entry_cost_usdc: Decimal,
+    pub entry_fees_usdc: Decimal,
+    pub total_cost_usdc: Decimal,
+    pub current_price: Price,
+    pub current_value: Decimal,
+    pub total_size: Decimal,
+    pub realized_pnl: SignedAmount,
+    pub unrealized_pnl: SignedAmount,
+    pub total_pnl: SignedAmount,
+    pub percent_pnl: SignedAmount,
+    pub percent_realized_pnl: SignedAmount,
+    pub redeemable: bool,
+    pub mergeable: bool,
+    pub negative_risk: bool,
+    pub metadata: Option<PositionMetadata>,
+    pub archived: bool,
+    pub market: MarketSummary,
+    pub opposite_outcome: Option<str>,
+    pub opposite_asset_id: Option<AssetId>,
+    pub end_date: Option<str>,
+    pub last_event_s: Option<u64>,
+    pub first_entry_s: Option<u64>,
+    pub name: Option<str>,
+    pub profile_image: Option<str>,
+    pub verified: bool,
+}
+priv fn position(n: std.json.DocNode) -> Position fails { Error } {
+    Position {
+        wallet: wallet(n)?,
+        asset_id: asset(required(n, "token_id")?)?,
+        condition_id: condition(required(n, "condition_id")?)?,
+        status: required(n, "status")?,
+        size: amount(required(n, "current_size")?)?,
+        average_price: price(required(n, "avg_price")?)?,
+        entry_cost_usdc: amount(required(n, "entry_cost_usdc")?)?,
+        entry_fees_usdc: amount(required(n, "entry_fees_usdc")?)?,
+        total_cost_usdc: amount(required(n, "total_cost_usdc")?)?,
+        current_price: price(required(n, "current_price")?)?,
+        current_value: amount(required(n, "current_value")?)?,
+        total_size: amount(required(n, "total_size")?)?,
+        realized_pnl: signed(required(n, "realized_pnl")?)?,
+        unrealized_pnl: signed(required(n, "unrealized_pnl")?)?,
+        total_pnl: signed(required(n, "total_pnl")?)?,
+        percent_pnl: signed(required(n, "percent_pnl")?)?,
+        percent_realized_pnl: signed(required(n, "percent_realized_pnl")?)?,
+        redeemable: boolean(n, "redeemable")?,
+        mergeable: boolean(n, "mergeable")?,
+        negative_risk: boolean(n, "negative_risk")?,
+        metadata: child(n, "metadata", { item => try position_metadata(item) })?,
+        archived: boolean(n, "archived")?,
+        market: market_summary(n)?,
+        opposite_outcome: data_text(n, "opposite_outcome")?,
+        opposite_asset_id: data_asset(n, "opposite_token_id")?,
+        end_date: data_text(n, "end_date")?,
+        last_event_s: event_seconds(n, "last_event_at")?,
+        first_entry_s: event_seconds(n, "first_entry_at")?,
+        name: data_text(n, "name")?,
+        profile_image: data_text(n, "profile_image")?,
+        verified: boolean(n, "verified")?,
+    }
+}
+
+pub struct Holder {
+    pub wallet: Address,
+    pub asset_id: AssetId,
+    pub amount: Decimal,
+    pub name: Option<str>,
+    pub pseudonym: Option<str>,
+    pub bio: Option<str>,
+    pub profile_image: Option<str>,
+    pub profile_image_optimized: Option<str>,
+    pub display_username_public: bool,
+    pub outcome_index: Option<u64>,
+    pub verified: bool,
+    pub average_price: Option<Price>,
+    pub entry_cost_usdc: Option<Decimal>,
+    pub current_price: Option<Price>,
+    pub current_value: Option<Decimal>,
+    pub realized_pnl: Option<SignedAmount>,
+    pub unrealized_pnl: Option<SignedAmount>,
+    pub total_pnl: Option<SignedAmount>,
+}
+priv fn holder(n: std.json.DocNode) -> Holder fails { Error } {
+    Holder {
+        wallet: wallet(n)?,
+        asset_id: asset(required(n, "token_id")?)?,
+        amount: amount(required(n, "amount")?)?,
+        name: data_text(n, "name")?,
+        pseudonym: data_text(n, "pseudonym")?,
+        bio: data_text(n, "bio")?,
+        profile_image: data_text(n, "profile_image")?,
+        profile_image_optimized: data_text(n, "profile_image_optimized")?,
+        display_username_public: boolean(n, "display_username_public")?,
+        outcome_index: outcome_index(n)?,
+        verified: boolean(n, "verified")?,
+        average_price: data_price(n, "avg_price")?,
+        entry_cost_usdc: optional_amount(n, "entry_cost_usdc")?,
+        current_price: data_price(n, "current_price")?,
+        current_value: optional_amount(n, "current_value")?,
+        realized_pnl: optional_signed(n, "realized_pnl")?,
+        unrealized_pnl: optional_signed(n, "unrealized_pnl")?,
+        total_pnl: optional_signed(n, "total_pnl")?,
+    }
+}

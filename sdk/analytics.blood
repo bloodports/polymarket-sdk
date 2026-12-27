@@ -36,25 +36,6 @@ priv fn data_page<T>(path: str, q: Paging, parse: std.json.DocNode -> Result<T, 
     Page { items: collect(field(n, "data")?, parse)?, next: data_cursor(n)? }
 }
 
-pub struct Trade {
-    pub wallet: Address,
-    pub asset_id: AssetId,
-    pub condition_id: ConditionId,
-    pub side: TradeSide,
-    pub size: Decimal,
-    pub price: Price,
-    pub timestamp_s: u64,
-    pub transaction_hash: str,
-}
-priv fn trade(n: std.json.DocNode) -> Trade fails { Error } {
-    Trade {
-        wallet: wallet(n)?, asset_id: asset(required(n, "token_id")?)?,
-        condition_id: condition(required(n, "condition_id")?)?,
-        side: trade_side(required(n, "side")?), size: amount(required(n, "size")?)?,
-        price: price(required(n, "price")?)?, timestamp_s: integer(n, "timestamp")?,
-        transaction_hash: required(n, "transaction_hash")?,
-    }
-}
 pub enum Anchor { User(Address), Market(ConditionId) }
 pub fn list_trades(filter: Option<Anchor>, q: Paging = Paging {}) -> Page<Trade> needs { Http } fails { Error } {
     let request = TradeQuery { filter: DataFilter { page: q.clone() } }
@@ -63,21 +44,6 @@ pub fn list_trades(filter: Option<Anchor>, q: Paging = Paging {}) -> Page<Trade>
     request.fetch()?
 }
 
-pub struct Position {
-    pub wallet: Address, pub asset_id: AssetId, pub condition_id: ConditionId,
-    pub status: str, pub size: Decimal, pub current_price: Option<Price>,
-    pub total_pnl: SignedAmount, pub redeemable: bool,
-}
-priv fn position(n: std.json.DocNode) -> Position fails { Error } {
-    let .Some(redeemable) = flag(n, "redeemable")? else { fail .Schema("redeemable") }
-    Position {
-        wallet: wallet(n)?, asset_id: asset(required(n, "token_id")?)?,
-        condition_id: condition(required(n, "condition_id")?)?, status: required(n, "status")?,
-        size: amount(required(n, "current_size")?)?,
-        current_price: if optional(n, "current_price")? is .Some(p) { .Some(price(p)?) } else { .None },
-        total_pnl: signed(required(n, "total_pnl")?)?, redeemable,
-    }
-}
 pub fn list_positions(a: Anchor, q: Paging = Paging {}) -> Page<Position> needs { Http } fails { Error } {
     let request = PositionQuery { filter: DataFilter { page: q.clone() } }
     match a {
@@ -87,11 +53,7 @@ pub fn list_positions(a: Anchor, q: Paging = Paging {}) -> Page<Position> needs 
     request.fetch()?
 }
 
-pub struct Holder { pub wallet: Address, pub amount: Decimal, pub name: Option<str> }
 pub struct Holders { pub asset_id: AssetId, pub holders: Vec<Holder> }
-priv fn holder(n: std.json.DocNode) -> Holder fails { Error } {
-    Holder { wallet: wallet(n)?, amount: amount(required(n, "amount")?)?, name: optional(n, "name")? }
-}
 priv fn holders(n: std.json.DocNode) -> Holders fails { Error } {
     Holders { asset_id: asset(required(n, "token_id")?)?, holders: collect(field(n, "holders")?, { row => try holder(row) })? }
 }

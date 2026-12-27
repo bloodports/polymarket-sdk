@@ -1,0 +1,30 @@
+namespace polymarket
+
+test "data projections normalize sentinels without losing signed amounts" {
+    let a = document(r#"{"proxy_wallet":"0x1111111111111111111111111111111111111111","condition_id":"0x3333333333333333333333333333333333333333333333333333333333333333","token_id":"7","side":"BUY","size":5,"price":0.2345,"timestamp":1750010001,"transaction_hash":"0x3333333333333333333333333333333333333333333333333333333333333333","title":"Test","outcome_index":999,"slug":"","pseudonym":"A"}"#)?
+    let t = trade(a.root())?
+    assert t.market.title == .Some("Test") && t.market.outcome_index.is_none()
+    assert t.market.slug.is_none() && t.profile.pseudonym == .Some("A")
+    let b = document(r#"{"proxy_wallet":"0x1111111111111111111111111111111111111111","condition_id":"0x3333333333333333333333333333333333333333333333333333333333333333","token_id":"7","current_size":5,"avg_price":0.34,"current_price":0.25,"current_value":1.25,"total_size":5,"entry_cost_usdc":1.7,"entry_fees_usdc":0.01,"total_cost_usdc":1.71,"realized_pnl":0,"unrealized_pnl":-0.46,"total_pnl":"-0.4600","percent_pnl":-26.9,"percent_realized_pnl":0,"status":"OPEN","redeemable":false,"negative_risk":false,"mergeable":true,"verified":false,"archived":false,"opposite_token_id":"8","metadata":{"module":"directional","module_id":4,"instrument":{"kind":"threshold","index":3,"bucket_count":7}},"last_event_at":1750010001,"first_entry_at":0}"#)?
+    let p = position(b.root())?
+    assert p.total_pnl.text() == "-0.4600"
+    assert p.mergeable && p.first_entry_s.is_none() && p.last_event_s == .Some(1750010001)
+    let .Some(opposite_asset_id) = p.opposite_asset_id else { fail Error.Schema("opposite_asset_id") }
+    assert opposite_asset_id.text() == "8"
+    let .Some(meta) = p.metadata else { fail Error.Schema("metadata") }
+    let .Some(instrument) = meta.instrument else { fail Error.Schema("instrument") }
+    assert instrument.index == 3
+    let d = document(r#"{"proxy_wallet":"0x1111111111111111111111111111111111111111","token_id":"7","amount":"123.4500","outcome_index":999,"display_username_public":true,"verified":false,"total_pnl":"-1.10","bio":"","pseudonym":"demo","name":"user","profile_image":"","profile_image_optimized":""}"#)?
+    let h = holder(d.root())?
+    assert h.outcome_index.is_none() && h.amount.text() == "123.4500"
+    let .Some(total_pnl) = h.total_pnl else { fail Error.Schema("total_pnl") }
+    assert total_pnl.text() == "-1.10"
+}
+test "data models reject invalid instrument widths and conflicting module ids" {
+    for s in [r#"{"module":"binary","module_id":4}"#, r#"{"module":"directional","module_id":4,"instrument":{"kind":"threshold","index":65536,"bucket_count":3}}"#] {
+        let doc = document(s)?
+        assert (try position_metadata(doc.root())).is_err()
+    }
+    let doc = document(r#"{"module":"future","module_id":9}"#)?
+    assert position_metadata(doc.root())?.module_name == "future"
+}
