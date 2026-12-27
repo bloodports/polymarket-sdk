@@ -1,0 +1,342 @@
+namespace polymarket
+
+// Keep schema-free event metadata verbatim. It may contain numbers far
+// outside the range of a machine integer.
+priv fn event_metadata(n: std.json.DocNode) -> Option<str> fails { Error } {
+    let .Some(v) = n.get("eventMetadata") else { return .None }
+    if v.is_null() { return .None }
+    if !v.is_object() { fail .Schema("eventMetadata") }
+    let raw = std.bytes.to_str(v.raw_bytes()) catch { std.Malformed {} => fail .Schema("eventMetadata") }
+    .Some(raw)
+}
+priv fn creator_url(n: std.json.DocNode) -> Option<str> fails { Error } {
+    if optional(n, "creatorUrl")? is .Some(url) { return .Some(url) }
+    optional(n, "creatorURL")?
+}
+
+pub struct OptimizedImage {
+    pub id: str,
+    pub source: Option<str>,
+    pub optimized: Option<str>,
+    pub source_kb: Option<Decimal>,
+    pub optimized_kb: Option<Decimal>,
+    pub complete: Option<bool>,
+    pub last_updated: Option<str>,
+    pub relation_id: Option<u64>,
+    pub field_name: Option<str>,
+    pub relation: Option<str>,
+}
+priv fn optimized_image(n: std.json.DocNode) -> OptimizedImage fails { Error } {
+    OptimizedImage {
+        id: required(n, "id")?,
+        source: optional(n, "imageUrlSource")?,
+        optimized: optional(n, "imageUrlOptimized")?,
+        source_kb: optional_amount(n, "imageSizeKbSource")?,
+        optimized_kb: optional_amount(n, "imageSizeKbOptimized")?,
+        complete: flag(n, "imageOptimizedComplete")?,
+        last_updated: optional(n, "imageOptimizedLastUpdated")?,
+        relation_id: optional_uint(n, "relID")?,
+        field_name: optional(n, "field")?,
+        relation: optional(n, "relname")?,
+    }
+}
+
+pub struct Line {
+    pub id: str,
+    pub line_type: Option<str>,
+    pub line: Option<SignedAmount>,
+}
+priv fn best_line(n: std.json.DocNode) -> Line fails { Error } {
+    Line {
+        id: required(n, "id")?,
+        line_type: optional(n, "lineType")?,
+        line: optional_signed(n, "line")?,
+    }
+}
+
+pub struct Partner {
+    pub id: str,
+    pub slug: str,
+    pub name: str,
+}
+priv fn event_partner(n: std.json.DocNode) -> Partner fails { Error } {
+    Partner {
+        id: required(n, "id")?,
+        slug: required(n, "slug")?,
+        name: required(n, "name")?,
+    }
+}
+
+pub struct Affiliation {
+    pub id: str,
+    pub external_id: str,
+    pub partner: Option<Partner>,
+    pub created_at: Option<str>,
+    pub updated_at: Option<str>,
+}
+priv fn affiliation(n: std.json.DocNode) -> Affiliation fails { Error } {
+    Affiliation {
+        id: required(n, "id")?,
+        external_id: required(n, "externalId")?,
+        partner: child(n, "partner", { item => try event_partner(item) })?,
+        created_at: optional(n, "createdAt")?,
+        updated_at: optional(n, "updatedAt")?,
+    }
+}
+
+pub struct EventCreator {
+    pub id: str,
+    pub name: Option<str>,
+    pub handle: Option<str>,
+    pub url: Option<str>,
+    pub image: Option<str>,
+    pub created_at: Option<str>,
+    pub updated_at: Option<str>,
+}
+priv fn event_creator(n: std.json.DocNode) -> EventCreator fails { Error } {
+    EventCreator {
+        id: required(n, "id")?,
+        name: optional(n, "creatorName")?,
+        handle: optional(n, "creatorHandle")?,
+        url: creator_url(n)?,
+        image: optional(n, "creatorImage")?,
+        created_at: optional(n, "createdAt")?,
+        updated_at: optional(n, "updatedAt")?,
+    }
+}
+
+pub struct SeriesSummary {
+    pub id: str,
+    pub slug: Option<str>,
+    pub title: Option<str>,
+    pub subtitle: Option<str>,
+    pub description: Option<str>,
+    pub image: Option<str>,
+    pub icon: Option<str>,
+    pub active: Option<bool>,
+    pub closed: Option<bool>,
+    pub archived: Option<bool>,
+    pub volume: Option<Decimal>,
+    pub liquidity: Option<Decimal>,
+    pub start_date: Option<str>,
+}
+priv fn series_summary(n: std.json.DocNode) -> SeriesSummary fails { Error } {
+    SeriesSummary {
+        id: required(n, "id")?,
+        slug: optional(n, "slug")?,
+        title: optional(n, "title")?,
+        subtitle: optional(n, "subtitle")?,
+        description: optional(n, "description")?,
+        image: optional(n, "image")?,
+        icon: optional(n, "icon")?,
+        active: flag(n, "active")?,
+        closed: flag(n, "closed")?,
+        archived: flag(n, "archived")?,
+        volume: optional_amount(n, "volume")?,
+        liquidity: optional_amount(n, "liquidity")?,
+        start_date: optional(n, "startDate")?,
+    }
+}
+
+@derive(Copy)
+pub struct EventState {
+    pub requires_translation: Option<bool> = .None,
+    pub active: Option<bool> = .None,
+    pub closed: Option<bool> = .None,
+    pub archived: Option<bool> = .None,
+    pub is_new: Option<bool> = .None,
+    pub featured: Option<bool> = .None,
+    pub restricted: Option<bool> = .None,
+    pub cyom: Option<bool> = .None,
+    pub live: Option<bool> = .None,
+    pub ended: Option<bool> = .None,
+    pub automatically_active: Option<bool> = .None,
+    pub comments_enabled: Option<bool> = .None,
+}
+priv fn event_state(n: std.json.DocNode) -> EventState fails { Error } {
+    EventState {
+        requires_translation: flag(n, "requiresTranslation")?,
+        active: flag(n, "active")?,
+        closed: flag(n, "closed")?,
+        archived: flag(n, "archived")?,
+        is_new: flag(n, "new")?,
+        featured: flag(n, "featured")?,
+        restricted: flag(n, "restricted")?,
+        cyom: flag(n, "cyom")?,
+        live: flag(n, "live")?,
+        ended: flag(n, "ended")?,
+        automatically_active: flag(n, "automaticallyActive")?,
+        comments_enabled: flag(n, "commentsEnabled")?,
+    }
+}
+
+pub struct EventSchedule {
+    pub start_date: Option<str> = .None,
+    pub creation_date: Option<str> = .None,
+    pub end_date: Option<str> = .None,
+    pub closed_time: Option<str> = .None,
+    pub start_time: Option<str> = .None,
+    pub event_date: Option<str> = .None,
+    pub event_week: Option<u64> = .None,
+    pub finished_at: Option<str> = .None,
+}
+priv fn event_schedule(n: std.json.DocNode) -> EventSchedule fails { Error } {
+    EventSchedule {
+        start_date: optional(n, "startDate")?,
+        creation_date: optional(n, "creationDate")?,
+        end_date: optional(n, "endDate")?,
+        closed_time: optional(n, "closedTime")?,
+        start_time: optional(n, "startTime")?,
+        event_date: optional(n, "eventDate")?,
+        event_week: optional_uint(n, "eventWeek")?,
+        finished_at: optional(n, "finishedTimestamp")?,
+    }
+}
+
+pub struct EventMetrics {
+    pub amm_liquidity: Option<Decimal> = .None,
+    pub liquidity: Option<Decimal> = .None,
+    pub clob_liquidity: Option<Decimal> = .None,
+    pub volume: Option<Decimal> = .None,
+    pub volume_24h: Option<Decimal> = .None,
+    pub volume_1w: Option<Decimal> = .None,
+    pub volume_1m: Option<Decimal> = .None,
+    pub volume_1y: Option<Decimal> = .None,
+    pub open_interest: Option<Decimal> = .None,
+    pub competitive: Option<Decimal> = .None,
+    pub comment_count: Option<u64> = .None,
+    pub tweet_count: Option<u64> = .None,
+}
+priv fn event_metrics(n: std.json.DocNode) -> EventMetrics fails { Error } {
+    EventMetrics {
+        amm_liquidity: optional_amount(n, "liquidityAmm")?,
+        liquidity: optional_amount(n, "liquidity")?,
+        clob_liquidity: optional_amount(n, "liquidityClob")?,
+        volume: optional_amount(n, "volume")?,
+        volume_24h: optional_amount(n, "volume24hr")?,
+        volume_1w: optional_amount(n, "volume1wk")?,
+        volume_1m: optional_amount(n, "volume1mo")?,
+        volume_1y: optional_amount(n, "volume1yr")?,
+        open_interest: optional_amount(n, "openInterest")?,
+        competitive: optional_amount(n, "competitive")?,
+        comment_count: optional_uint(n, "commentCount")?,
+        tweet_count: optional_uint(n, "tweetCount")?,
+    }
+}
+
+pub struct EventDisplay {
+    pub sort_by: Option<str> = .None,
+    pub show_all_outcomes: Option<bool> = .None,
+    pub show_market_images: Option<bool> = .None,
+    pub chart_mode: Option<str> = .None,
+    pub color: Option<str> = .None,
+    pub featured_order: Option<SignedAmount> = .None,
+    pub country: Option<str> = .None,
+    pub election_type: Option<str> = .None,
+    pub optimized_image: Option<OptimizedImage> = .None,
+    pub optimized_icon: Option<OptimizedImage> = .None,
+    pub optimized_featured_image: Option<OptimizedImage> = .None,
+}
+priv fn event_display(n: std.json.DocNode) -> EventDisplay fails { Error } {
+    EventDisplay {
+        sort_by: optional(n, "sortBy")?,
+        show_all_outcomes: flag(n, "showAllOutcomes")?,
+        show_market_images: flag(n, "showMarketImages")?,
+        chart_mode: optional(n, "gmpChartMode")?,
+        color: optional(n, "color")?,
+        featured_order: optional_signed(n, "featuredOrder")?,
+        country: optional(n, "countryName")?,
+        election_type: optional(n, "electionType")?,
+        optimized_image: child(n, "imageOptimized", { item => try optimized_image(item) })?,
+        optimized_icon: child(n, "iconOptimized", { item => try optimized_image(item) })?,
+        optimized_featured_image: child(n, "featuredImageOptimized", { item => try optimized_image(item) })?,
+    }
+}
+
+pub struct EventTrading {
+    pub enable_order_book: Option<bool> = .None,
+    pub neg_risk: Option<bool> = .None,
+    pub neg_risk_market_id: Option<str> = .None,
+    pub neg_risk_fee_bips: Option<u64> = .None,
+    pub enable_neg_risk: Option<bool> = .None,
+    pub neg_risk_augmented: Option<bool> = .None,
+    pub cumulative_markets: Option<bool> = .None,
+}
+priv fn event_trading(n: std.json.DocNode) -> EventTrading fails { Error } {
+    EventTrading {
+        enable_order_book: flag(n, "enableOrderBook")?,
+        neg_risk: flag(n, "negRisk")?,
+        neg_risk_market_id: optional(n, "negRiskMarketID")?,
+        neg_risk_fee_bips: optional_uint(n, "negRiskFeeBips")?,
+        enable_neg_risk: flag(n, "enableNegRisk")?,
+        neg_risk_augmented: flag(n, "negRiskAugmented")?,
+        cumulative_markets: flag(n, "cumulativeMarkets")?,
+    }
+}
+
+pub struct EventResolution {
+    pub source: Option<str> = .None,
+    pub automatically_resolved: Option<bool> = .None,
+}
+priv fn event_resolution(n: std.json.DocNode) -> EventResolution fails { Error } {
+    EventResolution {
+        source: optional(n, "resolutionSource")?,
+        automatically_resolved: flag(n, "automaticallyResolved")?,
+    }
+}
+
+pub struct EventEstimation {
+    pub estimate_value: Option<bool> = .None,
+    pub cant_estimate: Option<bool> = .None,
+    pub estimated_value: Option<SignedAmount> = .None,
+}
+priv fn event_estimation(n: std.json.DocNode) -> EventEstimation fails { Error } {
+    EventEstimation {
+        estimate_value: flag(n, "estimateValue")?,
+        cant_estimate: flag(n, "cantEstimate")?,
+        estimated_value: optional_signed(n, "estimatedValue")?,
+    }
+}
+
+pub struct EventSports {
+    pub series_slug: Option<str> = .None,
+    pub score: Option<str> = .None,
+    pub elapsed: Option<str> = .None,
+    pub period: Option<str> = .None,
+    pub game_status: Option<str> = .None,
+    pub game_id: Option<u64> = .None,
+    pub rescheduled_from: Option<u64> = .None,
+    pub sportsradar_match_id: Option<str> = .None,
+    pub home_team: Option<str> = .None,
+    pub away_team: Option<str> = .None,
+    pub spreads_main_line: Option<SignedAmount> = .None,
+    pub totals_main_line: Option<SignedAmount> = .None,
+    pub best_lines: Vec<Line> = [],
+    pub teams: Vec<Team> = [],
+    pub sport: Option<Sport> = .None,
+    pub last_highlight: Option<str> = .None,
+    pub last_highlight_type: Option<str> = .None,
+    pub last_highlight_at: Option<str> = .None,
+}
+priv fn event_sports(n: std.json.DocNode) -> EventSports fails { Error } {
+    EventSports {
+        series_slug: optional(n, "seriesSlug")?,
+        score: optional(n, "score")?,
+        elapsed: optional(n, "elapsed")?,
+        period: optional(n, "period")?,
+        game_status: optional(n, "gameStatus")?,
+        game_id: optional_uint(n, "gameId")?,
+        rescheduled_from: optional_uint(n, "rescheduledFromGameId")?,
+        sportsradar_match_id: optional(n, "sportsradarMatchId")?,
+        home_team: optional(n, "homeTeamName")?,
+        away_team: optional(n, "awayTeamName")?,
+        spreads_main_line: optional_signed(n, "spreadsMainLine")?,
+        totals_main_line: optional_signed(n, "totalsMainLine")?,
+        best_lines: children(n, "bestLines", { item => try best_line(item) })?,
+        teams: children(n, "teams", { item => try team(item) })?,
+        sport: child(n, "sport", { item => try sport(item) })?,
+        last_highlight: optional(n, "lastHighlight")?,
+        last_highlight_type: optional(n, "lastHighlightType")?,
+        last_highlight_at: optional(n, "lastHighlightAt")?,
+    }
+}

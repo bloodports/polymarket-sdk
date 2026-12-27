@@ -1,0 +1,41 @@
+namespace polymarket
+
+test "events expose live sports state relationships and lossless metadata" {
+    let page = parse_events(r#"{"events":[{"id":"22","ticker":"DEV","title":"Test event","moduleType":"future_format","active":true,"archived":false,"endDate":"2026-03-20T12:00:00Z","finishedTimestamp":"2026-03-21T11:25:00Z","openInterest":"7.8100","requiresTranslation":true,"liquidityAmm":"0.02","volume24hr":5407.3,"liquidity":10.1,"imageOptimized":{"id":"4","imageUrlOptimized":"img","imageSizeKbOptimized":56.2},"negRiskMarketID":"id","negRiskFeeBips":30,"automaticallyResolved":true,"estimatedValue":"-1.10","bestLines":[{"id":"6","lineType":"spreads","line":-2.75}],"teams":[{"id":7,"name":"A","alias":"Dev","ordering":"home"}],"sport":{"id":96,"sport":"new","image":"logo","resolution":"manual","ordering":"home","tags":"12,13","series":"40"},"externalPartners":[{"id":20,"eventId":"22","partnerId":9,"externalId":"A","partner":{"id":9,"slug":"org","name":"Org"}}],"eventCreators":[{"id":"12","creatorName":"alice","creatorURL":"url"}],"series":[{"id":"40","title":"Final","volume":"7.109"}],"tags":[{"id":"12","slug":"slug"}],"eventMetadata":{"nonce":123,"flags":[1,2],"extra":null}}]}"#)?
+    let event = page.items[0]
+    assert event.state.requires_translation == .Some(true)
+    let .Some(amm) = event.metrics.amm_liquidity else { fail Error.Schema("amm") }
+    assert amm.text() == "0.02"
+    assert event.state.active == .Some(true)
+    assert event.schedule.finished_at == .Some("2026-03-21T11:25:00Z")
+    let .Some(open_interest) = event.metrics.open_interest else { fail Error.Schema("open_interest") }
+    assert open_interest.text() == "7.8100"
+    let .Some(optimized_image) = event.display.optimized_image else { fail Error.Schema("optimized_image") }
+    assert optimized_image.optimized == .Some("img")
+    assert event.trading.neg_risk_fee_bips == .Some(30)
+    assert event.resolution.automatically_resolved == .Some(true)
+    let .Some(estimated_value) = event.estimation.estimated_value else { fail Error.Schema("estimated_value") }
+    assert estimated_value.text() == "-1.10"
+    let .Some(line) = event.sports.best_lines[0].line else { fail Error.Schema("line") }
+    assert line.text() == "-2.75"
+    assert event.sports.teams[0].id == "7"
+    let .Some(sport) = event.sports.sport else { fail Error.Schema("sport") }
+    assert sport.sport == "new"
+    assert event.creators[0].url == .Some("url")
+    let .Some(partner) = event.partners[0].partner else { fail Error.Schema("partner") }
+    assert partner.name == "Org"
+    assert event.tags[0].slug == .Some("slug")
+    let .Some(volume) = event.series[0].volume else { fail Error.Schema("volume") }
+    assert volume.text() == "7.109"
+    assert event.metadata_json == .Some(r#"{"nonce":123,"flags":[1,2],"extra":null}"#)
+}
+test "event optional objects preserve absence and validate presence" {
+    let page = parse_events(r#"{"events":[{"id":"7","teams":null,"eventCreators":[{"id":"42","creatorUrl":"first","creatorURL":"second"}],"sport":null,"eventMetadata":null}]}"#)?
+    let event = page.items[0]
+    assert event.creators[0].url == .Some("first")
+    assert event.sports.sport.is_none() && event.sports.teams.is_empty()
+    assert event.metadata_json.is_none()
+    for bad in [r#"{"events":[{"id":"1","eventMetadata":3}]}"#, r#"{"events":[{"id":"2","teams":{}}]}"#, r#"{"events":[{"id":"3","externalPartners":[{}]}]}"#] {
+        assert (try parse_events(bad)).is_err()
+    }
+}
