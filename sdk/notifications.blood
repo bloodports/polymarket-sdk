@@ -1,0 +1,154 @@
+namespace polymarket
+
+pub struct Notification {
+    pub id: u64, pub owner: std.Redacted<str>, pub timestamp_ms: u64, pub detail: Notice,
+}
+pub enum Notice {
+    Cancellation(OrderNotice), Fill(OrderNotice), FailedFill(OrderNotice),
+    Registration(MarketNotice), Resolution(MarketNotice),
+    Reward(Payout), Reply(Comment), Yield(Payout),
+    Redemption(Redemption), ComboRedemption(ComboRedemption), Upgrade(TierUpgrade),
+}
+pub struct OrderNotice {
+    pub asset_id: AssetId, pub condition_id: ConditionId, pub order_id: str,
+    pub price: Price, pub matched: Decimal, pub original: Decimal, pub remaining: Decimal,
+    pub outcome: str, pub outcome_index: u64, pub side: TradeSide, pub order_type: Option<str>,
+    pub trade_id: Option<str>, pub transaction_hash: Option<str>, pub icon: Option<str>, pub image: Option<str>,
+    pub question: Option<str>, pub event_slug: Option<str>, pub market_slug: Option<str>, pub series_slug: Option<str>,
+}
+priv fn order_notice(n: std.json.DocNode) -> OrderNotice fails { Error } {
+    OrderNotice {
+        asset_id: exchange_asset(n)?, condition_id: condition(required(n, "market")?)?, order_id: required(n, "order_id")?,
+        price: price(required(n, "price")?)?, matched: amount(required(n, "matched_size")?)?,
+        original: amount(required(n, "original_size")?)?, remaining: amount(required(n, "remaining_size")?)?,
+        outcome: required(n, "outcome")?, outcome_index: integer(n, "outcome_index")?, side: trade_side(required(n, "side")?),
+        order_type: nonempty(n, "type")?, trade_id: nonempty(n, "trade_id")?, transaction_hash: nonempty(n, "transaction_hash")?,
+        question: optional(n, "question")?, icon: optional(n, "icon")?, image: optional(n, "image")?,
+        event_slug: optional(n, "eventSlug")?, series_slug: optional(n, "seriesSlug")?, market_slug: optional(n, "market_slug")?,
+    }
+}
+pub struct NoticeToken { pub id: AssetId, pub winner: bool, pub price: Option<Price>, pub outcome: str }
+pub struct NoticeRate { pub asset: str, pub daily: Decimal }
+pub struct NoticeRewards { pub max_spread: Decimal, pub min_size: Decimal, pub rates: Vec<NoticeRate> }
+pub struct MarketNotice {
+    pub condition_id: ConditionId, pub question: str, pub question_id: str, pub description: str,
+    pub market_slug: str, pub image: str, pub icon: str, pub tokens: Vec<NoticeToken>, pub tags: Vec<str>,
+    pub minimum_order_size: Decimal, pub tick_size: Price, pub active: bool, pub closed: bool, pub accepting_orders: bool,
+    pub maker_fee: Option<Decimal>, pub taker_fee: Option<Decimal>, pub delay_s: u64, pub rewards: Option<NoticeRewards>,
+    pub fpmm: str, pub archived: Option<bool>, pub order_book: Option<bool>, pub end_date: Option<str>,
+    pub event_slug: Option<str>, pub accepting_at: Option<str>, pub game_start: Option<str>, pub even_split: Option<bool>,
+    pub neg_risk: Option<bool>, pub neg_risk_market: Option<str>, pub neg_risk_request: Option<str>, pub notifications: Option<bool>,
+}
+priv fn notice_token(n: std.json.DocNode) -> NoticeToken fails { Error } {
+    NoticeToken {
+        id: asset(required(n, "token_id")?)?, winner: boolean(n, "winner")?,
+        price: maybe_price(n, "price")?, outcome: required(n, "outcome")?,
+    }
+}
+priv fn notice_rate(n: std.json.DocNode) -> NoticeRate fails { Error } {
+    NoticeRate { asset: required(n, "asset_address")?, daily: amount(required(n, "rewards_daily_rate")?)? }
+}
+priv fn market_notice(n: std.json.DocNode) -> MarketNotice fails { Error } {
+    let rewards: Option<NoticeRewards> = .None
+    if n.get("rewards") is .Some(r) && !r.is_null() {
+        let rates: Vec<NoticeRate> = []
+        if r.get("rates") is .Some(list) && !list.is_null() { rates = collect(list, { row => try notice_rate(row) })? }
+        rewards = .Some(NoticeRewards {
+            max_spread: amount(required(r, "max_spread")?)?, min_size: amount(required(r, "min_size")?)?, rates,
+        })
+    }
+    MarketNotice {
+        condition_id: condition(required(n, "condition_id")?)?, question: required(n, "question")?,
+        question_id: required(n, "question_id")?, description: scalar(field(n, "description")?)?,
+        market_slug: required(n, "market_slug")?, icon: scalar(field(n, "icon")?)?, image: scalar(field(n, "image")?)?,
+        tokens: collect(field(n, "tokens")?, { r => try notice_token(r) })?, tags: strings(n, "tags")?,
+        minimum_order_size: amount(required(n, "minimum_order_size")?)?, tick_size: price(required(n, "minimum_tick_size")?)?,
+        active: boolean(n, "active")?, closed: boolean(n, "closed")?, accepting_orders: boolean(n, "accepting_orders")?,
+        maker_fee: optional_amount(n, "maker_base_fee")?, taker_fee: optional_amount(n, "taker_base_fee")?,
+        delay_s: integer(n, "seconds_delay")?, rewards, fpmm: scalar(field(n, "fpmm")?)?, archived: flag(n, "archived")?,
+        order_book: flag(n, "enable_order_book")?, end_date: optional(n, "end_date_iso")?, event_slug: optional(n, "eventSlug")?,
+        accepting_at: optional(n, "accepting_order_timestamp")?, game_start: nonempty(n, "game_start_time")?,
+        even_split: flag(n, "is_50_50_outcome")?, neg_risk: flag(n, "neg_risk")?, neg_risk_market: optional(n, "neg_risk_market_id")?,
+        neg_risk_request: optional(n, "neg_risk_request_id")?, notifications: flag(n, "notifications_enabled")?,
+    }
+}
+
+pub struct Payout { pub wallet: Address, pub amount: Decimal, pub transaction_hash: str }
+pub struct Redemption {
+    pub payout: Payout, pub condition_id: ConditionId, pub image: str, pub question: str, pub slug: str, pub neg_risk: bool,
+    pub market_url: Option<str>, pub portfolio_url: Option<str>, pub position: Option<str>,
+}
+pub struct ComboRedemption {
+    pub payout: Payout, pub condition_id: ComboId, pub legs: u64, pub outcome_index: u64,
+    pub portfolio_url: Option<str>, pub position_id: AssetId,
+}
+@derive(Copy)
+pub struct TierUpgrade { pub previous: u64, pub tier: u64, pub rebate_bps: u64, pub date: std.time.Date }
+priv fn payout(n: std.json.DocNode, key: str) -> Payout fails { Error } {
+    let tx = required(n, "txnHash")?
+    if tx.len() != 66 || !valid_hex(tx) { fail .Schema("transaction hash") }
+    Payout { wallet: address_field(n, "proxyWallet")?, amount: amount(required(n, key)?)?, transaction_hash: tx }
+}
+priv fn notice(kind: u64, n: std.json.DocNode) -> Notice fails { Error } {
+    match kind {
+        1 => .Cancellation(order_notice(n)?), 2 => .Fill(order_notice(n)?), 8 => .FailedFill(order_notice(n)?),
+        3 => .Registration(market_notice(n)?), 4 => .Resolution(market_notice(n)?),
+        5 => .Reward(payout(n, "reward")?), 6 => .Reply(comment(n)?), 7 => .Yield(payout(n, "amount")?),
+        9 => .Redemption(Redemption {
+            payout: payout(n, "amount")?, condition_id: condition(required(n, "conditionId")?)?,
+            image: scalar(field(n, "image")?)?, question: required(n, "question")?, slug: required(n, "slug")?,
+            neg_risk: boolean(n, "negRisk")?, market_url: optional(n, "marketUrl")?,
+            portfolio_url: optional(n, "portfolioUrl")?, position: optional(n, "position")?,
+        }),
+        10 => {
+            let id = ComboId.parse(required(n, "conditionId")?) catch { _ => fail .Schema("conditionId") }
+            .ComboRedemption(ComboRedemption {
+                payout: payout(n, "amount")?, condition_id: id, legs: integer(n, "legs")?,
+                outcome_index: integer(n, "outcomeIndex")?, portfolio_url: optional(n, "portfolioUrl")?,
+                position_id: asset(required(n, "positionId")?)?,
+            })
+        },
+        11 => {
+            let date = std.time.parse_date(required(n, "snapshot_date")?) catch { _ => fail .Schema("snapshot_date") }
+            .Upgrade(TierUpgrade {
+                previous: integer(n, "previous_tier")?, tier: integer(n, "tier")?, rebate_bps: integer(n, "rebate_bps")?, date,
+            })
+        },
+        _ => fail .Schema("notification type"),
+    }
+}
+priv fn notice_time(n: std.json.DocNode) -> u64 fails { Error } {
+    let raw = required(n, "timestamp")?
+    if digits(raw) { return integer(n, "timestamp")? }
+    let time = clob_time(raw)?
+    if time.ns < 0 { fail .Schema("notification timestamp") }
+    time.ns.to_u64() / 1000000
+}
+/// Match the unified client by ignoring unknown notification kinds while
+/// rejecting malformed known messages.
+pub fn parse_notifications(body: str) -> Vec<Notification> fails { Error } {
+    let doc = document(body)?
+    let rows = doc.root()
+    let it = array(rows)?
+    let results: Vec<Notification> = []
+    while it.next(rows) is .Some(row) {
+        let .Some(kind) = field(row, "type")?.as_u64() else { fail .Schema("notification type") }
+        if kind == 0 || kind > 11 { continue }
+        results.push(Notification {
+            id: integer(row, "id")?, owner: secret_field(row, "owner")?,
+            timestamp_ms: notice_time(row)?, detail: notice(kind, field(row, "payload")?)?,
+        })
+    }
+    results
+}
+pub fn notifications(kind: WalletKind) -> Vec<Notification> needs { AccountSigner, AccountHttp, std.sys.Clock } fails { Error } {
+    parse_notifications(account_read("/notifications", "?signature_type=${kind.signature_type()}")?)?
+}
+pub fn drop_notifications(kind: WalletKind, ids: Vec<u64>) needs { AccountSigner, AccountCommands, std.sys.Clock } fails { Error } {
+    if ids.is_empty() { fail .Invalid("empty notification ids") }
+    let keys = ids.map { id => "$id" }
+    let p = Query {}
+    p.add("ids", std.text.join(keys, ","))
+    p.add("signature_type", "${kind.signature_type()}")
+    let _ = command(.Delete, "/notifications", p.suffix(), "")?
+}

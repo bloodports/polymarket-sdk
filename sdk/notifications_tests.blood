@@ -1,0 +1,61 @@
+namespace polymarket
+
+// Public examples adapted from bindings/clob/notifications.test.ts.
+priv fn notification_row(kind: u64, payload: str) -> str {
+    "{\"id\":$kind,\"owner\":\"sample\",\"timestamp\":\"1777996829123\",\"type\":$kind,\"payload\":$payload}"
+}
+priv layer NoticeStub: AccountHttp, AccountCommands {
+    fn get(target: str, timestamp_s: u64, auth: Authorization) -> Response fails { Error } {
+        if target != "/notifications?signature_type=3" { fail .Transport("unexpected notifications") }
+        let order = r#"{"asset_id":"1343197538147866997676250008839231694243646439454152539053","market":"0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","matched_size":"10","order_id":"sample","original_size":"100","outcome":"YES","outcome_index":0,"price":"0.6","remaining_size":"90","side":"SELL","transaction_hash":"","type":"GTC"}"#
+        let market = r#"{"accepting_orders":true,"active":true,"closed":false,"condition_id":"0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","description":"Example","end_date_iso":"2026-08-24","fpmm":"","icon":"","image":"","maker_base_fee":null,"market_slug":"market","minimum_order_size":"15","minimum_tick_size":"0.01","question":"Will it happen?","question_id":"0xabababababababababababababababababababababababababababababababab","rewards":{"max_spread":3.5,"min_size":50,"rates":[{"asset_address":"asset","rewards_daily_rate":5}]},"seconds_delay":0,"tokens":[{"token_id":"1","outcome":"Yes","price":0.6,"winner":true}]}"#
+        let paid = r#"{"reward":"1.0","amount":2,"proxyWallet":"0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","txnHash":"0xdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd","conditionId":"0x0300112233445566778899001122334455667788990011223344556677889901","legs":2,"outcomeIndex":1,"positionId":"1","question":"test","slug":"test","image":"","negRisk":false}"#
+        let rows: Vec<str> = []
+        for i in 1..12 {
+            let item = match i {
+                1 | 2 | 8 => notification_row(i, order),
+                3 | 4 => notification_row(i, market),
+                6 => notification_row(i, r#"{"id":"comment","body":"Hi"}"#),
+                11 => notification_row(i, r#"{"previous_tier":1,"tier":2,"rebate_bps":5,"snapshot_date":"2026-12-27"}"#),
+                _ => notification_row(i, paid),
+            }
+            rows.push(move item)
+        }
+        rows.push(r#"{"type":100}"#)
+        Response { status: 200, body: "[${std.text.join(rows, ",")}]" }
+    }
+    fn send(request: AuthorizedRequest) -> Response fails { Error } {
+        if request.target != "/notifications?ids=1%2C2&signature_type=3" || request.method != .Delete { fail .Transport("drop") }
+        if !request.auth.signature.eq_str(vector("1700000000DELETE/notifications")) { fail .Signing }
+        Response { status: 204, body: "" }
+    }
+}
+test "notification batch covers all eleven known kinds and omits new ones" {
+    provide { std.sys.Clock.Test, FixtureSigner, NoticeStub } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        let rows = notifications(.Deposit)?
+        assert rows.len() == 11 && rows[0].timestamp_ms == 1777996829123
+        assert rows[0].detail is .Cancellation(_)
+        assert rows[1].detail is .Fill(f) && f.transaction_hash.is_none() && f.matched.text() == "10"
+        assert rows[2].detail is .Registration(_)
+        if rows[3].detail is .Resolution(m) {
+            assert m.tokens[0].winner
+            assert m.rewards is .Some(r) && r.rates[0].daily.text() == "5"
+        } else { assert false }
+        assert rows[4].detail is .Reward(p) && p.amount.text() == "1.0"
+        assert rows[5].detail is .Reply(c) && c.body == .Some("Hi")
+        assert rows[6].detail is .Yield(_)
+        assert rows[7].detail is .FailedFill(_)
+        assert rows[8].detail is .Redemption(_)
+        assert rows[9].detail is .ComboRedemption(r) && r.legs == 2
+        assert rows[10].detail is .Upgrade(u) && u.tier == 2
+        drop_notifications(.Deposit, [rows[0].id, rows[1].id])?
+        assert (try drop_notifications(.Deposit, [])) is .Err(.Invalid(_))
+    }
+}
+test "known notification payloads and numeric discriminants are validated" {
+    assert (try parse_notifications(r#"[{"type":"5"}]"#)) is .Err(.Schema(_))
+    assert (try parse_notifications("[${notification_row(11, "{}")}]")) is .Err(.Schema(_))
+    let body = r#"[{"id":2,"type":6,"owner":"test","timestamp":"2026-05-05T16:00:29.123Z","payload":{"id":"a"}}]"#
+    assert parse_notifications(body)?[0].timestamp_ms == 1777996829123
+}
