@@ -1,0 +1,30 @@
+namespace discover.compare
+
+/// Stable projection for differential tests. Timestamps on this line are milliseconds.
+pub fn projection() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let markets = polymarket.parse_markets(std.sys.Fs.read_text("fixtures/markets.json")?)?
+    let book = polymarket.parse_book(std.sys.Fs.read_text("fixtures/book.json")?)?
+    let history = polymarket.parse_history(std.sys.Fs.read_text("fixtures/history.json")?)?
+    let .Some(m) = markets.items.get_cloned(0) else { fail .Schema("markets") }
+    let .Some(id) = m.yes.token else { fail .Schema("token") }
+    let .Some(p) = m.yes.price else { fail .Schema("price") }
+    let .Some(bid) = book.best_bid() else { fail .Schema("bid") }
+    let .Some(ask) = book.best_ask() else { fail .Schema("ask") }
+    let text = "${m.id} ${id.text()} ${p.text()}\n"
+    text.push("${book.asset_id.text()} ${book.timestamp_ms ?? 0} ${bid.price.text()} ${ask.price.text()} ${bid.size.atoms(6)?}\n")
+    for item in history.items {
+        text.push("${item.timestamp_s * 1000} ${item.price.text()} ${item.resolution_seconds}\n")
+    }
+    text.push("${history.next ?? ""}\n")
+    text
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } { std.sys.Stdio.write_out(projection()?)? }
+}
+
+test "shared differential projection" {
+    provide { std.sys.Host } {
+        assert projection()? == std.sys.Fs.read_text("fixtures/expected.txt")?
+    }
+}

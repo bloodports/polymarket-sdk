@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Run from the repository root with built, pinned upstream checkouts outside it.
+set -euo pipefail
+ts=${1:?path to ts-sdk}
+py=${2:?path to py-sdk}
+test "$(git -C "$ts" rev-parse HEAD)" = 4e6c363532876956054865efe5648f4b5e4e2f93
+test "$(git -C "$py" rev-parse HEAD)" = 8d7f6a75524375a5fcbf08cea9d137c0d262021a
+mkdir -p build
+node --input-type=module - "$ts" > build/ts.txt <<'JS'
+import {readFileSync} from "node:fs"
+import {resolve} from "node:path"
+const binding = name => import(resolve(process.argv[2], "packages/bindings/dist", name, "index.js"))
+const fixture = name => JSON.parse(readFileSync("fixtures/"+name+".json"))
+const m = (await binding("gamma")).ListMarketsKeysetResponseSchema.parse(fixture("markets")).items[0]
+const b = (await binding("clob")).FetchOrderBookResponseSchema.parse(fixture("book"))
+const h = (await binding("data")).ListPriceHistoryResponseSchema.parse(fixture("history"))
+console.log(m.id, m.outcomes.yes.tokenId, m.outcomes.yes.price)
+const bid = b.bids.at(-1)
+const [units, fraction = ""] = bid.size.split(".")
+console.log(b.assetId, b.timestamp, bid.price, b.asks.at(-1).price, BigInt(units+fraction.padEnd(6,"0")).toString())
+for (const p of h.items) console.log(p.timestamp, p.price, p.resolutionSeconds)
+console.log(h.nextCursor)
+JS
+"$py/.venv/bin/python" - > build/py.txt <<'PY'
+import json
+from pathlib import Path
+from polymarket.models.gamma import Market
+from polymarket.models.clob.order_book import OrderBook
+from polymarket.models.data.analytics import PriceHistoryPoint
+def fixture(name):
+    return json.loads(Path(f"fixtures/{name}.json").read_text())
+m = Market.parse_response(fixture("markets")["markets"][0])
+b = OrderBook.parse_response(fixture("book"))
+h = fixture("history")
+print(m.id, m.outcomes.yes.token_id, m.outcomes.yes.price)
+print(b.asset_id, int(b.timestamp.timestamp()*1000), b.bids[-1].price, b.asks[-1].price, int(b.bids[-1].size*1000000))
+for row in h["data"]:
+    p = PriceHistoryPoint.parse_response(row)
+    print(int(p.timestamp.timestamp()*1000), p.price, p.resolution_seconds)
+print(h["pagination"]["next_cursor"])
+PY
+blood --frozen run discover.compare.main >build/blood.txt
+for lang in ts py blood; do diff -u fixtures/expected.txt "build/$lang.txt"; done

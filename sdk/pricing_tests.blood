@@ -1,0 +1,63 @@
+namespace polymarket
+
+priv layer Quotes: Http {
+    fn get(api: Api, path: str) -> Response fails { Error } {
+        if api == .Data && path == "/v2/oi" {
+            return Response { status: 200, body: r#"{"data":[{"condition_id":"GLOBAL","value":328182395.864342}]}"# }
+        }
+        if api != .Clob { fail .Transport("unexpected service") }
+        let body = match path {
+            "/midpoint?token_id=1" => r#"{"mid":"0.0015"}"#,
+            "/price?token_id=1&side=BUY" => r#"{"price":"0.001"}"#,
+            "/spread?token_id=1" => r#"{"spread":"0.001"}"#,
+            "/tick-size?token_id=1" => r#"{"minimum_tick_size":0.001}"#,
+            "/neg-risk?token_id=1" => r#"{"neg_risk":false}"#,
+            "/last-trade-price?token_id=1" => r#"{"side":"","price":"0.5"}"#,
+            "/last-trade-price?token_id=2" => r#"{"side":"FUTURE","price":"0.3"}"#,
+            "/markets-by-token/1" => r#"{"condition_id":"0xa467b14d51f01b957109d9cbb1d6c124fab2a089d52ed8f471d23c2812e743b7"}"#,
+            "/clob-markets/0xa467b14d51f01b957109d9cbb1d6c124fab2a089d52ed8f471d23c2812e743b7" => r#"{"mts":0.001,"t":[{"t":"1","o":"Yes"}],"fd":{"r":0.01,"e":1}}"#,
+            _ => fail .Transport("unexpected request"),
+        }
+        Response { status: 200, body }
+    }
+}
+
+test "single quotes, tick and absent trade" {
+    provide { Quotes } {
+        let id = AssetId.parse("1")?
+        assert fetch_midpoint(id)?.text() == "0.0015"
+        assert fetch_price(id, .Buy)?.text() == "0.001"
+        assert fetch_spread(id)?.text() == "0.001"
+        assert fetch_tick_size(id)?.atoms(3)? == 1
+        assert !fetch_neg_risk(id)?
+        assert fetch_last_trade(id)?.is_none()
+        let .Some(trade) = fetch_last_trade(AssetId.parse("2")?)? else { assert false
+            return }
+        assert trade.side == .Unknown("FUTURE")
+        assert (try fetch_price(id, .Sell)).is_err()
+    }
+}
+test "market metadata and exact global interest" {
+    provide { Quotes } {
+        let info = fetch_market_info(resolve_condition(AssetId.parse("1")?)?)?
+        assert info.fee_rate.text() == "0.01"
+        assert info.tokens[0].label == "Yes"
+        let oi = open_interest([])?
+        assert oi[0].condition_id.is_none()
+        assert oi[0].value.atoms(6)? == 328182395864342
+    }
+}
+test "data envelope invariant" {
+    for s in [r#"{"has_more":true,"next_cursor":null}"#, r#"{"has_more":false,"next_cursor":"x"}"#, r#"{"has_more":true,"next_cursor":""}"#] {
+        assert (try parse_history("{\"data\":[],\"pagination\":$s}")).is_err()
+    }
+}
+test "history request ranges are ordered and capped" (seed: u64) {
+    let id = AssetId.parse("123")?
+    let from_s = seed % 10000000
+    let ok = history_path(id, window: .Range { start_s: from_s, end_s: from_s + 1296000 })?
+    assert ok.contains("&start=$from_s&end=")
+    assert (try history_path(id, window: .Range { start_s: from_s, end_s: from_s + 1296001 })).is_err()
+    assert (try history_path(id, window: .Recent(.Week), bucket_seconds: .Some(299))).is_err()
+    assert history_path(id, window: .Recent(.Day), cursor: .Some("a+b/="))? == "/v2/prices-history?token_id=123&interval=1d&limit=10000&cursor=a%2Bb%2F%3D"
+}

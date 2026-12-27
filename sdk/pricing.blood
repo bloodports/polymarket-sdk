@@ -1,0 +1,75 @@
+namespace polymarket
+
+@derive(Copy, Eq, Show)
+pub enum Side { Buy, Sell }
+pub fn Side.wire(side: Side) -> str { if side == .Buy { "BUY" } else { "SELL" } }
+
+@derive(Eq, Show)
+pub enum TradeSide { Buy, Sell, Unknown(str) }
+priv fn trade_side(s: str) -> TradeSide {
+    match s { "BUY" => .Buy, "SELL" => .Sell, _ => .Unknown(s.clone()) }
+}
+pub struct LastTrade { pub price: Price, pub side: TradeSide }
+
+priv fn quote(path: str, key: str) -> Price needs { Http } fails { Error } {
+    let doc = document(fetch(.Clob, path)?)?
+    price(required(doc.root(), key)?)?
+}
+pub fn fetch_price(id: AssetId, side: Side) -> Price needs { Http } fails { Error } {
+    quote("/price?token_id=${id.text()}&side=${side.wire()}", "price")?
+}
+pub fn fetch_midpoint(id: AssetId) -> Price needs { Http } fails { Error } {
+    quote("/midpoint?token_id=${id.text()}", "mid")?
+}
+pub fn fetch_spread(id: AssetId) -> Price needs { Http } fails { Error } {
+    quote("/spread?token_id=${id.text()}", "spread")?
+}
+pub fn fetch_tick_size(id: AssetId) -> Price needs { Http } fails { Error } {
+    quote("/tick-size?token_id=${id.text()}", "minimum_tick_size")?
+}
+pub fn fetch_neg_risk(id: AssetId) -> bool needs { Http } fails { Error } {
+    let doc = document(fetch(.Clob, "/neg-risk?token_id=${id.text()}")?)?
+    let .Some(b) = flag(doc.root(), "neg_risk")? else { fail .Schema("neg_risk") }
+    b
+}
+pub fn fetch_last_trade(id: AssetId) -> Option<LastTrade> needs { Http } fails { Error } {
+    let doc = document(fetch(.Clob, "/last-trade-price?token_id=${id.text()}")?)?
+    let n = doc.root()
+    let side = scalar(field(n, "side")?)?
+    if side.is_empty() { return .None }
+    .Some(LastTrade { price: price(required(n, "price")?)?, side: trade_side(side) })
+}
+pub fn resolve_condition(id: AssetId) -> ConditionId needs { Http } fails { Error } {
+    let doc = document(fetch(.Clob, "/markets-by-token/${id.text()}")?)?
+    condition(required(doc.root(), "condition_id")?)?
+}
+
+pub struct Token { pub id: AssetId, pub label: str }
+pub struct MarketInfo {
+    pub tokens: Vec<Token>,
+    pub tick_size: Price,
+    pub neg_risk: bool,
+    pub fee_rate: Decimal,
+    pub fee_exponent: Decimal,
+}
+pub fn fetch_market_info(id: ConditionId) -> MarketInfo needs { Http } fails { Error } {
+    let doc = document(fetch(.Clob, "/clob-markets/${id.text()}")?)?
+    let n = doc.root()
+    let rows = field(n, "t")?
+    let it = array(rows)?
+    let tokens: Vec<Token> = []
+    while it.next(rows) is .Some(row) {
+        tokens.push(Token { id: asset(required(row, "t")?)?, label: required(row, "o")? })
+    }
+    let rate = "0"
+    let exponent = "0"
+    if n.get("fd") is .Some(fee) && !fee.is_null() {
+        if !fee.is_object() { fail .Schema("fd") }
+        rate = optional(fee, "r")? ?? "0"
+        exponent = optional(fee, "e")? ?? "0"
+    }
+    MarketInfo {
+        tokens, tick_size: price(required(n, "mts")?)?, neg_risk: flag(n, "nr")? ?? false,
+        fee_rate: amount(rate)?, fee_exponent: amount(exponent)?,
+    }
+}
