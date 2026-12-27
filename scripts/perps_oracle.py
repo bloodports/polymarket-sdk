@@ -6,6 +6,7 @@ import re
 from unittest.mock import patch
 
 from polymarket._internal import perps_session
+from polymarket._internal.actions.perps import builders
 from polymarket._internal.actions.perps.signing import build_perps_op_typed_data
 from polymarket.models.perps.credentials import PerpsCredentials
 
@@ -27,11 +28,11 @@ def session():
 
 
 @contextmanager
-def offline_signer():
+def offline_signer(owner=None):
     signed = []
 
     def capture(unused_key, **kwargs):
-        assert unused_key == CREDENTIALS.private_key
+        assert unused_key == (owner if owner is not None else CREDENTIALS.private_key)
         typed = build_perps_op_typed_data(**kwargs)
         assert typed["domain"] == {"name": "Polymarket", "version": "1", "chainId": 137}
         assert typed["primaryType"] == "Op"
@@ -50,6 +51,8 @@ def offline_signer():
         return record["data"]
 
     with patch.object(perps_session, "now_ms", return_value=STAMP), \
-            patch.object(perps_session, "sign_perps_op_with_key", capture):
+            patch.object(perps_session, "sign_perps_op_with_key", capture), \
+            patch.object(builders, "now_ms", return_value=STAMP), \
+            patch.object(builders, "sign_perps_op", capture):
         yield check
     assert not signed

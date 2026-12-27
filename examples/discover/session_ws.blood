@@ -139,7 +139,7 @@ priv fn command(mut s: polymarket.PerpsSession, row: Fixture) -> str needs { Sta
 }
 
 priv fn run_case(row: Fixture) -> str fails { polymarket.Error } {
-    provide { discover.perps_replay.Signer(row.hash), polymarket.BloodKeccak, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.Tasks.Deterministic } {
+    provide { discover.perps_replay.Signer(row.hash, discover.perps_replay.PROXY), polymarket.BloodKeccak, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.Tasks.Deterministic } {
         std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
         provide { Script(row.clone()) } {
             let options = polymarket.PerpsSessionOptions {}

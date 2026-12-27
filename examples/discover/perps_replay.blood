@@ -23,11 +23,11 @@ pub fn credentials() -> polymarket.PerpsCredentials fails { polymarket.Error } {
     }
 }
 pub service Signature { fn salt() -> u64 }
-pub layer Signer(hash: str): polymarket.TypedSigner, Signature {
+pub layer Signer(hash: str, owner: str): polymarket.TypedSigner, Signature {
     let salt_sent: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(std.u64.MAX)
     fn salt() -> u64 { salt_sent.load(.SeqCst) }
     fn sign_typed_data(signer: polymarket.Address, typed_data: str) -> std.Redacted<str> fails { polymarket.Error } {
-        if signer.text() != PROXY { fail .Signing }
+        if signer.text() != owner { fail .Signing }
         let doc = parse(typed_data)?
         let n = doc.root()
         let msg = need(n.get("message"))?

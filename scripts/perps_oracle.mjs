@@ -13,7 +13,14 @@ const outfile = resolve(client, ".compare/offline-perps.mjs")
 const entry = resolve(client, "src/websockets/perps/session.ts")
 const signing = resolve(client, "src/websockets/perps/signing.ts")
 await build({
-  entryPoints: [entry],
+  stdin: {
+    resolveDir: client,
+    contents: [
+      "export { PerpsSession } from './src/websockets/perps/session'",
+      "export { approvePerpsBuilderFee } from './src/actions/perps/builders'",
+      "export { ServiceClient } from './src/ServiceClient'",
+    ].join("\n"),
+  },
   platform: "node", format: "esm", packages: "external", bundle: true, outfile,
   plugins: [{
     name: "offline-perps-signer",
@@ -32,7 +39,7 @@ await build({
     },
   }],
 })
-export const { PerpsSession } = await import(pathToFileURL(outfile))
+export const { PerpsSession, approvePerpsBuilderFee, ServiceClient } = await import(pathToFileURL(outfile))
 export const schemas = require("@polymarket/bindings/perps")
 export const stamp = 1700000000000
 export const proxy = "0x" + "0".repeat(39) + "3"

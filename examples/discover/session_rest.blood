@@ -45,7 +45,7 @@ priv fn command(row: Fixture) -> str needs { polymarket.PerpsWrites, polymarket.
 }
 
 priv fn run_case(row: Fixture, malformed: bool) -> str fails { polymarket.Error } {
-    provide { discover.perps_replay.Signer(row.hash), polymarket.BloodKeccak, std.sys.Random.Fixed, std.sys.Clock.Test } {
+    provide { discover.perps_replay.Signer(row.hash, discover.perps_replay.PROXY), polymarket.BloodKeccak, std.sys.Random.Fixed, std.sys.Clock.Test } {
         std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
         provide { Replay(row.clone(), malformed) } {
             let outcome = try command(row)
