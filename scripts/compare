@@ -198,3 +198,10 @@ node scripts/data.mjs "$ts" > build/ts-data.txt
 blood --frozen run discover.data.main > build/blood-data.txt
 diff -u build/ts-data.txt build/py-data.txt
 diff -u build/ts-data.txt build/blood-data.txt
+
+(cd "$ts" && node_modules/.bin/tsup packages/client/src/actions/{account,orders/cancel,order-heartbeats}.ts packages/client/src/hmac.ts --format esm --out-dir .compare/account --no-dts)
+node scripts/account.mjs "$ts" > build/ts-account.txt
+"$py/.venv/bin/python" scripts/account.py > build/py-account.txt
+blood --frozen run discover.account.main > build/blood-account.txt
+diff -u build/ts-account.txt build/py-account.txt
+diff -u build/ts-account.txt build/blood-account.txt

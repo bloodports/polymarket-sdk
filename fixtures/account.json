@@ -1,0 +1,575 @@
+[
+  {
+    "operation": "fetchClosedOnlyMode",
+    "params": {},
+    "method": "GET",
+    "target": "/auth/ban-status/closed-only",
+    "body": "",
+    "response": {
+      "closed_only": true
+    },
+    "expected": "true"
+  },
+  {
+    "operation": "fetchBalanceAllowance",
+    "params": {
+      "assetType": "COLLATERAL"
+    },
+    "method": "GET",
+    "target": "/balance-allowance?asset_type=COLLATERAL&signature_type=3",
+    "body": "",
+    "response": {
+      "balance": "18446744073709551616",
+      "allowances": {
+        "0x1111111111111111111111111111111111111111": "999"
+      }
+    },
+    "expected": "18446744073709551616 999"
+  },
+  {
+    "operation": "fetchBalanceAllowance",
+    "params": {
+      "assetType": "CONDITIONAL",
+      "assetId": "3"
+    },
+    "method": "GET",
+    "target": "/balance-allowance?asset_type=CONDITIONAL&token_id=3&signature_type=3",
+    "body": "",
+    "response": {
+      "balance": "18446744073709551616",
+      "allowances": {
+        "0x1111111111111111111111111111111111111111": "999"
+      }
+    },
+    "expected": "18446744073709551616 999"
+  },
+  {
+    "operation": "fetchBalanceAllowance",
+    "params": {
+      "assetType": "CONDITIONAL-V2"
+    },
+    "method": "GET",
+    "target": "/balance-allowance?asset_type=CONDITIONAL-V2&signature_type=3",
+    "body": "",
+    "response": {
+      "balance": "18446744073709551616",
+      "allowances": {
+        "0x1111111111111111111111111111111111111111": "999"
+      }
+    },
+    "expected": "18446744073709551616 999"
+  },
+  {
+    "operation": "listOpenOrders",
+    "params": {
+      "id": "a",
+      "assetId": "3",
+      "market": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "cursor": "YQ=="
+    },
+    "method": "GET",
+    "target": "/data/orders?asset_id=3&id=a&market=0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&next_cursor=YQ%3D%3D",
+    "body": "",
+    "response": {
+      "next_cursor": "LTE=",
+      "data": [
+        {
+          "asset_id": "3",
+          "created_at": "1777996829000",
+          "expiration": "0",
+          "id": "a",
+          "maker_address": "0x1111111111111111111111111111111111111111",
+          "market": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "order_type": "GTC",
+          "original_size": "2",
+          "outcome": "Yes",
+          "owner": "fixture",
+          "price": "0.4",
+          "side": "BUY",
+          "size_matched": "1.25",
+          "status": "LIVE",
+          "associate_trades": [
+            "t"
+          ]
+        }
+      ],
+      "count": 1,
+      "limit": 100
+    },
+    "expected": "a 3 0.4 1.25 t"
+  },
+  {
+    "operation": "fetchOrder",
+    "params": {
+      "orderId": "a"
+    },
+    "method": "GET",
+    "target": "/data/order/a",
+    "body": "",
+    "response": {
+      "asset_id": "3",
+      "created_at": "1777996829000",
+      "expiration": "0",
+      "id": "a",
+      "maker_address": "0x1111111111111111111111111111111111111111",
+      "market": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "order_type": "GTC",
+      "original_size": "2",
+      "outcome": "Yes",
+      "owner": "fixture",
+      "price": "0.4",
+      "side": "BUY",
+      "size_matched": "1.25",
+      "status": "LIVE",
+      "associate_trades": [
+        "t"
+      ]
+    },
+    "expected": "a 3 0.4 1.25 t"
+  },
+  {
+    "operation": "listWalletOpenOrders",
+    "params": {
+      "assetId": "3",
+      "signerAddresses": [
+        "0x2222222222222222222222222222222222222222"
+      ],
+      "cursor": "YQ=="
+    },
+    "method": "GET",
+    "target": "/data/wallet-open-orders?asset_id=3&session_keys=0x2222222222222222222222222222222222222222&cursor=YQ%3D%3D",
+    "body": "",
+    "response": {
+      "next_cursor": "",
+      "data": [
+        {
+          "asset_id": "3",
+          "created_at": "1777996829000",
+          "expiration": "0",
+          "id": "a",
+          "maker_address": "0x1111111111111111111111111111111111111111",
+          "market": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "order_type": "GTC",
+          "original_size": "2",
+          "outcome": "Yes",
+          "owner": "",
+          "price": "0.4",
+          "side": "BUY",
+          "size_matched": "1.25",
+          "status": "LIVE",
+          "associate_trades": [
+            "t"
+          ],
+          "signer_address": "0x2222222222222222222222222222222222222222"
+        }
+      ]
+    },
+    "expected": "a 0x2222222222222222222222222222222222222222 0x1111111111111111111111111111111111111111"
+  },
+  {
+    "operation": "listAccountTrades",
+    "params": {
+      "after": "10",
+      "assetId": "3",
+      "before": "50",
+      "id": "t",
+      "makerAddress": "0x1111111111111111111111111111111111111111",
+      "market": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "cursor": "YQ=="
+    },
+    "method": "GET",
+    "target": "/data/trades?after=10&asset_id=3&before=50&id=t&maker_address=0x1111111111111111111111111111111111111111&market=0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&next_cursor=YQ%3D%3D",
+    "body": "",
+    "response": {
+      "next_cursor": "LTE=",
+      "data": [
+        {
+          "asset_id": "3",
+          "bucket_index": 0,
+          "fee_rate_bps": "0",
+          "id": "t",
+          "last_update": "1777996831",
+          "maker_address": "0x1111111111111111111111111111111111111111",
+          "maker_orders": [
+            {
+              "asset_id": "3",
+              "fee_rate_bps": "",
+              "maker_address": "0x1111111111111111111111111111111111111111",
+              "matched_amount": "1.0",
+              "order_id": "a",
+              "outcome": "Yes",
+              "owner": "other",
+              "price": "0.4",
+              "side": "BUY"
+            }
+          ],
+          "market": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "match_time": "1777996829",
+          "match_time_micro": "1777996829000042",
+          "outcome": "Yes",
+          "owner": "sample",
+          "price": "0.4",
+          "side": "SELL",
+          "size": "1",
+          "status": "MATCHED",
+          "taker_order_id": "b",
+          "trader_side": "TAKER",
+          "transaction_hash": ""
+        }
+      ],
+      "count": 1,
+      "limit": 100
+    },
+    "expected": "t 3 1777996829000042 a"
+  },
+  {
+    "operation": "fetchNotifications",
+    "params": {},
+    "method": "GET",
+    "target": "/notifications?signature_type=3",
+    "body": "",
+    "response": [
+      {
+        "type": 1,
+        "id": 42,
+        "timestamp": "1777996829123",
+        "owner": "sample",
+        "payload": {
+          "asset_id": "1343197538147866997676250008839231694243646439454152539053",
+          "market": "0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "matched_size": "10",
+          "order_id": "sample",
+          "original_size": "100",
+          "outcome": "YES",
+          "outcome_index": 0,
+          "price": "0.6",
+          "remaining_size": "90",
+          "side": "SELL",
+          "transaction_hash": "",
+          "type": "GTC"
+        }
+      }
+    ],
+    "expected": "42"
+  },
+  {
+    "operation": "dropNotifications",
+    "params": {
+      "ids": [
+        "42",
+        "43"
+      ]
+    },
+    "method": "DELETE",
+    "target": "/notifications?ids=42%2C43&signature_type=3",
+    "body": "",
+    "response": null,
+    "expected": "empty"
+  },
+  {
+    "operation": "fetchOrderScoring",
+    "params": {
+      "orderId": "a+b"
+    },
+    "method": "GET",
+    "target": "/order-scoring?order_id=a%2Bb",
+    "body": "",
+    "response": {
+      "scoring": false
+    },
+    "expected": "false"
+  },
+  {
+    "operation": "fetchOrdersScoring",
+    "params": {
+      "orderIds": [
+        "a\"b",
+        "c"
+      ]
+    },
+    "method": "POST",
+    "target": "/orders-scoring",
+    "body": "[\"a\\\"b\",\"c\"]",
+    "response": {
+      "a\"b": true,
+      "c": false
+    },
+    "expected": "true false"
+  },
+  {
+    "operation": "fetchRewardPercentages",
+    "params": {},
+    "method": "GET",
+    "target": "/rewards/user/percentages?signature_type=3",
+    "body": "",
+    "response": {
+      "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": 5.5
+    },
+    "expected": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 5.5"
+  },
+  {
+    "operation": "listUserEarningsForDay",
+    "params": {
+      "date": "2026-12-27",
+      "cursor": "YQ=="
+    },
+    "method": "GET",
+    "target": "/rewards/user?date=2026-12-27&signature_type=3&next_cursor=YQ%3D%3D",
+    "body": "",
+    "response": {
+      "next_cursor": "LTE=",
+      "data": [
+        {
+          "asset_address": "0x2222222222222222222222222222222222222222",
+          "asset_rate": 1,
+          "earnings": "4.2",
+          "maker_address": "0x1111111111111111111111111111111111111111",
+          "condition_id": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "date": 1798329600000
+        }
+      ],
+      "count": 1,
+      "limit": 100
+    },
+    "expected": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 4.2"
+  },
+  {
+    "operation": "fetchTotalEarningsForUserForDay",
+    "params": {
+      "date": "2026-12-27",
+      "sponsored": true
+    },
+    "method": "GET",
+    "target": "/rewards/user/total?date=2026-12-27&signature_type=3&sponsored=true",
+    "body": "",
+    "response": [
+      {
+        "asset_address": "0x2222222222222222222222222222222222222222",
+        "asset_rate": 1,
+        "earnings": "4.2",
+        "maker_address": "0x1111111111111111111111111111111111111111",
+        "condition_id": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "date": 1798329600000,
+        "native_earnings": "4",
+        "sponsored_earnings": 0.2
+      }
+    ],
+    "expected": "4.2 4 0.2"
+  },
+  {
+    "operation": "listUserEarningsAndMarketsConfig",
+    "params": {
+      "date": "2026-12-27",
+      "noCompetition": false,
+      "orderBy": "volume",
+      "pageSize": 10,
+      "position": "ASC",
+      "cursor": "YQ=="
+    },
+    "method": "GET",
+    "target": "/rewards/user/markets?date=2026-12-27&signature_type=3&no_competition=false&order_by=volume&page_size=10&position=ASC&next_cursor=YQ%3D%3D",
+    "body": "",
+    "response": {
+      "next_cursor": "LTE=",
+      "data": [
+        {
+          "condition_id": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "earning_percentage": 5.5,
+          "earnings": [
+            {
+              "asset_address": "0x2222222222222222222222222222222222222222",
+              "asset_rate": 1,
+              "earnings": "4.2",
+              "maker_address": "0x1111111111111111111111111111111111111111",
+              "condition_id": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "date": 1798329600000
+            }
+          ],
+          "event_slug": "fixture",
+          "image": "",
+          "maker_address": "0x1111111111111111111111111111111111111111",
+          "market_competitiveness": 1.5,
+          "market_slug": "test",
+          "question": "Question?",
+          "rewards_config": [],
+          "rewards_max_spread": 2,
+          "rewards_min_size": "15",
+          "tokens": []
+        }
+      ],
+      "count": 1,
+      "limit": 100
+    },
+    "expected": "5.5 4.2"
+  },
+  {
+    "operation": "cancelOrder",
+    "params": {
+      "orderId": "a\"b"
+    },
+    "method": "DELETE",
+    "target": "/order",
+    "body": "{\"orderID\":\"a\\\"b\"}",
+    "response": {
+      "canceled": [
+        "a"
+      ],
+      "not_canceled": {
+        "b": "filled"
+      }
+    },
+    "expected": "a b filled"
+  },
+  {
+    "operation": "cancelOrders",
+    "params": {
+      "orderIds": [
+        "a",
+        "b"
+      ]
+    },
+    "method": "DELETE",
+    "target": "/orders",
+    "body": "[\"a\",\"b\"]",
+    "response": {
+      "canceled": [
+        "a"
+      ],
+      "not_canceled": {
+        "b": "filled"
+      }
+    },
+    "expected": "a b filled"
+  },
+  {
+    "operation": "cancelAll",
+    "params": {},
+    "method": "DELETE",
+    "target": "/cancel-all",
+    "body": "",
+    "response": {
+      "canceled": [
+        "a"
+      ],
+      "not_canceled": {
+        "b": "filled"
+      }
+    },
+    "expected": "a b filled"
+  },
+  {
+    "operation": "cancelMarketOrders",
+    "params": {
+      "market": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "method": "DELETE",
+    "target": "/cancel-market-orders",
+    "body": "{\"market\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}",
+    "response": {
+      "canceled": [
+        "a"
+      ],
+      "not_canceled": {
+        "b": "filled"
+      }
+    },
+    "expected": "a b filled"
+  },
+  {
+    "operation": "cancelMarketOrders",
+    "params": {
+      "assetId": "3"
+    },
+    "method": "DELETE",
+    "target": "/cancel-market-orders",
+    "body": "{\"asset_id\":\"3\"}",
+    "response": {
+      "canceled": [
+        "a"
+      ],
+      "not_canceled": {
+        "b": "filled"
+      }
+    },
+    "expected": "a b filled"
+  },
+  {
+    "operation": "cancelMarketOrders",
+    "params": {
+      "assetId": "3",
+      "market": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "method": "DELETE",
+    "target": "/cancel-market-orders",
+    "body": "{\"asset_id\":\"3\",\"market\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}",
+    "response": {
+      "canceled": [
+        "a"
+      ],
+      "not_canceled": {
+        "b": "filled"
+      }
+    },
+    "expected": "a b filled"
+  },
+  {
+    "operation": "cancelWalletOrders",
+    "params": {
+      "orderIds": [
+        "0x1111111111111111111111111111111111111111111111111111111111111111"
+      ]
+    },
+    "method": "DELETE",
+    "target": "/cancel-wallet-orders",
+    "body": "{\"order_ids\":[\"0x1111111111111111111111111111111111111111111111111111111111111111\"]}",
+    "response": {
+      "canceled": [
+        "a"
+      ],
+      "not_canceled": {
+        "b": "filled"
+      }
+    },
+    "expected": "a b filled"
+  },
+  {
+    "operation": "cancelAllWalletOrders",
+    "params": {},
+    "method": "DELETE",
+    "target": "/cancel-wallet-orders",
+    "body": "{\"all\":true}",
+    "response": {
+      "canceled": [
+        "a"
+      ],
+      "not_canceled": {
+        "b": "filled"
+      }
+    },
+    "expected": "a b filled"
+  },
+  {
+    "operation": "sendOrderHeartbeat",
+    "params": {},
+    "method": "POST",
+    "target": "/v1/heartbeats",
+    "body": "{\"heartbeat_id\":\"\"}",
+    "response": {
+      "heartbeat_id": "h-2"
+    },
+    "expected": "h-2"
+  },
+  {
+    "operation": "sendOrderHeartbeat",
+    "params": {
+      "heartbeatId": "h-1"
+    },
+    "method": "POST",
+    "target": "/v1/heartbeats",
+    "body": "{\"heartbeat_id\":\"h-1\"}",
+    "response": {
+      "heartbeat_id": "h-2"
+    },
+    "expected": "h-2"
+  }
+]

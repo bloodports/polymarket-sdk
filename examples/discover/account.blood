@@ -1,0 +1,194 @@
+namespace discover.account
+
+priv fn need<T: std.Clone>(value: Option<T>) -> T fails { polymarket.Error } {
+    let .Some(v) = value else { fail .Schema("absent projection") }
+    v.clone()
+}
+priv fn read(n: std.json.DocNode, key: str) -> str fails { polymarket.Error } {
+    let .Some(node) = n.get(key) else { fail .Schema("fixture field") }
+    need(node.as_str())?
+}
+// Public, synthetic example input shared with py-sdk/tests/unit/test_hmac.py.
+// There is no network provider in this comparison.
+priv fn synthetic(input: str) -> str {
+    std.enc.base64_str(std.crypto.hmac_sha256("test-secret", input), .Url)
+}
+
+priv layer Signed(input: str): polymarket.AccountSigner {
+    fn authorize(timestamp_s: u64, payload: str) -> polymarket.Authorization fails { polymarket.Error } {
+        if timestamp_s != 1700000000 || payload != input { fail .Signing }
+        polymarket.Authorization {
+            address: polymarket.Address.parse("0x1111111111111111111111111111111111111111")?,
+            api_key: std.Redacted.new("fixture"), passphrase: std.Redacted.new("fixture"),
+            signature: std.Redacted.new(synthetic(payload)),
+        }
+    }
+}
+
+priv struct Request {
+    op: str, target: str, method: str, body: str, input: str,
+}
+priv layer Offline(request: Request, response: str): polymarket.AccountHttp, polymarket.AccountCommands, polymarket.ScoringHttp {
+    fn get(target: str, timestamp_s: u64, auth: polymarket.Authorization) -> polymarket.Response fails { polymarket.Error } {
+        if request.method != "GET" || target != request.target { fail .Transport("unexpected account path $target") }
+        if timestamp_s != 1700000000 || !auth.signature.eq_str(synthetic(request.input)) { fail .Signing }
+        polymarket.Response { status: 200, body: response.clone() }
+    }
+    fn scores(body: str, timestamp_s: u64, auth: polymarket.Authorization) -> polymarket.Response fails { polymarket.Error } {
+        if request.method != "POST" || request.body != body { fail .Transport("unexpected scoring request") }
+        if timestamp_s != 1700000000 || !auth.signature.eq_str(synthetic(request.input)) { fail .Signing }
+        polymarket.Response { status: 200, body: response.clone() }
+    }
+    fn send(r: polymarket.AuthorizedRequest) -> polymarket.Response fails { polymarket.Error } {
+        let method: polymarket.Method = if request.method == "POST" { .Post } else { .Delete }
+        if r.method != method || r.target != request.target || !r.body.eq_str(request.body) {
+            fail .Transport("unexpected signed command")
+        }
+        if r.timestamp_s != 1700000000 || !r.auth.signature.eq_str(synthetic(request.input)) { fail .Signing }
+        polymarket.Response { status: 200, body: response.clone() }
+    }
+}
+
+priv fn canceled(r: polymarket.Cancellation) -> str {
+    "${r.canceled[0]} ${r.not_canceled[0].id} ${r.not_canceled[0].reason}"
+}
+
+priv fn order(value: polymarket.OpenOrder) -> str {
+    "${value.id} ${value.asset_id.text()} ${value.price.text()} ${value.size_matched.text()} ${value.trades[0]}"
+}
+priv fn item<T: std.Clone>(page: polymarket.Page<T>) -> T fails { polymarket.Error } {
+    if page.next.is_some() || page.items.len() != 1 { fail .Schema("nonterminal page") }
+    page.items[0].clone()
+}
+
+priv fn call(request: Request) -> str needs { polymarket.AccountSigner, polymarket.AccountHttp, polymarket.AccountCommands, polymarket.ScoringHttp, std.sys.Clock } fails { polymarket.Error } {
+    let c = polymarket.ConditionId.parse("0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")?
+    let owner = polymarket.Address.parse("0x1111111111111111111111111111111111111111")?
+    let signer = polymarket.Address.parse("0x2222222222222222222222222222222222222222")?
+    let id = polymarket.AssetId.parse("3")?
+    let date = std.time.date(2026, 12, 27) catch { _ => fail .Invalid("date") }
+    let wallet = polymarket.Wallet { signer: owner.clone(), funder: signer.clone(), kind: .Deposit }
+    match request.op {
+        "cancelOrder" => canceled(polymarket.cancel_order("a\"b")?),
+        "cancelOrders" => canceled(polymarket.cancel_orders(["a", "b"])?),
+        "cancelAll" => canceled(polymarket.cancel_all()?),
+        "cancelMarketOrders" => {
+            let scope: polymarket.CancelScope = if !request.body.contains("asset_id") {
+                .Market(c)
+            } else if !request.body.contains("market") { .Asset(id) }
+            else { .Both { market: c, asset_id: id } }
+            canceled(polymarket.cancel_market_orders(scope)?)
+        },
+        "cancelWalletOrders" => {
+            let hashes: Vec<str> = ["0x1111111111111111111111111111111111111111111111111111111111111111"]
+            canceled(polymarket.cancel_wallet_orders(wallet, hashes)?)
+        },
+        "cancelAllWalletOrders" => canceled(polymarket.cancel_all_wallet_orders(wallet)?),
+        "sendOrderHeartbeat" => {
+            if request.body.contains("h-1") { polymarket.send_order_heartbeat("h-1")? }
+            else { polymarket.send_order_heartbeat()? }
+        },
+        "fetchClosedOnlyMode" => "${polymarket.closed_only()?}",
+        "fetchBalanceAllowance" => {
+            let query = if request.target.contains("CONDITIONAL-V2") {
+                polymarket.BalanceQuery { asset_type: .ConditionalV2 }
+            } else if request.target.contains("CONDITIONAL") {
+                polymarket.BalanceQuery { asset_type: .Conditional, asset_id: .Some(id) }
+            } else { polymarket.BalanceQuery { asset_type: .Collateral } }
+            let funds = query.fetch(.Deposit)?
+            "${funds.units} ${funds.allowances[0].units}"
+        },
+        "listOpenOrders" => order(item(polymarket.open_orders(
+            asset_id: .Some(id), condition_id: .Some(c), id: .Some("a"), cursor: .Some("YQ=="),
+        )?)?),
+        "fetchOrder" => order(polymarket.require_order("a")?),
+        "listWalletOpenOrders" => {
+            let o = item(polymarket.wallet_orders(
+                .Deposit, asset_id: .Some(id), session_keys: .Some([signer]), cursor: .Some("YQ=="),
+            )?)?
+            "${o.order.id} ${o.signer.text()} ${o.maker.text()}"
+        },
+        "listAccountTrades" => {
+            let t = item(polymarket.account_trades(
+                after: .Some("10"), asset_id: .Some(id), before: .Some("50"), id: .Some("t"),
+                maker: .Some(owner), condition_id: .Some(c), cursor: .Some("YQ=="),
+            )?)?
+            "${t.id} ${t.asset_id.text()} ${t.matched_at.ns / 1000} ${t.maker_orders[0].order_id}"
+        },
+        "fetchNotifications" => "${polymarket.notifications(.Deposit)?[0].id}",
+        "dropNotifications" => {
+            polymarket.drop_notifications(.Deposit, [42, 43])?
+            "empty"
+        },
+        "fetchOrderScoring" => {
+            let scoring = polymarket.order_scoring("a+b")?
+            "$scoring"
+        },
+        "fetchOrdersScoring" => {
+            let scores = polymarket.orders_scoring(["a\"b", "c"])?
+            "${scores[0].scoring} ${scores[1].scoring}"
+        },
+        "fetchRewardPercentages" => {
+            let v = polymarket.reward_percentages(.Deposit)?[0]
+            "${v.condition_id.text()} ${v.percentage.text()}"
+        },
+        "listUserEarningsForDay" => {
+            let e = item(polymarket.earnings_for_day(.Deposit, date, .Some("YQ=="))?)?
+            "${e.condition_id.text()} ${e.value.earnings.text()}"
+        },
+        "fetchTotalEarningsForUserForDay" => {
+            let e = polymarket.total_earnings(.Deposit, date, .Some(true))?[0]
+            "${e.value.earnings.text()} ${need(e.native_earnings)?.text()} ${need(e.sponsored)?.text()}"
+        },
+        "listUserEarningsAndMarketsConfig" => {
+            let e = item(polymarket.market_earnings(
+                .Deposit, date, no_competition: .Some(false), order_by: .Some("volume"), limit: 10,
+                position: .Some("ASC"), cursor: .Some("YQ=="),
+            )?)?
+            "${e.percentage.text()} ${e.earnings[0].earnings.text()}"
+        },
+        _ => fail .Invalid("account action"),
+    }
+}
+
+priv fn project(request: Request, response: str) -> str fails { polymarket.Error } {
+    provide { Signed(request.input.clone()), Offline(request.clone(), response.clone()), std.sys.Clock.Test } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        return call(request)?
+    }
+}
+
+pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let raw = std.sys.Fs.read_text("fixtures/account.json")?
+    let doc = std.json.Doc.parse(raw) catch { _ => fail .Schema("account fixtures") }
+    let rows = doc.root()
+    let it = rows.elems()
+    let lines = ""
+    while it.next(rows) is .Some(row) {
+        let op = read(row, "operation")?
+        let target = read(row, "target")?
+        let method = read(row, "method")?
+        let body = read(row, "body")?
+        let path = target[0..target.find("?") ?? target.len()]
+        let input = "1700000000$method$path$body"
+        let request = Request { op: op.clone(), method: method.clone(), target, body, input: input.clone() }
+        let .Some(n) = row.get("response") else { fail .Schema("response") }
+        let response = std.bytes.to_str(n.raw_bytes()) catch { _ => fail .Schema("response bytes") }
+        let result = project(request, response)?
+        if result != read(row, "expected")? { fail .Schema("mismatched $op: $result") }
+        if op != "dropNotifications" && !((try project(request, "false")) is .Err(.Schema(_))) {
+            fail .Schema("accepted invalid account response")
+        }
+        if op == "fetchOrder" && (try project(request, "null")) != .Err(.AccountStatus(404)) {
+            fail .Schema("missing order")
+        }
+        lines.push("$op $result ${synthetic(input)}\n")
+    }
+    lines
+}
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } { std.sys.Stdio.write_out(cases()?)? }
+}
+test "account actions reject malformed responses and sign exactly the bytes sent" {
+    provide { std.sys.Host } { assert !cases()?.is_empty() }
+}
