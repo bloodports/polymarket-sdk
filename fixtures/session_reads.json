@@ -1,0 +1,706 @@
+[
+  {
+    "operation": "fetchBalances",
+    "params": {},
+    "requests": [
+      {
+        "target": "/v1/account/balances",
+        "response": [
+          {
+            "asset": "USDC",
+            "balance": "100.00000000000000001",
+            "value": "98.700"
+          }
+        ]
+      }
+    ],
+    "expected": "USDC 100.00000000000000001 98.700"
+  },
+  {
+    "operation": "fetchPortfolio",
+    "params": {},
+    "requests": [
+      {
+        "target": "/v1/account/portfolio",
+        "response": {
+          "positions": [
+            {
+              "instrument_id": 7,
+              "symbol": "BTC",
+              "size": "-3.0",
+              "entry_price": "90",
+              "leverage": 4,
+              "cross": false,
+              "initial_margin": "80",
+              "maintenance_margin": "30",
+              "position_value": "-270",
+              "liquidation_price": "110",
+              "unrealized_pnl": "-0.1234",
+              "return_on_equity": "-0.01",
+              "cumulative_funding": "-5",
+              "adl_index": 3
+            }
+          ],
+          "margin": {
+            "total_account_value": "120",
+            "available_order_margin": "40",
+            "total_initial_margin": "80",
+            "total_maintenance_margin": "30",
+            "total_position_value": "270"
+          },
+          "withdrawable": "35",
+          "in_liquidation": false,
+          "fee_tier": 2,
+          "timestamp": 800
+        }
+      }
+    ],
+    "expected": "-3.0 -0.1234 40 35"
+  },
+  {
+    "operation": "fetchStats",
+    "params": {},
+    "requests": [
+      {
+        "target": "/v1/account/stats",
+        "response": {
+          "volume_7d": "10000",
+          "taker_volume_7d": "8000",
+          "maker_volume_7d": "2000",
+          "account_maker_share_7d": "0.005",
+          "entity_id": 21
+        }
+      }
+    ],
+    "expected": "10000 8000 21"
+  },
+  {
+    "operation": "fetchAccountConfig",
+    "params": {
+      "instrumentId": 7
+    },
+    "requests": [
+      {
+        "target": "/v1/account/config?instrument_id=7",
+        "response": [
+          {
+            "instrument_id": 7,
+            "leverage": 2,
+            "cross": true
+          }
+        ]
+      }
+    ],
+    "expected": "7 2 true"
+  },
+  {
+    "operation": "fetchOpenOrders",
+    "params": {
+      "instrumentId": 7
+    },
+    "requests": [
+      {
+        "target": "/v1/account/open-orders?instrument_id=7",
+        "response": [
+          {
+            "order_id": 21,
+            "instrument_id": 7,
+            "buy": true,
+            "price": "70.1",
+            "quantity": "2.30",
+            "tif": "gtc",
+            "post_only": false,
+            "ro": true,
+            "status": "open",
+            "resting_quantity": "1.0",
+            "filled_quantity": "1.30",
+            "created_timestamp": 9,
+            "updated_timestamp": 10,
+            "tpsl": {
+              "kind": "sl",
+              "scope": "position",
+              "trp": "70",
+              "trail_active": false
+            },
+            "builder": {
+              "address": "0x0000000000000000000000000000000000000002",
+              "fee_rate": "0.001"
+            }
+          }
+        ]
+      }
+    ],
+    "expected": "21 open 70.1 1.0"
+  },
+  {
+    "operation": "fetchOrders",
+    "params": {
+      "orderId": 21,
+      "start": 8,
+      "end": 22
+    },
+    "requests": [
+      {
+        "target": "/v1/account/orders?order_id=21&end_timestamp=22&start_timestamp=8",
+        "response": [
+          {
+            "order_id": 21,
+            "instrument_id": 7,
+            "buy": true,
+            "price": "70.1",
+            "quantity": "2.30",
+            "tif": "gtc",
+            "post_only": false,
+            "ro": true,
+            "status": "partial",
+            "resting_quantity": "1.0",
+            "filled_quantity": "1.30",
+            "created_timestamp": 9,
+            "updated_timestamp": 10,
+            "tpsl": {
+              "kind": "sl",
+              "scope": "position",
+              "trp": "70",
+              "trail_active": false
+            },
+            "builder": {
+              "address": "0x0000000000000000000000000000000000000002",
+              "fee_rate": "0.001"
+            }
+          }
+        ]
+      }
+    ],
+    "expected": "21 partial 70.1 1.0"
+  },
+  {
+    "operation": "fetchAutoCancelStatus",
+    "params": {},
+    "requests": [
+      {
+        "target": "/v1/account/auto-cancel",
+        "response": {
+          "deadline": 0,
+          "triggered": 3,
+          "daily_limit": 10,
+          "next_reset": 800
+        }
+      }
+    ],
+    "expected": "3 10 800"
+  },
+  {
+    "operation": "fetchTwaps",
+    "params": {},
+    "requests": [
+      {
+        "target": "/v1/account/twaps",
+        "response": [
+          {
+            "twid": 20,
+            "iid": 7,
+            "buy": false,
+            "qty": "30",
+            "fill": "3",
+            "dur": 300000,
+            "ivl": 30000,
+            "rnd": true,
+            "slip_bps": 200,
+            "min_px": "10",
+            "max_px": "20",
+            "ro": false,
+            "st": "running",
+            "slices": 1,
+            "slice_count": 10,
+            "sts": 1,
+            "ets": 300001,
+            "cts": 1
+          }
+        ]
+      }
+    ],
+    "expected": "20 30 30000"
+  },
+  {
+    "operation": "fetchChases",
+    "params": {},
+    "requests": [
+      {
+        "target": "/v1/account/chases",
+        "response": [
+          {
+            "chid": 50,
+            "iid": 7,
+            "buy": false,
+            "qty": "20",
+            "fill": "0",
+            "lim": "9",
+            "max_dist": "1",
+            "max_dist_bps": 50,
+            "po": true,
+            "ro": false,
+            "reference_price": "14",
+            "reprices": 2,
+            "post_only_rejections": 0,
+            "cts": 2
+          }
+        ]
+      }
+    ],
+    "expected": "50 20 2"
+  },
+  {
+    "operation": "fetchPositionSnapshots",
+    "params": {
+      "activeInstrumentIds": [
+        0,
+        1
+      ],
+      "historyFills": [
+        {
+          "instrumentId": 7,
+          "tradeId": "18446744073709551615",
+          "timestamp": 1234
+        }
+      ]
+    },
+    "requests": [
+      {
+        "target": "/v1/account/credentials",
+        "response": {
+          "address": "0x0000000000000000000000000000000000000001",
+          "keys": []
+        }
+      },
+      {
+        "target": "/v1/info/position-snapshots",
+        "body": "{\"address\":\"0x0000000000000000000000000000000000000001\",\"active_instrument_ids\":[0,1],\"history_fills\":[{\"instrument_id\":7,\"trade_id\":\"18446744073709551615\",\"timestamp\":1234}]}",
+        "response": {
+          "history_as_of_at": 1234,
+          "active": [
+            {
+              "instrument_id": 0,
+              "status": "history_pending"
+            },
+            {
+              "instrument_id": 1,
+              "status": "history_pending"
+            }
+          ],
+          "history": [
+            {
+              "instrument_id": 7,
+              "trade_id": "18446744073709551615",
+              "status": "ok",
+              "snapshot": {
+                "position_cycle_id": "opaque:cycle",
+                "side": "long",
+                "started_at": 0,
+                "as_of_at": 1234,
+                "is_closed": true,
+                "size_after": "0",
+                "entry_price": "100.000000000000000001",
+                "as_of_price": "120",
+                "pnl": "20.000000000000000001",
+                "pnl_percent": "0.20000000000000002",
+                "leverage": 3,
+                "chart": {
+                  "candles": [
+                    {
+                      "position": 0.5,
+                      "open": 100,
+                      "high": 120,
+                      "low": 99,
+                      "close": 120
+                    }
+                  ],
+                  "markers": [
+                    {
+                      "position": 1,
+                      "kind": "decrease"
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "expected": "18446744073709551615 0.20000000000000002 3"
+  },
+  {
+    "operation": "listFills",
+    "params": {
+      "instrumentId": 7,
+      "start": 2,
+      "end": 22,
+      "sort": "desc"
+    },
+    "requests": [
+      {
+        "target": "/v1/account/fills?start_timestamp=2&end_timestamp=22&instrument_id=7&sort=desc",
+        "response": {
+          "data": [
+            {
+              "trade_id": 41234567,
+              "order_id": 21,
+              "instrument_id": 7,
+              "side": "long",
+              "price": "65",
+              "quantity": "1",
+              "taker": false,
+              "fee": "-0.000000000000000029",
+              "builder_fee": "0.000000000000000001",
+              "fee_asset": "USDC",
+              "previous_size": "-4",
+              "previous_entry_price": "90",
+              "pnl": "25",
+              "liquidation": true,
+              "adl": false,
+              "liquidation_details": {
+                "mark": "65.0001",
+                "method": "market"
+              },
+              "timestamp": 16,
+              "hash": "0x"
+            }
+          ],
+          "more": true
+        }
+      }
+    ],
+    "expected": "41234567 -0.000000000000000028 25"
+  },
+  {
+    "operation": "listNotifications",
+    "params": {
+      "limit": 2,
+      "sinceSeq": 80
+    },
+    "requests": [
+      {
+        "target": "/v1/account/notifications?limit=2&since_seq=80",
+        "response": {
+          "items": [
+            {
+              "ts": 42,
+              "read_at": null,
+              "notification": {
+                "type": "liquidation_warning",
+                "id": "01950000-1234-7123-8123-000000000001",
+                "margin_type": "cross",
+                "mark_price": "80000.123",
+                "affected_instruments": [
+                  1,
+                  3
+                ],
+                "instrument_id": null
+              }
+            }
+          ],
+          "unread": 2,
+          "durable_source_seq": 87,
+          "has_more": true,
+          "next_cursor": "nxt"
+        }
+      }
+    ],
+    "expected": "01950000-1234-7123-8123-000000000001 42"
+  },
+  {
+    "operation": "fetchUnreadNotificationsCount",
+    "params": {},
+    "requests": [
+      {
+        "target": "/v1/account/notifications?limit=1",
+        "response": {
+          "items": [],
+          "unread": 2,
+          "durable_source_seq": 87,
+          "has_more": false,
+          "next_cursor": null
+        }
+      }
+    ],
+    "expected": "2"
+  },
+  {
+    "operation": "markNotificationsRead",
+    "params": {
+      "ids": [
+        "01950000-1234-7123-8123-000000000001",
+        "01950000-1234-7123-8123-000000000002"
+      ]
+    },
+    "requests": [
+      {
+        "target": "/v1/account/notifications/read",
+        "body": "{\"ids\":[\"01950000-1234-7123-8123-000000000001\",\"01950000-1234-7123-8123-000000000002\"]}",
+        "response": {
+          "status": "ok"
+        }
+      }
+    ],
+    "expected": "ok"
+  },
+  {
+    "operation": "fetchBuilderApprovals",
+    "params": {
+      "builder": "0x0000000000000000000000000000000000000002"
+    },
+    "requests": [
+      {
+        "target": "/v1/account/builder-approvals?builder=0x0000000000000000000000000000000000000002",
+        "response": {
+          "data": [
+            {
+              "trader": "0x0000000000000000000000000000000000000001",
+              "builder": "0x0000000000000000000000000000000000000002",
+              "max_fee_rate": "0.001",
+              "approval_version": 4,
+              "timestamp": 8,
+              "sequence": 9
+            }
+          ]
+        }
+      }
+    ],
+    "expected": "0.001 4"
+  },
+  {
+    "operation": "listBuilderEarnings",
+    "params": {
+      "start": 0,
+      "end": 500,
+      "asOfSequence": 99
+    },
+    "requests": [
+      {
+        "target": "/v1/account/builder-earnings?start_timestamp=0&end_timestamp=500&as_of_sequence=99",
+        "response": {
+          "start_timestamp": 0,
+          "end_timestamp": 500,
+          "as_of_sequence": 99,
+          "data": [
+            {
+              "earning_id": "earn-1",
+              "trade_id": 2,
+              "order_id": 5,
+              "instrument_id": 7,
+              "trader": "0x0000000000000000000000000000000000000001",
+              "buy": false,
+              "price": "80000",
+              "quantity": "0.01",
+              "side": "maker",
+              "timestamp": 50,
+              "sequence": 97,
+              "notional": "800",
+              "fee_asset": "USDC",
+              "fee": "-0.01",
+              "builder_fee": "0.02",
+              "total_fee": "0.01",
+              "fee_rate": "0.000025"
+            }
+          ],
+          "more": true,
+          "cursor": "A/B="
+        }
+      }
+    ],
+    "expected": "earn-1 0.01 0.02"
+  },
+  {
+    "operation": "fetchBuilderEarningsSummary",
+    "params": {},
+    "requests": [
+      {
+        "target": "/v1/account/builder-earnings-summary",
+        "response": {
+          "start_timestamp": 0,
+          "end_timestamp": 500,
+          "as_of_sequence": 99,
+          "data": [
+            {
+              "fee_asset": "USDC",
+              "fill_count": 1,
+              "notional": "800",
+              "builder_fee": "0.02"
+            }
+          ],
+          "trader_count": 1,
+          "active_approval_count": 4
+        }
+      }
+    ],
+    "expected": "0.02 1 4"
+  },
+  {
+    "operation": "listFundingPayments",
+    "params": {
+      "instrumentId": 7,
+      "start": 10,
+      "end": 100
+    },
+    "requests": [
+      {
+        "target": "/v1/account/funding?start_timestamp=10&end_timestamp=100&instrument_id=7",
+        "response": {
+          "data": [
+            {
+              "id": 81,
+              "instrument_id": 7,
+              "size": "-0.5000",
+              "funding_rate": "0.00025",
+              "funding_asset": "USDC",
+              "funding": "-1.00009",
+              "timestamp": 90
+            }
+          ],
+          "more": true
+        }
+      }
+    ],
+    "expected": "81 -1.00009 90"
+  },
+  {
+    "operation": "listDeposits",
+    "params": {
+      "start": 10,
+      "end": 100,
+      "hash": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "depositStatus": "confirmed"
+    },
+    "requests": [
+      {
+        "target": "/v1/account/deposits?start_timestamp=10&end_timestamp=100&deposit_status=confirmed&hash=0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "response": {
+          "data": [
+            {
+              "hash": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "asset": "USDC",
+              "amount": "9900000000000000000001",
+              "status": "confirmed",
+              "from": "0x0000000000000000000000000000000000000001",
+              "to": "0x0000000000000000000000000000000000000002",
+              "confirmations": 9,
+              "required_confirmations": 5,
+              "created_timestamp": 20,
+              "confirmed_timestamp": 35
+            }
+          ],
+          "more": true
+        }
+      }
+    ],
+    "expected": "9900000000000000000001 confirmed"
+  },
+  {
+    "operation": "listWithdrawals",
+    "params": {
+      "start": 10,
+      "end": 100,
+      "withdrawalStatus": "pending"
+    },
+    "requests": [
+      {
+        "target": "/v1/account/withdrawals?start_timestamp=10&end_timestamp=100&withdrawal_status=pending",
+        "response": {
+          "data": [
+            {
+              "withdraw_id": 2,
+              "hash": "0x",
+              "asset": "USDC",
+              "amount": "129",
+              "fee": "0.2",
+              "status": "pending",
+              "to": "0x0000000000000000000000000000000000000001",
+              "confirmations": 3,
+              "required_confirmations": 8,
+              "created_timestamp": 41
+            }
+          ],
+          "more": true
+        }
+      }
+    ],
+    "expected": "2 129 0.2 pending"
+  },
+  {
+    "operation": "listInternalTransfers",
+    "params": {
+      "start": 10,
+      "end": 100
+    },
+    "requests": [
+      {
+        "target": "/v1/account/internal-transfers?start_timestamp=10&end_timestamp=100",
+        "response": {
+          "data": [
+            {
+              "transfer_id": 1,
+              "type": "collateral",
+              "asset": "USDC",
+              "amount": "2.510",
+              "direction": "out",
+              "counterparty": "0x0000000000000000000000000000000000000002",
+              "created_timestamp": 90
+            }
+          ],
+          "more": true
+        }
+      }
+    ],
+    "expected": "1 2.510 out"
+  },
+  {
+    "operation": "listEquityHistory",
+    "params": {
+      "start": 0,
+      "end": 7200000,
+      "interval": "1h"
+    },
+    "requests": [
+      {
+        "target": "/v1/account/equity?start_timestamp=0&end_timestamp=7200000&interval=1h",
+        "response": {
+          "data": [
+            [
+              0,
+              "10000"
+            ],
+            [
+              3600000,
+              "9999.00001"
+            ]
+          ],
+          "more": true
+        }
+      }
+    ],
+    "expected": "3600000 9999.00001"
+  },
+  {
+    "operation": "listPnlHistory",
+    "params": {
+      "start": 0,
+      "end": 1700000000000,
+      "interval": "4h"
+    },
+    "requests": [
+      {
+        "target": "/v1/account/pnl?start_timestamp=0&end_timestamp=1700000000000&interval=4h",
+        "response": {
+          "data": [
+            [
+              0,
+              "-9.00000000000000001"
+            ]
+          ],
+          "more": true
+        }
+      }
+    ],
+    "expected": "0 -9.00000000000000001"
+  }
+]

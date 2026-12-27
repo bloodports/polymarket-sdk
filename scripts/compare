@@ -239,4 +239,11 @@ node scripts/perps_info.mjs "$ts" > build/ts-perps_info.txt
 blood --frozen run discover.perps_info.main > build/blood-perps_info.txt
 diff -u build/ts-perps_info.txt build/py-perps_info.txt
 diff -u build/ts-perps_info.txt build/blood-perps_info.txt
+
+(cd "$ts" && node_modules/.bin/tsup packages/client/src/websockets/perps/session.ts --format esm --out-dir .compare/session_reads --no-dts)
+node scripts/session_reads.mjs "$ts" > build/ts-session_reads.txt
+"$py/.venv/bin/python" scripts/session_reads.py > build/py-session_reads.txt
+blood --frozen run discover.session_reads.main > build/blood-session_reads.txt
+diff -u build/ts-session_reads.txt build/py-session_reads.txt
+diff -u build/ts-session_reads.txt build/blood-session_reads.txt
 scripts/evidence --record
