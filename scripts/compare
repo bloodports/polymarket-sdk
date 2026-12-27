@@ -205,3 +205,10 @@ node scripts/account.mjs "$ts" > build/ts-account.txt
 blood --frozen run discover.account.main > build/blood-account.txt
 diff -u build/ts-account.txt build/py-account.txt
 diff -u build/ts-account.txt build/blood-account.txt
+
+# The unified TypeScript implementation rounds one near-boundary order to 0.3.
+node scripts/depth.mjs "$ts" > build/ts-depth.txt
+"$py/.venv/bin/python" scripts/depth.py > build/py-depth.txt
+blood --frozen run discover.depth.main > build/blood-depth.txt
+diff -u fixtures/depth-ts.txt build/ts-depth.txt
+diff -u build/py-depth.txt build/blood-depth.txt

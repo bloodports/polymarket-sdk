@@ -1,0 +1,315 @@
+{
+  "entries": [
+    {
+      "operation": "listCurrentRewards",
+      "params": {
+        "sponsored": true,
+        "cursor": "YQ=="
+      },
+      "target": "/rewards/markets/current?sponsored=true&next_cursor=YQ%3D%3D",
+      "response": {
+        "limit": 2,
+        "count": 1,
+        "data": [
+          {
+            "condition_id": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "rewards_min_size": "10",
+            "rewards_max_spread": 2.5,
+            "sponsored_daily_rate": "1.25",
+            "native_daily_rate": "3.5",
+            "total_daily_rate": "4.75",
+            "sponsors_count": 2,
+            "rewards_config": [
+              {
+                "id": 29,
+                "asset_address": "0x2222222222222222222222222222222222222222",
+                "start_date": 1700000000000,
+                "rate_per_day": "4.75",
+                "total_rewards": "40"
+              }
+            ]
+          }
+        ],
+        "next_cursor": "Yg=="
+      },
+      "expected": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 2 4.75 4.75"
+    },
+    {
+      "operation": "listMarketRewards",
+      "params": {
+        "conditionId": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "sponsored": false,
+        "cursor": "YQ=="
+      },
+      "target": "/rewards/markets/0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa?sponsored=false&next_cursor=YQ%3D%3D",
+      "response": {
+        "limit": 2,
+        "count": 1,
+        "data": [
+          {
+            "condition_id": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "rewards_min_size": "10",
+            "rewards_max_spread": 2.5,
+            "sponsored_daily_rate": "1.25",
+            "native_daily_rate": "3.5",
+            "total_daily_rate": "4.75",
+            "sponsors_count": 2,
+            "rewards_config": [
+              {
+                "id": 29,
+                "asset_address": "0x2222222222222222222222222222222222222222",
+                "start_date": 1700000000000,
+                "rate_per_day": "4.75",
+                "total_rewards": "40"
+              }
+            ],
+            "question": "Open?",
+            "event_slug": "event",
+            "market_slug": "market",
+            "market_competitiveness": 1.75,
+            "tokens": [
+              {
+                "token_id": "7",
+                "outcome": "Yes",
+                "price": "0.15"
+              }
+            ],
+            "image": ""
+          }
+        ],
+        "next_cursor": "Yg=="
+      },
+      "expected": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 7 0.15 4.75"
+    },
+    {
+      "operation": "listRewardMarkets",
+      "params": {
+        "query": "one two",
+        "tagSlugs": [
+          "us",
+          "eu"
+        ],
+        "marketId": 123,
+        "eventIds": [
+          1,
+          2
+        ],
+        "eventTitle": "test",
+        "orderBy": "volume_24hr",
+        "sortDirection": "DESC",
+        "minVolume24hr": 5,
+        "maxVolume24hr": 500,
+        "minSpread": 0.01,
+        "maxSpread": 0.1,
+        "minPrice": 0.1,
+        "maxPrice": 0.9,
+        "pageSize": 2,
+        "cursor": "YQ=="
+      },
+      "target": "/rewards/markets/multi?q=one%20two&tag_slug=us&tag_slug=eu&market_id=123&event_id=1&event_id=2&event_title=test&order_by=volume_24hr&position=DESC&min_volume_24hr=5&max_volume_24hr=500&min_spread=0.01&max_spread=0.1&min_price=0.1&max_price=0.9&page_size=2&next_cursor=YQ%3D%3D",
+      "response": {
+        "limit": 2,
+        "count": 1,
+        "data": [
+          {
+            "condition_id": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "rewards_min_size": "10",
+            "rewards_max_spread": 2.5,
+            "sponsored_daily_rate": "1.25",
+            "native_daily_rate": "3.5",
+            "total_daily_rate": "4.75",
+            "sponsors_count": 2,
+            "rewards_config": [
+              {
+                "id": 29,
+                "asset_address": "0x2222222222222222222222222222222222222222",
+                "start_date": 1700000000000,
+                "rate_per_day": "4.75",
+                "total_rewards": "40"
+              }
+            ],
+            "question": "Open?",
+            "event_slug": "event",
+            "market_slug": "market",
+            "market_competitiveness": 1.75,
+            "tokens": [
+              {
+                "token_id": "7",
+                "outcome": "Yes",
+                "price": "0.15"
+              }
+            ],
+            "image": "",
+            "market_id": "123",
+            "event_id": "2",
+            "volume_24hr": 5.25,
+            "spread": "0.05",
+            "one_day_price_change": "-0.01",
+            "group_item_title": "item",
+            "created_at": 1700000000000,
+            "end_date": ""
+          }
+        ],
+        "next_cursor": "Yg=="
+      },
+      "expected": "123 2 -0.01 5.25 0.05"
+    },
+    {
+      "operation": "fetchCurrentRebates",
+      "params": {
+        "date": "2026-12-27",
+        "makerAddress": "0x1111111111111111111111111111111111111111"
+      },
+      "target": "/rebates/current?date=2026-12-27&maker_address=0x1111111111111111111111111111111111111111",
+      "response": [
+        {
+          "date": "2026-12-27",
+          "maker_address": "0x1111111111111111111111111111111111111111",
+          "asset_address": "0x2222222222222222222222222222222222222222",
+          "condition_id": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "rebated_fees_usdc": "4.125"
+        }
+      ],
+      "expected": "0x1111111111111111111111111111111111111111 4.125"
+    },
+    {
+      "operation": "fetchCurrentRebates",
+      "params": {
+        "date": "2026-12-27",
+        "makerAddress": "0x1111111111111111111111111111111111111111"
+      },
+      "target": "/rebates/current?date=2026-12-27&maker_address=0x1111111111111111111111111111111111111111",
+      "response": null,
+      "expected": "empty"
+    }
+  ],
+  "book": {
+    "market": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "asset_id": "7",
+    "timestamp": "1700000000123",
+    "bids": [
+      {
+        "price": "0.08",
+        "size": "10"
+      },
+      {
+        "price": "0.09",
+        "size": "2"
+      }
+    ],
+    "asks": [
+      {
+        "price": "0.2",
+        "size": "10"
+      },
+      {
+        "price": "0.1",
+        "size": "3"
+      }
+    ],
+    "min_order_size": "5",
+    "tick_size": "0.01",
+    "neg_risk": false,
+    "last_trade_price": "0.032",
+    "hash": "1234567890123456789012345678901234567890"
+  },
+  "estimates": [
+    {
+      "side": "BUY",
+      "quantity": "0.3",
+      "orderType": "FOK",
+      "expected": "0.1",
+      "defaultOrderType": true
+    },
+    {
+      "side": "BUY",
+      "quantity": "0.31",
+      "orderType": "FOK",
+      "expected": "0.2"
+    },
+    {
+      "side": "BUY",
+      "quantity": "2.3",
+      "orderType": "FOK",
+      "expected": "0.2"
+    },
+    {
+      "side": "BUY",
+      "quantity": "4",
+      "orderType": "FOK",
+      "expected": "illiquid"
+    },
+    {
+      "side": "BUY",
+      "quantity": "4",
+      "orderType": "FAK",
+      "expected": "0.2"
+    },
+    {
+      "side": "SELL",
+      "quantity": "2",
+      "orderType": "FAK",
+      "expected": "0.09"
+    },
+    {
+      "side": "SELL",
+      "quantity": "2.01",
+      "orderType": "FOK",
+      "expected": "0.08"
+    },
+    {
+      "side": "SELL",
+      "quantity": "12",
+      "orderType": "FOK",
+      "expected": "0.08",
+      "defaultOrderType": true
+    },
+    {
+      "side": "SELL",
+      "quantity": "13",
+      "orderType": "FOK",
+      "expected": "illiquid",
+      "defaultOrderType": true
+    },
+    {
+      "side": "SELL",
+      "quantity": "13",
+      "orderType": "FAK",
+      "expected": "0.08"
+    },
+    {
+      "side": "BUY",
+      "quantity": "1",
+      "orderType": "FAK",
+      "expected": "illiquid",
+      "variant": "empty"
+    },
+    {
+      "side": "SELL",
+      "quantity": "1",
+      "orderType": "FAK",
+      "expected": "illiquid",
+      "variant": "empty"
+    },
+    {
+      "side": "BUY",
+      "quantity": "0",
+      "orderType": "FOK",
+      "expected": "invalid",
+      "defaultOrderType": true
+    },
+    {
+      "side": "SELL",
+      "quantity": "0",
+      "orderType": "FAK",
+      "expected": "invalid"
+    },
+    {
+      "side": "BUY",
+      "quantity": "0.300000000000000001",
+      "orderType": "FOK",
+      "expected": "0.2",
+      "variant": "precision"
+    }
+  ]
+}
