@@ -1,0 +1,29 @@
+namespace polymarket_native
+
+test "perps native owner commands cannot receive or forward proxy secrets" {
+    let conf = http.ClientStubConfig.empty()
+    let auth = polymarket.PerpsCredentials {
+        proxy: fake_authorization()?.address, secret: std.Redacted.new("stub proxy"), expires_at_ms: 99,
+    }
+    provide { http.Client.Stub(move conf), ProxyReads, ProxyCommands, OwnerCommands } {
+        http.ClientStubCtrl.on(.Get, .Url("https://api.perpetuals.polymarket.com/v1/account/balances"), 200, "[]")
+        http.ClientStubCtrl.on(.Patch, .Url("https://api.perpetuals.polymarket.com/v1/trade/auto-cancel"), 200, "{}")
+        http.ClientStubCtrl.on(.Delete, .Url("https://api.perpetuals.polymarket.com/v1/account/proxy"), 200, "{}")
+        let s = polymarket.PerpsSession.new(137, auth)?
+        assert s.fetch_balances()?.is_empty()
+        let body = std.Redacted.new(r#"{"offline":true}"#)
+        let _ = polymarket.PerpsWrites.send(.Patch, "/v1/trade/auto-cancel", body, auth)?
+        let _ = polymarket.PerpsOwnerCommands.execute(.Delete, "/v1/account/proxy", body)?
+        assert (try polymarket.PerpsWrites.send(.Post, "/v1/account/withdraw", body, auth)) is .Err(.Invalid(_))
+        assert (try polymarket.PerpsOwnerCommands.execute(.Post, "/v1/trade/twaps", body)) is .Err(.Invalid(_))
+        for bad in ["//example.test", "/v1/account/balances#hash", "/v1/account/fills?x=\r\n"] {
+            assert (try polymarket.PerpsReads.get(bad, auth)) is .Err(.Invalid(_))
+        }
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 3
+        assert sent[0].headers.get("POLYMARKET-PROXY") == .Some(auth.proxy.text())
+        assert sent[1].headers.get("POLYMARKET-SECRET") == .Some("stub proxy")
+        assert !sent[2].headers.contains("POLYMARKET-SECRET") && !sent[2].headers.contains("POLYMARKET-PROXY")
+        assert sent[2].body is .Json { data: raw } && raw == body.expose()
+    }
+}

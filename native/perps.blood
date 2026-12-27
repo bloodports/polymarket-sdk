@@ -1,0 +1,70 @@
+namespace polymarket_native
+
+// Proxy and owner requests use separate capabilities. The provider must
+// disable redirects, request logging and automatic retries of commands.
+priv fn perps_request(method: polymarket.Method, path: str) -> http.ClientRequest fails { polymarket.Error } {
+    if path.contains("\\") || path.contains("#") || path.contains("\r") || path.contains("\n") { fail .Invalid("perps target") }
+    let url = "${polymarket.origin(.Perps)}$path"
+    let req = match method {
+        .Get => http.ClientRequest.get(url), .Post => http.ClientRequest.post(url),
+        .Delete => http.ClientRequest.delete(url), .Patch => http.ClientRequest.patch(url),
+    }
+    req.with_max_response_bytes(16777216)
+}
+priv fn proxy_headers(move req: http.ClientRequest, auth: polymarket.PerpsCredentials) -> http.ClientRequest fails { polymarket.Error } {
+    let a = header(move req, "POLYMARKET-PROXY", auth.proxy.text())?
+    header(move a, "POLYMARKET-SECRET", auth.secret.expose())?
+}
+priv fn private_json(move req: http.ClientRequest, secret: std.Redacted<str>) -> polymarket.Response needs { http.Client } fails { polymarket.Error } {
+    let copy = secret.clone()
+    let payload = copy.into_inner()
+    defer std.text.zeroize(mut payload)
+    private_call(req.with_json_body(payload))?
+}
+priv fn perps_read_allowed(target: str) -> bool {
+    let end = target.find("?") ?? target.len()
+    match target[0..end] {
+        "/v1/info/builder" | "/v1/account/credentials" | "/v1/account/balances" |
+        "/v1/account/portfolio" | "/v1/account/stats" | "/v1/account/config" |
+        "/v1/account/auto-cancel" | "/v1/account/open-orders" | "/v1/account/orders" |
+        "/v1/account/fills" | "/v1/account/funding" | "/v1/account/deposits" |
+        "/v1/account/withdrawals" | "/v1/account/internal-transfers" | "/v1/account/equity" |
+        "/v1/account/pnl" | "/v1/account/notifications" | "/v1/account/twaps" |
+        "/v1/account/chases" | "/v1/account/builder-approvals" | "/v1/account/builder-earnings" |
+        "/v1/account/builder-earnings-summary" => true,
+        _ => false,
+    }
+}
+pub layer ProxyReads: polymarket.PerpsReads needs { http.Client } {
+    fn get(target: str, auth: polymarket.PerpsCredentials) -> polymarket.Response fails { polymarket.Error } {
+        if !perps_read_allowed(target) { fail .Invalid("perps read route") }
+        let req = perps_request(.Get, target)?
+        private_call(proxy_headers(move req, auth)?)?
+    }
+}
+pub layer ProxyCommands: polymarket.PerpsWrites needs { http.Client } {
+    fn send(method: polymarket.Method, path: str, body: std.Redacted<str>, auth: polymarket.PerpsCredentials) -> polymarket.Response fails { polymarket.Error } {
+        let allowed = match path {
+            "/v1/trade/twaps" => method == .Post || method == .Patch || method == .Delete,
+            "/v1/trade/chases" => method == .Post || method == .Delete,
+            "/v1/trade/orders/all" => method == .Delete,
+            "/v1/trade/auto-cancel" => method == .Patch,
+            "/v1/account/notifications/read" | "/v1/account/builder-approvals" => method == .Post,
+            _ => false,
+        }
+        if !allowed { fail .Invalid("perps command route") }
+        let req = perps_request(method, path)?
+        private_json(proxy_headers(move req, auth)?, body)?
+    }
+}
+pub layer OwnerCommands: polymarket.PerpsOwnerCommands needs { http.Client } {
+    fn execute(method: polymarket.Method, path: str, payload: std.Redacted<str>) -> polymarket.Response fails { polymarket.Error } {
+        let allowed = match path {
+            "/v1/account/proxy" => method == .Post || method == .Delete,
+            "/v1/account/withdraw" | "/v1/account/internal-transfer" => method == .Post,
+            _ => false,
+        }
+        if !allowed { fail .Invalid("perps owner route") }
+        private_json(perps_request(method, path)?, payload)?
+    }
+}
