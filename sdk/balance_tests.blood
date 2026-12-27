@@ -1,0 +1,46 @@
+namespace polymarket
+
+priv layer BalanceStub(expected: str, body: str): AccountHttp {
+    fn get(target: str, timestamp_s: u64, auth: Authorization) -> Response fails { Error } {
+        if target != expected || timestamp_s != 1700000000 { fail .Transport("unexpected account route") }
+        Response { status: 200, body: body.clone() }
+    }
+}
+
+test "closed only accepts both boolean values and rejects malformed restrictions" {
+    let path = "/auth/ban-status/closed-only"
+    provide { std.sys.Clock.Test, FixtureSigner } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        provide { BalanceStub(path, r#"{"closed_only":true}"#) } {
+            assert closed_only()?
+        }
+        for body in ["{}", "null", r#"{"closed_only":0}"#, r#"{"closed_only":"false"}"#, r#"{"closed_only":null}"#] {
+            provide { BalanceStub("/auth/ban-status/closed-only", body.clone()) } {
+                assert (try closed_only()) is .Err(.Schema(_))
+            }
+        }
+    }
+}
+
+test "balance query preserves optional identifiers signature kinds and exact base units" {
+    let q = BalanceQuery { asset_type: .Conditional }
+    let id = AssetId.parse("77")?
+    provide { std.sys.Clock.Test, FixtureSigner } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        let large = r#"{"balance":18446744073709551616,"allowances":{}}"#
+        provide { BalanceStub("/balance-allowance?asset_type=CONDITIONAL&signature_type=1", large) } {
+            assert q.fetch(.Proxy)?.units == "18446744073709551616"
+        }
+        q.asset_type = .Collateral
+        q.asset_id = .Some(id.clone())
+        let empty = r#"{"balance":"0","allowances":{}}"#
+        provide { BalanceStub("/balance-allowance?asset_type=COLLATERAL&token_id=77&signature_type=2", empty) } {
+            assert q.fetch(.Safe)?.allowances.is_empty()
+        }
+        for body in [r#"{"balance":"-1","allowances":{}}"#, r#"{"balance":"0","allowances":[]}"#, r#"{"balance":"0","allowances":{"unknown":"3"}}"#, r#"{"balance":"0.1","allowances":{}}"#] {
+            provide { BalanceStub("/balance-allowance?asset_type=CONDITIONAL&token_id=77&signature_type=0", body.clone()) } {
+                assert (try balance(.Eoa, .Conditional(id.clone()))) is .Err(.Schema(_))
+            }
+        }
+    }
+}

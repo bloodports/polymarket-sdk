@@ -95,16 +95,36 @@ priv fn units(n: std.json.DocNode) -> str fails { Error } {
     if !digits(s) { fail .Schema("base units") }
     s
 }
-priv fn balance_query(kind: WalletKind, token: BalanceAsset) -> str {
-    let key = match token {
-        .Collateral => "COLLATERAL",
-        .Conditional(id) => "CONDITIONAL&token_id=${id.text()}",
-        .ConditionalV2(id) => "CONDITIONAL-V2&token_id=${id.text()}",
+/// Low-level query. Both unified bindings allow the token identifier to be omitted.
+@derive(Copy, Eq, Show)
+pub enum BalanceKind { Collateral, Conditional, ConditionalV2 }
+pub struct BalanceQuery { pub asset_type: BalanceKind, pub asset_id: Option<AssetId> = .None }
+
+priv fn BalanceAsset.query(token: BalanceAsset) -> BalanceQuery {
+    match token {
+        .Collateral => BalanceQuery { asset_type: .Collateral },
+        .Conditional(id) => BalanceQuery { asset_type: .Conditional, asset_id: .Some(id.clone()) },
+        .ConditionalV2(id) => BalanceQuery { asset_type: .ConditionalV2, asset_id: .Some(id.clone()) },
     }
-    "?asset_type=$key&signature_type=${kind.signature_type()}"
 }
+priv fn BalanceQuery.suffix(q: BalanceQuery, kind: WalletKind) -> str {
+    let key = match q.asset_type {
+        .Collateral => "COLLATERAL",
+        .Conditional => "CONDITIONAL",
+        .ConditionalV2 => "CONDITIONAL-V2",
+    }
+    let params = Query {}
+    params.add("asset_type", key)
+    if q.asset_id is .Some(id) { params.add("token_id", id.text()) }
+    params.add("signature_type", "${kind.signature_type()}")
+    params.suffix()
+}
+
 pub fn balance(kind: WalletKind, token: BalanceAsset) -> Balance needs { AccountSigner, AccountHttp, std.sys.Clock } fails { Error } {
-    let doc = document(account_read("/balance-allowance", balance_query(kind, token))?)?
+    token.query().fetch(kind)?
+}
+pub fn BalanceQuery.fetch(q: BalanceQuery, kind: WalletKind) -> Balance needs { AccountSigner, AccountHttp, std.sys.Clock } fails { Error } {
+    let doc = document(account_read("/balance-allowance", q.suffix(kind))?)?
     let n = doc.root()
     let a = field(n, "allowances")?
     if !a.is_object() { fail .Schema("allowances") }
@@ -115,4 +135,12 @@ pub fn balance(kind: WalletKind, token: BalanceAsset) -> Balance needs { Account
         allowances.push(Allowance { spender, units: units(pair.value)? })
     }
     Balance { units: units(field(n, "balance")?)?, allowances }
+}
+
+pub fn update_balance_allowance(kind: WalletKind, token: BalanceAsset) -> Balance needs { AccountSigner, AccountHttp, std.sys.Clock } fails { Error } {
+    token.query().refresh(kind)?
+}
+pub fn BalanceQuery.refresh(q: BalanceQuery, kind: WalletKind) -> Balance needs { AccountSigner, AccountHttp, std.sys.Clock } fails { Error } {
+    let _ = account_read("/balance-allowance/update", q.suffix(kind))?
+    q.fetch(kind)?
 }

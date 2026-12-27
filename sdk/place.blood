@@ -14,10 +14,6 @@ pub layer AllowanceRecovery.Approve: AllowanceRecovery needs { AccountSigner, Ac
     }
 }
 
-pub fn update_balance_allowance(kind: WalletKind, token: BalanceAsset) -> Balance needs { AccountSigner, AccountHttp, std.sys.Clock } fails { Error } {
-    let _ = account_read("/balance-allowance/update", balance_query(kind, token))?
-    balance(kind, token)?
-}
 priv fn recover_approval(c: Contracts, a: OrderReview) -> bool needs { AccountSigner, AccountHttp, WalletExecution, EthereumHash, std.sys.Clock } fails { Error } {
     let asset: BalanceAsset = if a.side == .Buy { .Collateral } else if a.version == .V3 {
         .ConditionalV2(a.asset_id.clone())
