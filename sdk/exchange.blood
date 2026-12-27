@@ -74,7 +74,7 @@ pub fn SignedOrder.review(order: SignedOrder) -> OrderReview { order.fields.clon
 pub fn SignedOrder.signature(order: SignedOrder) -> std.Redacted<str> { order.signature.clone() }
 /// Attach a raw 65-byte EVM signature. Syntax checks do not prove ownership.
 pub fn UnsignedOrder.attach(order: UnsignedOrder, signature: std.Redacted<str>) -> SignedOrder needs { EthereumHash } fails { Error } {
-    if signature.expose().len() != 132 || !valid_hex(signature.expose()) { fail .Signing }
+    check_signature(signature)?
     let a = order.fields.clone()
     if a.wallet.kind != .Deposit { return SignedOrder { fields: a, signature: signature.clone() } }
     let size = word_u64(ORDER_TYPE.len())

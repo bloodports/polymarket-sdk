@@ -38,7 +38,7 @@ pub fn execute_transaction(request: Transaction) -> TransactionHandle needs { Wa
     }
     if request.wallet.session_key && request.wallet.kind != .Deposit { fail .Invalid("invalid session wallet") }
     for call in request.calls {
-        if !valid_hex(call.data) || call.data.len() % 2 != 0 { fail .Invalid("transaction data") }
+        validate_call(call)?
     }
     // EOAs have no batch dispatcher. Confirm each preceding call in order
     // and return the final handle, as in the unified Python client.

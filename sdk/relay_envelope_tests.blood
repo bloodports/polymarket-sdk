@@ -1,0 +1,77 @@
+namespace polymarket
+
+// Public fixture generated via ts-sdk build{Proxy,Safe,Deposit}WalletExecuteRequest.
+// An in-process provider supplies the address, nonce, gas estimate and clock.
+priv fn demo_account(n: u64) -> Address fails { Error } {
+    let v = word_u64(n)
+    Address.parse("0x${v[24..64]}")?
+}
+priv fn demo_batch(kind: WalletKind) -> Transaction fails { Error } {
+    Transaction {
+        chain_id: 137, metadata: "fixture",
+        wallet: Wallet { kind, signer: demo_account(1)?, funder: demo_account(2)? },
+        calls: [
+            Call { to: demo_account(3)?, value: Units.parse("0")?, data: "0x1234" },
+            Call { to: demo_account(4)?, value: Units.parse("42")?, data: "0x" },
+        ],
+    }
+}
+priv const EVM_FIXTURE: str = "0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab1b"
+priv layer RelayFixture: RelayReads, GasEstimator, PersonalSigner, TypedSigner {
+    fn get(path: str) -> Response fails { Error } {
+        if !path.starts_with("/v1/account/transactions/params?address=0x0000000000000000000000000000000000000001&type=") { fail .Transport("unexpected relay read") }
+        Response { status: 200, body: r#"{"address":"0x0000000000000000000000000000000000000006","nonce":"5"}"# }
+    }
+    fn estimate(chain_id: u64, sender: Address, request: Call) -> Units fails { Error } {
+        if sender != demo_account(1)? || request.to != Contracts.polygon()?.proxy_factory { fail .Schema("gas") }
+        Units.parse("12345")?
+    }
+    fn sign_bytes(signer: Address, hex: str) -> std.Redacted<str> fails { Error } {
+        if hex != "0xa89b54c2896af480397adde87dfdc09a0a880b4f1c60dc09fd11d989304d1ad0" && hex != "0xbc14fcda9b2872771552ccefb50ec4a159a690a563cb8e6241d924bc0195b33c" {
+            fail .Signing
+        }
+        std.Redacted.new(EVM_FIXTURE.clone())
+    }
+    fn sign_typed_data(signer: Address, typed_data: str) -> std.Redacted<str> fails { Error } {
+        let doc = document(typed_data)?
+        if required(doc.root(), "primaryType")? != "Batch" || signer != demo_account(1)? { fail .Signing }
+        let m = field(doc.root(), "message")?
+        if integer(m, "deadline")? != 1700000600 { fail .Signing }
+        std.Redacted.new(EVM_FIXTURE.clone())
+    }
+}
+test "proxy and Safe calldata plus message digests match TypeScript relayer" {
+    provide { BloodKeccak, RelayFixture, std.sys.Clock.Test } {
+        let c = Contracts.polygon()?
+        let safe = prepare_relay(c, demo_batch(.Safe)?)?
+        let doc = document(safe.payload().expose())?
+        let data = required(doc.root(), "data")?
+        assert digest(data[2..data.len()])? == "80752e1206367e6cff7026e9aa55c05e9cbcdddb6c798ce2bfa1b9659d31a7fb"
+        assert required(doc.root(), "signature")?.ends_with("ab1f")
+        assert safe.deadline_s().is_none() && safe.nonce().text() == "5"
+        let proxy = prepare_relay(c, demo_batch(.Proxy)?)?
+        let p = document(proxy.payload().expose())?
+        let bytes = required(p.root(), "data")?
+        assert digest(bytes[2..bytes.len()])? == "1c9090f2c276f5cb73bcec6eb61f2a2740b53047998866c3fb72f9b924d8b54f"
+        assert required(p.root(), "signature")? == EVM_FIXTURE
+        assert (try prepare_relay(c, demo_batch(.Eoa)?)).is_err()
+    }
+}
+test "deposit batch uses external typed signing and preserves a ten minute deadline" {
+    provide { BloodKeccak, RelayFixture, std.sys.Clock.Test } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        let c = Contracts.polygon()?
+        let tx = demo_batch(.Deposit)?
+        let e = prepare_relay(c, tx)?
+        assert e.deadline_s() == .Some(1700000600)
+        let doc = document(e.payload().expose())?
+        assert required(doc.root(), "type")? == "WALLET"
+        assert required(doc.root(), "signature")? == EVM_FIXTURE
+        tx.wallet.session_key = true
+        let wrapped = prepare_relay(c, tx)?
+        let s = document(wrapped.payload().expose())?
+        assert required(s.root(), "signature")?.ends_with(SESSION_MAGIC)
+        tx.calls[0].data = "xyz"
+        assert (try prepare_relay(c, tx)).is_err()
+    }
+}

@@ -1,0 +1,84 @@
+namespace polymarket
+
+/// Personal-sign takes raw bytes represented as hex. The provider performs
+/// exactly one EIP-191 prefix operation, never over the hex text itself.
+pub service PersonalSigner {
+    fn sign_bytes(signer: Address, hex: str) -> std.Redacted<str> fails { Error }
+}
+pub service GasEstimator {
+    fn estimate(chain_id: u64, sender: Address, request: Call) -> Units fails { Error }
+}
+
+priv fn check_signature(sig: std.Redacted<str>) fails { Error } {
+    if sig.expose().len() != 132 || !valid_hex(sig.expose()) { fail .Signing }
+}
+priv fn validate_call(call: Call) fails { Error } {
+    if !valid_hex(call.data) || call.data.len() % 2 != 0 { fail .Invalid("transaction data") }
+}
+priv fn call_bytes(call: Call) -> str fails { Error } {
+    validate_call(call)?
+    std.text.lower(call.data[2..call.data.len()])
+}
+pub fn Call.proxy(c: Contracts, calls: Vec<Call>) -> Call needs { EthereumHash } fails { Error } {
+    if calls.is_empty() { fail .Invalid("empty proxy batch") }
+    let offsets = "${word_u64(32)}${word_u64(calls.len())}"
+    let data = ""
+    for call in calls {
+        offsets.push(word_u64(32 * calls.len() + data.len() / 2))
+        data.push("${word_u64(1)}${address_word(call.to)}${word(call.value.value)}${word_u64(128)}")
+        data.push(bytes_tail(call_bytes(call)?)?)
+    }
+    encode_call(c.proxy_factory, "proxy((uint8,address,uint256,bytes)[])", "$offsets$data")
+}
+pub fn Call.multisend(target: Address, calls: Vec<Call>) -> Call needs { EthereumHash } fails { Error } {
+    if calls.is_empty() { fail .Invalid("empty multisend") }
+    let data = ""
+    for call in calls {
+        let bytes = call_bytes(call)?
+        data.push("00${packed(call.to)}${word(call.value.value)}${word_u64(bytes.len() / 2)}$bytes")
+    }
+    encode_call(target, "multiSend(bytes)", "${word_u64(32)}${bytes_tail(data)?}")
+}
+
+priv const SAFE_TYPE: str = "SafeTx(address to,uint256 value,bytes data,uint8 operation,uint256 safeTxGas,uint256 baseGas,uint256 gasPrice,address gasToken,address refundReceiver,uint256 nonce)"
+priv fn safe_digest(tx: Transaction, call: Call, nonce: Units, delegate: bool) -> str needs { EthereumHash } fails { Error } {
+    let domain = text_hash("EIP712Domain(uint256 chainId,address verifyingContract)")
+    let separator = digest("$domain${word_u64(tx.chain_id)}${address_word(tx.wallet.funder)}")?
+    let data_hash = digest(call_bytes(call)?)?
+    let encoded = "${text_hash(SAFE_TYPE)}${address_word(call.to)}${word(call.value.value)}$data_hash${bool_word(delegate)}"
+    for _ in 0..5 { encoded.push(word_u64(0)) }
+    encoded.push(word(nonce.value))
+    let body = digest(encoded)?
+    "0x${digest("1901$separator$body")?}"
+}
+priv fn pack_safe(signature: std.Redacted<str>) -> str fails { Error } {
+    check_signature(signature)?
+    let s = signature.expose().clone()
+    let v = match s[130..132] {
+        "00" | "1b" | "1B" => "1f", "01" | "1c" | "1C" => "20", _ => std.text.lower(s[130..132]),
+    }
+    "${s[0..130]}$v"
+}
+priv fn proxy_digest(c: Contracts, signer: Address, call: Call, gas: Units, params: RelayParams) -> str needs { EthereumHash } fails { Error } {
+    let s = "726c783a${packed(signer)}${packed(call.to)}${call_bytes(call)?}${word_u64(0)}${word_u64(0)}"
+    s.push("${word(gas.value)}${word(params.nonce.value)}${packed(c.relay_hub)}${packed(params.address)}")
+    "0x${digest(s)?}"
+}
+priv const BATCH_FIELDS: str = r#"[{"name":"wallet","type":"address"},{"name":"nonce","type":"uint256"},{"name":"deadline","type":"uint256"},{"name":"calls","type":"Call[]"}]"#
+priv const CALL_FIELDS: str = r#"[{"name":"target","type":"address"},{"name":"value","type":"uint256"},{"name":"data","type":"bytes"}]"#
+priv fn deposit_calls(calls: Vec<Call>) -> str fails { Error } {
+    let parts: Vec<str> = []
+    for call in calls {
+        validate_call(call)?
+        parts.push("{\"data\":\"${call.data}\",\"target\":\"${call.to.text()}\",\"value\":\"${call.value.text()}\"}")
+    }
+    "[${std.text.join(parts, ",")}]"
+}
+pub fn Transaction.deposit_typed_data(tx: Transaction, nonce: Units, deadline_s: u64) -> str fails { Error } {
+    if tx.wallet.kind != .Deposit || tx.calls.is_empty() { fail .Invalid("deposit batch") }
+    let domain = domain_json("DepositWallet", "1", tx.chain_id, tx.wallet.funder)
+    let msg = "{\"calls\":${deposit_calls(tx.calls)?},\"deadline\":\"$deadline_s\",\"nonce\":\"${nonce.text()}\",\"wallet\":\"${tx.wallet.funder.text()}\"}"
+    let fields = "\"Batch\":$BATCH_FIELDS,\"Call\":$CALL_FIELDS"
+    typed_data_json(domain: domain, message: msg, primary: "Batch", fields: fields)
+}
+pub struct RelayParams { pub address: Address, pub nonce: Units }

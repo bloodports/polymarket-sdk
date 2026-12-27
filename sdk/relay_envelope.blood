@@ -1,0 +1,84 @@
+namespace polymarket
+
+/// Read and write capabilities stay separate. Implementations must scope
+/// relay credentials to the relayer origin and avoid implicit write retries.
+pub service RelayReads {
+    fn get(path: str) -> Response fails { Error }
+}
+@derive(Copy, Eq, Show)
+pub enum RelayTarget { Relayer, Plans }
+pub service RelayCommands {
+    fn send(target: RelayTarget, path: str, payload: std.Redacted<str>) -> Response fails { Error }
+}
+
+pub struct RelayEnvelope {
+    priv body: std.Redacted<str>, priv nonce: Units, priv deadline: Option<u64>,
+}
+pub fn RelayEnvelope.payload(e: RelayEnvelope) -> std.Redacted<str> { e.body.clone() }
+pub fn RelayEnvelope.nonce(e: RelayEnvelope) -> Units { e.nonce }
+pub fn RelayEnvelope.deadline_s(e: RelayEnvelope) -> Option<u64> { e.deadline }
+priv fn relay_type(kind: WalletKind) -> str fails { Error } {
+    match kind {
+        .Safe => "SAFE", .Proxy => "PROXY", .Deposit => "WALLET", .Eoa => fail .Invalid("EOA cannot relay"),
+    }
+}
+pub fn relay_parameters(w: Wallet) -> RelayParams needs { RelayReads } fails { Error } {
+    let path = "/v1/account/transactions/params?address=${w.signer.text()}&type=${relay_type(w.kind)?}"
+    let doc = document(account_body(RelayReads.get(path)?)?)?
+    let n = doc.root()
+    let nonce = Units.parse(wire_string(n, "nonce")?) catch { _ => fail .Schema("relay nonce") }
+    RelayParams { address: address_field(n, "address")?, nonce }
+}
+priv fn deposit_envelope(tx: Transaction, factory: Address, nonce: Units, deadline: u64) -> RelayEnvelope needs { TypedSigner } fails { Error } {
+    let data = tx.deposit_typed_data(nonce, deadline)?
+    let sig = TypedSigner.sign_typed_data(tx.wallet.signer, data)?
+    check_signature(sig)?
+    let signature = session_wrap(tx.wallet, "${sig.expose()}")?
+    let body = "{\"depositWalletParams\":{\"calls\":${deposit_calls(tx.calls)?},\"deadline\":\"$deadline\",\"depositWallet\":\"${tx.wallet.funder.text()}\"},"
+    body.push("\"from\":\"${tx.wallet.signer.text()}\",\"metadata\":${std.json.encode(tx.metadata)},\"nonce\":\"${nonce.text()}\",")
+    body.push("\"signature\":\"$signature\",\"to\":\"${factory.text()}\",\"type\":\"WALLET\"}")
+    RelayEnvelope { body: std.Redacted.new(move body), nonce, deadline: .Some(deadline) }
+}
+priv fn legacy_envelope(tx: Transaction, call: Call, nonce: Units, signature: str, params: str) -> RelayEnvelope fails { Error } {
+    let body = "{\"data\":\"${call.data}\",\"from\":\"${tx.wallet.signer.text()}\",\"metadata\":${std.json.encode(tx.metadata)},"
+    body.push("\"nonce\":\"${nonce.text()}\",\"proxyWallet\":\"${tx.wallet.funder.text()}\",\"signature\":\"$signature\",")
+    body.push("\"signatureParams\":$params,\"to\":\"${call.to.text()}\",\"type\":\"${relay_type(tx.wallet.kind)?}\"")
+    if !call.value.is_zero() { body.push(",\"value\":\"${call.value.text()}\"") }
+    body.push("}")
+    RelayEnvelope { body: std.Redacted.new(move body), nonce, deadline: .None }
+}
+priv fn safe_envelope(tx: Transaction, multisend: Address, nonce: Units) -> RelayEnvelope needs { PersonalSigner, EthereumHash } fails { Error } {
+    let batch = tx.calls.len() > 1
+    let call = if batch { Call.multisend(multisend, tx.calls)? } else { tx.calls[0].clone() }
+    let payload = safe_digest(tx, call, nonce, batch)?
+    let signature = pack_safe(PersonalSigner.sign_bytes(tx.wallet.signer, payload)?)?
+    let operation = if batch { "1" } else { "0" }
+    let params = "{\"baseGas\":\"0\",\"gasPrice\":\"0\",\"gasToken\":\"$ZERO_ADDRESS\",\"operation\":\"$operation\",\"refundReceiver\":\"$ZERO_ADDRESS\",\"safeTxnGas\":\"0\"}"
+    legacy_envelope(tx, call, nonce, signature, params)?
+}
+priv fn proxy_envelope(c: Contracts, tx: Transaction, p: RelayParams) -> RelayEnvelope needs { PersonalSigner, GasEstimator, EthereumHash } fails { Error } {
+    let call = Call.proxy(c, tx.calls)?
+    let gas = GasEstimator.estimate(tx.chain_id, tx.wallet.signer, call)?
+    let payload = proxy_digest(c, tx.wallet.signer, call, gas, p)?
+    let sig = PersonalSigner.sign_bytes(tx.wallet.signer, payload)?
+    check_signature(sig)?
+    let params = "{\"gasLimit\":\"${gas.text()}\",\"gasPrice\":\"0\",\"relay\":\"${p.address.text()}\",\"relayHub\":\"${c.relay_hub.text()}\",\"relayerFee\":\"0\"}"
+    legacy_envelope(tx, call, p.nonce, sig.expose(), params)?
+}
+pub fn prepare_relay(c: Contracts, tx: Transaction, call_only: bool = false) -> RelayEnvelope needs { RelayReads, GasEstimator, PersonalSigner, TypedSigner, EthereumHash, std.sys.Clock } fails { Error } {
+    if tx.chain_id != c.chain_id || tx.calls.is_empty() || metadata_length(tx.metadata) > 500 {
+        fail .Invalid("relay chain, calls or metadata")
+    }
+    if tx.wallet.session_key && tx.wallet.kind != .Deposit { fail .Invalid("invalid session wallet") }
+    for call in tx.calls { validate_call(call)? }
+    let params = relay_parameters(tx.wallet)?
+    match tx.wallet.kind {
+        .Deposit => deposit_envelope(tx, c.deposit_wallet_factory, params.nonce, seconds_now()? + 600)?,
+        .Safe => {
+            let multi = if call_only { c.safe_multisend_call_only.clone() } else { c.safe_multisend.clone() }
+            safe_envelope(tx, multi, params.nonce)?
+        },
+        .Proxy => proxy_envelope(c, tx, params)?,
+        .Eoa => fail .Invalid("EOA cannot relay"),
+    }
+}
