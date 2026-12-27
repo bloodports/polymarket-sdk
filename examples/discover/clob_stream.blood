@@ -1,0 +1,93 @@
+namespace discover.clob_stream
+
+priv fn need<T: std.Clone>(value: Option<T>) -> T fails { polymarket.Error } {
+    let .Some(v) = value else { fail .Schema("absent projection") }
+    v.clone()
+}
+priv fn read(n: std.json.DocNode, key: str) -> str fails { polymarket.Error } {
+    let .Some(node) = n.get(key) else { fail .Schema("fixture field") }
+    need(node.as_str())?
+}
+priv fn side_name(side: polymarket.TradeSide) -> str {
+    match side { .Buy => "BUY", .Sell => "SELL", .Unknown(name) => name.clone() }
+}
+priv fn cursor(value: Option<polymarket.Sequence>) -> str {
+    if value is .Some(s) { return "${s.epoch}/${s.value}" }
+    "-"
+}
+priv fn project(event: polymarket.MarketEvent) -> str fails { polymarket.Error } {
+    match event.update {
+        .Snapshot { asset_id, bids, info, sequence, .. } => {
+            let hash = if info.hash is .Some(h) { h.clone() } else { "-" }
+            let p = bids[0]
+            "book ${asset_id.text()} ${p.price.text()} ${p.size.text()} ${cursor(sequence)} $hash ${need(info.tick)?.text()}"
+        },
+        .Changes(changes) => {
+            let c = changes[1]
+            "price_change ${c.asset_id.text()} ${side_name(c.side)} ${c.price.text()} ${c.size.text()} ${cursor(c.sequence)}"
+        },
+        .Trade { asset_id, side, price, size, fee_bps, transaction_hash } => {
+            let qty = if size is .Some(s) { s.text() } else { "-" }
+            "last_trade_price ${asset_id.text()} ${side_name(side)} ${price.text()} $qty ${need(fee_bps)?.text()} ${need(transaction_hash)?}"
+        },
+        .Tick { asset_id, old, current } => "tick_size_change ${asset_id.text()} ${need(old)?.text()} ${current.text()}",
+        .Best { asset_id, bid, ask, spread } => "best_bid_ask ${asset_id.text()} ${need(bid)?.text()} ${need(ask)?.text()} ${need(spread)?.text()}",
+        .Listed { id, details, .. } => {
+            let a = details.announcement
+            "new_market $id ${a.assets[1].text()} ${need(a.event)?.id} ${need(details.line)?.text()} ${need(details.fees_enabled)?}"
+        },
+        .Resolved { id, winner, outcome, announcement, .. } => "market_resolved $id ${need(winner)?} ${need(outcome)?} ${announcement.tags[0]}",
+        .Unknown { .. } => fail .Schema("unknown market event"),
+    }
+}
+priv fn interests(n: std.json.DocNode) -> polymarket.Subscription fails { polymarket.Error } {
+    let ids: Vec<polymarket.AssetId> = []
+    let rows = need(n.get("assetsIds"))?
+    let it = rows.elems()
+    while it.next(rows) is .Some(id) { ids.push(polymarket.AssetId.parse(need(id.as_str())?)?) }
+    let custom = need(need(n.get("customFeatureEnabled"))?.as_bool())?
+    polymarket.Subscription.new(ids, custom)?
+}
+priv fn compare_row(row: std.json.DocNode) -> str fails { polymarket.Error } {
+    if row.get("before") is .Some(before) {
+        let start = interests(before)?
+        let end = interests(need(row.get("after"))?)?
+        let out = "["
+        for frame in start.changes(end) {
+            if out != "[" { out.push(",") }
+            out.push(frame)
+        }
+        return "$out]"
+    }
+    let n = need(row.get("frame"))?
+    let raw = std.bytes.to_str(n.raw_bytes()) catch { _ => fail .Schema("bad frame") }
+    let batch = polymarket.parse_market_batch(raw)?
+    if batch.dropped == 1 { return "dropped" }
+    if batch.events.len() != 1 { fail .Schema("expected one event") }
+    let event = batch.events[0]
+    let timestamp = need(event.timestamp_ms)?
+    if "$timestamp" != read(n, "timestamp")? { fail .Schema("timestamp") }
+    let id = polymarket.AssetId.parse("1")?
+    let basic = polymarket.Subscription.new([id.clone()], false)?
+    let custom = polymarket.Subscription.new([id], true)?
+    "${project(event)?} ${basic.matches(event)} ${custom.matches(event)}"
+}
+pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let raw = std.sys.Fs.read_text("fixtures/clob_stream.json")?
+    let doc = std.json.Doc.parse(raw) catch { _ => fail .Schema("stream fixtures") }
+    let rows = doc.root()
+    let it = rows.elems()
+    let lines = ""
+    while it.next(rows) is .Some(row) {
+        let result = compare_row(row)?
+        if result != read(row, "expected")? { fail .Schema("wrong subscription projection $result") }
+        lines.push("subscribe $result\n")
+    }
+    lines
+}
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } { std.sys.Stdio.write_out(cases()?)? }
+}
+test "market stream frames filters and subscription changes through the public SDK" {
+    provide { std.sys.Host } { assert !cases()?.is_empty() }
+}
