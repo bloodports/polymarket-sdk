@@ -1,0 +1,136 @@
+namespace polymarket
+
+@derive(Copy, Eq)
+pub enum TagMatch { Any, All }
+@derive(Copy, Eq)
+pub enum Recurrence { Daily, Weekly, Monthly }
+@derive(Copy, Eq)
+pub enum ResolutionFilter { Inactive, Active, Resolved }
+
+/// A keyset query keeps every filter on subsequent pages. Set page.closed to
+/// None to omit the parameter. any_state requests the literal Gamma "any".
+pub struct GammaFilters {
+    pub page: Discovery = Discovery {},
+    pub any_state: bool = false,
+    pub ids: Vec<u64> = [], pub slugs: Vec<str> = [],
+    pub locale: Option<str> = .None, pub cyom: Option<bool> = .None,
+    pub start_date_min: Option<str> = .None, pub start_date_max: Option<str> = .None,
+    pub end_date_min: Option<str> = .None, pub end_date_max: Option<str> = .None,
+    pub related_tags: Option<bool> = .None, pub tag_match: Option<TagMatch> = .None,
+    pub liquidity_min: Option<Decimal> = .None, pub liquidity_max: Option<Decimal> = .None,
+    pub volume_min: Option<Decimal> = .None, pub volume_max: Option<Decimal> = .None,
+}
+pub struct MarketQuery {
+    pub common: GammaFilters = GammaFilters {},
+    pub conditions: Vec<ConditionId> = [], pub positions: Vec<AssetId> = [], pub tokens: Vec<AssetId> = [],
+    pub question_ids: Vec<str> = [], pub onchain_event_ids: Vec<str> = [], pub request_ids: Vec<str> = [],
+    pub game_id: Option<str> = .None, pub include_tag: Option<bool> = .None,
+    pub decimalized: Option<bool> = .None, pub rfq_enabled: Option<bool> = .None,
+    pub resolution: Option<ResolutionFilter> = .None, pub uma_resolution: Option<str> = .None,
+    pub rewards_min_size: Option<Decimal> = .None, pub sports_market_types: Vec<str> = [],
+}
+pub struct EventQuery {
+    pub common: GammaFilters = GammaFilters {},
+    pub ended: Option<bool> = .None, pub event_date: Option<std.time.Date> = .None, pub event_week: Option<u64> = .None,
+    pub exclude_tag_ids: Vec<u64> = [], pub featured: Option<bool> = .None, pub featured_order: Option<bool> = .None,
+    pub game_ids: Vec<u64> = [], pub include_best_lines: Option<bool> = .None, pub include_chat: Option<bool> = .None,
+    pub include_children: Option<bool> = .None, pub include_template: Option<bool> = .None, pub live: Option<bool> = .None,
+    pub parent_event_id: Option<u64> = .None, pub partner_slug: Option<str> = .None, pub recurrence: Option<Recurrence> = .None,
+    pub series_ids: Vec<u64> = [], pub start_time_max: Option<str> = .None, pub start_time_min: Option<str> = .None,
+    pub tag_ids: Vec<u64> = [], pub tag_slug: Option<str> = .None, pub title_search: Option<str> = .None,
+}
+priv fn Query.many(mut p: Query, key: str, values: Vec<str>) {
+    for s in values { p.add(key, s) }
+}
+priv fn Query.ids(mut p: Query, key: str, ids: Vec<u64>) {
+    for i in ids { p.add(key, "$i") }
+}
+priv fn gamma_query(q: GammaFilters, events: bool) -> Query fails { Error } {
+    let d = q.page.clone()
+    check_cursor(d.cursor)?
+    let p = Query {}
+    let n: u64 = d.limit
+    p.add("limit", "$n")
+    if q.any_state { p.add("closed", "any") } else { p.flag("closed", d.closed) }
+    if d.protocol == .V1 || d.protocol == .Both { p.add("version", "v1") }
+    if d.protocol == .V2 || d.protocol == .Both { p.add("version", "v2") }
+    p.maybe("slug", d.slug)
+    p.number("tag_id", d.tag_id)
+    p.maybe("order", d.order)
+    p.flag("ascending", d.ascending)
+    p.maybe("after_cursor", d.cursor)
+    p.ids("id", q.ids)
+    p.many("slug", q.slugs)
+    p.maybe("locale", q.locale)
+    p.flag("cyom", q.cyom)
+    p.maybe("start_date_min", q.start_date_min)
+    p.maybe("start_date_max", q.start_date_max)
+    p.maybe("end_date_min", q.end_date_min)
+    p.maybe("end_date_max", q.end_date_max)
+    p.flag("related_tags", q.related_tags)
+    if q.tag_match is .Some(m) { p.add("tag_match", if m == .Any { "any" } else { "all" }) }
+    let infix = if events { "" } else { "_num" }
+    p.amount("liquidity${infix}_min", q.liquidity_min)
+    p.amount("liquidity${infix}_max", q.liquidity_max)
+    p.amount("volume${infix}_min", q.volume_min)
+    p.amount("volume${infix}_max", q.volume_max)
+    p
+}
+pub fn MarketQuery.path(q: MarketQuery) -> str fails { Error } {
+    let f = q.common.clone()
+    if f.any_state && f.ids.is_empty() && f.slugs.is_empty() && f.page.slug.is_none() && q.tokens.is_empty() && q.positions.is_empty() && q.conditions.is_empty() && q.question_ids.is_empty() {
+        fail .Invalid("closed=any requires an identifier")
+    }
+    if q.onchain_event_ids.len() > 100 || q.request_ids.len() > 100 { fail .Invalid("at most 100 event or request ids") }
+    let p = gamma_query(f, false)?
+    for id in q.conditions { p.add("condition_ids", id.text()) }
+    for id in q.tokens { p.add("clob_token_ids", id.text()) }
+    for id in q.positions { p.add("position_ids", id.text()) }
+    p.many("onchain_event_ids", q.onchain_event_ids)
+    p.many("question_ids", q.question_ids)
+    p.many("request_ids", q.request_ids)
+    p.many("sports_market_types", q.sports_market_types)
+    p.maybe("game_id", q.game_id)
+    p.flag("include_tag", q.include_tag)
+    p.flag("decimalized", q.decimalized)
+    p.flag("rfq_enabled", q.rfq_enabled)
+    if q.resolution is .Some(v) {
+        p.add("resolution_status", match v { .Inactive => "inactive", .Active => "active", .Resolved => "resolved" })
+    }
+    p.maybe("uma_resolution_status", q.uma_resolution)
+    p.amount("rewards_min_size", q.rewards_min_size)
+    "/markets/keyset${p.suffix()}"
+}
+pub fn EventQuery.path(q: EventQuery) -> str fails { Error } {
+    let p = gamma_query(q.common, true)?
+    p.flag("ended", q.ended)
+    if q.event_date is .Some(d) { p.add("event_date", std.time.format_date(d)) }
+    p.number("event_week", q.event_week)
+    p.ids("exclude_tag_id", q.exclude_tag_ids)
+    p.flag("featured", q.featured)
+    p.flag("featured_order", q.featured_order)
+    p.ids("game_id", q.game_ids)
+    p.flag("include_best_lines", q.include_best_lines)
+    p.flag("include_chat", q.include_chat)
+    p.flag("include_children", q.include_children)
+    p.flag("include_template", q.include_template)
+    p.flag("live", q.live)
+    p.number("parent_event_id", q.parent_event_id)
+    p.maybe("partner_slug", q.partner_slug)
+    if q.recurrence is .Some(r) {
+        p.add("recurrence", match r { .Daily => "daily", .Weekly => "weekly", .Monthly => "monthly" })
+    }
+    p.ids("series_id", q.series_ids)
+    p.maybe("start_time_min", q.start_time_min)
+    p.maybe("start_time_max", q.start_time_max)
+    p.ids("tag_id", q.tag_ids)
+    p.maybe("tag_slug", q.tag_slug)
+    p.maybe("title_search", q.title_search)
+    "/events/keyset${p.suffix()}"
+}
+pub fn MarketQuery.fetch(q: MarketQuery) -> Page<Market> needs { Http } fails { Error } {
+    parse_markets(fetch(.Gamma, q.path()?)?)?
+}
+pub fn EventQuery.fetch(q: EventQuery) -> Page<Event> needs { Http } fails { Error } {
+    parse_events(fetch(.Gamma, q.path()?)?)?
+}

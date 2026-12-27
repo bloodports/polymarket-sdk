@@ -1,0 +1,62 @@
+namespace polymarket
+
+/// Extract only a slug. User-supplied URLs never become request origins.
+priv fn url_slug(raw: str, market: bool) -> str fails { Error } {
+    let url = std.text.trim(raw)
+    let end = std.num.min(url.find("?") ?? url.len(), url.find("#") ?? url.len())
+    let parts = std.text.split(url[0..end].clone(), "/")
+    if parts.len() < 5 || std.text.lower(parts[0]) != "https:" || !parts[1].is_empty() { fail .Invalid("Polymarket URL") }
+    let host = std.text.lower(parts[2])
+    if host != "polymarket.com" && host != "www.polymarket.com" && host != "polymarket.com:443" && host != "www.polymarket.com:443" {
+        fail .Invalid("Polymarket host")
+    }
+    let path: Vec<str> = []
+    for i in 3..parts.len() {
+        if parts[i].is_empty() { continue }
+        let decoded = ""
+        std.enc.push_percent_decode(mut decoded, parts[i]) catch { _ => fail .Invalid("URL encoding") }
+        if decoded == "." || decoded == ".." || decoded.contains("/") || decoded.contains("\\") { fail .Invalid("path segment") }
+        path.push(decoded)
+    }
+    if path.len() == 2 && (path[0] == "event" || (market && path[0] == "market")) { return path[1].clone() }
+    if market && path.len() == 3 && path[0] == "event" { return path[2].clone() }
+    fail .Invalid("Polymarket resource")
+}
+pub fn Lookup.market_url(url: str) -> Lookup fails { Error } { .Slug(url_slug(url, true)?) }
+pub fn Lookup.event_url(url: str) -> Lookup fails { Error } { .Slug(url_slug(url, false)?) }
+pub struct MarketDetail { pub key: Lookup, pub include_tag: Option<bool> = .None, pub locale: Option<str> = .None }
+pub struct EventDetail {
+    pub key: Lookup, pub locale: Option<str> = .None, pub include_best_lines: Option<bool> = .None,
+    pub include_chat: Option<bool> = .None, pub include_template: Option<bool> = .None,
+}
+pub fn market_detail(q: MarketDetail) -> Market needs { Http } fails { Error } {
+    let p = Query {}
+    p.flag("include_tag", q.include_tag)
+    p.maybe("locale", q.locale)
+    let doc = document(fetch(.Gamma, "/markets/${lookup(q.key)?}${p.suffix()}")?)?
+    let .Some(m) = market_node(doc.root())? else { fail .Schema("binary outcomes") }
+    m
+}
+pub fn event_detail(q: EventDetail) -> Event needs { Http } fails { Error } {
+    let p = Query {}
+    p.flag("include_best_lines", q.include_best_lines)
+    p.flag("include_chat", q.include_chat)
+    p.flag("include_template", q.include_template)
+    p.maybe("locale", q.locale)
+    let doc = document(fetch(.Gamma, "/events/${lookup(q.key)?}${p.suffix()}")?)?
+    event_node(doc.root())?
+}
+
+pub struct EventPages { priv request: EventQuery, priv walk: Walk }
+pub fn EventQuery.pages(q: EventQuery) -> EventPages fails { Error } {
+    let walk = Walk.new()
+    if q.common.page.cursor.is_some() { let _ = walk.advance(q.common.page.cursor)? }
+    EventPages { request: q.clone(), walk }
+}
+pub fn EventPages.next(mut pages: EventPages) -> Option<Page<Event>> needs { Http } fails { Error } {
+    if pages.walk.done { return .None }
+    let page = pages.request.fetch()?
+    let _ = pages.walk.advance(page.next)?
+    pages.request.common.page.cursor = page.next.clone()
+    .Some(page)
+}

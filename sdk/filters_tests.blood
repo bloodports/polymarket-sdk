@@ -1,0 +1,56 @@
+namespace polymarket
+
+priv layer AdvancedDiscovery: Http {
+    fn get(api: Api, path: str) -> Response fails { Error } {
+        if api != .Gamma { fail .Transport("unexpected service") }
+        let body = match path {
+            "/events/keyset?limit=20&closed=false&game_id=1&game_id=2&live=true&tag_id=3&tag_id=4" => r#"{"events":[],"next_cursor":"++"}"#,
+            "/events/keyset?limit=20&closed=false&after_cursor=%2B%2B&game_id=1&game_id=2&live=true&tag_id=3&tag_id=4" => r#"{"events":[{"id":"43"}]}"#,
+            "/markets/slug/inner?include_tag=true&locale=en" => r#"{"id":"1","negRisk":true,"outcomes":["Y","N"]}"#,
+            "/events/slug/outer?include_chat=false&locale=en" => r#"{"id":"2","title":"outer"}"#,
+            _ => fail .Transport(path.clone()),
+        }
+        Response { status: 200, body }
+    }
+}
+test "market and event URL lookups keep only a validated Polymarket resource slug" {
+    provide { AdvancedDiscovery } {
+        let q = Lookup.market_url("https://www.polymarket.com/event/outer/inner/?a=b#c")?
+        let m = market_detail(key: q, include_tag: .Some(true), locale: .Some("en"))?
+        assert m.neg_risk == .Some(true)
+        let e = Lookup.event_url("https://polymarket.com/event/outer")?
+        assert event_detail(key: e, include_chat: .Some(false), locale: .Some("en"))?.id == "2"
+        assert lookup(Lookup.market_url("https://polymarket.com/market/a%20b")?)? == "slug/a%20b"
+        assert lookup(Lookup.market_url("https://polymarket.com/event/outer")?)? == "slug/outer"
+        assert (try Lookup.event_url("https://polymarket.com/event/outer/inner")).is_err()
+        for bad in ["https://polymarket.com.other/event/x", "http://polymarket.com/event/x", "https://polymarket.com/event/%2E%2E", "https://polymarket.com/event/x%2Fy", "https://example.com/market/y"] {
+            assert (try Lookup.market_url(bad)).is_err()
+        }
+    }
+}
+test "market filters include repeated ids and bound closed any and request ids" {
+    let q = MarketQuery {}
+    q.common.any_state = true
+    assert (try q.path()).is_err()
+    q.common.ids = [5, 6]
+    q.common.liquidity_min = .Some(Decimal.parse("12.00000000001")?)
+    q.positions = [AssetId.parse("1")?]
+    q.resolution = .Some(.Active)
+    q.rfq_enabled = .Some(false)
+    assert q.path()? == "/markets/keyset?limit=20&closed=any&id=5&id=6&liquidity_num_min=12.00000000001&position_ids=1&rfq_enabled=false&resolution_status=active"
+    for _ in 0..101 { q.request_ids.push("x") }
+    assert (try q.path()).is_err()
+}
+test "event keyset pages preserve repeated filters on empty pages" {
+    provide { AdvancedDiscovery } {
+        let q = EventQuery { game_ids: [1, 2], tag_ids: [3, 4], live: .Some(true) }
+        let pages = q.pages()?
+        let .Some(first) = pages.next()? else { fail Error.Schema("missing first") }
+        assert first.items.is_empty()
+        let .Some(second) = pages.next()? else { fail Error.Schema("missing second") }
+        assert second.items[0].id == "43" && pages.next()?.is_none()
+        q.recurrence = .Some(.Weekly)
+        q.common.tag_match = .Some(.All)
+        assert q.path()?.contains("recurrence=weekly") && q.path()?.contains("tag_match=all")
+    }
+}

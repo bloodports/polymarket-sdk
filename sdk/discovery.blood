@@ -16,6 +16,7 @@ pub struct Market {
     pub active: Option<bool>,
     pub closed: Option<bool>,
     pub accepting_orders: Option<bool>,
+    pub neg_risk: Option<bool> = .None,
     pub resolution_status: Option<str>,
     pub yes: Outcome,
     pub no: Outcome,
@@ -71,6 +72,7 @@ priv fn market_node(n: std.json.DocNode) -> Option<Market> fails { Error } {
         active: flag(n, "active")?,
         closed: flag(n, "closed")?,
         accepting_orders: flag(n, "acceptingOrders")?,
+        neg_risk: flag(n, "negRisk")?,
         resolution_status: optional(n, "resolutionStatus")?,
         yes: outcome(names[0], tokens, positions, prices, 0)?,
         no: outcome(names[1], tokens, positions, prices, 1)?,
@@ -117,31 +119,11 @@ pub struct Discovery {
     pub order: Option<str> = .None,
     pub ascending: Option<bool> = .None,
 }
-priv fn query(q: Discovery) -> str fails { Error } {
-    let limit: u64 = q.limit
-    let s = "?limit=$limit"
-    if q.closed is .Some(b) { s.push("&closed=$b") }
-    match q.protocol {
-        .Default => (),
-        .V1 => s.push("&version=v1"),
-        .V2 => s.push("&version=v2"),
-        .Both => s.push("&version=v1&version=v2"),
-    }
-    if q.slug is .Some(slug) { s.push("&slug=${component(slug)}") }
-    if q.tag_id is .Some(id) { s.push("&tag_id=$id") }
-    if q.order is .Some(order) { s.push("&order=${component(order)}") }
-    if q.ascending is .Some(a) { s.push("&ascending=$a") }
-    if q.cursor is .Some(c) {
-        if c.is_empty() { fail .Invalid("empty cursor") }
-        s.push("&after_cursor=${component(c)}")
-    }
-    s
-}
 pub fn list_markets(q: Discovery = Discovery {}) -> Page<Market> needs { Http } fails { Error } {
-    parse_markets(fetch(.Gamma, "/markets/keyset${query(q)?}")?)?
+    MarketQuery { common: GammaFilters { page: q.clone() } }.fetch()?
 }
 pub fn list_events(q: Discovery = Discovery {}) -> Page<Event> needs { Http } fails { Error } {
-    parse_events(fetch(.Gamma, "/events/keyset${query(q)?}")?)?
+    EventQuery { common: GammaFilters { page: q.clone() } }.fetch()?
 }
 pub enum Lookup { Id(u64), Slug(str) }
 priv fn lookup(key: Lookup) -> str fails { Error } {
@@ -154,13 +136,10 @@ priv fn lookup(key: Lookup) -> str fails { Error } {
     }
 }
 pub fn fetch_market(key: Lookup) -> Market needs { Http } fails { Error } {
-    let doc = document(fetch(.Gamma, "/markets/${lookup(key)?}")?)?
-    let .Some(m) = market_node(doc.root())? else { fail .Schema("binary outcomes") }
-    m
+    market_detail(MarketDetail { key: key.clone() })?
 }
 pub fn fetch_event(key: Lookup) -> Event needs { Http } fails { Error } {
-    let doc = document(fetch(.Gamma, "/events/${lookup(key)?}")?)?
-    event_node(doc.root())?
+    event_detail(EventDetail { key: key.clone() })?
 }
 
 /// Both identifiers can be present even when only one book exists.
@@ -177,18 +156,22 @@ pub fn Market.book_asset(m: Market, yes: bool) -> Option<AssetId> {
 /// Holds the original filters across requests. Callers control demand and may
 /// stop after any page. A failed fetch leaves the current cursor retryable.
 pub struct MarketPages {
-    priv request: Discovery,
+    priv request: MarketQuery,
     priv walk: Walk,
 }
 pub fn MarketPages.new(move request: Discovery) -> MarketPages fails { Error } {
+    MarketQuery { common: GammaFilters { page: request } }.pages()?
+}
+pub fn MarketQuery.pages(q: MarketQuery) -> MarketPages fails { Error } {
     let walk = Walk.new()
-    if request.cursor.is_some() { let _ = walk.advance(request.cursor)? }
+    let request = q.clone()
+    if request.common.page.cursor.is_some() { let _ = walk.advance(request.common.page.cursor)? }
     MarketPages { request, walk }
 }
 pub fn MarketPages.next(mut pages: MarketPages) -> Option<Page<Market>> needs { Http } fails { Error } {
     if pages.walk.done { return .None }
-    let page = list_markets(pages.request)?
+    let page = pages.request.fetch()?
     let _ = pages.walk.advance(page.next)?
-    pages.request.cursor = page.next.clone()
+    pages.request.common.page.cursor = page.next.clone()
     .Some(page)
 }
