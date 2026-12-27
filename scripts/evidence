@@ -22,9 +22,13 @@ ALIASES = {
 }
 # One output row per case. Low-level ABI, typed-data and stream fixtures
 # support multiple workflows and are counted separately from named actions.
-SUITES = ("wire", "gamma", "data", "account", "depth", "community", "clob_stream", "perps_info", "session_reads", "session_rest", "session_ws", "session_consent", "client_auth")
+SUITES = ("wire", "gamma", "data", "account", "depth", "community", "clob_stream", "perps_info", "session_reads", "session_rest", "session_ws", "session_consent", "client_auth", "extensions")
 AUXILIARY = ("", "order", "abi", "perps", "streams")
 LANGUAGES = ("ts", "py", "blood")
+# Only compare a platform-specific API to an SDK that exposes it.
+LANGUAGES_BY_SUITE = {
+    "extensions": ("ts", "blood"),
+}
 
 
 def fail(message):
@@ -93,7 +97,8 @@ def direct_cases():
 
 def results(suite):
     suffix = "-" + suite if suite else ""
-    payloads = {lang: (ROOT / "build" / f"{lang}{suffix}.txt").read_bytes() for lang in LANGUAGES}
+    languages = LANGUAGES_BY_SUITE.get(suite, LANGUAGES)
+    payloads = {lang: (ROOT / "build" / f"{lang}{suffix}.txt").read_bytes() for lang in languages}
     lines = {lang: raw.decode().splitlines() for lang, raw in payloads.items()}
     if not lines["blood"] or len(set(map(len, lines.values()))) != 1:
         fail(f"missing or unequal output lengths for {suite}")
@@ -101,8 +106,8 @@ def results(suite):
     for i, row in enumerate(zip(*lines.values()), 1):
         if len(set(row)) == 1:
             continue
-        for lang, actual in zip(LANGUAGES[:2], row[:2]):
-            if actual == row[2]:
+        for lang, actual in zip(languages[:-1], row[:-1]):
+            if actual == row[-1]:
                 continue
             pinned = ROOT / "fixtures" / f"{suite}-{lang}.txt"
             if not pinned.is_file() or pinned.read_bytes() != payloads[lang]:
@@ -110,6 +115,7 @@ def results(suite):
             differences.append({"row": i, "language": lang})
     return {
         "cases": len(lines["blood"]),
+        "references": list(languages[:-1]),
         "differences": differences,
         "sha256": {lang: sha256(raw).hexdigest() for lang, raw in payloads.items()},
     }, lines
@@ -129,7 +135,7 @@ def record():
             fail(f"{suite} skipped or duplicated cases")
         for i, name, key in cases[suite]:
             if any(not rows[i - 1].startswith(name + " ") for rows in lines.values()):
-                fail(f"{suite} row {i} did not execute {name} in every SDK")
+                fail(f"{suite} row {i} did not execute {name} in every applicable SDK")
             report["operations"][key].append(f"{suite}:{i}")
     report["compiler"] = subprocess.check_output(["blood", "--version"], text=True).strip()
     OUT.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")

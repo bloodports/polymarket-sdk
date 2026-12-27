@@ -1,0 +1,29 @@
+namespace discover.extensions
+
+pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let source = std.sys.Fs.read_text("fixtures/extensions.json")?
+    let doc = discover.replay.parse(source)?
+    let rows = doc.root()
+    let it = rows.elems()
+    let lines = ""
+    while it.next(rows) is .Some(row) {
+        let env = match discover.replay.read(row, "environment")? {
+            "production" => polymarket.Environment.production()?,
+            "preproduction" => polymarket.Environment.preproduction()?,
+            _ => fail .Invalid("unknown environment"),
+        }
+        let base = polymarket.Client.new(env).extend({ ctx => ctx.environment() })
+        let combined = base.extend({ ctx => if ctx.is_public() { "public" } else { "secure" } })
+        let applied = combined.actions
+        let result = "${applied.previous.name} ${applied.previous.contracts.chain_id} ${applied.added}"
+        if result != discover.replay.read(row, "expected")? { fail .Schema("extension") }
+        lines.push("extend $result\n")
+    }
+    lines
+}
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } { std.sys.Stdio.write_out(cases()?)? }
+}
+test "two typed client extensions see the same domain and access mode" {
+    provide { std.sys.Host } { assert !cases()?.is_empty() }
+}

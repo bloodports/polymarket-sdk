@@ -271,4 +271,9 @@ node scripts/client_auth.mjs "$ts" > build/ts-client_auth.txt
 blood --frozen run discover.client_auth.main > build/blood-client_auth.txt
 diff -u build/ts-client_auth.txt build/py-client_auth.txt
 diff -u build/ts-client_auth.txt build/blood-client_auth.txt
+
+(cd "$ts" && node_modules/.bin/tsup packages/client/src/environments.ts --format esm --out-dir .compare/extension_env --no-dts)
+node scripts/extensions.mjs "$ts" > build/ts-extensions.txt
+blood --frozen run discover.extensions.main > build/blood-extensions.txt
+diff -u build/ts-extensions.txt build/blood-extensions.txt
 scripts/evidence --record
