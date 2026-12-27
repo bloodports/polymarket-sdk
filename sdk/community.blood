@@ -12,16 +12,6 @@ pub fn related_tags(key: Lookup) -> Vec<RelatedTag> needs { Http } fails { Error
     collect(doc.root(), { row => try relation(row) })?
 }
 
-pub struct Clarification {
-    pub id: u64, pub market_id: Option<str>, pub event_id: Option<str>,
-    pub state: Option<str>, pub content: Option<str>, pub clear_book: Option<bool>,
-}
-priv fn clarification(n: std.json.DocNode) -> Clarification fails { Error } {
-    Clarification {
-        id: integer(n, "id")?, market_id: optional(n, "marketId")?, event_id: optional(n, "eventId")?,
-        state: optional(n, "state")?, content: optional(n, "content")?, clear_book: flag(n, "clearBook")?,
-    }
-}
 pub fn clarifications(market_id: u64, q: Offset = Offset {}) -> Slice<Clarification> needs { Http } fails { Error } {
     catalog("/market-clarifications?market_id=$market_id", q, { row => try clarification(row) })?
 }

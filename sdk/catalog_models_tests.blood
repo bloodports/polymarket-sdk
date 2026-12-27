@@ -1,0 +1,27 @@
+namespace polymarket
+
+test "catalog links series to embedded events collections and tag templates" {
+    let doc = document(r#"{"id":7,"volume24hr":"18.0100","events":[{"id":"11","markets":[{"id":"90","outcomes":["Y","N"]}]}],"collections":[{"id":"12","collectionType":"sport","commentsEnabled":false}],"tags":[{"id":"14","event_count":4,"templates":[{"id":"1","marketsNegRisk":true,"eventSlug":"test"}]}]}"#)?
+    let item = series_node(doc.root())?
+    let .Some(vol) = item.volume_24h else { fail Error.Schema("volume") }
+    assert vol.text() == "18.0100"
+    assert item.events[0].markets[0].yes.label == "Y"
+    assert item.collections[0].comments_enabled == .Some(false)
+    assert item.tags[0].event_count == .Some(4)
+    assert item.tags[0].templates[0].neg_risk == .Some(true)
+    assert item.tags[0].templates[0].event_slug == .Some("test")
+}
+test "search profiles preserve badges and catalog teams allow missing names" {
+    let doc = document(r#"{"profileImageOptimized":{"id":"3","imageUrlOptimized":"CDN"},"xUsername":"sample","verifiedBadge":true,"users":[{"id":"a","communityMod":true,"mod":false}]}"#)?
+    let p = profile(doc.root())?
+    assert p.users[0].moderator == .Some(false)
+    assert p.x_username == .Some("sample") && p.verified == .Some(true)
+    let doc2 = document(r#"{"id":99,"name":null,"ordering":"reserve","providerId":30}"#)?
+    let row = team(doc2.root())?
+    assert row.name.is_none() && row.provider_id == .Some(30)
+    assert row.ordering == .Some("reserve")
+    let doc3 = document(r#"{"id":12,"marketId":5,"eventId":16,"clearBook":true,"state":"future","txTimestamp":"2026-03-01T04:05:06Z"}"#)?
+    let c = clarification(doc3.root())?
+    assert c.market_id == .Some("5") && c.state == .Some("future") && c.clear_book == .Some(true)
+    assert c.transaction_at == .Some("2026-03-01T04:05:06Z")
+}

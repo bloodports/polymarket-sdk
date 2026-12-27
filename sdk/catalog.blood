@@ -14,10 +14,6 @@ priv fn catalog<T>(path: str, q: Offset, parse: std.json.DocNode -> Result<T, Er
     Slice { items, next }
 }
 
-pub struct Tag { pub id: str, pub label: Option<str>, pub slug: Option<str> }
-priv fn tag_node(n: std.json.DocNode) -> Tag fails { Error } {
-    Tag { id: required(n, "id")?, label: optional(n, "label")?, slug: optional(n, "slug")? }
-}
 pub fn list_tags(q: Offset = Offset {}) -> Slice<Tag> needs { Http } fails { Error } {
     catalog("/tags", q, { row => try tag_node(row) })?
 }
@@ -36,10 +32,6 @@ pub fn tags_for(source: TagSource) -> Vec<Tag> needs { Http } fails { Error } {
     collect(doc.root(), { row => try tag_node(row) })?
 }
 
-pub struct Series { pub id: str, pub title: Option<str>, pub slug: Option<str>, pub recurrence: Option<str> }
-priv fn series_node(n: std.json.DocNode) -> Series fails { Error } {
-    Series { id: required(n, "id")?, title: optional(n, "title")?, slug: optional(n, "slug")?, recurrence: optional(n, "recurrence")? }
-}
 pub fn list_series(q: Offset = Offset {}) -> Slice<Series> needs { Http } fails { Error } {
     catalog("/series?exclude_events=true", q, { row => try series_node(row) })?
 }
@@ -48,18 +40,10 @@ pub fn fetch_series(id: u64) -> Series needs { Http } fails { Error } {
     series_node(doc.root())?
 }
 
-pub struct Team { pub id: str, pub name: str, pub league: Option<str>, pub abbreviation: Option<str> }
-priv fn team(n: std.json.DocNode) -> Team fails { Error } {
-    Team { id: required(n, "id")?, name: required(n, "name")?, league: optional(n, "league")?, abbreviation: optional(n, "abbreviation")? }
-}
 pub fn list_teams(q: Offset = Offset {}) -> Slice<Team> needs { Http } fails { Error } {
     catalog("/teams", q, { row => try team(row) })?
 }
 
-pub struct Sport { pub id: str, pub sport: str, pub name: Option<str>, pub primary_tag: Option<str> }
-priv fn sport(n: std.json.DocNode) -> Sport fails { Error } {
-    Sport { id: required(n, "id")?, sport: required(n, "sport")?, name: optional(n, "name")?, primary_tag: optional(n, "primaryTagId")? }
-}
 pub fn list_sports() -> Vec<Sport> needs { Http } fails { Error } {
     let doc = document(fetch(.Gamma, "/sports")?)?
     collect(doc.root(), { row => try sport(row) })?
@@ -69,11 +53,6 @@ pub fn sports_market_types() -> Vec<str> needs { Http } fails { Error } {
     values(field(doc.root(), "marketTypes")?)?
 }
 
-pub struct Profile { pub name: Option<str>, pub pseudonym: Option<str>, pub proxy_wallet: Option<str> }
-priv fn profile(n: std.json.DocNode) -> Profile fails { Error } {
-    if !n.is_object() { fail .Schema("profile") }
-    Profile { name: optional(n, "name")?, pseudonym: optional(n, "pseudonym")?, proxy_wallet: optional(n, "proxyWallet")? }
-}
 pub fn public_profile(user: Address) -> Profile needs { Http } fails { Error } {
     let doc = document(fetch(.Gamma, "/public-profile?address=${user.text()}")?)?
     profile(doc.root())?
