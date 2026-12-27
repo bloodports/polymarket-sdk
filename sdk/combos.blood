@@ -1,0 +1,191 @@
+namespace polymarket
+
+/// Protocol v2 combo keys omit the position's terminal outcome byte.
+@derive(Eq, Show)
+pub struct ComboId { priv value: str }
+pub fn ComboId.parse(s: str) -> ComboId fails { Error } {
+    if !valid_hex(s) || !s.starts_with("0x03") { fail .Invalid("combo id") }
+    if s.len() != 64 && !(s.len() == 66 && (s.ends_with("00") || s.ends_with("01"))) {
+        fail .Invalid("combo id length or outcome")
+    }
+    ComboId { value: std.text.lower(s[0..64]) }
+}
+pub fn ComboId.text(id: ComboId) -> str { id.value.clone() }
+
+pub struct ComboMarket {
+    pub id: str, pub condition_id: ConditionId, pub pending: bool,
+    pub slug: str, pub title: str, pub image: str, pub tags: Vec<str>,
+    pub volume: Decimal, pub yes: Outcome, pub no: Outcome,
+}
+pub struct ComboMarkets {
+    pub limit: Option<PageSize> = .None, pub cursor: Option<str> = .None, pub exclude: Vec<ConditionId> = [],
+}
+priv fn combo_market(n: std.json.DocNode) -> ComboMarket fails { Error } {
+    let labels = values(field(n, "outcomes")?)?
+    let prices = values(field(n, "outcome_prices")?)?
+    let positions = values(field(n, "position_ids")?)?
+    if labels.len() != 2 || prices.len() != 2 || positions.len() != 2 { fail .Schema("combo outcome lengths") }
+    ComboMarket {
+        id: required(n, "id")?, condition_id: condition(required(n, "condition_id")?)?, pending: boolean(n, "pending")?,
+        slug: required(n, "slug")?, title: required(n, "title")?, image: scalar(field(n, "image")?)?,
+        tags: values(field(n, "tags")?)?, volume: amount(required(n, "volume")?)?,
+        yes: outcome(labels[0], [], positions, prices, 0)?, no: outcome(labels[1], [], positions, prices, 1)?,
+    }
+}
+pub fn combo_markets(q: ComboMarkets = ComboMarkets {}) -> Page<ComboMarket> needs { Http } fails { Error } {
+    check_cursor(q.cursor)?
+    let p = Query {}
+    p.maybe("cursor", q.cursor)
+    if !q.exclude.is_empty() {
+        let keys = q.exclude.map { c => c.text() }
+        p.add("exclude", std.text.join(keys, ","))
+    }
+    if q.limit is .Some(n) {
+        let limit: u64 = n
+        p.add("limit", "$limit")
+    }
+    let doc = document(fetch(.Combos, "/v1/rfq/combo-markets${p.suffix()}")?)?
+    let n = doc.root()
+    let next = optional(n, "next_cursor")?
+    if next.is_some() && (next == q.cursor || next == .Some("")) { fail .Pagination("combo cursor") }
+    Page { items: collect(field(n, "markets")?, { r => try combo_market(r) })?, next }
+}
+
+pub struct LegEvent {
+    pub id: Option<str>, pub slug: Option<str>, pub title: Option<str>, pub image: Option<str>,
+}
+pub struct LegMarket {
+    pub id: Option<str>, pub slug: Option<str>, pub title: Option<str>, pub question: Option<str>,
+    pub group_item: Option<str>, pub sports_type: Option<str>, pub line: Option<SignedAmount>,
+    pub outcomes: Vec<str>, pub outcome: Option<str>, pub image: Option<str>, pub icon: Option<str>,
+    pub category: Option<str>, pub subcategory: Option<str>, pub tags: Vec<str>,
+    pub end_date: Option<str>, pub event: Option<LegEvent>,
+}
+pub struct ComboLeg {
+    pub index: u64, pub position_id: AssetId, pub condition_id: ConditionId,
+    pub outcome_index: u64, pub label: Option<str>, pub status: str, pub resolved_at: Option<str>,
+    pub current_price: Option<Price>, pub market: Option<LegMarket>,
+}
+priv fn leg_market(n: std.json.DocNode) -> LegMarket fails { Error } {
+    if !n.is_object() { fail .Schema("combo leg market") }
+    let event: Option<LegEvent> = .None
+    if n.get("event") is .Some(e) && !e.is_null() {
+        if !e.is_object() { fail .Schema("combo leg event") }
+        event = .Some(LegEvent {
+            id: optional(e, "event_id")?, slug: optional(e, "event_slug")?,
+            title: optional(e, "event_title")?, image: optional(e, "event_image")?,
+        })
+    }
+    LegMarket {
+        id: optional(n, "market_id")?, slug: optional(n, "slug")?, title: optional(n, "title")?,
+        question: optional(n, "question")?, group_item: optional(n, "group_item_title")?,
+        sports_type: optional(n, "sports_market_type")?, line: optional_signed(n, "line")?,
+        outcomes: strings(n, "outcomes")?, outcome: optional(n, "outcome")?, image: optional(n, "image_url")?,
+        icon: optional(n, "icon_url")?, category: optional(n, "category")?, subcategory: optional(n, "subcategory")?,
+        tags: strings(n, "tags")?, end_date: optional(n, "end_date")?, event,
+    }
+}
+priv fn leg(n: std.json.DocNode) -> ComboLeg fails { Error } {
+    let market: Option<LegMarket> = .None
+    if n.get("market") is .Some(v) && !v.is_null() { market = .Some(leg_market(v)?) }
+    ComboLeg {
+        index: integer(n, "leg_index")?, position_id: asset(required(n, "leg_position_id")?)?,
+        condition_id: condition(required(n, "leg_condition_id")?)?, outcome_index: integer(n, "leg_outcome_index")?,
+        label: optional(n, "leg_outcome_label")?, status: required(n, "leg_status")?,
+        resolved_at: optional(n, "leg_resolved_at")?, current_price: maybe_price(n, "leg_current_price")?, market,
+    }
+}
+pub struct ComboHolding {
+    pub wallet: Address, pub condition_id: ComboId, pub position_id: AssetId, pub legs: Vec<ComboLeg>,
+}
+priv fn holding(n: std.json.DocNode) -> ComboHolding fails { Error } {
+    let id = ComboId.parse(required(n, "combo_condition_id")?) catch { _ => fail .Schema("combo_condition_id") }
+    ComboHolding {
+        wallet: wallet(n)?, condition_id: id, position_id: asset(required(n, "combo_position_id")?)?,
+        legs: collect(field(n, "legs")?, { r => try leg(r) })?,
+    }
+}
+pub struct ComboActivity {
+    pub id: str, pub kind: str, pub holding: ComboHolding, pub amount: Option<Decimal>, pub payout: Option<Decimal>,
+    pub timestamp_s: u64, pub transaction_hash: str, pub block: u64,
+}
+priv fn combo_activity_node(n: std.json.DocNode) -> ComboActivity fails { Error } {
+    ComboActivity {
+        id: required(n, "id")?, kind: required(n, "type")?, holding: holding(n)?,
+        amount: optional_amount(n, "amount_usdc")?, payout: optional_amount(n, "payout_usdc")?,
+        timestamp_s: integer(n, "timestamp")?, transaction_hash: required(n, "transaction_hash")?,
+        block: integer(n, "block_number")?,
+    }
+}
+pub struct ComboPosition {
+    pub holding: ComboHolding, pub outcome_index: u64, pub outcome: str, pub size: Decimal, pub average_price: Decimal,
+    pub cost: Decimal, pub gross_cost: Decimal, pub fees: Decimal, pub realized_payout: Decimal,
+    pub status: str, pub redeemable: bool, pub first_entry_at: str, pub resolved_at: Option<str>,
+    pub legs_total: u64, pub legs_pending: u64, pub legs_resolved: u64, pub updated_at: str,
+}
+priv fn combo_position(n: std.json.DocNode) -> ComboPosition fails { Error } {
+    ComboPosition {
+        holding: holding(n)?, outcome_index: integer(n, "outcome_index")?, outcome: required(n, "outcome_label")?,
+        size: amount(required(n, "current_size")?)?, average_price: amount(required(n, "entry_avg_price_usdc")?)?,
+        cost: amount(required(n, "entry_cost_usdc")?)?, gross_cost: amount(required(n, "gross_entry_cost_usdc")?)?,
+        fees: amount(required(n, "entry_fees_usdc")?)?, realized_payout: amount(required(n, "realized_payout_usdc")?)?,
+        status: required(n, "status")?, redeemable: boolean(n, "redeemable")?, first_entry_at: required(n, "first_entry_at")?,
+        resolved_at: optional(n, "resolved_at")?, legs_total: integer(n, "legs_total")?,
+        legs_pending: integer(n, "legs_pending")?, legs_resolved: integer(n, "legs_resolved")?, updated_at: required(n, "updated_at")?,
+    }
+}
+
+pub struct ComboUser {
+    pub user: Address, pub conditions: Vec<ComboId> = [], pub page: Paging = Paging { limit: 100 },
+}
+priv fn combo_query(user: ComboUser) -> Query fails { Error } {
+    let p = Query {}
+    p.add("user", user.user.text())
+    if user.conditions.len() > 20 { fail .Invalid("combo condition count") }
+    if !user.conditions.is_empty() {
+        let ids: Vec<str> = []
+        for id in user.conditions {
+            if ids.contains(id.text()) { fail .Invalid("duplicate combo condition") }
+            ids.push(id.text())
+        }
+        p.add("condition_id", std.text.join(ids, ","))
+    }
+    p
+}
+pub fn combo_activity(user: ComboUser) -> Page<ComboActivity> needs { Http } fails { Error } {
+    let p = combo_query(user)?
+    data_page("/v2/activity/combos${p.suffix()}", user.page, { row => try combo_activity_node(row) })?
+}
+
+@derive(Copy, Eq)
+pub enum ComboStatus { Open, Redeemable, Partial, ResolvedPartial, Won, Lost }
+pub fn ComboStatus.wire(s: ComboStatus) -> str {
+    match s {
+        .Open => "OPEN", .Redeemable => "REDEEMABLE", .Partial => "PARTIAL", .ResolvedPartial => "RESOLVED_PARTIAL",
+        .Won => "RESOLVED_WIN", .Lost => "RESOLVED_LOSS",
+    }
+}
+@derive(Copy)
+pub enum ComboSort { FirstEntry, EntryCost, CurrentValue, Updated }
+pub struct ComboFilter {
+    pub statuses: Vec<ComboStatus> = [], pub sort: Option<ComboSort> = .None, pub direction: Option<Direction> = .None,
+    pub updated_after_s: Option<u64> = .None, pub updated_before_s: Option<u64> = .None,
+}
+pub fn combo_positions(user: ComboUser, filter: ComboFilter = ComboFilter {}) -> Page<ComboPosition> needs { Http } fails { Error } {
+    let p = combo_query(user)?
+    validate_range(filter.updated_after_s, filter.updated_before_s)?
+    if filter.statuses.len() > 1 && filter.statuses.contains(.Redeemable) { fail .Invalid("redeemable is exclusive") }
+    if !filter.statuses.is_empty() {
+        let statuses = filter.statuses.map { s => s.wire() }
+        p.add("status", std.text.join(statuses, ","))
+    }
+    if filter.sort is .Some(sort) {
+        p.add("sort_by", match sort {
+            .FirstEntry => "FIRST_ENTRY", .EntryCost => "ENTRY_COST", .CurrentValue => "CURRENT_VALUE", .Updated => "UPDATED",
+        })
+    }
+    if filter.direction is .Some(d) { p.add("sort_direction", d.wire()) }
+    p.number("updated_after", filter.updated_after_s)
+    p.number("updated_before", filter.updated_before_s)
+    data_page("/v2/positions/combos${p.suffix()}", user.page, { row => try combo_position(row) })?
+}

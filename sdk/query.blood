@@ -1,0 +1,26 @@
+namespace polymarket
+
+/// Preserve insertion order and allow repeated keys for Gamma filters.
+pub struct Query { priv parts: Vec<str> = [] }
+pub fn Query.add(mut q: Query, key: str, value: str) {
+    q.parts.push("${component(key)}=${component(value)}")
+}
+pub fn Query.maybe(mut q: Query, key: str, value: Option<str>) {
+    if value is .Some(s) { q.add(key, s) }
+}
+pub fn Query.number(mut q: Query, key: str, value: Option<u64>) {
+    if value is .Some(v) { q.add(key, "$v") }
+}
+pub fn Query.suffix(q: Query) -> str {
+    if q.parts.is_empty() { return "" }
+    "?${std.text.join(q.parts, "&")}"
+}
+@derive(Copy, Eq)
+pub enum Direction { Ascending, Descending }
+pub fn Direction.wire(d: Direction) -> str { if d == .Ascending { "ASC" } else { "DESC" } }
+priv fn validate_range(start: Option<u64>, end: Option<u64>) fails { Error } {
+    if start is .Some(a) && end is .Some(b) && a > b { fail .Invalid("inverted time range") }
+}
+priv fn check_cursor(cursor: Option<str>) fails { Error } {
+    if cursor is .Some(s) && s.is_empty() { fail .Invalid("empty cursor") }
+}

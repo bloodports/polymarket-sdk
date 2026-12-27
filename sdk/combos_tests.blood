@@ -1,0 +1,59 @@
+namespace polymarket
+
+priv layer ComboResponses: Http {
+    fn get(api: Api, path: str) -> Response fails { Error } {
+        let condition_id = "0x5db999fad322cea2914535aae5517060c3f80ad6d8c0231cde2124a434d16846"
+        if api == .Combos && path == "/v1/rfq/combo-markets?cursor=a%2Bb&exclude=$condition_id&limit=1" {
+            return Response { status: 200, body: r#"{"markets":[{"id":"665374","condition_id":"0x5db999fad322cea2914535aae5517060c3f80ad6d8c0231cde2124a434d16846","position_ids":["798559951534518479645224261511384773234863312866932338530531601041078616064","798559951534518479645224261511384773234863312866932338530531601041078616065"],"pending":false,"slug":"test","title":"Test","outcomes":["Yes","No"],"outcome_prices":["0.0045","0.9955"],"image":"","volume":85540594.900394,"tags":["example"]}],"next_cursor":"MQ"}"# }
+        }
+        if api == .Combos && path == "/v1/rfq/combo-markets" {
+            return Response { status: 200, body: r#"{"markets":[{"position_ids":["1"],"outcomes":["Yes","No"],"outcome_prices":["0.5","0.5"]}]}"# }
+        }
+        if api != .Data { fail .Transport("unexpected service") }
+        let combo = "0x03001122334455667788990011223344556677889900112233445566778899"
+        let owner = "0x0000000000000000000000000000000000000001"
+        let part = r#"{"leg_index":0,"leg_position_id":"15","leg_condition_id":"0x5db999fad322cea2914535aae5517060c3f80ad6d8c0231cde2124a434d16846","leg_outcome_index":1,"leg_status":"OPEN","leg_current_price":0.95,"market":{"event":{"event_slug":"event"},"line":-1.25}}"#
+        let common = "\"proxy_wallet\":\"$owner\",\"combo_condition_id\":\"${combo}01\",\"combo_position_id\":\"1\",\"legs\":[$part]"
+        let extra = if path == "/v2/activity/combos?user=$owner&condition_id=$combo&limit=100" {
+            r#""id":"row","type":"REDEEM","amount_usdc":null,"payout_usdc":"1.0","timestamp":100,"block_number":101,"transaction_hash":"0x000000000000000000000000000000000000000000000000000000000000000a""#
+        } else if path == "/v2/positions/combos?user=$owner&condition_id=$combo&status=OPEN%2CPARTIAL&sort_by=UPDATED&sort_direction=DESC&updated_after=40&updated_before=60&limit=100" {
+            r#""outcome_index":1,"outcome_label":"No","current_size":"1.000","entry_avg_price_usdc":0.5,"entry_cost_usdc":"0.5","gross_entry_cost_usdc":0.51,"entry_fees_usdc":0.01,"realized_payout_usdc":0,"status":"OPEN","redeemable":false,"first_entry_at":"2026-10-10T00:00:00Z","legs_total":1,"legs_resolved":0,"legs_pending":1,"updated_at":"2026-10-10T00:00:00Z""#
+        } else { fail .Transport("unexpected combo filters") }
+        Response { status: 200, body: "{\"data\":[{$common,$extra}],\"pagination\":{\"has_more\":false,\"next_cursor\":null}}" }
+    }
+}
+
+test "combo discovery ties two position ids to their prices" {
+    provide { ComboResponses } {
+        let id = ConditionId.parse("0x5db999fad322cea2914535aae5517060c3f80ad6d8c0231cde2124a434d16846")?
+        let r = combo_markets(limit: .Some(1), cursor: .Some("a+b"), exclude: [id])?
+        assert r.items[0].volume.text() == "85540594.900394"
+        assert r.items[0].no.price is .Some(p) && p.text() == "0.9955"
+        assert r.next == .Some("MQ")
+        assert (try combo_markets()) is .Err(.Schema(_))
+    }
+}
+test "combo portfolio keeps normalized keys, filters and partial leg metadata" {
+    provide { ComboResponses } {
+        let id = ComboId.parse("0x03001122334455667788990011223344556677889900112233445566778899")?
+        let user = ComboUser { user: Address.parse("0x0000000000000000000000000000000000000001")?, conditions: [id.clone()] }
+        let row = combo_activity(user)?.items[0]
+        assert row.holding.condition_id == id
+        assert row.payout is .Some(p) && p.text() == "1.0"
+        assert row.amount.is_none()
+        let page = combo_positions(user, statuses: [.Open, .Partial], sort: .Some(.Updated), direction: .Some(.Descending), updated_after_s: .Some(40), updated_before_s: .Some(60))?
+        assert page.items[0].size.text() == "1.000"
+        let l = page.items[0].holding.legs[0]
+        assert l.market is .Some(m) && m.line is .Some(line) && line.text() == "-1.25"
+        assert (try combo_positions(user, statuses: [.Open, .Redeemable])) is .Err(.Invalid(_))
+        assert (try combo_positions(user, updated_before_s: .Some(9), updated_after_s: .Some(10))) is .Err(.Invalid(_))
+        assert (try combo_activity(user: user.user.clone(), conditions: [id.clone(), id.clone()])) is .Err(.Invalid(_))
+    }
+}
+test "only binary position suffixes can be trimmed from a combo id" (seed: u64) {
+    let c = "0x030011223344556677889900112233445566778899001122334455667788AA"
+    let suffix = seed % 10
+    let result = try ComboId.parse("${c}0$suffix")
+    assert result.is_ok() == (suffix <= 1)
+    if result is .Ok(id) { assert id.text() == std.text.lower(c) }
+}
