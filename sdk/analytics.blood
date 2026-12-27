@@ -1,0 +1,152 @@
+namespace polymarket
+
+@derive(Eq, Show)
+pub struct Address { priv value: str }
+pub fn Address.parse(s: str) -> Address fails { Error } {
+    if s.len() != 42 || !valid_hex(s) { fail .Invalid("address") }
+    Address { value: s.clone() }
+}
+pub fn Address.text(a: Address) -> str { a.value.clone() }
+priv fn wallet(n: std.json.DocNode) -> Address fails { Error } {
+    let s = required(n, "proxy_wallet")?
+    Address.parse(s) catch { _ => fail .Schema("proxy_wallet") }
+}
+
+pub struct SignedAmount { pub negative: bool, pub magnitude: Decimal }
+priv fn signed(s: str) -> SignedAmount fails { Error } {
+    let negative = s.starts_with("-")
+    SignedAmount { negative, magnitude: if negative { amount(s[1..s.len()].clone())? } else { amount(s)? } }
+}
+pub fn SignedAmount.text(v: SignedAmount) -> str {
+    if v.negative { "-${v.magnitude.text()}" } else { v.magnitude.text() }
+}
+
+pub struct Paging { pub limit: u64 = 20, pub cursor: Option<str> = .None }
+priv fn data_page<T>(path: str, q: Paging, parse: std.json.DocNode -> Result<T, Error>) -> Page<T> needs { Http } fails { Error } {
+    if q.limit == 0 || q.limit > 1000 { fail .Invalid("page size") }
+    let url = path.clone()
+    url.push(if path.contains("?") { "&" } else { "?" })
+    url.push("limit=${q.limit}")
+    if q.cursor is .Some(c) {
+        if c.is_empty() { fail .Invalid("cursor") }
+        url.push("&cursor=${component(c)}")
+    }
+    let doc = document(fetch(.Data, url)?)?
+    let n = doc.root()
+    Page { items: collect(field(n, "data")?, parse)?, next: data_cursor(n)? }
+}
+
+pub struct Trade {
+    pub wallet: Address,
+    pub asset_id: AssetId,
+    pub condition_id: ConditionId,
+    pub side: TradeSide,
+    pub size: Decimal,
+    pub price: Price,
+    pub timestamp_s: u64,
+    pub transaction_hash: str,
+}
+priv fn trade(n: std.json.DocNode) -> Trade fails { Error } {
+    Trade {
+        wallet: wallet(n)?, asset_id: asset(required(n, "token_id")?)?,
+        condition_id: condition(required(n, "condition_id")?)?,
+        side: trade_side(required(n, "side")?), size: amount(required(n, "size")?)?,
+        price: price(required(n, "price")?)?, timestamp_s: integer(n, "timestamp")?,
+        transaction_hash: required(n, "transaction_hash")?,
+    }
+}
+pub enum Anchor { User(Address), Market(ConditionId) }
+priv fn selector(a: Anchor) -> str {
+    match a { .User(u) => "user=${u.text()}", .Market(c) => "condition=${c.text()}" }
+}
+pub fn list_trades(filter: Option<Anchor>, q: Paging = Paging {}) -> Page<Trade> needs { Http } fails { Error } {
+    let path = "/v2/trades"
+    if filter is .Some(a) { path.push("?${selector(a)}") }
+    data_page(path, q, { row => try trade(row) })?
+}
+
+pub struct Position {
+    pub wallet: Address, pub asset_id: AssetId, pub condition_id: ConditionId,
+    pub status: str, pub size: Decimal, pub current_price: Option<Price>,
+    pub total_pnl: SignedAmount, pub redeemable: bool,
+}
+priv fn position(n: std.json.DocNode) -> Position fails { Error } {
+    let .Some(redeemable) = flag(n, "redeemable")? else { fail .Schema("redeemable") }
+    Position {
+        wallet: wallet(n)?, asset_id: asset(required(n, "token_id")?)?,
+        condition_id: condition(required(n, "condition_id")?)?, status: required(n, "status")?,
+        size: amount(required(n, "current_size")?)?,
+        current_price: if optional(n, "current_price")? is .Some(p) { .Some(price(p)?) } else { .None },
+        total_pnl: signed(required(n, "total_pnl")?)?, redeemable,
+    }
+}
+pub fn list_positions(a: Anchor, q: Paging = Paging {}) -> Page<Position> needs { Http } fails { Error } {
+    data_page("/v2/positions?${selector(a)}", q, { row => try position(row) })?
+}
+
+pub struct Holder { pub wallet: Address, pub amount: Decimal, pub name: Option<str> }
+pub struct Holders { pub asset_id: AssetId, pub holders: Vec<Holder> }
+priv fn holder(n: std.json.DocNode) -> Holder fails { Error } {
+    Holder { wallet: wallet(n)?, amount: amount(required(n, "amount")?)?, name: optional(n, "name")? }
+}
+priv fn holders(n: std.json.DocNode) -> Holders fails { Error } {
+    Holders { asset_id: asset(required(n, "token_id")?)?, holders: collect(field(n, "holders")?, { row => try holder(row) })? }
+}
+pub fn list_holders(id: ConditionId, q: Paging = Paging {}) -> Page<Holders> needs { Http } fails { Error } {
+    data_page("/v2/holders?condition=${id.text()}", q, { row => try holders(row) })?
+}
+
+pub struct Trader { pub rank: u64, pub user: str, pub pnl: SignedAmount, pub volume: Decimal }
+priv fn trader(n: std.json.DocNode) -> Trader fails { Error } {
+    Trader { rank: integer(n, "rank")?, user: required(n, "user_id")?, pnl: signed(required(n, "pnl")?)?, volume: amount(required(n, "volume")?)? }
+}
+pub fn traders(q: Paging = Paging {}) -> Page<Trader> needs { Http } fails { Error } {
+    data_page("/v2/leaderboard", q, { row => try trader(row) })?
+}
+pub struct Builder { pub rank: u64, pub name: str, pub volume: Decimal, pub active_users: u64 }
+priv fn builder(n: std.json.DocNode) -> Builder fails { Error } {
+    Builder { rank: integer(n, "rank")?, name: required(n, "builder_name")?, volume: amount(required(n, "volume")?)?, active_users: integer(n, "active_users")? }
+}
+pub fn builders(q: Paging = Paging {}) -> Page<Builder> needs { Http } fails { Error } {
+    data_page("/v2/builders/leaderboard", q, { row => try builder(row) })?
+}
+pub struct Winner { pub rank: u64, pub user: str, pub pnl: SignedAmount, pub resolved_at_s: u64 }
+priv fn winner(n: std.json.DocNode) -> Winner fails { Error } {
+    Winner { rank: integer(n, "win_rank")?, user: required(n, "user_id")?, pnl: signed(required(n, "pnl")?)?, resolved_at_s: integer(n, "resolved_at")? }
+}
+pub fn winners(q: Paging = Paging {}) -> Page<Winner> needs { Http } fails { Error } {
+    data_page("/v2/biggest-winners", q, { row => try winner(row) })?
+}
+
+pub struct Volume { pub total: Decimal, pub conditions: Vec<MarketVolume> }
+pub struct MarketVolume { pub condition_id: Option<ConditionId>, pub value: Decimal }
+priv fn market_volume(n: std.json.DocNode) -> MarketVolume fails { Error } {
+    let key = optional(n, "condition_id")?
+    MarketVolume {
+        condition_id: if key is .Some(id) && !id.is_empty() { .Some(condition(id)?) } else { .None },
+        value: amount(required(n, "taker_volume")?)?,
+    }
+}
+pub fn event_volume(event_id: u64) -> Volume needs { Http } fails { Error } {
+    if event_id == 0 || event_id > 2147483647 { fail .Invalid("event id") }
+    let doc = document(fetch(.Data, "/v2/live-volume?event_id=$event_id")?)?
+    let data = field(doc.root(), "data")?
+    Volume { total: amount(required(data, "taker_volume_total")?)?, conditions: collect(field(data, "conditions")?, { row => try market_volume(row) })? }
+}
+
+pub struct Reference {
+    pub asset_id: AssetId, pub condition_id: ConditionId, pub module_name: str,
+    pub outcome: Option<str>, pub resolved: bool, pub final_price: Option<Price>,
+}
+priv fn reference(n: std.json.DocNode) -> Reference fails { Error } {
+    let .Some(resolved) = flag(n, "resolved")? else { fail .Schema("resolved") }
+    Reference {
+        asset_id: asset(required(n, "token_id")?)?, condition_id: condition(required(n, "condition_id")?)?,
+        module_name: required(n, "module")?, outcome: optional(n, "outcome")?, resolved,
+        final_price: if optional(n, "final_price")? is .Some(p) { .Some(price(p)?) } else { .None },
+    }
+}
+pub fn token_references(id: AssetId) -> Vec<Reference> needs { Http } fails { Error } {
+    let doc = document(fetch(.Data, "/v2/tokens?token_id=${id.text()}")?)?
+    collect(field(doc.root(), "data")?, { row => try reference(row) })?
+}

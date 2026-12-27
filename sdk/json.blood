@@ -48,3 +48,10 @@ priv fn array(n: std.json.DocNode) -> std.json.DocElems fails { Error } {
     if !n.is_array() { fail .Schema("array") }
     n.elems()
 }
+
+priv fn collect<T>(rows: std.json.DocNode, parse: std.json.DocNode -> Result<T, Error>) -> Vec<T> fails { Error } {
+    let it = array(rows)?
+    let items: Vec<T> = []
+    while it.next(rows) is .Some(row) { items.push(parse(row)?) }
+    items
+}

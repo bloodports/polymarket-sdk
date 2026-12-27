@@ -1,0 +1,50 @@
+namespace polymarket
+
+priv layer Analytics: Http {
+    fn get(api: Api, path: str) -> Response fails { Error } {
+        if api != .Data { fail .Transport("unexpected service") }
+        let cid = "0xa467b14d51f01b957109d9cbb1d6c124fab2a089d52ed8f471d23c2812e743b7"
+        let wallet_id = "0x0000000000000000000000000000000000000001"
+        let identity = "\"proxy_wallet\":\"$wallet_id\",\"condition_id\":\"$cid\",\"token_id\":\"1\""
+        let row = if path == "/v2/trades?condition=$cid&limit=5&cursor=a%2Bb" {
+            "{$identity,\"side\":\"SELL\",\"price\":0.5199999792,\"size\":9.615385,\"timestamp\":1798392772,\"transaction_hash\":\"tx\"}"
+        } else if path == "/v2/positions?user=$wallet_id&limit=20" {
+            "{$identity,\"current_size\":2,\"total_pnl\":-0.123400,\"status\":\"OPEN\",\"redeemable\":true}"
+        } else if path == "/v2/holders?condition=$cid&limit=20" {
+            "{\"token_id\":\"1\",\"holders\":[{\"proxy_wallet\":\"$wallet_id\",\"amount\":2}]}"
+        } else if path == "/v2/leaderboard?limit=20" {
+            r#"{"user_id":"x","rank":1,"pnl":-5,"volume":200}"#
+        } else if path == "/v2/builders/leaderboard?limit=20" {
+            r#"{"builder_name":"B","rank":1,"active_users":8,"volume":200}"#
+        } else if path == "/v2/biggest-winners?limit=20" {
+            r#"{"user_id":"x","win_rank":1,"pnl":20,"resolved_at":100}"#
+        } else if path == "/v2/tokens?token_id=1" {
+            "{$identity,\"module\":\"future\",\"resolved\":false}"
+        } else if path == "/v2/live-volume?event_id=1" {
+            return Response { status: 200, body: r#"{"data":{"taker_volume_total":1.10,"conditions":[{"condition_id":null,"taker_volume":1.1}]}}"# }
+        } else { fail .Transport("unexpected path") }
+        Response { status: 200, body: "{\"data\":[$row],\"pagination\":{\"limit\":20,\"offset\":0,\"has_more\":false,\"next_cursor\":null}}" }
+    }
+}
+
+test "data pages retain filters and exact signed quantities" {
+    provide { Analytics } {
+        let id = ConditionId.parse("0xa467b14d51f01b957109d9cbb1d6c124fab2a089d52ed8f471d23c2812e743b7")?
+        let trades = list_trades(.Some(.Market(id.clone())), limit: 5, cursor: .Some("a+b"))?
+        assert trades.items[0].price.text() == "0.5199999792"
+        let positions = list_positions(.User(trades.items[0].wallet.clone()))?
+        assert positions.items[0].total_pnl.text() == "-0.123400"
+        assert list_holders(id)?.items[0].holders[0].amount.text() == "2"
+        assert token_references(AssetId.parse("1")?)?[0].module_name == "future"
+        assert event_volume(1)?.total.text() == "1.10"
+    }
+}
+test "rankings keep trader and builder values distinct" {
+    provide { Analytics } {
+        assert traders()?.items[0].pnl.negative
+        assert builders()?.items[0].active_users == 8
+        assert winners()?.items[0].resolved_at_s == 100
+        assert (try traders(limit: 0)).is_err()
+        assert (try Address.parse("0xdead")).is_err()
+    }
+}
