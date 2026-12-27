@@ -110,3 +110,10 @@ pub fn approve_erc1155_for_all(c: Contracts, wallet: Wallet, q: ApproveAll) -> T
     let label = q.metadata ?? "$action ${q.operator.text()} on ${q.token.text()}"
     execute_calls(c, wallet, [call], label)?
 }
+
+pub fn Call.authorize_session(wallet: Address, signer: Address, valid_until: u64) -> Call needs { EthereumHash } {
+    encode_call(wallet, "authorizeSessionSigner(address,uint256)", "${address_word(signer)}${word_u64(valid_until)}")
+}
+pub fn Call.revoke_session(wallet: Address, signer: Address) -> Call needs { EthereumHash } {
+    encode_call(wallet, "revokeSessionSigner(address)", address_word(signer))
+}

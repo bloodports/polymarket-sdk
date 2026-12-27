@@ -1,0 +1,43 @@
+namespace discover.abi
+
+/// The output includes the target as well as the entire calldata for each
+/// method. The addresses are arbitrary public test inputs.
+pub fn projection() -> str fails { polymarket.Error } {
+    provide { polymarket.BloodKeccak } {
+        let t = polymarket.Address.parse("0x0101010101010101010101010101010101010101")?
+        let u = polymarket.Address.parse("0xabababababababababababababababababababab")?
+        let c = polymarket.ConditionId.parse("0xdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd")?
+        let e = polymarket.DirectionalEvent.parse("0x0400000000000000000000000000000000000500000000000000000000")?
+        let pair = polymarket.ThresholdPair.new(e.condition(.Threshold(1))?.position(.Yes)?, e.condition(.Threshold(3))?.position(.No)?)?
+        let id = polymarket.ConditionId.parse("0x01000000000000000000000000000000000000000000000000000000000001")?
+        let first = id.position(.Yes)?
+        let second = polymarket.AssetId.parse("0x0100000000000000000000000000000000000000000000000000000000000201")?
+        let ids: Vec<polymarket.AssetId> = [first.clone(), second]
+        let n = polymarket.Units.parse("42")?
+        let env = polymarket.Contracts.polygon()?
+        env.protocol_v2_router = t.clone()
+        env.combinatorial_module = t.clone()
+        let calls = [
+            polymarket.Call.approve(t, u, n), polymarket.Call.approve_all(t, u, true), polymarket.Call.transfer(t, u, n),
+            polymarket.Call.authorize_session(t, u, 42), polymarket.Call.revoke_session(t, u),
+            polymarket.Call.token_balance(t, u), polymarket.Call.position_balance(t, u, first)?,
+            polymarket.Call.position_balances(t, u, ids)?,
+            polymarket.Call.ctf(t, u, c, .Split(n))?, polymarket.Call.ctf(t, u, c, .Merge(n))?, polymarket.Call.ctf(t, u, c, .Redeem)?,
+            polymarket.Call.router(env, id, .Split, n)?, polymarket.Call.router(env, id, .Merge, n)?,
+            polymarket.Call.router(env, id, .Redeem(.No), n)?,
+            polymarket.Call.directional(env, pair, .Split, n)?, polymarket.Call.directional(env, pair, .Merge, n)?,
+            polymarket.Call.combo(env, polymarket.ComboLegs.new(ids)?),
+        ]
+        let s = ""
+        for call in calls { s.push("${call.to.text()} ${call.data}\n") }
+        s
+    }
+}
+pub fn main() fails { std.sys.IoError, polymarket.Error } {
+    provide { std.sys.Host } { std.sys.Stdio.write_out(projection()?)? }
+}
+test "seventeen ABI calls match both pinned reference SDKs byte for byte" {
+    provide { std.sys.Host } {
+        assert projection()? == std.sys.Fs.read_text("fixtures/abi.txt")?
+    }
+}

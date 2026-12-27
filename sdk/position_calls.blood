@@ -1,0 +1,101 @@
+namespace polymarket
+
+/// Offsets in ABI arguments are byte offsets from the start of the tuple.
+/// Fixed-width byte strings are right padded, unlike integer words.
+pub fn Call.token_balance(token: Address, owner: Address) -> Call needs { EthereumHash } {
+    encode_call(token, "balanceOf(address)", address_word(owner))
+}
+pub fn Call.position_balance(token: Address, owner: Address, asset: AssetId) -> Call needs { EthereumHash } fails { Error } {
+    encode_call(token, "balanceOf(address,uint256)", "${address_word(owner)}${word(asset_number(asset)?)}")
+}
+pub fn Call.position_balances(token: Address, owner: Address, ids: Vec<AssetId>) -> Call needs { EthereumHash } fails { Error } {
+    let count = word_u64(ids.len())
+    let owners = count.clone()
+    let positions = count.clone()
+    for id in ids {
+        owners.push(address_word(owner))
+        positions.push(word(asset_number(id)?))
+    }
+    let head = "${word_u64(64)}${word_u64(64 + owners.len() / 2)}"
+    encode_call(token, "balanceOfBatch(address[],uint256[])", "$head$owners$positions")
+}
+pub fn decode_balances(data: str) -> Vec<Units> fails { Error } {
+    if !valid_hex(data) || data.len() < 130 || (data.len() - 2) % 64 != 0 { fail .Schema("balance array") }
+    let count = (data.len() - 130) / 64
+    if data[2..66] != word_u64(32) || data[66..130] != word_u64(count) { fail .Schema("balance array length or offset") }
+    let results: Vec<Units> = []
+    for i in 0..count {
+        let start = 130 + i * 64
+        results.push(Units { value: abi_uint("0x${data[start..start + 64]}")? })
+    }
+    results
+}
+priv fn read_call(c: Contracts, move call: Call) -> str needs { ChainReader } fails { Error } {
+    let results = ChainReader.batch(c.chain_id, [call])?
+    if results.len() != 1 { fail .Schema("RPC result count") }
+    results[0].clone()
+}
+pub fn token_balance(c: Contracts, token: Address, owner: Address) -> Units needs { ChainReader, EthereumHash } fails { Error } {
+    Units { value: abi_uint(read_call(c, Call.token_balance(token, owner))?)? }
+}
+pub fn position_balance(c: Contracts, token: Address, owner: Address, id: AssetId) -> Units needs { ChainReader, EthereumHash } fails { Error } {
+    Units { value: abi_uint(read_call(c, Call.position_balance(token, owner, id)?)?)? }
+}
+pub fn position_balances(c: Contracts, token: Address, owner: Address, ids: Vec<AssetId>) -> Vec<Units> needs { ChainReader, EthereumHash } fails { Error } {
+    let balances: Vec<Units> = []
+    while balances.len() < ids.len() {
+        let start = balances.len()
+        let chunk: Vec<AssetId> = []
+        for i in start..std.num.min(ids.len(), start + 200) { chunk.push(ids[i].clone()) }
+        let call = Call.position_balances(token, owner, chunk)?
+        let amounts = decode_balances(read_call(c, move call)?)?
+        if amounts.len() != chunk.len() { fail .Schema("one balance per position required") }
+        for item in amounts { balances.push(item) }
+    }
+    balances
+}
+
+@derive(Copy, Eq)
+pub enum CtfAction { Split(Units), Merge(Units), Redeem }
+pub fn Call.ctf(target: Address, collateral: Address, condition: ConditionId, action: CtfAction) -> Call needs { EthereumHash } fails { Error } {
+    if condition.value.len() != 66 { fail .Invalid("CTF requires bytes32") }
+    let args = "${address_word(collateral)}${word_u64(0)}${std.text.lower(condition.value[2..66])}"
+    let sig = match action {
+        .Split(v) => {
+            args.push("${word_u64(160)}${word(v.value)}")
+            "splitPosition(address,bytes32,bytes32,uint256[],uint256)"
+        },
+        .Merge(v) => {
+            args.push("${word_u64(160)}${word(v.value)}")
+            "mergePositions(address,bytes32,bytes32,uint256[],uint256)"
+        },
+        .Redeem => {
+            args.push(word_u64(128))
+            "redeemPositions(address,bytes32,bytes32,uint256[])"
+        },
+    }
+    args.push("${word_u64(2)}${word_u64(1)}${word_u64(2)}")
+    encode_call(target, sig, args)
+}
+@derive(Copy, Eq)
+pub enum RouterAction { Split, Merge, Redeem(BinaryOutcome) }
+pub fn Call.router(c: Contracts, condition: ConditionId, action: RouterAction, amount: Units) -> Call needs { EthereumHash } fails { Error } {
+    let id = condition.text()
+    if id.len() == 66 && !id.ends_with("00") && !id.ends_with("01") { fail .Invalid("padded bytes31 condition") }
+    let args = "${std.text.lower(id[2..64])}00"
+    let sig = match action {
+        .Split => "split(bytes31,uint256)",
+        .Merge => "merge(bytes31,uint256)",
+        .Redeem(outcome) => {
+            args.push(bool_word(outcome == .No))
+            "redeem(bytes31,uint256,uint256)"
+        },
+    }
+    args.push(word(amount.value))
+    encode_call(c.protocol_v2_router, sig, args)
+}
+pub fn Call.combo(c: Contracts, legs: ComboLegs) -> Call needs { EthereumHash } {
+    let args = "${word_u64(32)}${word_u64(legs.sorted.len())}"
+    for id in legs.sorted { args.push(word(id)) }
+    encode_call(c.combinatorial_module, "prepareCondition(uint256[])", args)
+}

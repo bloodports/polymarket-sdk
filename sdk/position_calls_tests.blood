@@ -1,0 +1,41 @@
+namespace polymarket
+
+priv layer PositionBalances: ChainReader {
+    fn batch(chain_id: u64, calls: Vec<Call>) -> Vec<str> fails { Error } {
+        if calls.len() != 1 || chain_id != 137 { fail .Transport("unexpected balance calls") }
+        let call = calls[0]
+        if call.data.starts_with("0x70a08231") { return ["0x${word_u64(42)}"] }
+        if call.data.starts_with("0x00fdd58e") { return ["0x${word_u64(17)}"] }
+        if !call.data.starts_with("0x4e1273f4") || call.data.len() < 266 { fail .Schema("balance selector") }
+        let count = (call.data.len() - 266) / 128
+        if count > 200 { fail .Schema("balance chunk size") }
+        let s = "0x${word_u64(32)}${word_u64(count)}"
+        for i in 0..count { s.push(word_u64(10 + i)) }
+        [s]
+    }
+}
+test "position balance arrays require canonical offsets and one result per asset in chunks of 200" {
+    provide { PositionBalances, BloodKeccak } {
+        let c = Contracts.polygon()?
+        let owner = demo_wallet()?.funder
+        let ids: Vec<AssetId> = []
+        for n in 0..201 { ids.push(AssetId.parse("$n")?) }
+        let amounts = position_balances(c, c.position_manager, owner, ids)?
+        assert amounts.len() == 201 && amounts[199].text() == "209" && amounts[200].text() == "10"
+        assert token_balance(c, c.collateral_token, owner)?.text() == "42"
+        assert position_balance(c, c.position_manager, owner, ids[0])?.text() == "17"
+        assert (try decode_balances("0x${word_u64(31)}${word_u64(0)}")).is_err()
+        assert (try decode_balances("0x${word_u64(32)}${word_u64(2)}${word_u64(10)}")).is_err()
+        assert (try Call.ctf(owner, owner, AssetId.parse(POSITION_A)?.position()?.condition, .Redeem)).is_err()
+    }
+}
+test "threshold pairs require opposite outcomes on strictly increasing lines" {
+    let e = DirectionalEvent.parse(DIR_EVENT)?
+    let a = e.condition(.Threshold(1))?.position(.Yes)?
+    let b = e.condition(.Threshold(4))?.position(.No)?
+    let ids = ThresholdPair.new(a, b)?.buckets()?
+    assert ids.len() == 3 && ids[0] == e.condition(.Bucket(1))?.position(.Yes)?
+    assert (try ThresholdPair.new(b, a)).is_err()
+    assert (try ThresholdPair.new(a, e.condition(.Threshold(1))?.position(.No)?)).is_err()
+    assert (try ThresholdPair.new(ids[0], b)).is_err()
+}

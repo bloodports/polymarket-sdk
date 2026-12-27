@@ -1,0 +1,35 @@
+namespace polymarket
+
+/// Buying the lower ABOVE and higher BELOW contracts yields complementary
+/// exposure outside [low, high) and includes each bucket in that interval.
+pub struct ThresholdPair {
+    priv event: DirectionalEvent, priv low: u64, priv high: u64,
+    priv above: AssetId, priv below: AssetId,
+}
+pub fn ThresholdPair.new(above: AssetId, below: AssetId) -> ThresholdPair fails { Error } {
+    let a = above.position()?
+    let b = below.position()?
+    if a.outcome != .Yes || b.outcome != .No { fail .Invalid("expected ABOVE then BELOW") }
+    let lower = a.condition.directional()?
+    let higher = b.condition.directional()?
+    let .Threshold(low) = lower.descriptor else { fail .Invalid("ABOVE threshold") }
+    let .Threshold(high) = higher.descriptor else { fail .Invalid("BELOW threshold") }
+    if low >= high || lower.event.id != higher.event.id { fail .Invalid("incompatible threshold lines") }
+    ThresholdPair { event: lower.event, low, high, above: above.clone(), below: below.clone() }
+}
+pub fn ThresholdPair.buckets(p: ThresholdPair) -> Vec<AssetId> fails { Error } {
+    let out: Vec<AssetId> = []
+    for i in p.low..p.high { out.push(p.event.condition(.Bucket(i))?.position(.Yes)?) }
+    out
+}
+@derive(Copy, Eq)
+pub enum PairAction { Split, Merge }
+pub fn Call.directional(c: Contracts, pair: ThresholdPair, action: PairAction, amount: Units) -> Call needs { EthereumHash } fails { Error } {
+    if amount.is_zero() { fail .Invalid("zero directional amount") }
+    let method = match action {
+        .Split => "splitDirectional(bytes29,uint256,uint256,uint256)",
+        .Merge => "mergeDirectional(bytes29,uint256,uint256,uint256)",
+    }
+    let args = "${pair.event.id[2..60]}000000${word_u64(pair.low)}${word_u64(pair.high)}${word(amount.value)}"
+    encode_call(c.protocol_v2_router, method, args)
+}
