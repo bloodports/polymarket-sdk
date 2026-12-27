@@ -1,0 +1,73 @@
+namespace polymarket
+
+pub fn prepare_redemption(c: Contracts, w: Wallet, target: RedeemTarget, metadata: Option<str> = .None) -> Transaction needs { Http, ChainReader, EthereumHash } fails { Error } {
+    let calls: Vec<Call> = []
+    let label = match target {
+        .Position(id) => {
+            let p = id.position()?
+            let n = position_balance(c, c.position_manager, w.funder, id)?
+            if n.is_zero() { fail .Invalid("no position balance") }
+            calls.push(Call.router(c, p.condition, .Redeem(p.outcome), n)?)
+            "Redeem position ${id.text()}"
+        },
+        .Market(key) => {
+            let ctx = resolve_positions(c, key, true)?
+            if ctx.adapter is .Some(adapter) {
+                calls.push(Call.ctf(adapter, c.collateral_token, ctx.condition, .Redeem)?)
+            } else {
+                let b = position_balances(c, ctx.token, w.funder, ctx.tokens)?
+                if b.len() != 2 { fail .Schema("expected two position balances") }
+                if !b[0].is_zero() { calls.push(Call.router(c, ctx.condition, .Redeem(.Yes), b[0])?) }
+                if !b[1].is_zero() { calls.push(Call.router(c, ctx.condition, .Redeem(.No), b[1])?) }
+                if calls.is_empty() { fail .Invalid("nothing to redeem") }
+            }
+            "Redeem positions for ${ctx.label}"
+        },
+    }
+    let text = metadata ?? label
+    if metadata_length(text) > 500 { fail .Invalid("metadata") }
+    Transaction { chain_id: c.chain_id, wallet: w.clone(), calls, metadata: text.clone() }
+}
+pub fn redeem_positions(c: Contracts, w: Wallet, target: RedeemTarget, metadata: Option<str> = .None) -> TransactionHandle needs { Http, ChainReader, EthereumHash, WalletExecution } fails { Error } {
+    execute_transaction(prepare_redemption(c, w, target, metadata)?)?
+}
+
+/// A batch contains either market references or V2 positions. Both outcomes
+/// of the same condition would double count a balance and are rejected.
+pub struct MarketMerge { pub market: MarketRef, pub amount: Quantity = .Maximum }
+pub struct OutcomeMerge { pub position: AssetId, pub amount: Quantity = .Maximum }
+pub enum MergeBatch { Markets(Vec<MarketMerge>), Outcomes(Vec<OutcomeMerge>) }
+priv fn merge_item(c: Contracts, w: Wallet, ctx: PositionContext, q: Quantity, mut seen: Vec<str>) -> Call needs { ChainReader, EthereumHash } fails { Error } {
+    let key = std.text.lower(ctx.condition.text())
+    if seen.contains(key) { fail .Invalid("duplicate merge condition") }
+    seen.push(key)
+    let n = change_amount(c, w, ctx, q, .Merge)?
+    pair_call(c, ctx, .Merge, n)?
+}
+pub fn prepare_multiple_merges(c: Contracts, w: Wallet, batch: MergeBatch, metadata: Option<str> = .None) -> Transaction needs { Http, ChainReader, EthereumHash } fails { Error } {
+    let calls: Vec<Call> = []
+    let seen: Vec<str> = []
+    let label = match batch {
+        .Markets(items) => {
+            for item in items {
+                let ctx = resolve_positions(c, item.market, false)?
+                calls.push(merge_item(c, w, ctx, item.amount, mut seen)?)
+            }
+            "Merge ${items.len()} positions"
+        },
+        .Outcomes(items) => {
+            for item in items {
+                let ctx = protocol_position(c, item.position.position()?.condition)?
+                calls.push(merge_item(c, w, ctx, item.amount, mut seen)?)
+            }
+            "Merge ${items.len()} Polymarket V2 positions"
+        },
+    }
+    if calls.is_empty() { fail .Invalid("empty merge batch") }
+    let text = metadata ?? label
+    if metadata_length(text) > 500 { fail .Invalid("metadata") }
+    Transaction { chain_id: c.chain_id, wallet: w.clone(), calls, metadata: text.clone() }
+}
+pub fn merge_multiple_positions(c: Contracts, w: Wallet, batch: MergeBatch, metadata: Option<str> = .None) -> TransactionHandle needs { Http, ChainReader, EthereumHash, WalletExecution } fails { Error } {
+    execute_transaction(prepare_multiple_merges(c, w, batch, metadata)?)?
+}

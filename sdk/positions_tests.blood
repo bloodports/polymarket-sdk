@@ -1,0 +1,93 @@
+namespace polymarket
+
+priv layer PositionMarkets: Http {
+    fn get(api: Api, path: str) -> Response fails { Error } {
+        if api != .Gamma { fail .Transport("unexpected service") }
+        let base = "/markets/keyset?limit=1"
+        let market = if path == "$base&condition_ids=$BUILDER_A" || path == "$base&id=7" || path == "$base&closed=true&id=7" {
+            r#"{"id":"7","conditionId":"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","version":"v1","negRisk":true,"outcomes":["Y","N"],"clobTokenIds":["1","2"]}"#
+        } else if path == "$base&closed=true&id=8" || path == "$base&id=8" {
+            r#"{"id":"8","conditionId":"0x01000000000000000000000000000000000000000000000000000000000001","version":"v2","outcomes":["Y","N"],"positionIds":["3","4"]}"#
+        } else if path == "$base&id=9" {
+            r#"{"id":"9","version":"v1","outcomes":["Y","N"],"clobTokenIds":["1","2"]}"#
+        } else { fail .Transport("unexpected market path") }
+        Response { status: 200, body: "{\"markets\":[$market]}" }
+    }
+}
+test "market splits and merges select CTF adapters and V2 router from versioned market data" {
+    provide { PositionMarkets, PositionBalances, TxStub, BloodKeccak } {
+        let c = Contracts.polygon()?
+        let w = demo_wallet()?
+        let q = PositionChange { positions: .Market(.Condition(ConditionId.parse(BUILDER_A)?)), amount: .Exact(Units.parse("10")?) }
+        let split = prepare_position_change(c, w, q, .Split)?
+        assert split.calls[0].to == c.neg_risk_collateral_adapter
+        let _ = split_position(c, w, q)?
+        q.amount = .Maximum
+        assert (try split_position(c, w, q)).is_err()
+        let merge = prepare_position_change(c, w, q, .Merge)?
+        assert merge.metadata == "Merge 10 positions for market 7 (condition $BUILDER_A)"
+        let _ = merge_positions(c, w, q)?
+        q.positions = .Market(.Id(8))
+        let router = prepare_position_change(c, w, q, .Merge)?
+        assert router.calls[0].to == c.protocol_v2_router && router.calls[0].data.ends_with(word_u64(10))
+        q.amount = .Exact(Units.parse("11")?)
+        assert (try merge_positions(c, w, q)).is_err()
+        q.positions = .Market(.Id(9))
+        assert (try split_position(c, w, q)) is .Err(.Schema(_))
+        assert WalletStats.submitted() == 2
+    }
+}
+test "combo preparation precedes position changes and directional splits require owner and buckets" {
+    provide { PositionMarkets, PositionBalances, TxStub, BloodKeccak } {
+        let c = Contracts.polygon()?
+        let w = demo_wallet()?
+        let legs = ComboLegs.new([AssetId.parse(POSITION_B)?, AssetId.parse(POSITION_A)?])?
+        let q = PositionChange { positions: .Combo(legs), amount: .Exact(Units.parse("2")?) }
+        let split = prepare_position_change(c, w, q, .Split)?
+        assert split.calls.len() == 2 && split.calls[0].to == c.combinatorial_module && split.calls[1].to == c.protocol_v2_router
+        let _ = split_position(c, w, q)?
+        assert WalletStats.submitted() == 2 && WalletStats.confirmed() == 1
+        w.kind = .Deposit
+        let _ = merge_positions(c, w, q)?
+        assert WalletStats.submitted() == 3 && WalletStats.calls() == 4
+        let e = DirectionalEvent.parse(DIR_EVENT)?
+        let a = e.condition(.Threshold(1))?
+        let b = e.condition(.Threshold(4))?
+        q.positions = .Directional(ThresholdPair.new(a.position(.Yes)?, b.position(.No)?)?)
+        q.amount = .Maximum
+        assert prepare_position_change(c, w, q, .Split)?.calls[0].data.ends_with(word_u64(10))
+        w.session_key = true
+        assert (try split_position(c, w, q)) is .Err(.Invalid(_))
+        let _ = merge_positions(c, w, q)?
+        q.positions = .Market(.Condition(a))
+        let _ = merge_positions(c, w, q)?
+    }
+}
+test "redemption uses closed listings and skips Gamma for single position" {
+    provide { PositionMarkets, PositionBalances, TxStub, BloodKeccak } {
+        let c = Contracts.polygon()?
+        let w = demo_wallet()?
+        let tx = prepare_redemption(c, w, .Market(.Id(7)))?
+        assert tx.calls.len() == 1 && tx.calls[0].to == c.neg_risk_collateral_adapter
+        let both = prepare_redemption(c, w, .Market(.Id(8)))?
+        assert both.calls.len() == 2 && both.calls[1].data.ends_with(word_u64(11))
+        let _ = redeem_positions(c, w, .Market(.Id(8)))?
+        assert WalletStats.submitted() == 2 && WalletStats.confirmed() == 1
+        let single = prepare_redemption(c, w, .Position(AssetId.parse(POSITION_B)?))?
+        assert single.calls.len() == 1 && single.calls[0].data.ends_with(word_u64(17))
+    }
+}
+test "multiple merges validate all conditions and disallow reusing complementary balances" {
+    provide { PositionMarkets, PositionBalances, TxStub, BloodKeccak } {
+        let c = Contracts.polygon()?
+        let w = demo_wallet()?
+        let a = AssetId.parse(POSITION_A)?
+        let b = a.position()?.condition.position(.No)?
+        let both = MergeBatch.Outcomes([OutcomeMerge { position: a }, OutcomeMerge { position: b }])
+        assert (try merge_multiple_positions(c, w, both)).is_err()
+        assert (try merge_multiple_positions(c, w, .Markets([]))).is_err()
+        assert WalletStats.submitted() == 0
+        let _ = merge_multiple_positions(c, w, .Markets([MarketMerge { market: .Id(7) }, MarketMerge { market: .Id(8) }]))?
+        assert WalletStats.submitted() == 2 && WalletStats.confirmed() == 1
+    }
+}

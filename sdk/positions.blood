@@ -1,0 +1,128 @@
+namespace polymarket
+
+pub enum MarketRef { Condition(ConditionId), Id(u64) }
+pub enum PositionSet { Market(MarketRef), Combo(ComboLegs), Directional(ThresholdPair) }
+@derive(Copy, Eq)
+pub enum Quantity { Maximum, Exact(Units) }
+pub struct PositionChange { pub positions: PositionSet, pub amount: Quantity, pub metadata: Option<str> = .None }
+pub enum RedeemTarget { Market(MarketRef), Position(AssetId) }
+
+priv struct PositionContext {
+    condition: ConditionId, tokens: Vec<AssetId>, token: Address, adapter: Option<Address>, label: str,
+}
+priv fn protocol_position(c: Contracts, id: ConditionId) -> PositionContext fails { Error } {
+    let condition = ConditionId.parse(std.text.lower(id.value[0..64]))?
+    PositionContext {
+        tokens: [condition.position(.Yes)?, condition.position(.No)?], token: c.position_manager.clone(),
+        adapter: .None, label: "condition ${condition.value}", condition,
+    }
+}
+priv fn resolve_positions(c: Contracts, key: MarketRef, closed: bool) -> PositionContext needs { Http } fails { Error } {
+    let q = MarketQuery {}
+    q.common.page = Discovery { limit: 1 }
+    q.common.page.closed = if closed { .Some(true) } else { .None }
+    match key {
+        .Condition(id) => {
+            if (try id.directional()).is_ok() { return protocol_position(c, id)? }
+            q.conditions.push(id.clone())
+        },
+        .Id(id) => q.common.ids.push(id),
+    }
+    let page = q.fetch()?
+    let .Some(m) = page.items.get_cloned(0) else { fail .Invalid("market not found") }
+    let .Some(condition) = m.condition_id else { fail .Schema("missing market condition") }
+    match key {
+        .Condition(expected) => {
+            if std.text.lower(condition.value) != std.text.lower(expected.value) { fail .Schema("condition mismatch") }
+        },
+        .Id(n) => if m.id != "$n" { fail .Schema("market mismatch") },
+    }
+    let .Some(yes) = m.book_asset(true) else { fail .Schema("missing YES asset") }
+    let .Some(no) = m.book_asset(false) else { fail .Schema("missing NO asset") }
+    if yes == no { fail .Schema("duplicate market asset") }
+    let label = "market ${m.id} (condition ${condition.value})"
+    match m.version {
+        .Some("v2") => PositionContext {
+            condition: condition.clone(), tokens: [yes, no], token: c.position_manager.clone(), adapter: .None, label,
+        },
+        .Some("v1") => {
+            let .Some(risk) = m.neg_risk else { fail .Schema("missing negative risk flag") }
+            let token = if risk { c.neg_risk_adapter.clone() } else { c.conditional_tokens.clone() }
+            let adapter = if risk { c.neg_risk_collateral_adapter.clone() } else { c.collateral_adapter.clone() }
+            PositionContext { condition: condition.clone(), tokens: [yes, no], token, adapter: .Some(adapter), label }
+        },
+        _ => fail .Schema("market protocol version"),
+    }
+}
+
+priv fn available(requested: Quantity, balances: Vec<Units>) -> Units fails { Error } {
+    if balances.is_empty() { fail .Schema("missing balances") }
+    let min = Units.maximum()
+    for b in balances { if b.value < min.value { min = b } }
+    if min.is_zero() { fail .Invalid("no complementary balance") }
+    match requested {
+        .Maximum => min,
+        .Exact(n) => {
+            if n.value > min.value || n.is_zero() { fail .Invalid("amount outside available balance") }
+            n
+        },
+    }
+}
+priv fn pair_balance(c: Contracts, w: Wallet, pair: ThresholdPair, action: PairAction, quantity: Quantity) -> Units needs { ChainReader, EthereumHash } fails { Error } {
+    if action == .Split && w.session_key { fail .Invalid("directional split requires owner") }
+    let ids: Vec<AssetId> = if action == .Split { pair.buckets()? } else { [pair.above.clone(), pair.below.clone()] }
+    let balances = position_balances(c, c.position_manager, w.funder, ids)?
+    if action == .Split { balances.push(token_balance(c, c.collateral_token, w.funder)?) }
+    available(quantity, balances)?
+}
+priv fn pair_call(c: Contracts, ctx: PositionContext, action: PairAction, amount: Units) -> Call needs { EthereumHash } fails { Error } {
+    if ctx.adapter is .Some(target) {
+        let method: CtfAction = if action == .Split { .Split(amount) } else { .Merge(amount) }
+        return Call.ctf(target, c.collateral_token, ctx.condition, method)?
+    }
+    let method: RouterAction = if action == .Split { .Split } else { .Merge }
+    Call.router(c, ctx.condition, method, amount)?
+}
+priv fn change_amount(c: Contracts, w: Wallet, ctx: PositionContext, q: Quantity, action: PairAction) -> Units needs { ChainReader, EthereumHash } fails { Error } {
+    if action == .Split {
+        let .Exact(amount) = q else { fail .Invalid("explicit split amount required") }
+        return amount
+    }
+    let balances = position_balances(c, ctx.token, w.funder, ctx.tokens)?
+    available(q, balances)?
+}
+pub fn prepare_position_change(c: Contracts, w: Wallet, q: PositionChange, action: PairAction) -> Transaction needs { Http, ChainReader, EthereumHash } fails { Error } {
+    let calls: Vec<Call> = []
+    let op = if action == .Split { "Split" } else { "Merge" }
+    let label = match q.positions {
+        .Market(key) => {
+            let ctx = resolve_positions(c, key, false)?
+            let n = change_amount(c, w, ctx, q.amount, action)?
+            calls.push(pair_call(c, ctx, action, n)?)
+            "$op ${n.text()} positions for ${ctx.label}"
+        },
+        .Combo(legs) => {
+            let combo = legs.derive()?
+            let ctx = protocol_position(c, ConditionId.parse(combo.condition.text())?)?
+            let n = change_amount(c, w, ctx, q.amount, action)?
+            if n.is_zero() { fail .Invalid("zero combo amount") }
+            calls.push(Call.combo(c, legs))
+            calls.push(pair_call(c, ctx, action, n)?)
+            "$op ${n.text()} combo positions for ${ctx.label}"
+        },
+        .Directional(pair) => {
+            let n = pair_balance(c, w, pair, action, q.amount)?
+            calls.push(Call.directional(c, pair, action, n)?)
+            "$op ${n.text()} directional pairs between lines ${pair.low} and ${pair.high} of event ${pair.event.text()}"
+        },
+    }
+    let metadata = q.metadata ?? label
+    if metadata_length(metadata) > 500 { fail .Invalid("metadata") }
+    Transaction { chain_id: c.chain_id, wallet: w.clone(), calls, metadata: metadata.clone() }
+}
+pub fn split_position(c: Contracts, w: Wallet, q: PositionChange) -> TransactionHandle needs { Http, ChainReader, WalletExecution, EthereumHash } fails { Error } {
+    execute_transaction(prepare_position_change(c, w, q, .Split)?)?
+}
+pub fn merge_positions(c: Contracts, w: Wallet, q: PositionChange) -> TransactionHandle needs { Http, ChainReader, WalletExecution, EthereumHash } fails { Error } {
+    execute_transaction(prepare_position_change(c, w, q, .Merge)?)?
+}
