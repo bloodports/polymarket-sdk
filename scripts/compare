@@ -311,4 +311,11 @@ diff -u build/ts-owner_keys.txt build/blood-owner_keys.txt
 node scripts/owner_transfer.mjs "$ts" > build/ts-owner_transfer.txt
 blood --frozen run discover.owner_transfer.main > build/blood-owner_transfer.txt
 diff -u build/ts-owner_transfer.txt build/blood-owner_transfer.txt
+
+(cd "$ts" && node_modules/.bin/tsup packages/client/src/{clients,workflow}.ts --format esm --out-dir .compare/wallet_calls --no-dts)
+node scripts/wallet_calls.mjs "$ts" > build/ts-wallet_calls.txt
+"$py/.venv/bin/python" -B scripts/wallet_calls.py > build/py-wallet_calls.txt
+blood --frozen run discover.wallet_calls.main > build/blood-wallet_calls.txt
+diff -u build/ts-wallet_calls.txt build/py-wallet_calls.txt
+diff -u build/ts-wallet_calls.txt build/blood-wallet_calls.txt
 scripts/evidence --record

@@ -1,0 +1,65 @@
+// Observe public EOA workflows at the signer boundary. No transaction leaves memory.
+import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import { resolve } from "node:path"
+
+const load = name => import(resolve(process.argv[2], ".compare/wallet_calls", name + ".js"))
+const { createPublicClient } = await load("clients")
+const { authenticateWith } = await load("workflow")
+const address = "0x" + "0".repeat(39) + "1"
+const creds = { key: "fixture", secret: "dGVzdC1zZWNyZXQ=", passphrase: "mock" }
+const txHash = "0x" + "aa".repeat(32)
+globalThis.fetch = () => { throw new Error("external fetch forbidden") }
+
+async function run(row) {
+  const traces = []
+  const capture = (kind, req) => {
+    assert.equal(req.chainId, 137)
+    traces.push([kind, req.to.toLowerCase(), req.data.toLowerCase(), String(req.value ?? 0n)].join("/"))
+  }
+  const signer = {
+    getAddress: async () => address,
+    signTypedData: async () => { throw Error("unexpected signing attempt") },
+    sendTransaction: async req => {
+      capture("send", req)
+      return {
+        transactionId: txHash, transactionHash: txHash,
+        wait: async () => { traces.push("wait"); return { transactionHash: txHash } },
+      }
+    },
+  }
+  const fetch = async (input, init) => {
+    const req = new Request(input, init)
+    assert.equal(req.url, "https://clob.polymarket.com/auth/api-keys")
+    return Response.json({ apiKeys: [creds.key] })
+  }
+  const c = createPublicClient({ fetch })
+  const s = await c.beginAuthentication({ wallet: address, credentials: creds }, signer).then(authenticateWith(signer))
+  const p = { ...row.params }
+  if (p.amount !== undefined && p.amount !== "max") p.amount = BigInt(p.amount)
+  try {
+    const op = row.operation
+    if (op.startsWith("prepare")) {
+      const flow = await s[op](p)
+      const first = await flow.next()
+      assert.equal(first.done, false)
+      assert.equal(first.value.kind, "send" + op.slice(7) + "Transaction")
+      capture("prepare", first.value.request)
+      await flow.return()
+    } else {
+      const tx = await s[op](p)
+      assert.equal(tx.transactionHash, txHash)
+    }
+    assert.ok(!row.failure)
+  } catch (e) {
+    if (row.failure === "input" && e.name === "UserInputError") traces.push("input")
+    else throw e
+  } finally {
+    await s.closeSubscriptions()
+  }
+  return traces.join(" ")
+}
+
+export async function replay(suite) {
+  for (const row of JSON.parse(readFileSync("fixtures/" + suite + ".json"))) console.log(row.operation, await run(row))
+}

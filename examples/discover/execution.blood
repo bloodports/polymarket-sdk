@@ -1,0 +1,56 @@
+namespace discover.execution
+
+// This wallet capability only observes calls. It owns no keys and has no
+// transport. The receipt is deterministic, including in multi-call workflows.
+pub const HASH: str = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+pub fn account() -> polymarket.Wallet fails { polymarket.Error } {
+    let signer = polymarket.Address.parse(discover.offline_wallet.ADDRESS)?
+    polymarket.Wallet { signer: signer.clone(), funder: signer.clone(), kind: .Eoa }
+}
+pub fn describe(kind: str, call: polymarket.Call) -> str {
+    "$kind/${std.text.lower(call.to.text())}/${std.text.lower(call.data)}/${call.value.text()}"
+}
+pub fn check_handle(h: polymarket.TransactionHandle) fails { polymarket.Error } {
+    if h.chain_id != 137 || h.hash != .Some(HASH) { fail .Schema("transaction handle") }
+}
+pub service Trace { fn result() -> str }
+priv fn record(state: view std.sync.Mutex<Vec<str>>, item: str) {
+    std.sync.Mutex.with<Vec<str>, ()>(state, |mut entries: Vec<str>| { entries.push(item.clone()) })
+}
+priv fn cleanup(move state: std.sync.Mutex<Vec<str>>) {
+    let _ = std.sync.Mutex.into_inner<Vec<str>>(move state)
+}
+pub layer Inspect: polymarket.WalletExecution, Trace {
+    let state: std.sync.Mutex<Vec<str>> = std.sync.Mutex.new<Vec<str>>([])
+    defer cleanup(move state)
+    fn result() -> str {
+        std.sync.Mutex.with<Vec<str>, str>(state, |mut items: Vec<str>| -> str { std.text.join(items, " ") })
+    }
+    fn submit(request: polymarket.Transaction) -> polymarket.TransactionHandle fails { polymarket.Error } {
+        if request.chain_id != 137 || request.wallet.kind != .Eoa || request.calls.len() != 1 { fail .Schema("EOA call shape") }
+        record(state, describe("send", request.calls[0]))
+        polymarket.TransactionHandle { id: .Direct(HASH.clone()), chain_id: request.chain_id, hash: .Some(HASH.clone()) }
+    }
+    fn confirm(handle: polymarket.TransactionHandle) -> polymarket.Receipt fails { polymarket.Error } {
+        check_handle(handle)?
+        record(state, "wait")
+        polymarket.Receipt { hash: HASH.clone() }
+    }
+}
+pub fn address(p: std.json.DocNode, key: str) -> polymarket.Address fails { polymarket.Error } {
+    polymarket.Address.parse(discover.replay.read(p, key)?)?
+}
+pub fn units(p: std.json.DocNode, key: str) -> polymarket.Units fails { polymarket.Error } {
+    let amount = discover.replay.read(p, key)?
+    if amount == "max" { return polymarket.Units.maximum() }
+    polymarket.Units.parse(amount)?
+}
+pub fn calls(p: std.json.DocNode) -> Vec<polymarket.Call> fails { polymarket.Error } {
+    let values = discover.replay.need(p.get("calls"))?
+    let it = values.elems()
+    let items: Vec<polymarket.Call> = []
+    while it.next(values) is .Some(q) {
+        items.push(polymarket.Call { to: address(q, "to")?, data: discover.replay.read(q, "data")?, value: units(q, "value")? })
+    }
+    items
+}

@@ -1,0 +1,58 @@
+namespace discover.wallet_calls
+
+priv fn act(c: polymarket.Contracts, w: polymarket.Wallet, op: str, p: std.json.DocNode) -> str needs { polymarket.WalletExecution, polymarket.EthereumHash } fails { polymarket.Error } {
+    let h = match op {
+        "transferErc20" => polymarket.transfer_erc20(c, w, polymarket.Transfer {
+            token: discover.execution.address(p, "tokenAddress")?, recipient: discover.execution.address(p, "recipientAddress")?,
+            amount: discover.execution.units(p, "amount")?,
+        })?,
+        "approveErc20" => polymarket.approve_erc20(c, w, polymarket.Approve {
+            token: discover.execution.address(p, "tokenAddress")?, spender: discover.execution.address(p, "spenderAddress")?,
+            amount: discover.execution.units(p, "amount")?,
+        })?,
+        "approveErc1155ForAll" => polymarket.approve_erc1155_for_all(c, w, polymarket.ApproveAll {
+            token: discover.execution.address(p, "tokenAddress")?, operator: discover.execution.address(p, "operatorAddress")?,
+            approved: p.get("approved").is_none() || discover.replay.raw(p, "approved")? == "true",
+        })?,
+        "depositToPerps" => polymarket.deposit_to_perps(c, w, discover.execution.units(p, "amount")?)?,
+        _ => fail .Schema("fixture operation"),
+    }
+    discover.execution.check_handle(h)?
+    ""
+}
+priv fn run_case(row: std.json.DocNode, op: str) -> str fails { polymarket.Error } {
+    let p = discover.replay.need(row.get("params"))?
+    provide { discover.execution.Inspect, polymarket.BloodKeccak } {
+        let c = polymarket.Contracts.polygon()?
+        let w = discover.execution.account()?
+        let summary = match try act(c, w, op, p) {
+            .Ok(result) => result.clone(),
+            .Err(.Invalid(_)) => "input",
+            .Err(e) => fail e.clone(),
+        }
+        let trace = discover.execution.Trace.result()
+        if summary.is_empty() { return trace }
+        if !trace.is_empty() { fail .Schema("unexpected wallet submission") }
+        return summary
+    }
+}
+
+pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/wallet_calls.json")?)?
+    let rows = doc.root()
+    let it = rows.elems()
+    let lines = ""
+    while it.next(rows) is .Some(row) {
+        let op = discover.replay.read(row, "operation")?
+        let result = run_case(row, op)?
+        if result != discover.replay.read(row, "expected")? { fail .Schema("wallet_calls replay $op $result") }
+        lines.push("$op $result\n")
+    }
+    lines
+}
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } { std.sys.Stdio.write_out(cases()?)? }
+}
+test "approval, transfer and perps deposit calldata through the public EOA methods" {
+    provide { std.sys.Host } { assert !cases()?.is_empty() }
+}
