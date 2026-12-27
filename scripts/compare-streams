@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# This helper is run by scripts/compare after its revision checks.
+set -euo pipefail
+ts=$1
+py=$2
+node --input-type=module - "$ts" > build/ts-streams.txt <<'JS'
+import {readFileSync} from "node:fs"
+import {resolve} from "node:path"
+const binding = await import(resolve(process.argv[2], "packages/bindings/dist/subscriptions/index.js"))
+const frames = JSON.parse(readFileSync("fixtures/streams.json"))
+for (const frame of frames) {
+  const event = [
+    binding.PerpsMarketDataEventSchema,
+    binding.PerpsSessionUpdateEventSchema,
+    binding.PerpsNotificationsResyncFrameSchema,
+  ].map(schema => schema.safeParse(frame)).find(x => x.success)?.data
+  if (!event) {
+    console.log(frame.ch === "future" ? "ignored" : "invalid")
+    continue
+  }
+  const v = event.payload
+  const projection = {
+    trade: () => [v[0].tradeId, v[0].price, v[0].quantity],
+    book: () => [v.bids[0].price, v.asks[0].quantity],
+    bbo: () => [v.bidPrice, v.askPrice],
+    ticker: () => [v.markPrice, v.fundingRate],
+    statistic: () => [v.volume, v.klines[0].close],
+    candle: () => [v.candles[0].close, v.candles[0].trades],
+    balance: () => [v.asset, v.balance],
+    funding: () => [v.instrumentId, v.funding],
+    tpsl: () => [v.orderId, v.status],
+    resync: () => [event.reason],
+  }[event.type]()
+  console.log(event.channel, event.timestamp, event.eventTimestamp ?? 0, event.sequence, event.type, ...projection)
+}
+JS
+"$py/.venv/bin/python" - > build/py-streams.txt <<'PY'
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+from pydantic import ValidationError
+from polymarket.models.perps.events import parse_perps_market_event, parse_perps_session_event
+
+def millis(dt):
+    if dt is None:
+        return 0
+    elapsed = dt - datetime(1970, 1, 1, tzinfo=timezone.utc)
+    return (elapsed.days*86400 + elapsed.seconds)*1000 + elapsed.microseconds//1000
+
+for frame in json.loads(Path("fixtures/streams.json").read_text()):
+    try:
+        event = parse_perps_market_event(frame) or parse_perps_session_event(frame)
+    except ValidationError:
+        print("invalid")
+        continue
+    if event is None:
+        print("ignored")
+        continue
+    v = getattr(event, "payload", None)
+    projected = {
+        "trade": lambda: [v[0].trade_id, v[0].price, v[0].quantity],
+        "book": lambda: [v.bids[0].price, v.asks[0].quantity],
+        "bbo": lambda: [v.bid_price, v.ask_price],
+        "ticker": lambda: [v.mark_price, v.funding_rate],
+        "statistic": lambda: [v.volume, v.klines[0].close],
+        "candle": lambda: [v.candles[0].close, v.candles[0].trades],
+        "balance": lambda: [v.asset, v.balance],
+        "funding": lambda: [v.instrument_id, v.funding],
+        "tpsl": lambda: [v.order_id, v.status],
+        "resync": lambda: [event.reason],
+    }[event.type]()
+    print(event.channel, millis(event.timestamp), millis(event.event_timestamp), event.sequence, event.type, *projected)
+PY
+blood --frozen run discover.streams.main > build/blood-streams.txt
+# TS preserves the literal "invalid" as a decimal string in the negative BBO
+# fixture. Python and Blood reject it. Check the divergence explicitly.
+diff -u fixtures/streams-ts.txt build/ts-streams.txt
+for lang in py blood; do
+    diff -u fixtures/streams.txt "build/$lang-streams.txt"
+done

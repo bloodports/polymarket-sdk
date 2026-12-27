@@ -175,3 +175,5 @@ for op in json.load(open("fixtures/perps.json")):
 PY
 blood --frozen run discover.perps_vectors.main >build/blood-perps.txt
 for lang in ts py blood; do diff -u fixtures/perps.txt "build/$lang-perps.txt"; done
+
+scripts/compare-streams "$ts" "$py"

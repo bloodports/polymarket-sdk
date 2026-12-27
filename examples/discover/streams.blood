@@ -1,0 +1,56 @@
+namespace discover.streams
+
+priv fn prefix(info: polymarket.PerpsEventInfo) -> str {
+    "${info.channel} ${info.timestamp_ms} ${info.event_ms ?? 0} ${info.sequence} "
+}
+priv fn project(q: polymarket.PerpsSubscription, line: str) -> str fails { polymarket.Error } {
+    if q.decode(line)? is .Some(event) {
+        let payload = match event.data {
+            .Trades(rows) => "trade ${rows[0].id} ${rows[0].price.text()} ${rows[0].quantity.text()}",
+            .Book(book) => "book ${book.bids[0].price.text()} ${book.asks[0].quantity.text()}",
+            .BestBidAsk(quote) => "bbo ${quote.bid.text()} ${quote.ask.text()}",
+            .Ticker(tick) => "ticker ${tick.mark.text()} ${tick.funding_rate.text()}",
+            .Statistics(st) => "statistic ${st.volume.text()} ${st.candles[0].close.text()}",
+            .Candles { candles, .. } => "candle ${candles[0].close.text()} ${candles[0].trades}",
+        }
+        return "${prefix(event.info)}$payload"
+    }
+    let .Some(event) = polymarket.PerpsEvent.decode(line)? else { return "ignored" }
+    match event {
+        .ServerResync(info) => "${prefix(info)}resync server",
+        .Update(info, update) => {
+            let payload = match update {
+                .Balance(v) => "balance ${v.asset} ${v.balance.text()}",
+                .Funding(v) => "funding ${v.instrument_id} ${v.funding.text()}",
+                .Trigger { order_id, status, .. } => "tpsl $order_id $status",
+                _ => fail .Schema("unexpected session fixture"),
+            }
+            "${prefix(info)}$payload"
+        },
+        _ => fail .Schema("unexpected resync"),
+    }
+}
+pub fn streams() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let q = polymarket.PerpsSubscription.new([
+        .Trades(7), .BestBidAsk(7), .Book(7), .Tickers(.None), .Statistics(.Some(7)), .Candles(7, .Minute),
+    ])?
+    let input = std.sys.Fs.read_text("fixtures/streams.json")?
+    let doc = std.json.Doc.parse(input) catch { _ => fail .Schema("stream fixture JSON") }
+    let root = doc.root()
+    let it = root.elems()
+    let text = ""
+    while it.next(root) is .Some(row) {
+        let line = std.bytes.to_str(row.raw_bytes())?
+        let value = project(q, line) catch { polymarket.Error.Schema(_) => "invalid", _ => ? }
+        text.push("$value\n")
+    }
+    text
+}
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } { std.sys.Stdio.write_out(streams()?)? }
+}
+test "perps stream projections distinguish accepted invalid and ignored frames" {
+    provide { std.sys.Host } {
+        assert streams()? == std.sys.Fs.read_text("fixtures/streams.txt")?
+    }
+}
