@@ -13,12 +13,27 @@ pub struct PriceEvent {
     pub symbol: str, pub source: str, pub market_status: Option<EquityStatus>,
     pub window_seconds: Option<u64>, pub data: PriceData,
 }
+// Polybolt uses actual JSON integers, distinct from the number-like
+// strings accepted by some CLOB endpoints.
+priv fn wire_uint(n: std.json.DocNode, key: str) -> u64 fails { Error } {
+    if !field(n, key)?.is_number() { fail .Schema(key.clone()) }
+    integer(n, key)?
+}
+priv fn wire_optional_uint(n: std.json.DocNode, key: str) -> Option<u64> fails { Error } {
+    if n.get(key).is_none() { return .None }
+    .Some(wire_uint(n, key)?)
+}
+priv fn wire_optional_flag(n: std.json.DocNode, key: str) -> Option<bool> fails { Error } {
+    if n.get(key).is_none() { return .None }
+    .Some(boolean(n, key)?)
+}
 priv fn price_point(n: std.json.DocNode) -> PricePoint fails { Error } {
-    let _ = required(n, "value")?
-    PricePoint { timestamp_ms: integer(n, "timestamp")?, value: signed(wire_string(n, "full_accuracy_value")?)? }
+    let _ = signed(required(n, "value")?)?
+    PricePoint { timestamp_ms: wire_uint(n, "timestamp")?, value: signed(wire_string(n, "full_accuracy_value")?)? }
 }
 priv fn equity_status(n: std.json.DocNode) -> Option<EquityStatus> fails { Error } {
-    let .Some(s) = optional(n, "market_status")? else { return .None }
+    if n.get("market_status").is_none() { return .None }
+    let s = wire_string(n, "market_status")?
     .Some(match s {
         "open" => .Open, "closed" => .Closed, "unknown" => .Unknown, _ => .Other(s.clone()),
     })
@@ -26,7 +41,7 @@ priv fn equity_status(n: std.json.DocNode) -> Option<EquityStatus> fails { Error
 pub fn PriceEvent.decode(text: str) -> Option<PriceEvent> fails { Error } {
     let doc = document(text)?
     let n = doc.root()
-    if optional_uint(n, "v")? != .Some(1) { return .None }
+    if wire_optional_uint(n, "v")? != .Some(1) { return .None }
     let channel: PriceChannel = match required(n, "channel")? {
         "price.crypto" => .Crypto, "price.crypto.twap" => .CryptoTwap, "price.equity" => .Equity,
         "price.equity.twap" => .EquityTwap, _ => return .None,
@@ -34,20 +49,21 @@ pub fn PriceEvent.decode(text: str) -> Option<PriceEvent> fails { Error } {
     let payload = field(n, "payload")?
     let window: Option<u64> = .None
     if is_twap(channel) {
-        if integer(payload, "window_seconds")? != 60 { fail .Schema("price TWAP window") }
+        if wire_uint(payload, "window_seconds")? != 60 { fail .Schema("price TWAP window") }
         window = .Some(60)
     }
     let status: Option<EquityStatus> = if channel == .Equity || channel == .EquityTwap { equity_status(payload)? } else { .None }
-    let data: PriceData = if flag(n, "snapshot")? ?? false {
+    let data: PriceData = if wire_optional_flag(n, "snapshot")? ?? false {
         .Snapshot(collect(field(payload, "data")?, { p => try price_point(p) })?)
     } else {
         .Update {
-            point: price_point(payload)?, received_ms: optional_uint(payload, "received_at")?,
-            carried: flag(payload, "is_carried_forward")?,
+            point: price_point(payload)?,
+            received_ms: if is_twap(channel) { .None } else { wire_optional_uint(payload, "received_at")? },
+            carried: if is_twap(channel) { .None } else { wire_optional_flag(payload, "is_carried_forward")? },
         }
     }
     .Some(PriceEvent {
-        channel, sequence: integer(n, "seq")?, timestamp_ms: integer(n, "ts")?, dropped: optional_uint(n, "dropped")?,
+        channel, sequence: wire_uint(n, "seq")?, timestamp_ms: wire_uint(n, "ts")?, dropped: wire_optional_uint(n, "dropped")?,
         symbol: wire_string(payload, "symbol")?, source: wire_string(payload, "source")?, market_status: status,
         window_seconds: window, data,
     })

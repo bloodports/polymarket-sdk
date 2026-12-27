@@ -70,3 +70,17 @@ test "Polybolt TWAP snapshots preserve even empty history and reject the wrong w
     assert (try PriceEvent.decode(invalid)) is .Err(.Schema(_))
     assert PriceEvent.decode(r#"{"v":2,"channel":"future"}"#)?.is_none()
 }
+
+test "Polybolt validates approximate prices without sacrificing exact decimals" {
+    let point = r#"{"symbol":"AAPL","source":"future","value":-1.1e-8,"full_accuracy_value":"-0.0000000110000000001234","timestamp":2}"#
+    let valid = "{\"v\":1,\"channel\":\"price.equity\",\"ts\":3,\"seq\":9,\"payload\":$point}"
+    let .Some(event) = PriceEvent.decode(valid)? else { fail Error.Schema("price") }
+    let .Update { point: value, .. } = event.data else { fail Error.Schema("update") }
+    assert value.value.text() == "-0.0000000110000000001234"
+    for extra in [r#""snapshot":null"#, r#""dropped":"1""#, r#""dropped":-1"#, r#""dropped":1.5"#] {
+        let raw = "{\"v\":1,\"channel\":\"price.equity\",\"ts\":3,\"seq\":9,\"payload\":$point,$extra}"
+        assert (try PriceEvent.decode(raw)) is .Err(.Schema(_))
+    }
+    let invalid = r#"{"v":1,"seq":1,"ts":20,"channel":"price.crypto","payload":{"symbol":"btcusd","source":"pyth","timestamp":10,"value":"NaN","full_accuracy_value":"14.975"}}"#
+    assert (try PriceEvent.decode(invalid)) is .Err(.Schema(_))
+}
