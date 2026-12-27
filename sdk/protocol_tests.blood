@@ -1,0 +1,52 @@
+namespace polymarket
+
+// Public examples adapted from packages/client/src/protocol.test.ts.
+priv const POSITION_A: str = "0x0100000000000000000000000000000000000000000000000000000000000100"
+priv const POSITION_B: str = "0x0100000000000000000000000000000000000000000000000000000000000201"
+priv const DIR_EVENT: str = "0x0400000000000000000000000000000000000500000000000000000000"
+test "protocol namespace routes by reserved bits regardless of module" {
+    let a = AssetId.parse(POSITION_A)?
+    assert a.is_v2()? && a.position()?.module_kind == .Binary
+    assert a.position()?.outcome == .Yes && a.hex()? == POSITION_A
+    let n = AssetId.parse(a.decimal()?)?
+    assert n.hex()? == POSITION_A
+    assert !AssetId.parse("1099511627776")?.is_v2()?
+    assert AssetId.parse("123")?.is_v2()?
+    assert (try AssetId.parse("123")?.position()).is_err()
+    let hex = address_word(Address.parse("0x111111111111111111111111111111111111AaAa")?)
+    assert hex == "000000000000000000000000111111111111111111111111111111111111aaaa"
+}
+test "canonical combo matches public TypeScript protocol fixture" {
+    let a = AssetId.parse(POSITION_A)?
+    let b = AssetId.parse(POSITION_B)?
+    let legs = ComboLegs.new([b, a.clone()])?
+    assert legs.ids()[0].hex()? == POSITION_A && legs.ids()[1].hex()? == POSITION_B
+    provide { BloodKeccak } {
+        let c = legs.derive()?
+        let expected = "0x032def24bfb0c5c57fb236fac08b94236a0000000000000000000000000000"
+        assert c.condition.text() == expected
+        assert c.yes.hex()? == "${expected}00" && c.no.hex()? == "${expected}01"
+        assert c.no.position()?.module_kind == .Combinatorial
+        assert c.no.position()?.outcome == .No
+        assert (try ComboLegs.new([c.yes])).is_err()
+    }
+    let no = a.position()?.condition.position(.No)?
+    assert (try ComboLegs.new([a.clone(), a.clone()])).is_err()
+    assert (try ComboLegs.new([a, no])).is_err()
+    assert (try ComboLegs.new([])).is_err()
+}
+test "directional thresholds and buckets round trip" (seed: u64) {
+    let e = DirectionalEvent.parse("${DIR_EVENT}000000")?
+    assert e.buckets() == 5 && e.text() == DIR_EVENT
+    for d in [Descriptor.Bucket(seed % 6), Descriptor.Threshold(seed % 4 + 1)] {
+        let c = e.condition(d)?
+        assert c.directional()?.descriptor == d
+        assert c.position(.No)?.position()?.condition.text() == c.text()
+        assert c.position(.Yes)?.position()?.module_kind == .Directional
+    }
+    assert (try e.condition(.Bucket(6))).is_err()
+    assert (try e.condition(.Threshold(0))).is_err()
+    assert (try e.condition(.Threshold(5))).is_err()
+    assert (try DirectionalEvent.parse("${DIR_EVENT}000001")).is_err()
+    assert (try ConditionId.parse("${DIR_EVENT}8000")?.directional()).is_err()
+}

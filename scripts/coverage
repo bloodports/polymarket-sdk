@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # Include private helpers and layer operations. Exclude abstract service
 # declarations, which have no body, and compiler-generated accessors.
 HEADER = re.compile(r"^(?:(?:pub|priv) |    )fn ([\w.]+)(?:<[\w, ]+>)?\([^)]*\)"
-                    r"(?: -> [\w.<>]+(?:, ?[\w.<>]+)*)?(?: (?:needs|from|fails) \{[^{}\n]*\})* \{", re.M)
+                    r"(?: -> (?:[\w.<>]+(?:, ?[\w.<>]+)*|\[u8; \d+\]))?(?: (?:needs|from|fails) \{[^{}\n]*\})* \{", re.M)
 HIT = re.compile(r"BLD_COV_(\d+)_END")
 names = []
 with tempfile.TemporaryDirectory(prefix="coverage-", dir=ROOT.parent) as tmp:

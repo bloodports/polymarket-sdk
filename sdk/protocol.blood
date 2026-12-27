@@ -1,0 +1,107 @@
+namespace polymarket
+
+/// Routing uses the reserved 64 bits [40,104), independently of the
+/// stricter module and outcome checks needed to decode a position.
+pub fn AssetId.is_v2(id: AssetId) -> bool fails { Error } {
+    let bytes = asset_number(id)?.to_be_bytes()
+    for i in 19..27 { if bytes[i] != 0 { return false } }
+    true
+}
+
+@derive(Copy, Eq, Show)
+pub enum Module { Binary, NegativeRisk, Combinatorial, Directional }
+@derive(Copy, Eq, Show)
+pub enum BinaryOutcome { Yes, No }
+pub struct PositionKey { pub module_kind: Module, pub condition: ConditionId, pub outcome: BinaryOutcome }
+pub fn AssetId.position(id: AssetId) -> PositionKey fails { Error } {
+    let value = asset_number(id)?
+    let bytes = value.to_be_bytes()
+    let kind: Module = match bytes[0] {
+        1 => .Binary, 2 => .NegativeRisk, 3 => .Combinatorial, 4 => .Directional, _ => fail .Invalid("position module"),
+    }
+    let outcome: BinaryOutcome = match bytes[31] {
+        0 => .Yes, 1 => .No, _ => fail .Invalid("position outcome"),
+    }
+    let hex = word(value)
+    let condition = ConditionId.parse("0x${hex[0..62]}")?
+    if kind == .Directional { let _ = condition.directional()? }
+    PositionKey { module_kind: kind, outcome, condition }
+}
+pub fn ConditionId.position(id: ConditionId, outcome: BinaryOutcome) -> AssetId fails { Error } {
+    if id.value.len() != 64 { fail .Invalid("position requires bytes31") }
+    let low = if outcome == .Yes { "00" } else { "01" }
+    let number = uint.U256.parse("${id.value}$low") catch { _ => fail .Invalid("position") }
+    AssetId.parse("$number")?
+}
+
+pub struct DirectionalEvent { priv id: str, priv count: u64 }
+pub fn DirectionalEvent.parse(s: str) -> DirectionalEvent fails { Error } {
+    if !(s.len() == 60 || (s.len() == 66 && s.ends_with("000000"))) || !valid_hex(s) || !s.starts_with("0x04") {
+        fail .Invalid("directional event")
+    }
+    let id = std.text.lower(s[0..60])
+    let key = AssetId.parse("${id}000000")?
+    if !key.is_v2()? { fail .Invalid("directional reserved bits") }
+    let bytes = asset_number(key)?.to_be_bytes()
+    let count = bytes[17].to_u64() * 256 + bytes[18].to_u64()
+    if count < 2 || count > 32767 { fail .Invalid("bucket count") }
+    DirectionalEvent { id, count }
+}
+pub fn DirectionalEvent.text(e: DirectionalEvent) -> str { e.id.clone() }
+pub fn DirectionalEvent.buckets(e: DirectionalEvent) -> u64 { e.count }
+@derive(Copy, Eq, Show)
+pub enum Descriptor { Bucket(u64), Threshold(u64) }
+pub struct DirectionalCondition { pub event: DirectionalEvent, pub descriptor: Descriptor }
+pub fn DirectionalEvent.condition(e: DirectionalEvent, d: Descriptor) -> ConditionId fails { Error } {
+    let value = match d {
+        .Bucket(i) => {
+            if i > e.count { fail .Invalid("bucket index") }
+            i
+        },
+        .Threshold(line) => {
+            if line == 0 || line >= e.count { fail .Invalid("line index") }
+            line + 32768
+        },
+    }
+    let hex = word_u64(value)
+    ConditionId.parse("${e.id}${hex[60..64]}")?
+}
+pub fn ConditionId.directional(c: ConditionId) -> DirectionalCondition fails { Error } {
+    if c.value.len() == 66 && !c.value.ends_with("00") { fail .Invalid("noncanonical condition") }
+    let event = DirectionalEvent.parse(c.value[0..60])?
+    let v = uint.U256.parse_hex(c.value[60..64]) catch { _ => fail .Invalid("condition descriptor") }
+    let b = v.to_be_bytes()
+    let code = b[30].to_u64() * 256 + b[31].to_u64()
+    let descriptor: Descriptor = if code < 32768 { .Bucket(code) } else { .Threshold(code - 32768) }
+    let _ = event.condition(descriptor)?
+    DirectionalCondition { event, descriptor }
+}
+
+/// Canonical numeric order also places opposite outcomes next to one another.
+pub struct ComboLegs { priv sorted: Vec<uint.U256> }
+pub fn ComboLegs.new(legs: Vec<AssetId>) -> ComboLegs fails { Error } {
+    if legs.is_empty() || legs.len() > 50 { fail .Invalid("combo leg count") }
+    let sorted: Vec<uint.U256> = []
+    for id in legs {
+        let p = id.position()?
+        if p.module_kind != .Binary && p.module_kind != .NegativeRisk { fail .Invalid("combo leg module") }
+        sorted.push(asset_number(id)?)
+    }
+    sorted.sort()
+    for i in 1..sorted.len() {
+        if sorted[i - 1].shr(8) == sorted[i].shr(8) { fail .Invalid("duplicate combo condition") }
+    }
+    ComboLegs { sorted }
+}
+pub fn ComboLegs.ids(legs: ComboLegs) -> Vec<AssetId> {
+    legs.sorted.map { n => AssetId { value: "$n" } }
+}
+pub struct ComboContext { pub condition: ComboId, pub yes: AssetId, pub no: AssetId }
+pub fn ComboLegs.derive(legs: ComboLegs) -> ComboContext needs { EthereumHash } fails { Error } {
+    let encoded = "${word_u64(32)}${word_u64(legs.sorted.len())}"
+    for id in legs.sorted { encoded.push(word(id)) }
+    let hashed = digest("${word_u64(3)}${word_u64(64)}${bytes_tail(encoded)?}")?
+    let id = ComboId.parse("0x03${hashed[32..64]}0000000000000000000000000000")?
+    let c = ConditionId.parse(id.text())?
+    ComboContext { condition: id, yes: c.position(.Yes)?, no: c.position(.No)? }
+}

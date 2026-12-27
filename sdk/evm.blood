@@ -1,0 +1,37 @@
+namespace polymarket
+
+/// Hashing only public protocol data. Signatures always require a separate
+/// signer. The first-party implementation is pre-alpha and unaudited.
+pub shareable service EthereumHash {
+    fn keccak(input: [u8]) -> [u8; 32]
+}
+pub layer BloodKeccak: EthereumHash {
+    fn keccak(input: [u8]) -> [u8; 32] {
+        std.crypto.keccak256(input)
+    }
+}
+
+pub const ZERO_WORD: str = "0x0000000000000000000000000000000000000000000000000000000000000000"
+pub const ZERO_ADDRESS: str = "0x0000000000000000000000000000000000000000"
+priv fn word(v: uint.U256) -> str { std.enc.hex_32(v.to_be_bytes()) }
+priv fn word_u64(v: u64) -> str { word(big(v)) }
+priv fn address_word(a: Address) -> str { "000000000000000000000000${std.text.lower(a.value[2..42])}" }
+priv fn digest(hex: str) -> str needs { EthereumHash } fails { Error } {
+    let bs = std.enc.hex_decode_vec(hex) catch { _ => fail .Invalid("encoded bytes") }
+    std.enc.hex_32(EthereumHash.keccak(bs.view_of()))
+}
+priv fn bytes_tail(hex: str) -> str fails { Error } {
+    if hex.len() % 2 != 0 { fail .Invalid("odd-length hex") }
+    let out = "${word_u64(hex.len() / 2)}$hex"
+    while out.len() % 64 != 0 { out.push("0") }
+    out
+}
+priv fn asset_number(id: AssetId) -> uint.U256 fails { Error } {
+    uint.U256.parse(id.text()) catch { _ => fail .Invalid("uint256 asset") }
+}
+pub fn AssetId.decimal(id: AssetId) -> str fails { Error } {
+    "${asset_number(id)?}"
+}
+pub fn AssetId.hex(id: AssetId) -> str fails { Error } {
+    "0x${word(asset_number(id)?)}"
+}
