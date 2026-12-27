@@ -1,0 +1,147 @@
+namespace polymarket
+
+priv fn user_query(user: Address) -> Query {
+    let p = Query {}
+    p.add("user", user.text())
+    p
+}
+pub struct PortfolioValue { pub wallet: Address, pub value: Decimal }
+pub fn portfolio_snapshot(user: Address, conditions: Vec<ConditionId> = []) -> PortfolioValue needs { Http } fails { Error } {
+    let p = user_query(user)
+    p.csv("condition", condition_list(conditions, true)?)
+    let doc = document(fetch(.Data, "/v2/value${p.suffix()}")?)?
+    let n = field(doc.root(), "data")?
+    PortfolioValue { wallet: wallet(n)?, value: amount(required(n, "value")?)? }
+}
+pub fn portfolio_value(user: Address) -> Decimal needs { Http } fails { Error } {
+    portfolio_snapshot(user)?.value
+}
+
+pub struct UserVolume { pub shares: Decimal, pub usdc: Decimal, pub trade_count: u64 }
+pub fn user_volume_in(user: Address, window: DataWindow) -> UserVolume needs { Http } fails { Error } {
+    let p = user_query(user)
+    p.window(window)?
+    let doc = document(fetch(.Data, "/v2/user-volume${p.suffix()}")?)?
+    let n = field(doc.root(), "data")?
+    UserVolume {
+        shares: amount(required(n, "volume")?)?, usdc: amount(required(n, "volume_usdc")?)?,
+        trade_count: integer(n, "trade_count")?,
+    }
+}
+pub fn user_volume(user: Address) -> UserVolume needs { Http } fails { Error } {
+    user_volume_in(user, .Default)?
+}
+
+priv fn optional_signed(n: std.json.DocNode, key: str) -> Option<SignedAmount> fails { Error } {
+    if optional(n, key)? is .Some(s) { return .Some(signed(s)?) }
+    .None
+}
+
+pub struct PnlPoint {
+    pub timestamp_s: u64,
+    pub source_block: u64,
+    pub realized_market: SignedAmount,
+    pub realized_lp: SignedAmount,
+    pub realized_combo: SignedAmount,
+    pub realized: SignedAmount,
+    pub unrealized: Option<SignedAmount>,
+    pub fees_refunded: Option<SignedAmount>,
+    pub maker_rebate: Option<SignedAmount>,
+    pub taker_rebate: Option<SignedAmount>,
+    pub reward_income: Option<SignedAmount>,
+    pub yield_income: Option<SignedAmount>,
+    pub referral_income: Option<SignedAmount>,
+    pub deposits: Option<SignedAmount>,
+    pub withdrawals: Option<SignedAmount>,
+    pub wallet_income: Option<SignedAmount>,
+    pub position: Option<SignedAmount>,
+    pub settled: Option<SignedAmount>,
+    pub economic: Option<SignedAmount>,
+    pub trade: Option<SignedAmount>,
+    pub sponsored_income: Option<SignedAmount>,
+    pub fees: Option<SignedAmount>,
+    pub fees_paid: Option<SignedAmount>,
+    pub cashflow_net: Option<SignedAmount>,
+    pub volume: Decimal,
+    pub volume_usdc: Decimal,
+    pub trade_count: u64,
+}
+priv fn pnl_point(n: std.json.DocNode) -> PnlPoint fails { Error } {
+    PnlPoint {
+        timestamp_s: integer(n, "timestamp")?,
+        source_block: integer(n, "source_block")?,
+        realized_market: signed(required(n, "realized_market_pnl")?)?,
+        realized_lp: signed(required(n, "realized_lp_pnl")?)?,
+        realized_combo: signed(required(n, "realized_combo_pnl")?)?,
+        realized: signed(required(n, "realized_pnl")?)?,
+        unrealized: optional_signed(n, "unrealized_pnl")?,
+        fees_refunded: optional_signed(n, "fees_refunded")?,
+        maker_rebate: optional_signed(n, "maker_rebate")?,
+        taker_rebate: optional_signed(n, "taker_rebate")?,
+        reward_income: optional_signed(n, "reward_income")?,
+        yield_income: optional_signed(n, "yield_income")?,
+        referral_income: optional_signed(n, "referral_income")?,
+        deposits: optional_signed(n, "deposits")?,
+        withdrawals: optional_signed(n, "withdrawals")?,
+        wallet_income: optional_signed(n, "wallet_income")?,
+        position: optional_signed(n, "position_pnl")?,
+        settled: optional_signed(n, "settled_pnl")?,
+        economic: optional_signed(n, "economic_pnl")?,
+        trade: optional_signed(n, "trade_pnl")?,
+        sponsored_income: optional_signed(n, "sponsored_income")?,
+        fees: optional_signed(n, "fees")?,
+        fees_paid: optional_signed(n, "fees_paid")?,
+        cashflow_net: optional_signed(n, "cashflow_net")?,
+        volume: amount(required(n, "volume")?)?,
+        volume_usdc: amount(required(n, "volume_usdc")?)?,
+        trade_count: integer(n, "trade_count")?,
+    }
+}
+
+@derive(Copy, Eq)
+pub enum PnlInterval { Max, Month, Week, Day, TwelveHours, SixHours }
+pub fn PnlInterval.wire(value: PnlInterval) -> str {
+    match value {
+        .Max => "max",
+        .Month => "1m",
+        .Week => "1w",
+        .Day => "1d",
+        .TwelveHours => "12h",
+        .SixHours => "6h",
+    }
+}
+
+@derive(Copy, Eq)
+pub enum PnlFidelity { Day, EighteenHours, TwelveHours, ThreeHours, Hour }
+pub fn PnlFidelity.wire(value: PnlFidelity) -> str {
+    match value {
+        .Day => "1d",
+        .EighteenHours => "18h",
+        .TwelveHours => "12h",
+        .ThreeHours => "3h",
+        .Hour => "1h",
+    }
+}
+
+pub struct PnlQuery {
+    pub user: Address, pub interval: Option<PnlInterval> = .None, pub fidelity: Option<PnlFidelity> = .None,
+}
+pub struct PnlSeries {
+    pub wallet: Address, pub interval: str, pub fidelity: str, pub source_fidelity: str,
+    pub points: Vec<PnlPoint>,
+}
+pub fn PnlQuery.fetch(q: PnlQuery) -> PnlSeries needs { Http } fails { Error } {
+    let p = user_query(q.user)
+    if q.interval is .Some(i) { p.add("interval", i.wire()) }
+    if q.fidelity is .Some(f) { p.add("fidelity", f.wire()) }
+    let doc = document(fetch(.Data, "/v2/user-pnl${p.suffix()}")?)?
+    let n = field(doc.root(), "data")?
+    PnlSeries {
+        wallet: wallet(n)?, interval: required(n, "interval")?, fidelity: required(n, "fidelity")?,
+        source_fidelity: required(n, "source_fidelity")?,
+        points: collect(field(n, "points")?, { row => try pnl_point(row) })?,
+    }
+}
+pub fn user_pnl(user: Address) -> PnlSeries needs { Http } fails { Error } {
+    PnlQuery { user: user.clone() }.fetch()?
+}

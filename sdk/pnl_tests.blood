@@ -1,0 +1,36 @@
+namespace polymarket
+
+priv layer PortfolioRequests: Http {
+    fn get(api: Api, path: str) -> Response fails { Error } {
+        if api != .Data { fail .Transport("unexpected service") }
+        let data = match path {
+            "/v2/value?user=0x1111111111111111111111111111111111111111&condition=0x01aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa00" => r#"{"proxy_wallet":"0x1111111111111111111111111111111111111111","value":"12.3450"}"#,
+            "/v2/user-volume?user=0x1111111111111111111111111111111111111111&start=1" => r#"{"volume":"12.00","volume_usdc":"4.50","trade_count":2}"#,
+            "/v2/user-pnl?user=0x1111111111111111111111111111111111111111&interval=1w&fidelity=3h" => r#"{"proxy_wallet":"0x1111111111111111111111111111111111111111","interval":"1w","fidelity":"3h","source_fidelity":"1h","points":[{"timestamp":1749999999,"source_block":100,"realized_market_pnl":"12.3400","realized_lp_pnl":"-2.00","realized_combo_pnl":"0","realized_pnl":"10.3400","maker_rebate":"0.00100","taker_rebate":null,"fees_paid":"0.05","position_pnl":"-0.21","withdrawals":"1","volume":"245.800","volume_usdc":"71.50","trade_count":42,"cashflow_net":"-1.0","deposits":null}]}"#,
+            "/v2/user-stats?user=0x1111111111111111111111111111111111111111" => r#"{"proxy_wallet":"0x1111111111111111111111111111111111111111","trades":8,"biggest_win":10.34,"views":6,"join_date":null,"all_time_pnl":{"timestamp":1749999999,"source_block":100,"realized_market_pnl":"12.3400","realized_lp_pnl":"-2.00","realized_combo_pnl":"0","realized_pnl":"10.3400","maker_rebate":"0.00100","taker_rebate":null,"fees_paid":"0.05","position_pnl":"-0.21","withdrawals":"1","volume":"245.800","volume_usdc":"71.50","trade_count":42,"cashflow_net":"-1.0","deposits":null}}"#,
+            _ => fail .Transport(path.clone()),
+        }
+        Response { status: 200, body: "{\"data\":$data}" }
+    }
+}
+
+test "portfolio and pnl distinguish uncovered intervals from zero" {
+    let user = Address.parse("0x1111111111111111111111111111111111111111")?
+    provide { PortfolioRequests } {
+        let v = portfolio_snapshot(user, [ConditionId.parse(QUERY_SHORT)?])?
+        assert v.value.text() == "12.3450" && v.wallet == user
+        assert user_volume_in(user, .Full)?.usdc.text() == "4.50"
+        let q = PnlQuery { user: user.clone(), interval: .Some(.Week), fidelity: .Some(.ThreeHours) }
+        let series = q.fetch()?
+        let pt = series.points[0]
+        assert series.source_fidelity == "1h" && pt.trade_count == 42
+        assert pt.realized_combo.text() == "0" && pt.taker_rebate.is_none()
+        let .Some(maker_rebate) = pt.maker_rebate else { fail Error.Schema("maker_rebate") }
+        assert maker_rebate.text() == "0.00100"
+        let .Some(cashflow_net) = pt.cashflow_net else { fail Error.Schema("cashflow_net") }
+        assert cashflow_net.text() == "-1.0"
+        let .Some(summary) = user_stats(user)? else { fail Error.Schema("stats") }
+        let .Some(all_time) = summary.all_time else { fail Error.Schema("all_time") }
+        assert all_time.realized.text() == "10.3400"
+    }
+}
