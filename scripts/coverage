@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""Measure function entry coverage in a throwaway copy of both Blood libraries."""
+import json
+import os
+from collections import Counter
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+# Include private helpers and layer operations. Exclude abstract service
+# declarations, which have no body, and compiler-generated accessors.
+HEADER = re.compile(r"^(?:(?:pub|priv) |    )fn ([\w.]+)(?:<\w+>)?\([^)]*\)"
+                    r"(?: -> [\w.,<>]+)?(?: (?:needs|from|fails) \{[^{}\n]*\})* \{", re.M)
+HIT = re.compile(r"BLD_COV_(\d+)_END")
+names = []
+with tempfile.TemporaryDirectory(prefix="coverage-", dir=ROOT.parent) as tmp:
+    root = Path(tmp)
+    for folder in ("sdk", "native", "examples", "fixtures"):
+        shutil.copytree(ROOT / folder, root / folder)
+    for filename in ("workspace.blood", "package.lock"):
+        shutil.copy2(ROOT / filename, root / filename)
+    for folder in ("sdk", "native"):
+        for path in sorted((root / folder).glob("*.blood")):
+            if path.name.endswith("_tests.blood") or path.name == "package.blood":
+                continue
+            source = path.read_text()
+            def add_marker(match):
+                header = match[0]
+                names.append(f"{path.relative_to(root)}:{match[1]}")
+                return header + f'\n        let _ = dbg("BLD_COV_{len(names)}_END")\n        '
+            path.write_text(HEADER.sub(add_marker, source))
+    # Cross-check top-level and private functions against the compiler. Layer
+    # operations appear only in layer bodies, outside blood map --kind fn.
+    declarations = json.loads(subprocess.check_output(
+        ["blood", "--frozen", "--json", "map", "sdk", "native", "--all", "--kind", "fn"],
+        cwd=ROOT, text=True))
+    expected = Counter(d["file"] for d in declarations if not d["file"].endswith("_tests.blood"))
+    actual = Counter(name.split(":")[0] for name in names)
+    for folder in ("sdk", "native"):
+        for path in (ROOT / folder).glob("*.blood"):
+            if not path.name.endswith("_tests.blood"):
+                expected[str(path.relative_to(ROOT))] += sum(
+                    line.startswith("    fn ") and line.endswith(" {")
+                    for line in path.read_text().splitlines())
+    if actual != expected:
+        raise SystemExit(f"Uninstrumented or extra functions: {expected - actual} / {actual - expected}")
+    proc = subprocess.run(["blood", "--frozen", "test", "--engine", "native", "--show-output"],
+                          cwd=root, env={**os.environ, "BLOOD_NO_VERDICT_CACHE":"1"},
+                          capture_output=True, text=True)
+    log = proc.stdout + proc.stderr
+    if proc.returncode:
+        print(HIT.sub("", log)[-3000:])
+        raise SystemExit(proc.returncode)
+    hits = {int(n) for n in HIT.findall(log)}
+    print(f"Function entries hit {len(hits)}/{len(names)} ({len(hits)/len(names):.2%})")
+    for i, name in enumerate(names, 1):
+        if i not in hits:
+            print("miss", name)
+    if len(hits) != len(names):
+        raise SystemExit(1)

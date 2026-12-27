@@ -1,0 +1,70 @@
+namespace polymarket_native
+
+priv layer First: polymarket.Observer {
+    fn cancelled() -> bool { false }
+    fn on_event(event: polymarket.MarketEvent) -> bool {
+        !(event.update is .Unknown { name: "fixture", .. })
+    }
+}
+
+test "dial failure becomes a typed transport failure without external DNS" {
+    provide { std.sys.Host, http.LiteralLookup, std.tasks.PoolTasks, First, Markets } {
+        let sub = polymarket.Subscription.new([polymarket.AssetId.parse("1")?], false)?
+        assert (try polymarket.stream(sub, 0)) is .Err(.Transport(_))
+    }
+}
+
+// One ephemeral loopback socket. Use first-party framing and handshake helpers.
+priv fn serve(listener: std.os.Fd, expected: str) -> bool needs { std.sys.Net } fails { std.sys.IoError, std.Malformed } {
+    let fd = std.sys.Net.accept(listener)?
+    defer std.sys.Net.close_quiet(move fd)
+    let bytes = std.bytes.Bytes.new()
+    while !bytes.to_str()?.contains("\r\n\r\n") {
+        if std.sys.Net.recv(fd, mut bytes)? == 0 { return false }
+    }
+    let key = ""
+    for line in bytes.to_str()?.lines() {
+        if line.starts_with("Sec-WebSocket-Key:") { key = line[18..line.len()].trim() }
+    }
+    if key.is_empty() { return false }
+    let accept = http.websocket_accept_key(key)
+    std.sys.Net.send(fd, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: $accept\r\n\r\n")?
+    bytes.clear()
+    loop {
+        if std.sys.Net.recv(fd, mut bytes)? == 0 { return false }
+        if http.ws_decode_frame(bytes.view_of(), 8192) is .Frame { frame, .. } {
+            if !frame.masked || frame.payload.to_str()? != expected { return false }
+            break
+        }
+    }
+    let greeting = http.ws_encode_frame(true, 1, r#"{"event_type":"fixture"}"#, .None)
+    std.sys.Net.send(fd, greeting.view_of())?
+    bytes.clear()
+    loop {
+        if std.sys.Net.recv(fd, mut bytes)? == 0 { return false }
+        if http.ws_decode_frame(bytes.view_of(), 8192) is .Frame { frame, .. } {
+            if frame.opcode != 8 { return false }
+            let reply = http.ws_encode_frame(true, 8, frame.payload.view_of(), .None)
+            std.sys.Net.send(fd, reply.view_of())?
+            return true
+        }
+    }
+}
+
+@timeout(ms: 15000)
+test "native WebSocket sends masked subscription and closes after observer stops" {
+    provide { std.sys.Host, http.LiteralLookup, std.tasks.PoolTasks, First } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let sub = polymarket.Subscription.new([polymarket.AssetId.parse("1")?], false)?
+        let expected = sub.initial()
+        let results = scope {
+            let task = fork { serve(listener, expected) ?? false }
+            let result = try drive(sub, "ws://127.0.0.1:$port/ws/market", allow_private_ips: true, allow_insecure: true)
+            (result, std.tasks.Task.join_ok(move task))
+        }
+        assert results.0.is_ok()
+        assert results.1
+    }
+}

@@ -46,3 +46,28 @@ test "market walker holds filters across empty pages and seeded cursors" {
         assert (try cycle.next()).is_err()
     }
 }
+
+priv layer FetchFixture: Http {
+    fn get(api: Api, path: str) -> Response fails { Error } {
+        let body = match (api, path) {
+            (.Gamma, "/markets/slug/yes") => r#"{"id":"4","outcomes":["Y","N"]}"#,
+            (.Gamma, "/markets/5") => r#"{"id":"5","outcomes":["A","B","C"]}"#,
+            (.Gamma, "/events/2") => r#"{"id":"2","title":"A"}"#,
+            (.Data, "/v2/prices-history?token_id=7&interval=1d&limit=10000") => r#"{"data":[],"pagination":{"has_more":true,"next_cursor":"x"}}"#,
+            (.Data, "/v2/prices-history?token_id=7&as_of=100") => r#"{"data":[{"timestamp":90,"resolution_seconds":0,"price":0.1}],"pagination":{"has_more":false,"next_cursor":null}}"#,
+            _ => fail .Transport("unexpected fetch"),
+        }
+        Response { status: 200, body }
+    }
+}
+test "single lookups reject categorical markets and preserve observation time" {
+    provide { FetchFixture } {
+        assert fetch_market(.Slug("yes"))?.id == "4"
+        assert (try fetch_market(.Id(5))).is_err()
+        assert fetch_event(.Id(2))?.title == .Some("A")
+        let id = AssetId.parse("7")?
+        assert list_history(id, window: .Recent(.Day))?.next == .Some("x")
+        if price_at(id, 100)? is .Some(point) { assert point.timestamp_s == 90 }
+        else { assert false }
+    }
+}
