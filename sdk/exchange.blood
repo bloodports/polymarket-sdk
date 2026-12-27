@@ -71,7 +71,9 @@ priv fn order_hash(a: ExchangeMessage) -> str needs { EthereumHash } fails { Err
     digest(data)?
 }
 pub fn UnsignedOrder.signing_digest(order: UnsignedOrder) -> str needs { EthereumHash } fails { Error } {
-    let a = exchange_message(order.fields)
+    exchange_digest(exchange_message(order.fields))?
+}
+priv fn exchange_digest(a: ExchangeMessage) -> str needs { EthereumHash } fails { Error } {
     let domain = exchange_separator(a)?
     let contents = order_hash(a)?
     if a.wallet.kind != .Deposit { return "0x${digest("1901$domain$contents")?}" }
@@ -88,6 +90,16 @@ priv fn session_wrap(wallet: Wallet, signature: str) -> str fails { Error } {
 pub struct SignedOrder { priv fields: OrderReview, priv signature: std.Redacted<str> }
 pub fn SignedOrder.review(order: SignedOrder) -> OrderReview { order.fields.clone() }
 pub fn SignedOrder.signature(order: SignedOrder) -> std.Redacted<str> { order.signature.clone() }
+/// Recover the exact EIP-712 payload for audit independently of transport.
+/// A deposit wallet signs a wrapper around the exchange message.
+pub fn SignedOrder.typed_data(order: SignedOrder) -> str fails { Error } {
+    exchange_typed_data(exchange_message(order.fields))?
+}
+/// The digest sent to the signer, including any deposit wallet domain.
+/// This cannot prove that the attached signature is valid.
+pub fn SignedOrder.signing_digest(order: SignedOrder) -> str needs { EthereumHash } fails { Error } {
+    exchange_digest(exchange_message(order.fields))?
+}
 /// Attach a raw 65-byte EVM signature. Syntax checks do not prove ownership.
 pub fn UnsignedOrder.attach(order: UnsignedOrder, signature: std.Redacted<str>) -> SignedOrder needs { EthereumHash } fails { Error } {
     let wrapped = exchange_signature(exchange_message(order.fields), signature)?

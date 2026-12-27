@@ -114,3 +114,22 @@ test "a missing asset is evicted before the next metadata lookup" {
         assert MetadataStats.resolves() == 2 && MetadataStats.requests() == 2
     }
 }
+test "signed order retains the external signing payload and digest across wallet modes" {
+    provide { OrderFixture, BloodKeccak, std.sys.Random.Fixed, std.sys.Clock.Test } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        let cache = OrderCache.new()
+        let w = demo_wallet()?
+        for kind in [WalletKind.Eoa, .Proxy, .Safe, .Deposit] {
+            w.kind = kind
+            if kind != .Eoa { w.funder = demo_account(2)? }
+            let draft = cache.prepare_limit(Contracts.polygon()?, w, sample_limit()?)?
+            let sealed = draft.attach(std.Redacted.new(EVM_FIXTURE.clone()))?
+            assert sealed.typed_data()? == draft.typed_data()?
+            assert sealed.signing_digest()? == draft.signing_digest()?
+            let snapshot = sealed.review()
+            snapshot.salt = 1
+            assert snapshot.salt != sealed.review().salt
+            assert sealed.signing_digest()? == draft.signing_digest()?
+        }
+    }
+}
