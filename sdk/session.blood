@@ -3,6 +3,7 @@ namespace polymarket
 /// A callback returns false to release the connection. Delivery is synchronous.
 pub shareable service Observer {
     fn on_event(event: MarketEvent) -> bool
+    fn disconnected()
     fn cancelled() -> bool
 }
 
@@ -55,6 +56,7 @@ pub fn stream(subscription: Subscription, retries: u64) needs { MarketSession, O
         loop {
             if Observer.cancelled() || std.tasks.scope_token().is_cancelled() { fail .Cancelled }
             let result = try MarketSession.listen(subscription, attempt)
+            Observer.disconnected()
             match result {
                 .Ok(_) => return,
                 .Err(.Transport(reason)) => {

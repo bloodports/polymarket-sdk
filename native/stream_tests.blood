@@ -1,6 +1,7 @@
 namespace polymarket_native
 
 priv layer First: polymarket.Observer {
+    fn disconnected() {}
     fn cancelled() -> bool { false }
     fn on_event(event: polymarket.MarketEvent) -> bool {
         !(event.update is .Unknown { name: "fixture", .. })

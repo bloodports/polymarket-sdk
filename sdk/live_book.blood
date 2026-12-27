@@ -1,0 +1,124 @@
+namespace polymarket
+
+/// Missing includes the interval after a disconnect. Never expose stale levels.
+@derive(Copy, Eq, Show)
+pub enum BookState { Missing, Unsequenced, Tracking, Gap, Resolved }
+
+priv struct RankedLevel { key: decimal.Decimal, level: Level }
+pub struct LiveBook {
+    priv id: AssetId,
+    priv market: ConditionId,
+    priv state: BookState = .Missing,
+    priv cursor: Option<Sequence> = .None,
+    priv bids: Vec<RankedLevel> = [],
+    priv asks: Vec<RankedLevel> = [],
+    priv updated: Option<u64> = .None,
+}
+pub fn LiveBook.new(market: ConditionId, id: AssetId) -> LiveBook {
+    LiveBook { market: market.clone(), id: id.clone() }
+}
+pub fn LiveBook.state(b: LiveBook) -> BookState { b.state }
+pub fn LiveBook.sequence(b: LiveBook) -> Option<Sequence> { b.cursor.clone() }
+pub fn LiveBook.timestamp_ms(b: LiveBook) -> Option<u64> { b.updated }
+
+priv fn invalidate(mut b: LiveBook, state: BookState) {
+    b.bids.clear()
+    b.asks.clear()
+    b.updated = .None
+    b.cursor = .None
+    b.state = state
+}
+pub fn LiveBook.reset(mut b: LiveBook) { invalidate(mut b, .Missing) }
+
+priv fn ranked(levels: Vec<Level>, bid: bool) -> Vec<RankedLevel> fails { Error } {
+    let sorted: Vec<RankedLevel> = []
+    for row in levels {
+        let key = exact(row.price.text())?
+        if !sorted.is_empty() {
+            let prev = sorted[sorted.len() - 1].key
+            if (bid && key <= prev) || (!bid && key >= prev) { fail .Schema("book ordering") }
+        }
+        sorted.push(RankedLevel { key, level: row.clone() })
+    }
+    sorted
+}
+priv fn replace_level(mut levels: Vec<RankedLevel>, change: Change, bid: bool) fails { Error } {
+    let key = exact(change.price.text())?
+    let lo: u64 = 0
+    let hi = levels.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        let v = levels[mid].key
+        if (bid && v < key) || (!bid && v > key) { lo = mid + 1 }
+        else { hi = mid }
+    }
+    let exists = lo < levels.len() && levels[lo].key == key
+    if exact(change.size.text())?.is_zero() {
+        if exists { let _ = levels.remove(lo) catch { _ => fail .Schema("level removal") } }
+        return
+    }
+    let entry = RankedLevel { key, level: Level { price: change.price.clone(), size: change.size.clone() } }
+    if exists { let _ = levels.replace(lo, move entry) catch { _ => fail .Schema("level replacement") } }
+    else { levels.insert(lo, move entry) catch { _ => fail .Schema("level insertion") } }
+}
+
+priv fn apply_change(mut b: LiveBook, c: Change, time: Option<u64>) fails { Error } {
+    if c.asset_id != b.id || !(b.state is .Unsequenced | .Tracking) { return }
+    if b.cursor is .Some(prev) {
+        let .Some(seq) = c.sequence else {
+            invalidate(mut b, .Gap)
+            return
+        }
+        match prev.compare(seq) {
+            .Next => (),
+            .Stale => return,
+            .NewEpoch | .Gap => {
+                invalidate(mut b, .Gap)
+                return
+            },
+        }
+    }
+    match c.side {
+        .Buy => replace_level(mut b.bids, c, true)?,
+        .Sell => replace_level(mut b.asks, c, false)?,
+        .Unknown(_) => fail .Schema("unknown book side"),
+    }
+    b.updated = time
+    b.cursor = c.sequence.clone()
+    if b.cursor.is_some() { b.state = .Tracking }
+}
+
+/// Apply absolute sizes. Gaps invalidate the entire book until a new snapshot.
+/// A repeat or old delta is a no-op, including its timestamp.
+pub fn LiveBook.apply(mut b: LiveBook, event: MarketEvent) -> BookState fails { Error } {
+    if event.market != .Some(b.market.text()) || b.state == .Resolved { return b.state }
+    errdefer invalidate(mut b, .Gap)
+    match event.update {
+        .Snapshot { asset_id, bids, asks, sequence } if asset_id == b.id => {
+            b.bids = ranked(bids, true)?
+            b.asks = ranked(asks, false)?
+            b.cursor = sequence.clone()
+            b.updated = event.timestamp_ms
+            b.state = if sequence.is_some() { .Tracking } else { .Unsequenced }
+        },
+        .Changes(changes) => {
+            for c in changes { apply_change(mut b, c, event.timestamp_ms)? }
+        },
+        .Resolved { .. } => invalidate(mut b, .Resolved),
+        _ => (),
+    }
+    b.state
+}
+pub fn LiveBook.best_bid(b: LiveBook) -> Option<Level> {
+    if b.bids.is_empty() { return .None }
+    .Some(b.bids[b.bids.len() - 1].level.clone())
+}
+pub fn LiveBook.best_ask(b: LiveBook) -> Option<Level> {
+    if b.asks.is_empty() { return .None }
+    .Some(b.asks[b.asks.len() - 1].level.clone())
+}
+/// Applies only to timestamped, sequenced books. Time values are epoch milliseconds.
+pub fn LiveBook.fresh(b: LiveBook, now_ms: u64, max_age_ms: u64) -> bool {
+    let .Some(t) = b.updated else { return false }
+    b.state == .Tracking && now_ms >= t && now_ms - t <= max_age_ms
+}

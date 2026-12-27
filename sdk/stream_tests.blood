@@ -43,10 +43,12 @@ test "market lifecycle events, trades, best quotes and unknown frames" {
 }
 
 priv layer StopAfterOne: Observer {
+    fn disconnected() {}
     fn on_event(event: MarketEvent) -> bool { false }
     fn cancelled() -> bool { false }
 }
 priv layer Stopped: Observer {
+    fn disconnected() {}
     fn on_event(event: MarketEvent) -> bool { false }
     fn cancelled() -> bool { true }
 }
@@ -82,5 +84,22 @@ test "disconnect retries once and respects budget" {
 test "pre-cancelled streams never dial" {
     provide { std.tasks.Tasks.Deterministic, std.sys.Random.Fixed, Stopped, Interrupted } {
         assert (try stream(subscription()?, 0)) == .Err(.Cancelled)
+    }
+}
+
+priv service Counts {
+    fn exits() -> u64
+}
+priv layer Monitor: Observer, Counts {
+    let count: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn exits() -> u64 { count.load(.SeqCst) }
+    fn on_event(event: MarketEvent) -> bool { true }
+    fn cancelled() -> bool { false }
+    fn disconnected() { let _ = count.fetch_add(1, .SeqCst) }
+}
+test "every session exit invalidates downstream state before retry or return" {
+    provide { std.tasks.Tasks.Deterministic, std.sys.Random.Fixed, Monitor, Interrupted } {
+        stream(subscription()?, 1)?
+        assert Counts.exits() == 2
     }
 }

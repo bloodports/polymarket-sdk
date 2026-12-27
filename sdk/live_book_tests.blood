@@ -1,0 +1,61 @@
+namespace polymarket
+
+priv fn feed_event(payload: str, t: u64) -> MarketEvent fails { Error } {
+    let market = "0xa467b14d51f01b957109d9cbb1d6c124fab2a089d52ed8f471d23c2812e743b7"
+    let events = parse_frame("{\"market\":\"$market\",\"timestamp\":\"$t\",$payload}")?
+    events[0].clone()
+}
+priv fn local_book() -> LiveBook fails { Error } {
+    let market = ConditionId.parse("0xa467b14d51f01b957109d9cbb1d6c124fab2a089d52ed8f471d23c2812e743b7")?
+    LiveBook.new(market, AssetId.parse("1")?)
+}
+priv fn snapshot() -> MarketEvent fails { Error } {
+    feed_event(r#""event_type":"book","asset_id":"1","epoch":"a","seq":7,"bids":[{"price":"0.2","size":"40"},{"price":"0.30","size":"8"}],"asks":[{"price":"0.7","size":"10"}]"#, 100)?
+}
+priv fn delta(seq: u64, p: str, size: str, side: str) -> MarketEvent fails { Error } {
+    feed_event("\"event_type\":\"price_change\",\"price_changes\":[{\"asset_id\":\"1\",\"epoch\":\"a\",\"seq\":$seq,\"price\":\"$p\",\"size\":\"$size\",\"side\":\"$side\"}]", 100 + seq)?
+}
+test "local depth uses absolute sizes, normalizes price keys and invalidates on gaps" {
+    let b = local_book()?
+    assert b.apply(delta(6, "0.3", "2", "BUY")?)? == .Missing
+    assert b.apply(snapshot()?)? == .Tracking
+    assert b.apply(delta(8, "0.3", "3", "BUY")?)? == .Tracking
+    if b.best_bid() is .Some(row) { assert row.size.text() == "3" } else { assert false }
+    let _ = b.apply(delta(9, "0.300", "0", "BUY")?)?
+    if b.best_bid() is .Some(row) { assert row.price.text() == "0.2" } else { assert false }
+    let _ = b.apply(delta(10, "0.4", "1", "SELL")?)?
+    let _ = b.apply(delta(9, "0.4", "0", "SELL")?)?
+    if b.best_ask() is .Some(row) { assert row.price.text() == "0.4" } else { assert false }
+    assert b.timestamp_ms() == .Some(110)
+    assert b.fresh(120, 10) && !b.fresh(109, 10) && !b.fresh(121, 10)
+    assert b.apply(delta(12, "0.5", "1", "BUY")?)? == .Gap
+    assert b.best_bid().is_none() && b.best_ask().is_none()
+    assert b.apply(delta(13, "0.4", "1", "SELL")?)? == .Gap
+    assert b.apply(snapshot()?)? == .Tracking
+    assert b.sequence() == .Some(Sequence { epoch: "a", value: 7 })
+    assert b.apply(feed_event(r#""event_type":"market_resolved","id":"3""#, 200)?)? == .Resolved
+    assert b.best_bid().is_none()
+    b.reset()
+    assert b.state() == .Missing
+}
+
+test "malformed depth clears both sides instead of exposing half an update" {
+    let b = local_book()?
+    let _ = b.apply(snapshot()?)?
+    assert (try b.apply(delta(8, "0.3", "1", "UNKNOWN")?)).is_err()
+    assert b.state() == .Gap && b.best_ask().is_none()
+    let broken = feed_event(r#""event_type":"book","asset_id":"1","bids":[{"price":"0.6","size":"1"},{"price":"0.5","size":"1"}],"asks":[]"#, 100)?
+    assert (try b.apply(broken)).is_err()
+    assert !b.fresh(100, 1)
+}
+
+test "insert and erase arbitrary prices preserve best bid" (seed: u64) {
+    let b = local_book()?
+    let _ = b.apply(snapshot()?)?
+    let digit = seed % 9 + 1
+    let _ = b.apply(delta(8, "0.${digit}1", "1", "BUY")?)?
+    if b.best_bid() is .Some(row) { assert row.price.atoms(2)? == std.num.max(30, digit * 10 + 1) }
+    else { assert false }
+    let _ = b.apply(delta(9, "0.${digit}10", "0.0", "BUY")?)?
+    if b.best_bid() is .Some(row) { assert row.price.atoms(2)? == 30 } else { assert false }
+}
