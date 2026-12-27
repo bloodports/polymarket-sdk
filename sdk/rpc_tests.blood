@@ -1,0 +1,91 @@
+namespace polymarket
+
+priv fn rpc_fixture(value: u64) -> Call fails { Error } {
+    Call { to: demo_account(2)?, data: "0x1234", value: Units { value: big(value) } }
+}
+priv fn rpc_fixture_result(body: str, count: u64 = 1) -> Vec<str> fails { Error } {
+    rpc_results(Response { status: 200, body: body.clone() }, count)?
+}
+
+test "RPC quantities round trip without leading zeros" (seed: u64) {
+    let n = Units { value: big(seed) }
+    let hex = rpc_quantity(n)
+    assert !hex.starts_with("0x0") || hex == "0x0"
+    assert rpc_gas(hex)? == n
+}
+test "RPC reads put shuffled replies back in input order" (seed: u64) {
+    let count = seed % 16 + 2
+    let shift = seed % count
+    let replies: Vec<str> = []
+    for i in 0..count {
+        let id = (i + shift) % count + 1
+        replies.push("{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":\"0x$id\"}")
+    }
+    let r = rpc_fixture_result("[${std.text.join(replies, ",")}]", count)?
+    for i in 0..count { assert r[i] == "0x${i + 1}" }
+}
+test "RPC validation rejects missing, ambiguous or duplicate replies and classifies reverts" {
+    let row = r#"{"jsonrpc":"2.0","id":1,"result":"0x"}"#
+    assert rpc_fixture_result(row)? == ["0x"]
+    assert (try rpc_fixture_result("[$row,$row]", 2)) is .Err(.Schema(_))
+    assert (try rpc_fixture_result("[$row]", 2)) is .Err(.Schema(_))
+    for raw in [
+        r#"{"jsonrpc":"2.0","id":2,"result":"0x11"}"#,
+        r#"{"jsonrpc":"2.0","id":0,"result":"0x11"}"#,
+        r#"{"jsonrpc":"2.0","id":"1","result":"0x11"}"#,
+        r#"{"jsonrpc":"2.0","id":1,"result":"0xZ"}"#,
+        r#"{"jsonrpc":"2.0","id":1,"result":5}"#,
+        r#"{"jsonrpc":"2.0","id":9,"error":{"code":3,"message":"reverted"}}"#,
+        r#"{"jsonrpc":"2.0","id":null,"error":{"code":3,"message":"reverted"}}"#,
+        r#"{"jsonrpc":"1.0","id":1,"result":"0x11"}"#,
+        r#"{"jsonrpc":"2.0","id":1,"error":{},"result":"0x11"}"#,
+        r#"{"jsonrpc":"2.0","id":1,"error":{"code":"3","message":"reverted"}}"#,
+    ] { assert (try rpc_fixture_result(raw)) is .Err(.Schema(_)) }
+    let err = r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"execution","data":{"reason":"Reverted"}}}"#
+    assert (try rpc_fixture_result(err)) is .Err(.ContractReverted)
+    let other = r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32601,"message":"unknown method"}}"#
+    assert (try rpc_fixture_result(other)) is .Err(.Rpc(-32601))
+    for bad in ["0x", "1", "0xZZ", "0x1${word_u64(0)}"] { assert (try rpc_gas(bad)).is_err() }
+    assert rpc_gas("0x${word(Units.maximum().value)}")? == Units.maximum()
+}
+
+priv service RpcCount { fn requests() -> u64 }
+priv layer SplitRpc(status: u64): RpcTransport, RpcCount {
+    let count: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn requests() -> u64 { count.load(.SeqCst) }
+    fn read(chain_id: u64, query: RpcRead) -> Response fails { Error } {
+        let i = count.fetch_add(1, .SeqCst)
+        let data = query.body()
+        if chain_id != 137 || !data.contains("\"eth_call\"") || !data.contains("\"latest\"") { fail .Invalid("expected eth_call") }
+        if i == 0 {
+            if !data.starts_with("[") { fail .Schema("expected batch") }
+            return Response { status, body: "private details", retry_after_s: .Some(3) }
+        }
+        let body = if i == 1 {
+            if !data.starts_with("[") || data.contains("\"id\":3") { fail .Schema("left half") }
+            r#"[{"jsonrpc":"2.0","id":2,"result":"0x02"},{"jsonrpc":"2.0","id":1,"result":"0x01"}]"#
+        } else {
+            if data.starts_with("[") || !data.contains("\"value\":\"0x10\"") { fail .Schema("right half") }
+            r#"{"jsonrpc":"2.0","id":1,"result":"0x03"}"#
+        }
+        Response { status: 200, body }
+    }
+}
+
+test "RPC splits failed read batches at the ceiling midpoint and never retries rate limits" {
+    let calls: Vec<Call> = [rpc_fixture(0)?, rpc_fixture(1)?, rpc_fixture(16)?]
+    provide { SplitRpc(502), RpcReads } {
+        assert ChainReader.batch(137, [])?.is_empty()
+        assert (try ChainReader.batch(0, calls)) is .Err(.Invalid(_))
+        assert ChainReader.batch(137, calls)? == ["0x01", "0x02", "0x03"]
+        assert RpcCount.requests() == 3
+    }
+    provide { SplitRpc(429), RpcReads } {
+        assert (try ChainReader.batch(137, calls)) is .Err(.RateLimited { retry_after_s: .Some(3), .. })
+        assert RpcCount.requests() == 1
+    }
+    provide { SplitRpc(401), RpcReads } {
+        assert (try ChainReader.batch(137, calls)) is .Err(.AccountStatus(401))
+        assert RpcCount.requests() == 1
+    }
+}

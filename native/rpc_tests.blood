@@ -1,0 +1,28 @@
+namespace polymarket_native
+
+test "chain-bound native RPC emits only eth_call and eth_estimateGas" {
+    let to = polymarket.Address.parse("0x0000000000000000000000000000000000000001")?
+    let sender = polymarket.Address.parse("0x0000000000000000000000000000000000000002")?
+    let call = polymarket.Call { to, data: "0xabcd", value: polymarket.Units.parse("0")? }
+    let url = "https://node.invalid/fixture"
+    let conf = http.ClientStubConfig.empty()
+    let endpoint = std.Redacted.new(url.clone())
+    provide { http.Client.Stub(move conf), RpcHttp(137, endpoint), polymarket.RpcReads } {
+        let body = r#"{"jsonrpc":"2.0","id":1,"result":"0x5208"}"#
+        http.ClientStubCtrl.on(.Post, .Url(url.clone()), 200, body)
+        assert polymarket.ChainReader.batch(137, [call.clone()])? == ["0x5208"]
+        assert polymarket.GasEstimator.estimate(137, sender, call)?.text() == "21000"
+        assert (try polymarket.GasEstimator.estimate(0, sender, call)) is .Err(.Invalid(_))
+        assert (try polymarket.ChainReader.batch(1, [call.clone()])) is .Err(.Invalid(_))
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 2 && sent[0].method == .Post && sent[1].url == url
+        assert sent[0].body is .Json { data: read } && read == r#"{"jsonrpc":"2.0","id":1,"method":"eth_call","params":[{"to":"0x0000000000000000000000000000000000000001","data":"0xabcd"},"latest"]}"#
+        assert sent[1].body is .Json { data: gas } && gas == r#"{"jsonrpc":"2.0","id":1,"method":"eth_estimateGas","params":[{"to":"0x0000000000000000000000000000000000000001","data":"0xabcd","from":"0x0000000000000000000000000000000000000002"}]}"#
+    }
+    let bad = std.Redacted.new("http://node.invalid")
+    let next = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move next), RpcHttp(137, bad), polymarket.RpcReads } {
+        assert (try polymarket.GasEstimator.estimate(137, sender, call)) is .Err(.Invalid(_))
+        assert http.ClientStubCtrl.request_count() == 0
+    }
+}

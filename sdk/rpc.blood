@@ -1,0 +1,114 @@
+namespace polymarket
+
+/// Only eth_call and eth_estimateGas are constructed by RpcReads. Endpoint
+/// selection and HTTP policy belong to the transport. Keep provider URLs
+/// (which can include API keys) out of diagnostics.
+pub struct RpcRead { priv payload: str }
+pub fn RpcRead.body(r: RpcRead) -> str { r.payload.clone() }
+pub service RpcTransport {
+    fn read(chain_id: u64, query: RpcRead) -> Response fails { Error }
+}
+
+priv fn rpc_quantity(u: Units) -> str {
+    let full = word(u.value)
+    let i: u64 = 0
+    while i < 63 && full.byte(i) == 48 { i += 1 }
+    "0x${full[i..64]}"
+}
+priv fn rpc_gas(s: str) -> Units fails { Error } {
+    if !valid_hex(s) || s.len() <= 2 || s.len() > 66 { fail .Schema("JSON-RPC gas") }
+    let value = uint.U256.parse_hex(s[2..s.len()]) catch { _ => fail .Schema("JSON-RPC gas") }
+    Units { value }
+}
+priv fn rpc_input(call: Call, from: Option<Address>) -> str fails { Error } {
+    validate_call(call)?
+    let obj = "{\"to\":\"${call.to.text()}\",\"data\":\"${call.data}\""
+    if from is .Some(a) { obj.push(",\"from\":\"${a.text()}\"") }
+    if !call.value.is_zero() { obj.push(",\"value\":\"${rpc_quantity(call.value)}\"") }
+    obj.push("}")
+    obj
+}
+priv fn rpc_fault(e: std.json.DocNode) -> Error fails { Error } {
+    if !field(e, "code")?.is_number() { fail .Schema("JSON-RPC error code") }
+    let code = std.num.parse_i64(required(e, "code")?) catch { _ => fail .Schema("JSON-RPC error code") }
+    let reason = wire_string(e, "message")?
+    if code == 3 || code == -32000 || code == -32003 || code == -32015 || code == -32603 {
+        if e.get("data") is .Some(data) {
+            let raw = std.bytes.to_str(data.raw_bytes()) catch { _ => fail .Schema("JSON-RPC error data") }
+            reason.push(" $raw")
+        }
+        let message = std.text.lower(reason)
+        if message.contains("revert") || message.contains("invalid opcode") { return .ContractReverted }
+    }
+    .Rpc(code)
+}
+priv fn rpc_item(n: std.json.DocNode, mut slots: Vec<str>) fails { Error } {
+    if wire_string(n, "jsonrpc")? != "2.0" { fail .Schema("JSON-RPC version") }
+    let identity = field(n, "id")?
+    if identity.is_null() && n.get("error").is_some() {
+        // A server-wide failure with a null id cannot establish a contract
+        // revert for a particular call.
+        let .Rpc(code) = rpc_fault(field(n, "error")?)? else { fail .Schema("unattributed RPC revert") }
+        fail .Rpc(code)
+    }
+    if !identity.is_number() { fail .Schema("JSON-RPC id") }
+    let id = integer(n, "id")?
+    if id == 0 || id > slots.len() || !slots[id - 1].is_empty() { fail .Schema("unexpected or repeated JSON-RPC id") }
+    if n.get("error") is .Some(e) {
+        if n.get("result").is_some() { fail .Schema("ambiguous JSON-RPC response") }
+        fail rpc_fault(e)?
+    }
+    let result = wire_string(n, "result")?
+    if !valid_hex(result) { fail .Schema("JSON-RPC result") }
+    slots[id - 1] = result
+}
+priv fn rpc_results(move response: Response, count: u64) -> Vec<str> fails { Error } {
+    if response.status == 429 { fail .RateLimited { retry_after_s: response.retry_after_s, rate: .None } }
+    let doc = document(account_body(move response)?)?
+    let n = doc.root()
+    let slots: Vec<str> = []
+    for _ in 0..count { slots.push("") }
+    if count == 1 { rpc_item(n, mut slots)? }
+    else {
+        let it = array(n)?
+        while it.next(n) is .Some(item) { rpc_item(item, mut slots)? }
+    }
+    for result in slots { if result.is_empty() { fail .Schema("missing JSON-RPC response") } }
+    slots
+}
+priv fn call_range(chain_id: u64, calls: Vec<Call>, lo: u64, hi: u64) -> Vec<str> needs { RpcTransport } fails { Error } {
+    let count = hi - lo
+    let body = if count == 1 { "" } else { "[" }
+    for i in lo..hi {
+        if i != lo { body.push(",") }
+        let params = rpc_input(calls[i], .None)?
+        body.push("{\"jsonrpc\":\"2.0\",\"id\":${i - lo + 1},\"method\":\"eth_call\",\"params\":[$params,\"latest\"]}")
+    }
+    if count != 1 { body.push("]") }
+    let r = RpcTransport.read(chain_id, RpcRead { payload: body })?
+    // As in the unified SDK, split a batch on HTTP server errors. A failed
+    // individual call, JSON-RPC error or rate limit is never replayed here.
+    if r.status >= 500 && r.status <= 599 && count > 1 {
+        let mid = lo + (count + 1) / 2
+        let results = call_range(chain_id, calls, lo, mid)?
+        let rest = call_range(chain_id, calls, mid, hi)?
+        for item in rest { results.push(item.clone()) }
+        return results
+    }
+    rpc_results(move r, count)?
+}
+pub layer RpcReads: ChainReader, GasEstimator needs { RpcTransport } {
+    fn batch(chain_id: u64, calls: Vec<Call>) -> Vec<str> fails { Error } {
+        if chain_id == 0 { fail .Invalid("chain") }
+        if calls.is_empty() { return [] }
+        call_range(chain_id, calls, 0, calls.len())?
+    }
+    fn estimate(chain_id: u64, sender: Address, request: Call) -> Units fails { Error } {
+        if chain_id == 0 { fail .Invalid("chain") }
+        let params = rpc_input(request, .Some(sender.clone()))?
+        let payload = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"eth_estimateGas\",\"params\":[$params]}"
+        let response = RpcTransport.read(chain_id, RpcRead { payload })?
+        let results = rpc_results(move response, 1)?
+        rpc_gas(results[0])?
+    }
+}

@@ -1,0 +1,19 @@
+namespace polymarket_native
+
+/// Bind one externally configured HTTPS RPC endpoint to one chain. Supply
+/// an HTTP client without redirects or request logging. No transaction or
+/// signing method can be selected through this capability.
+pub layer RpcHttp(chain: u64, endpoint: std.Redacted<str>): polymarket.RpcTransport needs { http.Client } {
+    fn read(chain_id: u64, query: polymarket.RpcRead) -> polymarket.Response fails { polymarket.Error } {
+        let local = endpoint.clone()
+        let url = local.into_inner()
+        defer std.text.zeroize(mut url)
+        if chain == 0 || chain_id != chain { fail .Invalid("RPC chain mismatch") }
+        if !url.starts_with("https://") || url.len() <= 8 || url.byte(8) == 47 || url.contains("#") || url.contains("\\") {
+            fail .Invalid("RPC endpoint")
+        }
+        let timeout = http.ClientTimeout { total_ms: 30000, headers_ms: 30000, connect_ms: 10000, idle_ms: 30000 }
+        let req = http.ClientRequest.post(url).with_max_response_bytes(16777216).with_timeout(timeout)
+        private_call(req.with_json_body(query.body()))?
+    }
+}
