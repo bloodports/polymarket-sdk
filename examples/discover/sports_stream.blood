@@ -1,0 +1,43 @@
+namespace discover.sports_stream
+
+priv fn millis(t: Option<std.time.Timestamp>) -> str {
+    match t { .Some(stamp) => "${stamp.ns / 1000000}", .None => "-" }
+}
+priv fn run_case(row: std.json.DocNode, op: str) -> str fails { polymarket.Error } {
+    if op != "subscribe" { fail .Schema("subscription") }
+    let raw = discover.replay.raw(row, "frame")?
+    let event = polymarket.sports_event(raw) catch {
+        polymarket.Error.Schema(_) => return "drop",
+        _ => ?,
+    }
+    match event {
+        .Sports(p) => {
+            let time = match p.finished_ms { .Some(ms) => "$ms", .None => "-" }
+            let a = "sport_result|${p.game_id}|${p.sportradar_id ?? "-"}|${p.slug ?? "-"}|${p.league}"
+            let b = "${p.home_team ?? "-"}|${p.away_team ?? "-"}|${p.status}|${p.live}|${p.ended}|${p.score}"
+            "$a|$b|${p.period ?? "-"}|${p.elapsed ?? "-"}|${p.turn ?? "-"}|$time"
+        },
+        .SportsPatch(p) => "patch|${p.slug}|${p.score ?? "-"}|${millis(p.last_update)}|${millis(p.finished_at)}",
+        _ => fail .Schema("sports event"),
+    }
+}
+
+pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/sports_stream.json")?)?
+    let rows = doc.root()
+    let it = rows.elems()
+    let lines = ""
+    while it.next(rows) is .Some(row) {
+        let op = discover.replay.read(row, "operation")?
+        let result = run_case(row, op)?
+        if result != discover.replay.read(row, "expected")? { fail .Schema("sports_stream replay $op $result") }
+        lines.push("$op $result\n")
+    }
+    lines
+}
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } { std.sys.Stdio.write_out(cases()?)? }
+}
+test "sports result aliases, partial updates, typed fields and invalid wire values" {
+    provide { std.sys.Host } { assert !cases()?.is_empty() }
+}
