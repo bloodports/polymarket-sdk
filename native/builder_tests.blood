@@ -1,0 +1,20 @@
+namespace polymarket_native
+
+test "builder key revocation signs only the builder route and excludes account headers" {
+    let conf = http.ClientStubConfig.empty()
+    let keys = polymarket.Credentials {
+        key: std.Redacted.new("builder"), secret: std.Redacted.new("dGVzdC1zZWNyZXQ="), passphrase: std.Redacted.new("mock"),
+    }
+    provide { http.Client.Stub(move conf), BuilderKeys(keys), std.sys.Clock.Test } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        http.ClientStubCtrl.on(.Delete, .Url("https://clob.polymarket.com/auth/builder-api-key"), 200, "\"OK\"")
+        assert (try polymarket.BuilderAuthority.revoke(1, "1DELETE/auth/api-key")) is .Err(.Signing)
+        polymarket.revoke_builder_key()?
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 1
+        let h = sent[0].headers
+        assert h.get("POLY_BUILDER_API_KEY") == .Some("builder") && h.get("POLY_BUILDER_PASSPHRASE") == .Some("mock")
+        assert h.get("POLY_BUILDER_TIMESTAMP") == .Some("1700000000") && h.get("POLY_BUILDER_SIGNATURE") == .Some("5XHF4CmWRQBLldw7RdMbqPQcmIsr2kKZaXs5cDI6sqw=")
+        assert !h.contains("POLY_ADDRESS") && !h.contains("POLY_API_KEY") && !h.contains("POLY_SIGNATURE")
+    }
+}
