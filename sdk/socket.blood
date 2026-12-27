@@ -1,0 +1,36 @@
+namespace polymarket
+
+/// A provider owns each socket from successful open through close. Receives
+/// must service protocol control frames, return None on deadline, and fail
+/// on EOF or cancellation. Never buffer writes for replay on a later socket.
+@derive(Copy, Eq, Show)
+pub enum Channel { Quoter, Perps, User, Market, Sports, Realtime }
+pub fn Channel.url(ch: Channel) -> str {
+    match ch {
+        .Quoter => "wss://combos-rfq-gateway-quoter.polymarket.com/ws/rfq",
+        .Perps => "wss://ws.perpetuals.polymarket.com/v1/ws",
+        .User => "wss://ws-subscriptions-clob.polymarket.com/ws/user",
+        .Market => MARKET_WS.clone(),
+        .Sports => "wss://sports-api.polymarket.com/ws",
+        .Realtime => "wss://ws-live-v2.polymarket.com/ws",
+    }
+}
+pub service SessionSocket {
+    fn open(channel: Channel) -> u64 fails { Error }
+    fn send(id: u64, payload: std.Redacted<str>) fails { Error }
+    fn receive(id: u64, timeout_ms: u64) -> Option<str> fails { Error }
+    fn close(id: u64)
+}
+
+priv fn remaining_ms(start: u64, timeout_ms: u64) -> u64 needs { std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    if now < start { return 0 }
+    let elapsed = (now - start) / 1000000
+    if elapsed >= timeout_ms { return 0 }
+    timeout_ms - elapsed
+}
+priv fn socket_read(id: u64, start: u64, timeout_ms: u64) -> Option<str> needs { SessionSocket, std.sys.Clock } fails { Error } {
+    let left = remaining_ms(start, timeout_ms)
+    if left == 0 { return .None }
+    SessionSocket.receive(id, left)?
+}

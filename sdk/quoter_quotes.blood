@@ -1,0 +1,66 @@
+namespace polymarket
+
+pub struct QuoteOffer {
+    pub price: Decimal, pub size: Option<Decimal> = .None, pub source: QuoteSource = .Collateral,
+}
+pub struct QuoteTerms {
+    pub asset: AssetId, pub side: Side, pub price_e6: Units, pub size_e6: Units, pub amounts: OrderAmounts,
+}
+priv fn quote_size(q: QuoteRequest, offer: QuoteOffer, price: Units) -> Units fails { Error } {
+    if offer.size is .Some(explicit) { return rfq_units(explicit)? }
+    match q.size {
+        .Shares(s) => rfq_units(s)?,
+        .Notional(n) => Units { value: mul_div(rfq_units(n)?.value, big(1000000), price.value)? },
+    }
+}
+/// Request prices always refer to YES. A collateral quote buys and an
+/// inventory quote sells. The counterparty may need the complementary NO leg.
+pub fn QuoteRequest.terms(q: QuoteRequest, offer: QuoteOffer) -> QuoteTerms fails { Error } {
+    let price = rfq_units(offer.price)?
+    if price.value >= big(1000000) { fail .Invalid("RFQ price must be below one") }
+    let size = quote_size(q, offer, price)?
+    if size.is_zero() || size.value > big(9007199254740991) { fail .Invalid("RFQ size outside numeric wire limit") }
+    let buy = offer.source == .Collateral
+    let complement = buy == (q.market.direction == .Buy)
+    let asset = if complement { q.no.clone() } else { q.yes.clone() }
+    let px = if complement { big(1000000).checked_sub(price.value) catch { _ => fail .Precision } } else { price.value }
+    let product = mul(px, size.value)?
+    let numerator = if buy { add(product, big(999999))? } else { product }
+    let (value, _) = numerator.div_rem_u64(1000000) catch { _ => fail .Precision }
+    let cash = Units { value }
+    let amounts = if buy { OrderAmounts { offered: cash, requested: size } } else { OrderAmounts { offered: size, requested: cash } }
+    QuoteTerms { asset, side: if buy { .Buy } else { .Sell }, price_e6: price, size_e6: size, amounts }
+}
+pub fn QuoteRequest.signed_quote(q: QuoteRequest, c: Contracts, w: Wallet, offer: QuoteOffer) -> std.Redacted<str> needs { EthereumHash, TypedSigner, std.sys.Clock, std.sys.Random } fails { Error } {
+    if q.market.id.is_empty() { fail .Invalid("RFQ id") }
+    let t = q.terms(offer)?
+    let order = sign_rfq(c, w, t.asset, t.side, t.amounts, BuilderCode.parse(ZERO_WORD)?)?
+    let body = "{\"price_e6\":\"${t.price_e6.text()}\",\"rfq_id\":${std.json.encode(q.market.id)},\"signed_order\":${order.expose()},"
+    body.push("\"size_e6\":\"${t.size_e6.text()}\",\"type\":\"RFQ_QUOTE\"}")
+    std.Redacted.new(move body)
+}
+priv fn credential_payload(creds: Credentials) -> std.Redacted<str> fails { Error } {
+    if creds.key.expose().is_empty() || creds.secret.expose().is_empty() || creds.passphrase.expose().is_empty() {
+        fail .Invalid("incomplete credentials")
+    }
+    let auth = "{\"apiKey\":${std.json.encode<str>(creds.key.expose())},\"passphrase\":${std.json.encode<str>(creds.passphrase.expose())},"
+    auth.push("\"secret\":${std.json.encode<str>(creds.secret.expose())}}")
+    std.Redacted.new(move auth)
+}
+priv fn quoter_auth(w: Wallet, creds: Credentials) -> std.Redacted<str> fails { Error } {
+    rfq_owner(w)?
+    let auth = credential_payload(creds)?
+    let identity = "{\"maker_address\":\"${w.funder.text()}\",\"signature_type\":${w.kind.signature_type()},\"signer_address\":\"${rfq_signer(w).text()}\"}"
+    let body = "{\"auth\":${auth.expose()},\"identity\":$identity,\"type\":\"auth\"}"
+    std.Redacted.new(move body)
+}
+priv fn quote_cancel(w: Wallet, r: QuoteReference) -> std.Redacted<str> {
+    let body = "{\"maker_address\":\"${w.funder.text()}\",\"quote_id\":${std.json.encode(r.quote_id)},\"rfq_id\":${std.json.encode(r.rfq_id)},"
+    body.push("\"signer_address\":\"${rfq_signer(w).text()}\",\"type\":\"RFQ_QUOTE_CANCEL\"}")
+    std.Redacted.new(move body)
+}
+priv fn quote_confirmation(r: QuoteReference, decision: Decision) -> std.Redacted<str> {
+    let name = if decision == .Confirm { "CONFIRM" } else { "DECLINE" }
+    let body = "{\"decision\":\"$name\",\"quote_id\":${std.json.encode(r.quote_id)},\"rfq_id\":${std.json.encode(r.rfq_id)},\"type\":\"RFQ_CONFIRMATION_RESPONSE\"}"
+    std.Redacted.new(move body)
+}

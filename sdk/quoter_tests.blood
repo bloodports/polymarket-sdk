@@ -1,0 +1,132 @@
+namespace polymarket
+
+priv fn rfq_creds() -> Credentials {
+    Credentials {
+        key: std.Redacted.new("local-key"), secret: std.Redacted.new("local-synthetic"), passphrase: std.Redacted.new("test"),
+    }
+}
+priv const QUOTE_INPUT: str = r#"{"type":"RFQ_REQUEST","rfq_id":"r","requestor_public_id":"demo","leg_position_ids":["9","10"],"condition_id":"0x0300112233445566778899001122334455667788990011223344556677889900","yes_position_id":"1","no_position_id":"2","direction":"BUY","side":"YES","requested_size":{"unit":"notional","value_e6":"3000000"},"submission_deadline":1700000009999}"#
+priv const CONFIRM_INPUT: str = r#"{"type":"RFQ_CONFIRMATION_REQUEST","rfq_id":"r","quote_id":"q","signer_address":"0x0000000000000000000000000000000000000001","maker_address":"0x0000000000000000000000000000000000000001","signature_type":0,"leg_position_ids":["9","10"],"condition_id":"0x0300112233445566778899001122334455667788990011223344556677889900","yes_position_id":"1","no_position_id":"2","direction":"BUY","side":"YES","price_e6":"300000","fill_size_e6":"10000000","confirm_by":1700000009999}"#
+priv const TRADE_INPUT: str = r#"{"type":"RFQ_TRADE","rfq_id":"r","requester_id":"demo","leg_position_ids":["9","10"],"condition_id":"0x0300112233445566778899001122334455667788990011223344556677889900","direction":"BUY","side":"YES","price_e6":"300000","size_e6":"10000000","executed_at":1700000009999}"#
+priv service SocketStats {
+    fn sends() -> u64
+    fn closes() -> u64
+}
+priv layer QuoterSocket(mode: u64): SessionSocket, SocketStats {
+    let count: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    let reads: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    let closed: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn sends() -> u64 { count.load(.SeqCst) }
+    fn closes() -> u64 { closed.load(.SeqCst) }
+    fn open(channel: Channel) -> u64 fails { Error } {
+        if channel.url() != "wss://combos-rfq-gateway-quoter.polymarket.com/ws/rfq" { fail .Transport("unexpected origin") }
+        1
+    }
+    fn close(id: u64) { let _ = closed.fetch_add(1, .SeqCst) }
+    fn send(id: u64, payload: std.Redacted<str>) fails { Error } {
+        let doc = document(payload.expose())?
+        let n = doc.root()
+        let k = wire_string(n, "type")?
+        let i = count.fetch_add(1, .SeqCst)
+        if i == 0 {
+            if k != "auth" || wire_string(field(n, "auth")?, "apiKey")? != "local-key" { fail .Signing }
+            return
+        }
+        if k == "RFQ_QUOTE" {
+            let order = field(n, "signed_order")?
+            if wire_string(order, "tokenId")? != "2" || wire_string(order, "makerAmount")? != "7000000" { fail .Signing }
+            if wire_string(n, "size_e6")? != "10000000" { fail .Schema("RFQ size") }
+        } else if k == "RFQ_CONFIRMATION_RESPONSE" {
+            if wire_string(n, "decision")? != "DECLINE" { fail .Signing }
+        } else if k != "RFQ_QUOTE_CANCEL" { fail .Transport("unexpected action") }
+    }
+    fn receive(id: u64, timeout_ms: u64) -> Option<str> fails { Error } {
+        let i = reads.fetch_add(1, .SeqCst)
+        if i == 0 {
+            if mode == 1 { return .Some(r#"{"type":"auth","success":false,"error":"private"}"#) }
+            if mode == 2 { return .None }
+            return .Some(r#"{"type":"auth","success":true}"#)
+        }
+        if mode == 3 { fail .Transport("socket lost") }
+        if mode == 4 { return .Some(r#"{"type":"RFQ_ERROR","request_type":"RFQ_QUOTE_CANCEL","error":"missing id","code":"INVALID_QUOTE"}"#) }
+        if mode == 5 { return .Some(r#"{"type":"RFQ_ERROR","request_type":"RFQ_QUOTE_CANCEL","rfq_id":"r","quote_id":"q","error":"no","code":"INVALID_QUOTE"}"#) }
+        if mode == 6 { return .None }
+        match i {
+            1 => .Some("invalid"),
+            2 => .Some(r#"{"type":"FUTURE"}"#),
+            3 => .Some(QUOTE_INPUT.clone()),
+            4 => .Some(CONFIRM_INPUT.clone()),
+            5 => .Some(r#"{"type":"ACK_RFQ_QUOTE","rfq_id":"other","quote_id":"q"}"#),
+            6 => .Some(r#"{"type":"ACK_RFQ_QUOTE","rfq_id":"r","quote_id":"q"}"#),
+            7 => .Some(r#"{"type":"ACK_RFQ_CONFIRMATION_RESPONSE","rfq_id":"r","quote_id":"q","decision":"DECLINE"}"#),
+            8 => .Some(r#"{"type":"ACK_RFQ_QUOTE_CANCEL","rfq_id":"r","quote_id":"q"}"#),
+            9 => .Some(r#"{"type":"RFQ_EXECUTION_UPDATE","rfq_id":"r","status":"MINED"}"#),
+            10 => .Some(TRADE_INPUT.clone()),
+            _ => .None,
+        }
+    }
+}
+test "RFQ quoter correlates acknowledgements while buffering confirmation requests and closes once" {
+    provide { QuoterSocket(0), LastLook(0), std.sys.Clock.Test, std.sys.Random.Fixed, BloodKeccak } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        let s = open_rfq_session(demo_wallet()?, rfq_creds())?
+        defer s.close()
+        s.connect(rfq_creds())?
+        let .Some(.Request(req)) = s.next()? else { fail Error.Schema("request") }
+        assert req.market.legs.len() == 2 && req.deadline_ms == 1700000009999
+        let r = s.quote(Contracts.polygon()?, req, QuoteOffer { price: amount("0.3")? })?
+        assert r.rfq_id == "r" && r.quote_id == "q"
+        let .Some(.Confirmation(confirm)) = s.next()? else { fail Error.Schema("confirmation") }
+        assert confirm.reference() == r && confirm.fill_size.text() == "10"
+        assert s.respond_to_confirmation(r, .Decline)? == r
+        assert s.cancel_quote(r)? == r
+        assert s.next()? is .Some(.Execution(_))
+        assert s.next()? is .Some(.Trade(_))
+        assert s.next()?.is_none()
+        s.close()
+        s.close()
+        assert s.closed() && SocketStats.sends() == 4 && SocketStats.closes() == 1
+    }
+}
+test "RFQ authentication interruption protocol failure rejection and acknowledgement timeout are distinct" {
+    provide { std.sys.Clock.Test } {
+        for mode in 1..7 {
+            provide { QuoterSocket(mode) } {
+                let s = RfqSession.new(demo_wallet()?)?
+                if mode < 3 {
+                    assert (try s.connect(rfq_creds())).is_err()
+                } else {
+                    s.connect(rfq_creds())?
+                    let r = QuoteReference { rfq_id: "r", quote_id: "q" }
+                    let result = try s.cancel_quote(r)
+                    if mode == 5 {
+                        assert result is .Err(.RfqRejected { code: "INVALID_QUOTE", .. })
+                        assert !s.closed()
+                        s.close()
+                    } else if mode == 6 { assert result is .Err(.Timeout(_)) }
+                    else { assert result is .Err(.Transport(_)) }
+                }
+                assert s.closed() && SocketStats.closes() == 1
+            }
+        }
+    }
+}
+test "RFQ quote terms select complementary outcomes and round collateral up and inventory down" {
+    let .Request(q) = RfqEvent.decode(QUOTE_INPUT)? else { fail Error.Schema("request") }
+    let ask = QuoteOffer { price: amount("0.3")?, size: .Some(amount("1.000001")?) }
+    let a = q.terms(ask)?
+    assert a.asset == q.no && a.side == .Buy && a.amounts.offered.text() == "700001"
+    ask.source = .Inventory
+    let b = q.terms(ask)?
+    assert b.asset == q.yes && b.side == .Sell && b.amounts.requested.text() == "300000"
+    q.market.direction = .Sell
+    q.size = .Shares(amount("3")?)
+    ask.size = .None
+    assert q.terms(ask)?.asset == q.no && q.terms(ask)?.amounts.requested.text() == "2100000"
+    ask.source = .Collateral
+    assert q.terms(ask)?.asset == q.yes && q.terms(ask)?.amounts.offered.text() == "900000"
+    for bad in ["0","1","0.0000001"] {
+        ask.price = amount(bad)?
+        assert (try q.terms(ask)).is_err()
+    }
+}

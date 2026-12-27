@@ -1,0 +1,97 @@
+namespace polymarket
+
+@derive(Copy, Eq, Show)
+pub enum QuoteSource { Collateral, Inventory }
+@derive(Copy, Eq, Show)
+pub enum Decision { Confirm, Decline }
+@derive(Eq, Show)
+pub struct QuoteReference { pub rfq_id: str, pub quote_id: str }
+pub struct RfqMarket {
+    pub id: str, pub legs: Vec<AssetId>, pub condition: ComboId, pub direction: Side,
+}
+pub struct QuoteRequest {
+    pub market: RfqMarket, pub requester: str, pub yes: AssetId, pub no: AssetId,
+    pub size: RfqSize, pub deadline_ms: u64,
+}
+pub enum RfqSize { Notional(Decimal), Shares(Decimal) }
+pub struct Confirmation {
+    pub market: RfqMarket, pub quote_id: str, pub signer: Address, pub maker: Address,
+    pub signature_type: u64, pub yes: AssetId, pub no: AssetId, pub fill_size: Decimal,
+    pub price: Decimal, pub confirm_by_ms: u64,
+}
+pub struct ComboTrade {
+    pub market: RfqMarket, pub requester: str, pub price: Decimal, pub size: Decimal, pub executed_at_ms: u64,
+}
+pub struct QuoterProblem {
+    pub code: str, pub message: str, pub error_id: Option<str>, pub request_type: Option<str>,
+    pub rfq_id: Option<str>, pub quote_id: Option<str>,
+}
+pub enum RfqEvent {
+    Auth(bool), Request(QuoteRequest), Quoted(QuoteReference), Canceled(QuoteReference),
+    Confirmation(Confirmation), DecisionAck(QuoteReference, Decision), Execution(RfqStatus),
+    Trade(ComboTrade), Rejected(QuoterProblem), Unknown(str),
+}
+priv fn rfq_market(n: std.json.DocNode) -> RfqMarket fails { Error } {
+    if required(n, "side")? != "YES" { fail .Schema("RFQ side") }
+    let direction: Side = match wire_string(n, "direction")? {
+        "BUY" => .Buy, "SELL" => .Sell, _ => fail .Schema("RFQ direction"),
+    }
+    let combo = ComboId.parse(wire_string(n, "condition_id")?) catch { _ => fail .Schema("RFQ condition") }
+    RfqMarket {
+        id: required(n, "rfq_id")?, condition: combo, direction,
+        legs: collect(field(n, "leg_position_ids")?, { k => try candidate_position(k) })?,
+    }
+}
+priv fn quote_request(n: std.json.DocNode) -> QuoteRequest fails { Error } {
+    let v = field(n, "requested_size")?
+    let amount = wire_e6(v, "value_e6")?
+    let size: RfqSize = match wire_string(v, "unit")? {
+        "notional" => .Notional(amount), "shares" => .Shares(amount), _ => fail .Schema("RFQ size unit"),
+    }
+    QuoteRequest {
+        market: rfq_market(n)?, requester: required(n, "requestor_public_id")?,
+        yes: asset(wire_string(n, "yes_position_id")?)?, no: asset(wire_string(n, "no_position_id")?)?,
+        size, deadline_ms: integer(n, "submission_deadline")?,
+    }
+}
+priv fn confirmation_request(n: std.json.DocNode) -> Confirmation fails { Error } {
+    Confirmation {
+        market: rfq_market(n)?, quote_id: required(n, "quote_id")?, signer: address_field(n, "signer_address")?,
+        maker: address_field(n, "maker_address")?, signature_type: integer(n, "signature_type")?,
+        yes: asset(wire_string(n, "yes_position_id")?)?, no: asset(wire_string(n, "no_position_id")?)?,
+        fill_size: wire_e6(n, "fill_size_e6")?, price: wire_e6(n, "price_e6")?, confirm_by_ms: integer(n, "confirm_by")?,
+    }
+}
+pub fn Confirmation.reference(c: Confirmation) -> QuoteReference {
+    QuoteReference { rfq_id: c.market.id.clone(), quote_id: c.quote_id.clone() }
+}
+priv fn quote_reference(n: std.json.DocNode) -> QuoteReference fails { Error } {
+    QuoteReference { rfq_id: required(n, "rfq_id")?, quote_id: required(n, "quote_id")? }
+}
+pub fn RfqEvent.decode(text: str) -> RfqEvent fails { Error } {
+    let doc = document(text)?
+    let n = doc.root()
+    match wire_string(n, "type")? {
+        "auth" => .Auth(boolean(n, "success")?),
+        "RFQ_REQUEST" => .Request(quote_request(n)?),
+        "ACK_RFQ_QUOTE" => .Quoted(quote_reference(n)?),
+        "ACK_RFQ_QUOTE_CANCEL" => .Canceled(quote_reference(n)?),
+        "RFQ_CONFIRMATION_REQUEST" => .Confirmation(confirmation_request(n)?),
+        "ACK_RFQ_CONFIRMATION_RESPONSE" => {
+            let decision: Decision = match required(n, "decision")? {
+                "CONFIRM" => .Confirm, "DECLINE" => .Decline, _ => fail .Schema("RFQ decision"),
+            }
+            .DecisionAck(quote_reference(n)?, decision)
+        },
+        "RFQ_EXECUTION_UPDATE" => .Execution(RfqStatus.decode(text, required(n, "rfq_id")?)?),
+        "RFQ_TRADE" => .Trade(ComboTrade {
+            market: rfq_market(n)?, requester: required(n, "requester_id")?,
+            price: wire_e6(n, "price_e6")?, size: wire_e6(n, "size_e6")?, executed_at_ms: integer(n, "executed_at")?,
+        }),
+        "RFQ_ERROR" => .Rejected(QuoterProblem {
+            code: wire_string(n, "code")?, message: wire_string(n, "error")?, error_id: optional(n, "error_id")?,
+            request_type: optional(n, "request_type")?, rfq_id: optional(n, "rfq_id")?, quote_id: optional(n, "quote_id")?,
+        }),
+        other => .Unknown(other.clone()),
+    }
+}
