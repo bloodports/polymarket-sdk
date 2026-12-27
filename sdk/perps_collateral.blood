@@ -48,6 +48,16 @@ pub fn PerpsWithdrawalRequest.typed_data(q: PerpsWithdrawalRequest) -> str {
     let msg = "{\"account\":\"${q.owner.text()}\",\"amount\":\"${q.amount.text()}\",\"fee\":\"0\",\"salt\":\"${q.salt}\",\"token\":\"${q.token.text()}\",\"to\":\"${q.to.text()}\",\"ts\":\"${q.timestamp_s}\"}"
     typed_data_json(domain: domain, message: msg, primary: "Withdraw", fields: "\"Withdraw\":$WITHDRAW_FIELDS")
 }
+/// Unlike proxy operations, withdrawals bind the verifying contract and
+/// use a second timestamp. Amount and fee are full-width base units.
+pub fn PerpsWithdrawalRequest.signing_digest(q: PerpsWithdrawalRequest) -> str needs { EthereumHash } fails { Error } {
+    let domain = domain_hash("Polymarket", "1", q.chain_id, q.contract)?
+    let kind = text_hash("Withdraw(address account,address token,uint256 amount,uint256 fee,address to,uint64 salt,uint64 ts)")
+    let fields = "${address_word(q.owner)}${address_word(q.token)}${word(q.amount.value)}${word_u64(0)}"
+    fields.push("${address_word(q.to)}${word_u64(q.salt.to_u64())}${word_u64(q.timestamp_s)}")
+    let message = digest("$kind$fields")?
+    "0x${digest("1901$domain$message")?}"
+}
 pub fn withdraw_from_perps(c: Contracts, wallet: Wallet, amount: Units) -> u64 needs { PerpsOwnerCommands, TypedSigner, std.sys.Clock, std.sys.Random } fails { Error } {
     if amount.is_zero() { fail .Invalid("perps withdrawal amount") }
     let stamp = PerpsStamp.fresh()?

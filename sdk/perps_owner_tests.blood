@@ -144,3 +144,21 @@ test "perps transfer validation and signing failures never retry or submit on mi
         }
     }
 }
+
+test "perps owner digests agree with ox and eth-account for proxy, revoke and uint256 withdrawal" {
+    let owner = Address.parse("0x0000000000000000000000000000000000000001")?
+    let proxy = Address.parse("0x1a642f0e3c3af545e7acbd38b07251b3990914f1")?
+    let c = Contracts.polygon()?
+    let stamp = PerpsStamp { salt: 42, timestamp_ms: 1700000000000 }
+    let reg = ProxyRegistration { chain_id: c.chain_id, owner: owner.clone(), proxy: proxy.clone(), stamp, expiry_ms: 1700000060000 }
+    let withdraw = PerpsWithdrawalRequest {
+        chain_id: c.chain_id, contract: c.perps_deposit_contract.clone(), token: c.collateral_token.clone(),
+        owner: owner.clone(), to: owner.clone(), amount: Units.parse("123456789012345678901234567890")?,
+        salt: 42, timestamp_s: 1700000000,
+    }
+    provide { BloodKeccak } {
+        assert reg.signing_digest()? == "0x9ef0b10d2d154d236530b241fe527c3a223976ece4a10eb34fc17a60c18297e0"
+        assert PerpsOp.delete_proxy(proxy).signing_digest(137, stamp)? == "0x6f918176cf6cefaf0416d33c2ea92e7289aecaec66f7ee49511801cd8bf03a2a"
+        assert withdraw.signing_digest()? == "0x03e7a9fd653a89ad27644065bdfb278a860032fea35d87df82da81f317132545"
+    }
+}

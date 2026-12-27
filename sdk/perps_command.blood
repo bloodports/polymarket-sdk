@@ -100,10 +100,13 @@ pub fn PerpsOp.signed(op: PerpsOp, chain_id: u64, proxy: Address, stamp: PerpsSt
     std.Redacted.new(move body)
 }
 
+priv fn perps_domain(chain_id: u64) -> str needs { EthereumHash } fails { Error } {
+    let domain_type = text_hash("EIP712Domain(string name,string version,uint256 chainId)")
+    digest("$domain_type${text_hash("Polymarket")}${text_hash("1")}${word_u64(chain_id)}")?
+}
 /// EIP-712 digest for a remote signer or offline interoperability check.
 pub fn PerpsOp.signing_digest(op: PerpsOp, chain_id: u64, stamp: PerpsStamp) -> str needs { EthereumHash } fails { Error } {
-    let domain_type = text_hash("EIP712Domain(string name,string version,uint256 chainId)")
-    let domain = digest("$domain_type${text_hash("Polymarket")}${text_hash("1")}${word_u64(chain_id)}")?
+    let domain = perps_domain(chain_id)?
     let op_type = text_hash("Op(bytes32 data,uint64 salt,uint64 ts)")
     let message = digest("$op_type${digest(op.packed)?}${word_u64(stamp.salt.to_u64())}${word_u64(stamp.timestamp_ms)}")?
     "0x${digest("1901$domain$message")?}"

@@ -25,6 +25,15 @@ pub fn ProxyRegistration.typed_data(q: ProxyRegistration) -> str {
     let types = "{\"EIP712Domain\":$PERPS_DOMAIN_FIELDS,\"CreateProxy\":$REGISTER_FIELDS}"
     "{\"domain\":$domain,\"message\":$msg,\"primaryType\":\"CreateProxy\",\"types\":$types}"
 }
+/// Digest of the proxy registration, including the millisecond expiry.
+/// The owner is the expected signer and is not an extra signed field.
+pub fn ProxyRegistration.signing_digest(q: ProxyRegistration) -> str needs { EthereumHash } fails { Error } {
+    let domain = perps_domain(q.chain_id)?
+    let kind = text_hash("CreateProxy(address addr,uint64 exp,uint64 salt,uint64 ts)")
+    let fields = "${address_word(q.proxy)}${word_u64(q.expiry_ms)}${word_u64(q.stamp.salt.to_u64())}${word_u64(q.stamp.timestamp_ms)}"
+    let message = digest("$kind$fields")?
+    "0x${digest("1901$domain$message")?}"
+}
 priv fn with_perps_label(raw: std.Redacted<str>, label: Option<str>) -> std.Redacted<str> {
     let .Some(s) = label else { return raw.clone() }
     let body = raw.expose()
@@ -71,6 +80,7 @@ pub fn create_perps_credentials(c: Contracts, owner: Address, request: CreatePer
     let body = owner_command(.Post, "/v1/account/proxy", with_perps_label(signed, request.label))?
     let doc = document(body)?
     let secret = std.Redacted.new(wire_string(doc.root(), "secret")?)
+    if secret.expose().is_empty() { fail .Schema("empty perps proxy secret") }
     validate_perps_credentials(owner, PerpsCredentials { proxy, secret, expires_at_ms })?
 }
 /// Use this entry point to provision a new proxy or resume a saved proxy.
@@ -83,10 +93,13 @@ pub fn open_perps_session(c: Contracts, wallet: Wallet, access: PerpsAccess, opt
     }
     connect_perps(c.chain_id, credentials, options)?
 }
-pub fn revoke_perps_credentials(c: Contracts, owner: Address, proxy: Address) needs { PerpsOwnerCommands, TypedSigner, EthereumHash, std.sys.Clock, std.sys.Random } fails { Error } {
+pub fn PerpsOp.delete_proxy(proxy: Address) -> PerpsOp {
     let args = OpObject {}
     op_field(mut args, "proxy", op_text(proxy.text()))
-    let op = perps_command("deleteProxy", op_object(args))
+    perps_command("deleteProxy", op_object(args))
+}
+pub fn revoke_perps_credentials(c: Contracts, owner: Address, proxy: Address) needs { PerpsOwnerCommands, TypedSigner, EthereumHash, std.sys.Clock, std.sys.Random } fails { Error } {
+    let op = PerpsOp.delete_proxy(proxy)
     let body = op.signed(c.chain_id, owner, PerpsStamp.fresh()?)?
     perps_ok(owner_command(.Delete, "/v1/account/proxy", body)?)?
 }
