@@ -104,7 +104,7 @@ priv fn process_price(mut pending: Option<PricePending>, mut due: bool, group: P
     }
     FeedStep {}
 }
-pub fn FeedDriver.receive(mut d: FeedDriver, raw: str) -> FeedStep needs { std.sys.Clock } fails { Error } {
+priv fn receive_frame(mut d: FeedDriver, raw: str) -> FeedStep needs { std.sys.Clock } fails { Error } {
     let now = std.sys.Clock.now()
     let channel = d.feed.channel()
     if (channel == .Market || channel == .User) && raw == "PONG" {
@@ -120,8 +120,9 @@ pub fn FeedDriver.receive(mut d: FeedDriver, raw: str) -> FeedStep needs { std.s
             } else { step.events.push(.Sports(SportsResult.decode(raw)?)) }
         },
         .Perps(q) => {
+            let decoded = q.decode(raw)?
             d.alive = now
-            if q.decode(raw)? is .Some(event) {
+            if decoded is .Some(event) {
                 let info = event.info
                 if sequence_gap(mut d.sequences, info.channel, info.sequence) is .Some(prev) {
                     step.events.push(.SequenceGap { channel: info.channel.clone(), previous: prev, current: info.sequence })
@@ -147,9 +148,19 @@ pub fn FeedDriver.receive(mut d: FeedDriver, raw: str) -> FeedStep needs { std.s
             }
         },
         .Prices(group, _) => {
+            let out = process_price(mut d.pending, mut d.subscribe_due, group, raw)?
             d.alive = now
-            return process_price(mut d.pending, mut d.subscribe_due, group, raw)?
+            return out
         },
     }
     step
+}
+
+/// Bad server data is local to a message. Report loss and keep the socket
+/// open. Transport and authentication failures still reach the caller.
+pub fn FeedDriver.receive(mut d: FeedDriver, raw: str) -> FeedStep needs { std.sys.Clock } fails { Error } {
+    receive_frame(mut d, raw) catch {
+        Error.Schema(_) => FeedStep { dropped: 1 },
+        _ => ?,
+    }
 }

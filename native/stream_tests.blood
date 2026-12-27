@@ -47,6 +47,12 @@ priv fn serve_frames(listener: std.os.Fd, expected: Vec<str>, payload: str) -> b
             }
         }
     }
+    if expected.len() > 1 {
+        let broken = http.ws_encode_frame(true, 1, "{", .None)
+        let binary = http.ws_encode_frame(true, 2, "garbage", .None)
+        std.sys.Net.send(fd, broken.view_of())?
+        std.sys.Net.send(fd, binary.view_of())?
+    }
     let greeting = http.ws_encode_frame(true, 1, payload, .None)
     std.sys.Net.send(fd, greeting.view_of())?
     bytes.clear()
@@ -173,7 +179,7 @@ test "watchlist changes use the same live socket and preserve valid frames in a 
                 (result, std.tasks.Task.join_ok(move task))
             }
             assert results.0.is_ok() && results.1
-            assert handles.cancelled() && LossCount.lost() == 1
+            assert handles.cancelled() && LossCount.lost() == 3
         }
     }
 }

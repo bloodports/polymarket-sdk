@@ -121,3 +121,26 @@ test "feed retries only on transport loss and stops on exhaustion" {
         }
     }
 }
+
+test "a malformed frame neither resets liveness nor consumes an outstanding authorization" {
+    let q = PriceSubscription { query: .Equity { symbol: "aapl", events: .All } }
+    let feeds = plan_feeds(feed_client()?, [.Sports, .Perps(.Trades(1)), .Prices(q)])?
+    provide { std.sys.Clock.Test } {
+        let sports = FeedDriver.start(feeds[0])
+        let perps = FeedDriver.start(feeds[1])
+        let prices = FeedDriver.start(feeds[2])
+        let _ = prices.initial()?
+        assert prices.receive("{")?.dropped == 1
+        let _ = prices.receive(r#"{"op":"authed","rid":"1"}"#)?
+        std.sys.Clock.TestControl.advance(std.time.millis(110))
+        assert prices.poll()?.is_some()
+        assert sports.receive("{}")?.dropped == 1
+        let .Some(reply) = sports.receive("ping")?.send else { fail Error.Schema("pong") }
+        assert reply.eq_str("pong")
+        std.sys.Clock.TestControl.advance(std.time.seconds(60))
+        assert perps.receive("{")?.dropped == 1
+        std.sys.Clock.TestControl.advance(std.time.seconds(6))
+        assert (try perps.poll()) is .Err(.Transport(_))
+        assert (try SportsResult.decode("{}")) is .Err(.Schema(_))
+    }
+}
