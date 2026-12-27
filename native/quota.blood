@@ -57,6 +57,12 @@ pub layer DataTransport(env: polymarket.Environment): polymarket.ReadTransport n
     }
 }
 
+priv fn command_response(result: http.ClientResponse, rate: Option<polymarket.RateLimit>, retry_after_s: Option<u64>) -> polymarket.Response fails { polymarket.Error } {
+    if result.status == 429 { fail .RateLimited { retry_after_s, rate: rate.clone() } }
+    let body = result.body.to_str() catch { _ => fail .Schema("response encoding") }
+    polymarket.Response { status: result.status.to_u64(), body, retry_after_s }
+}
+
 /// Explicitly opt in to observing authenticated order and cancellation headers.
 /// Never retry a command. An outstanding limit is reported even on rejection.
 pub layer MeteredCommands: polymarket.AccountCommands needs { http.Client, polymarket.RateUpdates, std.sys.Clock } {
@@ -65,8 +71,6 @@ pub layer MeteredCommands: polymarket.AccountCommands needs { http.Client, polym
         let result = one_request(signed_command(request)?)?
         let rate = quota(result.headers, bucket)
         if rate is .Some(limit) { polymarket.RateUpdates.observed(limit) }
-        if result.status == 429 { fail .RateLimited { retry_after_s: retry_hint(result.headers), rate } }
-        let body = result.body.to_str() catch { _ => fail .Schema("response encoding") }
-        polymarket.Response { status: result.status.to_u64(), body }
+        command_response(result, rate, retry_hint(result.headers))?
     }
 }

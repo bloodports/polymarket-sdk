@@ -1,7 +1,7 @@
 namespace polymarket
 
 @derive(Copy, Eq, Show)
-pub enum TradingRestriction { Restarting, PostOnly }
+pub enum TradingRestriction { Restarting, PostOnly, CancelOnly }
 
 priv fn post_payload(order: SignedOrder, owner: std.Redacted<str>) -> str fails { Error } {
     let a = order.fields.clone()
@@ -20,30 +20,57 @@ priv fn post_payload(order: SignedOrder, owner: std.Redacted<str>) -> str fails 
 pub fn SignedOrder.payload(order: SignedOrder, owner: std.Redacted<str>) -> std.Redacted<str> fails { Error } {
     std.Redacted.new(post_payload(order, owner)?)
 }
-priv fn trading_status(status: u64, body: str) -> Error {
-    if status == 425 { return .TradingRestricted(.Restarting) }
-    if status == 400 || status == 503 {
-        if (try document(body)) is .Ok(doc) {
-            let n = doc.root()
-            if status == 503 && (try optional(n, "code")) is .Ok(.Some(code)) && code == "post_only_mode" {
-                return .TradingRestricted(.PostOnly)
+/// Operational hints never grant authority to retry a signed command.
+/// An unclassified 503 gives no assurance that cancels remain available.
+pub fn Error.trading_restriction(e: Error) -> Option<TradingRestriction> {
+    match e {
+        .TradingRestricted(kind) => .Some(kind),
+        .RequestDeferred { restriction, .. } => restriction,
+        _ => .None,
+    }
+}
+/// Whole seconds from Retry-After or exact fractional seconds from the body.
+pub fn Error.retry_after(e: Error) -> Option<Decimal> {
+    match e {
+        .RequestDeferred { seconds, .. } => .Some(seconds.clone()),
+        .RateLimited { retry_after_s: .Some(s), .. } => try Decimal.parse("$s"),
+        _ => .None,
+    }
+}
+priv fn trading_status(status: u64, body: str, retry_after_s: Option<u64> = .None) -> Error {
+    let restriction: Option<TradingRestriction> = if status == 425 { .Some(.Restarting) } else { .None }
+    let delay: Option<Decimal> = .None
+    if retry_after_s is .Some(header) { delay = try Decimal.parse("$header") }
+    if (try document(body)) is .Ok(doc) {
+        let n = doc.root()
+        if status == 503 {
+            if (try wire_string(n, "code")) is .Ok("post_only_mode") {
+                restriction = .Some(.PostOnly)
+            } else if (try wire_string(n, "error")) is .Ok(msg) && msg.starts_with("Trading is currently cancel-only.") {
+                // Older gateway response in py-sdk/tests/unit/test_transport.py.
+                restriction = .Some(.CancelOnly)
             }
-            if status == 400 {
-                for key in ["error", "message"] {
-                    if n.get(key) is .Some(v) && v.as_str() is .Some(s) && s.contains("allowance is not enough") {
-                        return .AllowanceRequired
-                    }
+        }
+        if status == 400 {
+            for key in ["error", "message"] {
+                if n.get(key) is .Some(v) && v.as_str() is .Some(s) && s.contains("allowance is not enough") {
+                    return .AllowanceRequired
                 }
             }
         }
+        if delay.is_none() && n.get("retry_after_seconds") is .Some(value) && value.is_number() {
+            if (try scalar(value)) is .Ok(text) { delay = try amount(text) }
+        }
     }
+    if delay is .Some(seconds) { return .RequestDeferred { status, restriction, seconds: seconds.clone() } }
+    if restriction is .Some(kind) { return .TradingRestricted(kind) }
     .AccountStatus(status)
 }
 priv fn post_signed(path: str, owner: std.Redacted<str>, move body: str) -> str needs { AccountSigner, AccountCommands, std.sys.Clock } fails { Error } {
     let req = authorized_request(.Post, path, "", move body)?
     if !req.auth.api_key.eq_str(owner.expose()) { fail .Signing }
     let res = AccountCommands.send(req)?
-    if res.status < 200 || res.status >= 300 { fail trading_status(res.status, res.body) }
+    if res.status < 200 || res.status >= 300 { fail trading_status(res.status, res.body, res.retry_after_s) }
     res.body
 }
 /// One attempt. A timeout is ambiguous. Reconcile before any retry.

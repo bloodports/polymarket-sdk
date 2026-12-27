@@ -52,7 +52,16 @@ priv fn signed_command(request: polymarket.AuthorizedRequest) -> http.ClientRequ
 }
 pub layer SignedCommands: polymarket.AccountCommands needs { http.Client } {
     fn send(request: polymarket.AuthorizedRequest) -> polymarket.Response fails { polymarket.Error } {
-        private_call(signed_command(request)?)?
+        let result = one_request(signed_command(request)?)?
+        let rate = quota(result.headers, polymarket.rate_bucket(request.method, request.target))
+        // Use the signed request time as a conservative lower bound for
+        // HTTP dates. Network transit can only lengthen the suggested wait.
+        let now = std.time.Timestamp { ns: (std.num.min(request.timestamp_s, 9223372036) * 1000000000).to_i64() }
+        let delay: Option<u64> = match result.headers.get("retry-after") {
+            .Some(value) => polymarket.retry_after_seconds(value, now),
+            .None => .None,
+        }
+        command_response(result, rate, delay)?
     }
 }
 pub layer KeyExchange: polymarket.KeyExchange needs { http.Client } {

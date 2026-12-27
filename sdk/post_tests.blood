@@ -77,3 +77,21 @@ test "unknown placement status fails closed and rejected placements remain disti
     assert trading_status(400, r#"{"error":"not enough balance / allowance"}"#) == .AccountStatus(400)
     assert trading_status(500, "private") == .AccountStatus(500)
 }
+
+// Restricted modes from docs.polymarket.com/trading/matching-engine.md.
+// The explicit legacy cancel-only message is also captured by py-sdk.
+test "trading restrictions distinguish disabled trading and preserve the retry deadline" {
+    let paused = r#"{"code":"post_only_mode","error":"post only","retry_after_seconds":79.25}"#
+    let e = trading_status(503, paused)
+    assert e.trading_restriction() == .Some(.PostOnly) && e.retry_after() == .Some(amount("79.25")?)
+    assert trading_status(503, paused, .Some(0)).retry_after() == .Some(amount("0")?)
+    assert trading_status(425, "bad gateway", .Some(3)).trading_restriction() == .Some(.Restarting)
+    assert trading_status(425, "{}").trading_restriction() == .Some(.Restarting)
+    assert trading_status(503, r#"{"error":"Trading is currently cancel-only. New orders are not accepted, but cancels are allowed."}"#).trading_restriction() == .Some(.CancelOnly)
+    for body in [r#"{"error":"trading is disabled"}"#, r#"{"error":"not cancel-only"}"#, r#"{"retry_after_seconds":"1"}"#, r#"{"retry_after_seconds":-1}"#, r#"{"retry_after_seconds":true}"#] {
+        let unknown = trading_status(503, body)
+        assert unknown == .AccountStatus(503) && unknown.trading_restriction().is_none() && unknown.retry_after().is_none()
+    }
+    let limited = Error.RateLimited { retry_after_s: .Some(5), rate: .None }
+    assert limited.retry_after() == .Some(amount("5")?)
+}

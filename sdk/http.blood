@@ -29,6 +29,7 @@ pub enum Error {
     RealtimeRejected,
     RfqRejected { status: u64, code: str },
     TradingRestricted(TradingRestriction),
+    RequestDeferred { status: u64, restriction: Option<TradingRestriction>, seconds: Decimal },
     AllowanceRequired,
     HeartbeatMismatch(str),
     Timeout(str),
@@ -37,7 +38,7 @@ pub enum Error {
     Cancelled,
 }
 
-pub struct Response { pub status: u64, pub body: str }
+pub struct Response { pub status: u64, pub body: str, pub retry_after_s: Option<u64> = .None }
 
 pub shareable service Http {
     fn get(api: Api, path: str) -> Response fails { Error }

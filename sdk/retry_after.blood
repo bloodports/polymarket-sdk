@@ -58,7 +58,7 @@ pub fn retry_after_seconds(header: str, now: std.time.Timestamp) -> Option<u64> 
     let s = std.text.trim(header)
     if digits(s) {
         let parsed: Option<u64> = try std.num.parse_u64(s)
-    let .Some(delay) = parsed else { return .Some(std.u64.MAX) }
+        let .Some(delay) = parsed else { return .Some(std.u64.MAX) }
         return .Some(delay)
     }
     let .Some(t) = http_date(s, now) else { return .None }

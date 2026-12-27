@@ -5,7 +5,7 @@ pub struct Cancellation { pub canceled: Vec<str>, pub not_canceled: Vec<Uncancel
 priv fn cancel_request(path: str, move body: str) -> Cancellation needs { AccountSigner, AccountCommands, std.sys.Clock } fails { Error } {
     let request = authorized_request(.Delete, path, "", move body)?
     let response = AccountCommands.send(request)?
-    if response.status < 200 || response.status >= 300 { fail trading_status(response.status, response.body) }
+    if response.status < 200 || response.status >= 300 { fail trading_status(response.status, response.body, response.retry_after_s) }
     let doc = document(response.body)?
     let n = doc.root()
     let canceled = string_list(field(n, "canceled")?)?
