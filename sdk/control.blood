@@ -1,0 +1,54 @@
+namespace polymarket
+
+/// A change replaces all interests on one CLOB connection. A stop request
+/// ends this subscription set and cancels its siblings.
+pub enum FeedChange { Keep, Stop, Markets(Vec<Subscription>), User(UserSubscription) }
+
+/// Keep the latest desired state outside the socket. On every initial poll
+/// (including reconnects), return all desired interests or Keep for the
+/// original ones. On later polls return Keep until those interests change.
+/// Methods should be nonblocking and may run concurrently across channels.
+pub shareable service RealtimeControl {
+    fn poll(channel: Channel, initial: bool) -> FeedChange fails { Error }
+    fn dropped(channel: Channel, count: u64)
+}
+
+pub layer RealtimeControl.Static: RealtimeControl {
+    fn poll(channel: Channel, initial: bool) -> FeedChange { .Keep }
+    fn dropped(channel: Channel, count: u64) {}
+}
+
+/// None means cancel. The first poll changes the initial frame without
+/// also issuing a delta. Subsequent polls produce zero or more updates.
+pub fn FeedDriver.refresh(mut d: FeedDriver, initial: bool) -> Option<Vec<str>> needs { RealtimeControl } fails { Error } {
+    let frames: Vec<str> = match RealtimeControl.poll(d.feed.channel(), initial)? {
+        .Keep => [],
+        .Stop => return .None,
+        .Markets(q) => d.replace_markets(q)?,
+        .User(q) => d.replace_user(q)?,
+    }
+    if initial { return .Some([]) }
+    .Some(frames)
+}
+
+pub struct UserBatch { pub events: Vec<UserEvent> = [], pub dropped: u64 = 0 }
+priv fn accept_user(mut batch: UserBatch, q: UserSubscription, n: std.json.DocNode) {
+    match try user_event(n) {
+        .Ok(.Some(event)) => {
+            if q.matches(event) { batch.events.push(event.clone()) }
+        },
+        _ => { batch.dropped += 1 },
+    }
+}
+/// Filter without losing valid siblings. Unsupported or malformed events
+/// count as dropped. A different market is simply outside this subscription.
+pub fn UserSubscription.decode_batch(q: UserSubscription, raw: str) -> UserBatch fails { Error } {
+    let doc = document(raw)?
+    let root = doc.root()
+    let batch = UserBatch {}
+    if root.is_array() {
+        let it = root.elems()
+        while it.next(root) is .Some(row) { accept_user(mut batch, q, row) }
+    } else { accept_user(mut batch, q, root) }
+    batch
+}

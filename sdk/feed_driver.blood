@@ -130,7 +130,9 @@ pub fn FeedDriver.receive(mut d: FeedDriver, raw: str) -> FeedStep needs { std.s
             }
         },
         .User(q, _) => {
-            for event in q.decode(raw)? { step.events.push(.User(event.clone())) }
+            let batch = q.decode_batch(raw)?
+            step.dropped = batch.dropped
+            for event in batch.events { step.events.push(.User(event.clone())) }
         },
         .Market(_, queries) => {
             let batch = parse_market_batch(raw)?

@@ -1,0 +1,49 @@
+namespace polymarket
+
+priv layer RotatingWatch: RealtimeControl {
+    fn poll(channel: Channel, initial: bool) -> FeedChange fails { Error } {
+        if channel == .Market {
+            let id = if initial { "2" } else { "3" }
+            return .Markets([Subscription.new([AssetId.parse(id)?], true)?])
+        }
+        if channel == .User { return .User(UserSubscription.new()) }
+        .Stop
+    }
+    fn dropped(channel: Channel, count: u64) {}
+}
+test "real time controls replace initial interests on every reconnect and stop sibling feeds" {
+    let q = Subscription.new([AssetId.parse("1")?], false)?
+    let u = UserSubscription.new([ConditionId.parse(BUILDER_A)?])
+    let feeds = plan_feeds(feed_client()?, [.Market(q), .User(u), .Sports])?
+    provide { RotatingWatch, std.sys.Clock.Test } {
+        for _ in 0..2 {
+            let d = FeedDriver.start(feeds[0])
+            assert d.refresh(true)? is .Some(first) && first.is_empty()
+            let .Some(initial) = d.initial()? else { fail Error.Schema("initial") }
+            assert initial.expose().contains(r#""assets_ids":["2"]"#)
+            assert d.refresh(false)? is .Some(updates) && updates.len() == 2
+            assert d.refresh(false)? is .Some(same) && same.is_empty()
+        }
+        let sports = FeedDriver.start(feeds[1])
+        assert sports.refresh(true)?.is_none()
+        let user = FeedDriver.start(feeds[2])
+        assert user.refresh(false)? is .Some(changes) && changes.len() == 1
+        let mixed = r#"[{"event_type":"order","market":"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","asset_id":"3","owner":"x","id":"id","type":"PLACEMENT","side":"buy","original_size":"10","size_matched":"1","price":"0.51","timestamp":"12"},{"event_type":"trade"},null]"#
+        let batch = user.receive(mixed)?
+        assert batch.dropped == 2 && batch.events.len() == 1
+        RealtimeControl.dropped(.User, batch.dropped)
+        let all = UserSubscription.new()
+        assert (try all.decode(mixed)) is .Err(.Schema(_))
+        assert all.decode_batch("null")?.dropped == 1
+    }
+    provide { RealtimeControl.Static, std.sys.Clock.Test } {
+        let d = FeedDriver.start(feeds[0])
+        assert d.refresh(false)? is .Some(same) && same.is_empty()
+        RealtimeControl.dropped(.User, 1)
+    }
+}
+test "market events also read token aliases and mixed case sides" {
+    let frame = r#"{"event_type":"price_change","market":"m","price_changes":[{"token_id":"1","price":"0.2","size":"2","side":"Buy"}]}"#
+    let event = parse_frame(frame)?[0]
+    assert event.update is .Changes(rows) && rows[0].side == .Buy && rows[0].asset_id.text() == "1"
+}
