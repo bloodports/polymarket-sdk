@@ -1,0 +1,632 @@
+[
+  {
+    "operation": "requestComboQuote",
+    "key": "rfq/requestComboQuote",
+    "params": {
+      "legPositionIds": [
+        "100",
+        "9"
+      ],
+      "direction": "BUY",
+      "amount": "2.50"
+    },
+    "requests": [
+      {
+        "path": "/v1/builder/rfq/requests",
+        "body": "{\"direction\":\"BUY\",\"leg_position_ids\":[\"9\",\"100\"],\"maker_address\":\"0x0000000000000000000000000000000000000001\",\"requested_size\":{\"unit\":\"notional\",\"value_e6\":\"2500000\"},\"side\":\"YES\",\"signature_type\":0,\"signer_address\":\"0x0000000000000000000000000000000000000001\"}",
+        "response": {
+          "rfq_id": "r/1",
+          "builder_code": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "status": "AWAITING_REQUESTER_ACCEPTANCE",
+          "expires_at": 1700000020000,
+          "request": {
+            "rfq_id": "r/1",
+            "leg_position_ids": [
+              "9",
+              "100"
+            ],
+            "condition_id": "0x0300112233445566778899001122334455667788990011223344556677889900",
+            "yes_position_id": "1",
+            "no_position_id": "2",
+            "side": "YES",
+            "direction": "BUY",
+            "requested_size": {
+              "unit": "notional",
+              "value_e6": "2500000"
+            }
+          },
+          "quote": {
+            "quote_id": "q",
+            "blended_price_e6": "500000",
+            "maker_amount_e6": "2500000",
+            "taker_amount_e6": "5000000",
+            "total_required_e6": "2500010"
+          }
+        }
+      }
+    ],
+    "expected": "r/1 q BUY 0.5 2.50001 -"
+  },
+  {
+    "operation": "requestComboQuote",
+    "key": "rfq/requestComboQuote",
+    "params": {
+      "legPositionIds": [
+        "100",
+        "9"
+      ],
+      "direction": "SELL",
+      "size": "2.50"
+    },
+    "requests": [
+      {
+        "path": "/v1/builder/rfq/requests",
+        "body": "{\"direction\":\"SELL\",\"leg_position_ids\":[\"9\",\"100\"],\"maker_address\":\"0x0000000000000000000000000000000000000001\",\"requested_size\":{\"unit\":\"shares\",\"value_e6\":\"2500000\"},\"side\":\"YES\",\"signature_type\":0,\"signer_address\":\"0x0000000000000000000000000000000000000001\"}",
+        "response": {
+          "rfq_id": "r/1",
+          "builder_code": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "status": "AWAITING_REQUESTER_ACCEPTANCE",
+          "expires_at": 1700000020000,
+          "request": {
+            "rfq_id": "r/1",
+            "leg_position_ids": [
+              "9",
+              "100"
+            ],
+            "condition_id": "0x0300112233445566778899001122334455667788990011223344556677889900",
+            "yes_position_id": "1",
+            "no_position_id": "2",
+            "side": "YES",
+            "direction": "SELL",
+            "requested_size": {
+              "unit": "shares",
+              "value_e6": "2500000"
+            }
+          },
+          "quote": {
+            "quote_id": "q",
+            "blended_price_e6": "500000",
+            "maker_amount_e6": "2500000",
+            "taker_amount_e6": "5000000",
+            "total_required_e6": "2500010",
+            "net_receive_e6": "999999"
+          }
+        }
+      }
+    ],
+    "expected": "r/1 q SELL 0.5 2.50001 0.999999"
+  },
+  {
+    "operation": "requestComboQuote",
+    "key": "rfq/requestComboQuote",
+    "params": {
+      "legPositionIds": [
+        "100",
+        "9"
+      ],
+      "direction": "BUY",
+      "amount": "2.50"
+    },
+    "requests": [
+      {
+        "path": "/v1/builder/rfq/requests",
+        "body": "{\"direction\":\"BUY\",\"leg_position_ids\":[\"9\",\"100\"],\"maker_address\":\"0x0000000000000000000000000000000000000001\",\"requested_size\":{\"unit\":\"notional\",\"value_e6\":\"2500000\"},\"side\":\"YES\",\"signature_type\":0,\"signer_address\":\"0x0000000000000000000000000000000000000001\"}",
+        "response": {
+          "rfq_id": "r/1",
+          "status": "FAILED",
+          "error": {
+            "code": "NO_QUOTES",
+            "message": "none"
+          }
+        }
+      }
+    ],
+    "expected": "NO_QUOTES"
+  },
+  {
+    "operation": "requestComboQuote",
+    "key": "rfq/requestComboQuote",
+    "params": {
+      "legPositionIds": [
+        "100",
+        "9"
+      ],
+      "direction": "BUY",
+      "amount": "2.50"
+    },
+    "requests": [
+      {
+        "path": "/v1/builder/rfq/requests",
+        "body": "{\"direction\":\"BUY\",\"leg_position_ids\":[\"9\",\"100\"],\"maker_address\":\"0x0000000000000000000000000000000000000001\",\"requested_size\":{\"unit\":\"notional\",\"value_e6\":\"2500000\"},\"side\":\"YES\",\"signature_type\":0,\"signer_address\":\"0x0000000000000000000000000000000000000001\"}",
+        "response": {
+          "rfq_id": "r/1",
+          "status": "FAILED",
+          "error": {
+            "code": "SIZE_TOO_LARGE",
+            "message": "none"
+          }
+        }
+      }
+    ],
+    "expected": "SIZE_TOO_LARGE"
+  },
+  {
+    "operation": "requestComboQuote",
+    "key": "rfq/requestComboQuote",
+    "params": {
+      "legPositionIds": [
+        "100",
+        "9"
+      ],
+      "direction": "SELL",
+      "size": "2.50"
+    },
+    "requests": [
+      {
+        "path": "/v1/builder/rfq/requests",
+        "body": "{\"direction\":\"SELL\",\"leg_position_ids\":[\"9\",\"100\"],\"maker_address\":\"0x0000000000000000000000000000000000000001\",\"requested_size\":{\"unit\":\"shares\",\"value_e6\":\"2500000\"},\"side\":\"YES\",\"signature_type\":0,\"signer_address\":\"0x0000000000000000000000000000000000000001\"}",
+        "response": {
+          "rfq_id": "r/1",
+          "builder_code": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "status": "AWAITING_REQUESTER_ACCEPTANCE",
+          "expires_at": 1700000020000,
+          "request": {
+            "rfq_id": "r/1",
+            "leg_position_ids": [
+              "9",
+              "100"
+            ],
+            "condition_id": "0x0300112233445566778899001122334455667788990011223344556677889900",
+            "yes_position_id": "1",
+            "no_position_id": "2",
+            "side": "YES",
+            "direction": "SELL",
+            "requested_size": {
+              "unit": "shares",
+              "value_e6": "2500000"
+            }
+          },
+          "quote": {
+            "quote_id": "q",
+            "blended_price_e6": "500000",
+            "maker_amount_e6": "2500000",
+            "taker_amount_e6": "5000000",
+            "total_required_e6": "2500010"
+          }
+        }
+      }
+    ],
+    "invalid": true,
+    "expected": "schema"
+  },
+  {
+    "operation": "requestComboQuote",
+    "key": "rfq/requestComboQuote",
+    "params": {
+      "legPositionIds": [
+        "100",
+        "9"
+      ],
+      "direction": "BUY",
+      "amount": "2.50"
+    },
+    "requests": [
+      {
+        "path": "/v1/builder/rfq/requests",
+        "body": "{\"direction\":\"BUY\",\"leg_position_ids\":[\"9\",\"100\"],\"maker_address\":\"0x0000000000000000000000000000000000000001\",\"requested_size\":{\"unit\":\"notional\",\"value_e6\":\"2500000\"},\"side\":\"YES\",\"signature_type\":0,\"signer_address\":\"0x0000000000000000000000000000000000000001\"}",
+        "response": {
+          "rfq_id": "r/1",
+          "builder_code": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "status": "AWAITING_REQUESTER_ACCEPTANCE",
+          "expires_at": 1700000020000,
+          "request": {
+            "rfq_id": "r/1",
+            "leg_position_ids": [
+              "8",
+              "100"
+            ],
+            "condition_id": "0x0300112233445566778899001122334455667788990011223344556677889900",
+            "yes_position_id": "1",
+            "no_position_id": "2",
+            "side": "YES",
+            "direction": "BUY",
+            "requested_size": {
+              "unit": "notional",
+              "value_e6": "2500000"
+            }
+          },
+          "quote": {
+            "quote_id": "q",
+            "blended_price_e6": "500000",
+            "maker_amount_e6": "2500000",
+            "taker_amount_e6": "5000000",
+            "total_required_e6": "2500010"
+          }
+        }
+      }
+    ],
+    "invalid": true,
+    "expected": "schema"
+  },
+  {
+    "operation": "acceptComboQuote",
+    "key": "rfq/acceptComboQuote",
+    "params": {
+      "legPositionIds": [
+        "100",
+        "9"
+      ],
+      "direction": "BUY",
+      "amount": "2.50"
+    },
+    "requests": [
+      {
+        "path": "/v1/builder/rfq/requests",
+        "body": "{\"direction\":\"BUY\",\"leg_position_ids\":[\"9\",\"100\"],\"maker_address\":\"0x0000000000000000000000000000000000000001\",\"requested_size\":{\"unit\":\"notional\",\"value_e6\":\"2500000\"},\"side\":\"YES\",\"signature_type\":0,\"signer_address\":\"0x0000000000000000000000000000000000000001\"}",
+        "response": {
+          "rfq_id": "r/1",
+          "builder_code": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "status": "AWAITING_REQUESTER_ACCEPTANCE",
+          "expires_at": 1700000020000,
+          "request": {
+            "rfq_id": "r/1",
+            "leg_position_ids": [
+              "9",
+              "100"
+            ],
+            "condition_id": "0x0300112233445566778899001122334455667788990011223344556677889900",
+            "yes_position_id": "1",
+            "no_position_id": "2",
+            "side": "YES",
+            "direction": "BUY",
+            "requested_size": {
+              "unit": "notional",
+              "value_e6": "2500000"
+            }
+          },
+          "quote": {
+            "quote_id": "q",
+            "blended_price_e6": "500000",
+            "maker_amount_e6": "2500000",
+            "taker_amount_e6": "5000000",
+            "total_required_e6": "2500010"
+          }
+        }
+      },
+      {
+        "path": "/v1/builder/rfq/requests/r%2F1/accept",
+        "body": "{\"quote_id\":\"q\",\"signed_order\":{\"builder\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"maker\":\"0x0000000000000000000000000000000000000001\",\"makerAmount\":\"2500000\",\"metadata\":\"0x0000000000000000000000000000000000000000000000000000000000000000\",\"salt\":\"42\",\"side\":0,\"signature\":\"0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab1b\",\"signatureType\":0,\"signer\":\"0x0000000000000000000000000000000000000001\",\"takerAmount\":\"5000000\",\"timestamp\":\"1700000000\",\"tokenId\":\"1\"}}",
+        "response": {
+          "rfq_id": "r/1",
+          "status": "EXECUTING",
+          "taker_order_hash": "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      }
+    ],
+    "expected": "executing r/1 0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  {
+    "operation": "acceptComboQuote",
+    "key": "rfq/acceptComboQuote",
+    "params": {
+      "legPositionIds": [
+        "100",
+        "9"
+      ],
+      "direction": "BUY",
+      "amount": "2.50"
+    },
+    "requests": [
+      {
+        "path": "/v1/builder/rfq/requests",
+        "body": "{\"direction\":\"BUY\",\"leg_position_ids\":[\"9\",\"100\"],\"maker_address\":\"0x0000000000000000000000000000000000000001\",\"requested_size\":{\"unit\":\"notional\",\"value_e6\":\"2500000\"},\"side\":\"YES\",\"signature_type\":0,\"signer_address\":\"0x0000000000000000000000000000000000000001\"}",
+        "response": {
+          "rfq_id": "r/1",
+          "builder_code": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "status": "AWAITING_REQUESTER_ACCEPTANCE",
+          "expires_at": 1700000020000,
+          "request": {
+            "rfq_id": "r/1",
+            "leg_position_ids": [
+              "9",
+              "100"
+            ],
+            "condition_id": "0x0300112233445566778899001122334455667788990011223344556677889900",
+            "yes_position_id": "1",
+            "no_position_id": "2",
+            "side": "YES",
+            "direction": "BUY",
+            "requested_size": {
+              "unit": "notional",
+              "value_e6": "2500000"
+            }
+          },
+          "quote": {
+            "quote_id": "q",
+            "blended_price_e6": "500000",
+            "maker_amount_e6": "2500000",
+            "taker_amount_e6": "5000000",
+            "total_required_e6": "2500010"
+          }
+        }
+      },
+      {
+        "path": "/v1/builder/rfq/requests/r%2F1/accept",
+        "body": "{\"quote_id\":\"q\",\"signed_order\":{\"builder\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"maker\":\"0x0000000000000000000000000000000000000001\",\"makerAmount\":\"2500000\",\"metadata\":\"0x0000000000000000000000000000000000000000000000000000000000000000\",\"salt\":\"42\",\"side\":0,\"signature\":\"0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab1b\",\"signatureType\":0,\"signer\":\"0x0000000000000000000000000000000000000001\",\"takerAmount\":\"5000000\",\"timestamp\":\"1700000000\",\"tokenId\":\"1\"}}",
+        "response": {
+          "rfq_id": "r/1",
+          "status": "FAILED",
+          "error": {
+            "code": "MAKER_DECLINED",
+            "message": "declined"
+          }
+        }
+      }
+    ],
+    "expected": "failed r/1 MAKER_DECLINED"
+  },
+  {
+    "operation": "acceptComboQuote",
+    "key": "rfq/acceptComboQuote",
+    "params": {
+      "legPositionIds": [
+        "100",
+        "9"
+      ],
+      "direction": "BUY",
+      "amount": "2.50"
+    },
+    "requests": [
+      {
+        "path": "/v1/builder/rfq/requests",
+        "body": "{\"direction\":\"BUY\",\"leg_position_ids\":[\"9\",\"100\"],\"maker_address\":\"0x0000000000000000000000000000000000000001\",\"requested_size\":{\"unit\":\"notional\",\"value_e6\":\"2500000\"},\"side\":\"YES\",\"signature_type\":0,\"signer_address\":\"0x0000000000000000000000000000000000000001\"}",
+        "response": {
+          "rfq_id": "r/1",
+          "builder_code": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "status": "AWAITING_REQUESTER_ACCEPTANCE",
+          "expires_at": 1700000020000,
+          "request": {
+            "rfq_id": "r/1",
+            "leg_position_ids": [
+              "9",
+              "100"
+            ],
+            "condition_id": "0x0300112233445566778899001122334455667788990011223344556677889900",
+            "yes_position_id": "1",
+            "no_position_id": "2",
+            "side": "YES",
+            "direction": "BUY",
+            "requested_size": {
+              "unit": "notional",
+              "value_e6": "2500000"
+            }
+          },
+          "quote": {
+            "quote_id": "q",
+            "blended_price_e6": "500000",
+            "maker_amount_e6": "2500000",
+            "taker_amount_e6": "5000000",
+            "total_required_e6": "2500010"
+          }
+        }
+      },
+      {
+        "path": "/v1/builder/rfq/requests/r%2F1/accept",
+        "body": "{\"quote_id\":\"q\",\"signed_order\":{\"builder\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"maker\":\"0x0000000000000000000000000000000000000001\",\"makerAmount\":\"2500000\",\"metadata\":\"0x0000000000000000000000000000000000000000000000000000000000000000\",\"salt\":\"42\",\"side\":0,\"signature\":\"0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab1b\",\"signatureType\":0,\"signer\":\"0x0000000000000000000000000000000000000001\",\"takerAmount\":\"5000000\",\"timestamp\":\"1700000000\",\"tokenId\":\"1\"}}",
+        "response": {}
+      },
+      {
+        "path": "/v1/builder/rfq/requests/r%2F1/accept",
+        "body": "{\"quote_id\":\"q\",\"signed_order\":{\"builder\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"maker\":\"0x0000000000000000000000000000000000000001\",\"makerAmount\":\"2500000\",\"metadata\":\"0x0000000000000000000000000000000000000000000000000000000000000000\",\"salt\":\"42\",\"side\":0,\"signature\":\"0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab1b\",\"signatureType\":0,\"signer\":\"0x0000000000000000000000000000000000000001\",\"takerAmount\":\"5000000\",\"timestamp\":\"1700000000\",\"tokenId\":\"1\"}}",
+        "response": {
+          "rfq_id": "r/1",
+          "status": "EXECUTING",
+          "taker_order_hash": "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      }
+    ],
+    "expected": "executing r/1 0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  {
+    "operation": "acceptComboQuote",
+    "key": "rfq/acceptComboQuote",
+    "params": {
+      "legPositionIds": [
+        "100",
+        "9"
+      ],
+      "direction": "BUY",
+      "amount": "2.50"
+    },
+    "requests": [
+      {
+        "path": "/v1/builder/rfq/requests",
+        "body": "{\"direction\":\"BUY\",\"leg_position_ids\":[\"9\",\"100\"],\"maker_address\":\"0x0000000000000000000000000000000000000001\",\"requested_size\":{\"unit\":\"notional\",\"value_e6\":\"2500000\"},\"side\":\"YES\",\"signature_type\":0,\"signer_address\":\"0x0000000000000000000000000000000000000001\"}",
+        "response": {
+          "rfq_id": "r/1",
+          "builder_code": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "status": "AWAITING_REQUESTER_ACCEPTANCE",
+          "expires_at": 1700000020000,
+          "request": {
+            "rfq_id": "r/1",
+            "leg_position_ids": [
+              "9",
+              "100"
+            ],
+            "condition_id": "0x0300112233445566778899001122334455667788990011223344556677889900",
+            "yes_position_id": "1",
+            "no_position_id": "2",
+            "side": "YES",
+            "direction": "BUY",
+            "requested_size": {
+              "unit": "notional",
+              "value_e6": "2500000"
+            }
+          },
+          "quote": {
+            "quote_id": "q",
+            "blended_price_e6": "500000",
+            "maker_amount_e6": "2500000",
+            "taker_amount_e6": "5000000",
+            "total_required_e6": "2500010"
+          }
+        }
+      },
+      {
+        "path": "/v1/builder/rfq/requests/r%2F1/accept",
+        "body": "{\"quote_id\":\"q\",\"signed_order\":{\"builder\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"maker\":\"0x0000000000000000000000000000000000000001\",\"makerAmount\":\"2500000\",\"metadata\":\"0x0000000000000000000000000000000000000000000000000000000000000000\",\"salt\":\"42\",\"side\":0,\"signature\":\"0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab1b\",\"signatureType\":0,\"signer\":\"0x0000000000000000000000000000000000000001\",\"takerAmount\":\"5000000\",\"timestamp\":\"1700000000\",\"tokenId\":\"1\"}}",
+        "response": {
+          "rfq_id": "r/1",
+          "status": "AWAITING_MAKER_CONFIRMATION",
+          "taker_order_hash": "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      },
+      {
+        "path": "/v1/builder/rfq/requests/r%2F1",
+        "response": {
+          "rfq_id": "r/1",
+          "status": "EXECUTING",
+          "taker_order_hash": "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      }
+    ],
+    "expected": "executing r/1 0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  {
+    "operation": "fetch_rfq_status",
+    "key": "python/fetch_rfq_status",
+    "params": {
+      "rfqId": "r/1"
+    },
+    "requests": [
+      {
+        "path": "/v1/builder/rfq/requests/r%2F1",
+        "response": {
+          "rfq_id": "r/1",
+          "status": "EXECUTING",
+          "taker_order_hash": "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      }
+    ],
+    "expected": "r/1 EXECUTING 0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  {
+    "operation": "fetch_rfq_status",
+    "key": "python/fetch_rfq_status",
+    "params": {
+      "rfqId": "r/1"
+    },
+    "requests": [
+      {
+        "path": "/v1/builder/rfq/requests/r%2F1",
+        "response": {
+          "rfq_id": "r/1",
+          "status": "FILLED",
+          "tx_hash": "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      }
+    ],
+    "expected": "r/1 FILLED 0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  {
+    "operation": "waitForComboFill",
+    "key": "rfq/waitForComboFill",
+    "params": {
+      "rfqId": "r/1"
+    },
+    "requests": [
+      {
+        "path": "/v1/builder/rfq/requests/r%2F1",
+        "response": {
+          "rfq_id": "r/1",
+          "status": "FILLED",
+          "tx_hash": "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      }
+    ],
+    "expected": "r/1 FILLED 0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  {
+    "operation": "waitForComboFill",
+    "key": "rfq/waitForComboFill",
+    "params": {
+      "rfqId": "r/1"
+    },
+    "requests": [
+      {
+        "path": "/v1/builder/rfq/requests/r%2F1",
+        "response": {
+          "rfq_id": "r/1",
+          "status": "CONFIRMED",
+          "tx_hash": "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      }
+    ],
+    "expected": "r/1 FILLED 0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  {
+    "operation": "waitForComboFill",
+    "key": "rfq/waitForComboFill",
+    "params": {
+      "rfqId": "r/1"
+    },
+    "requests": [
+      {
+        "path": "/v1/builder/rfq/requests/r%2F1",
+        "response": {
+          "rfq_id": "r/1",
+          "status": "FAILED",
+          "error": {
+            "code": "MAKER_DECLINED",
+            "message": "declined"
+          }
+        }
+      }
+    ],
+    "expected": "r/1 FAILED MAKER_DECLINED"
+  },
+  {
+    "operation": "waitForComboFill",
+    "key": "rfq/waitForComboFill",
+    "params": {
+      "rfqId": "r/1"
+    },
+    "requests": [
+      {
+        "path": "/v1/builder/rfq/requests/r%2F1",
+        "response": {
+          "rfq_id": "r/1",
+          "status": "EXECUTING",
+          "taker_order_hash": "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      },
+      {
+        "path": "/v1/builder/rfq/requests/r%2F1",
+        "response": {
+          "rfq_id": "r/1",
+          "status": "FILLED",
+          "tx_hash": "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      }
+    ],
+    "expected": "r/1 FILLED 0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  {
+    "operation": "waitForComboFill",
+    "key": "rfq/waitForComboFill",
+    "params": {
+      "rfqId": "r/1"
+    },
+    "requests": [
+      {
+        "path": "/v1/builder/rfq/requests/r%2F1",
+        "response": {
+          "rfq_id": "r/1",
+          "status": "FILLED"
+        }
+      }
+    ],
+    "invalid": true,
+    "expected": "schema"
+  }
+]

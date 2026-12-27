@@ -287,4 +287,11 @@ node scripts/trading.mjs "$ts" > build/ts-trading.txt
 blood --frozen run discover.trading.main > build/blood-trading.txt
 diff -u build/ts-trading.txt build/py-trading.txt
 diff -u build/ts-trading.txt build/blood-trading.txt
+
+(cd "$ts" && node_modules/.bin/tsup packages/client/src/{clients,node,actions/rfq,workflow}.ts --format esm --out-dir .compare/rfq_requests --no-dts)
+node scripts/rfq_requests.mjs "$ts" > build/ts-rfq_requests.txt
+"$py/.venv/bin/python" -B scripts/rfq_requests.py > build/py-rfq_requests.txt
+blood --frozen run discover.rfq_requests.main > build/blood-rfq_requests.txt
+diff -u build/ts-rfq_requests.txt build/py-rfq_requests.txt
+diff -u build/ts-rfq_requests.txt build/blood-rfq_requests.txt
 scripts/evidence --record
