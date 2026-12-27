@@ -1,0 +1,145 @@
+namespace polymarket
+
+priv const SAMPLE_COID: str = "0123456789abcdef0123456789abcdef"
+priv const SAMPLE_EVENT: str = r#"{"ch":"orders","ts":10,"ets":9,"sq":7,"data":{"oid":21,"iid":7,"buy":true,"p":"70.1","qty":"1.50","tif":"ioc","po":false,"ro":false,"status":"filled","rest":"0","fill":"1.50","cts":7,"uts":9,"coid":"0123456789abcdef0123456789abcdef"}}"#
+priv fn sample_entry() -> PerpsOrderInput fails { Error } {
+    let entry = perps_input()?
+    entry.client_id = .Some(ClientOrderId.parse(SAMPLE_COID)?)
+    entry
+}
+priv fn exit_pair() -> ExitOrders fails { Error } {
+    ExitOrders {
+        take_profit: .Some(ExitLeg { trigger: .Fixed { trigger: amount("110")?, limit: .None } }),
+        stop_loss: .Some(ExitLeg { trigger: .Trailing { bps: 50, activation: .None } }),
+    }
+}
+test "perps placement correlates event before or after ack without consuming user updates" {
+    for before in [true, false] {
+        let reply = r#"{"id":3,"data":[{"status":"ok","oid":21},{"status":"ok","oid":22},{"status":"ok","oid":23}]}"#
+        let frames: Vec<str> = [
+            AUTH_OK.clone(), SUB_OK.clone(), r#"{"id":93,"data":{"status":"err"}}"#,
+            event_frame("balances", 1, FAKE_BALANCE), if before { SAMPLE_EVENT.clone() } else { reply.clone() },
+            if before { reply.clone() } else { SAMPLE_EVENT.clone() },
+            r#"{"id":4,"data":[{"status":"ok","oid":24},{"status":"ok","oid":25}]}"#,
+            r#"{"id":5,"data":[{"status":"ok","oid":26},{"status":"err","error":"future_code"}]}"#,
+        ]
+        let sent: Vec<str> = [AUTH_SENT.clone(), SUB_SENT.clone(), r#""grp":"order""#, r#""buy":true,"qty":"0""#, r#""exp":1700000009000"#]
+        provide { PerpsScript(frames, sent), PerpsAccountStub, std.sys.Clock.Test, std.sys.Random.Fixed, BloodKeccak, ProxySigner, std.tasks.Tasks.Deterministic } {
+            std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+            let s = open_perps_session(137, synthetic_perps()?)?
+            defer s.close()
+            let entry = s.place_order(sample_entry()?, .Some(exit_pair()?))?
+            assert entry.order.id == 21 && entry.order.filled.text() == "1.50"
+            let .Some(triggers) = entry.exits else { fail Error.Schema("placed exits") }
+            assert triggers.take_profit == .Some(22) && triggers.stop_loss == .Some(23)
+            assert s.next()? is .Some(.Update(_, .Balance(_)))
+            assert s.next()? is .Some(.Update(_, .Order(_)))
+            assert (try s.place_position_tp_sl(99, exit_pair()?)) is .Err(.Invalid(_))
+            let tp = s.place_position_tp_sl(7, exit_pair()?)?
+            assert tp.take_profit == .Some(24) && tp.stop_loss == .Some(25)
+            let batch = s.post_orders([perps_input()?, perps_input()?], .Some(1700000009000))?
+            assert batch[0].order_id == .Some(26) && batch[1].error == .Some("future_code")
+            assert SocketStats.sends() == 5
+        }
+    }
+}
+test "perps command loss and event timeout never replay a write" {
+    for mode in 0..5 {
+        let reply = match mode {
+            0 => "eof",
+            1 => r#"{"id":3,"data":[{"status":"ok","oid":21}]}"#,
+            2 => r#"{"id":3,"data":[{"status":"err","error":"risk"}]}"#,
+            3 => r#"{"id":3,"data":[{"status":"ok"}]}"#,
+            _ => r#"{"id":3,"data":[{"status":"ok","oid":42}]}"#,
+        }
+        let frames: Vec<str> = [AUTH_OK.clone(), SUB_OK.clone(), reply, if mode == 4 { SAMPLE_EVENT.clone() } else { "timeout" }]
+        let sent: Vec<str> = [AUTH_SENT.clone(), SUB_SENT.clone(), "createOrders"]
+        provide { PerpsScript(frames, sent), PerpsAccountStub, std.sys.Clock.Test, std.sys.Random.Fixed, BloodKeccak, ProxySigner } {
+            std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+            let s = open_perps_session(137, synthetic_perps()?)?
+            defer s.close()
+            let result = try s.place_order(sample_entry()?)
+            if mode == 0 { assert result is .Err(.Transport(_)) && SocketStats.closes() == 1 }
+            else if mode == 1 { assert result is .Err(.Timeout(_)) }
+            else if mode == 2 { assert result is .Err(.PerpsRejected(.Other)) }
+            else { assert result is .Err(.Schema(_)) }
+            assert SocketStats.sends() == 3
+        }
+    }
+}
+test "perps leverage matches each instrument and margin distinguishes request rejection" {
+    let frames: Vec<str> = [
+        AUTH_OK.clone(), SUB_OK.clone(),
+        r#"{"id":3,"data":{"status":"ok","instrument_id":7,"leverage":5,"cross":true}}"#,
+        r#"{"id":4,"data":[{"status":"ok","instrument_id":7,"leverage":5,"cross":true},{"status":"err","instrument_id":8,"error":"limit"}]}"#,
+        r#"{"id":5,"data":[{"status":"ok","instrument_id":8,"leverage":5,"cross":true}]}"#,
+        r#"{"id":6,"data":{"status":"ok"}}"#, r#"{"id":7,"data":{"status":"err","error":"unknown"}}"#,
+    ]
+    let sent: Vec<str> = [AUTH_SENT.clone(), SUB_SENT.clone(), "updateLeverage", "updateLeverages", "updateLeverages", "updateMargin", "updateMargin"]
+    provide { PerpsScript(frames, sent), PerpsAccountStub, std.sys.Clock.Test, std.sys.Random.Fixed, BloodKeccak, ProxySigner } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        let s = open_perps_session(137, synthetic_perps()?)?
+        defer s.close()
+        let first = Leverage { instrument_id: 7, value: 5, cross: true }
+        assert s.update_leverage(first)?.value == 5
+        let rows = s.update_leverages([first, Leverage { instrument_id: 8, value: 2, cross: false }])?
+        assert rows[1] is .Rejected { instrument_id: 8, reason: "limit" }
+        assert (try s.update_leverages([first])) is .Err(.Schema(_))
+        s.update_margin(7, signed("-1.25")?)?
+        assert (try s.update_margin(7, signed("1")?)) is .Err(.PerpsRejected(.Other))
+    }
+}
+
+// Cancellation cases adapted from the unified trading.test.ts retry table.
+test "perps cancellation retries only in flight orders and retains earlier results on interruption" {
+    for lost in [false, true] {
+        let reply = r#"{"id":4,"data":[{"status":"ok","oid":22},{"status":"ok","oid":44}]}"#
+        let frames: Vec<str> = [
+            AUTH_OK.clone(), SUB_OK.clone(),
+            r#"{"id":3,"data":[{"status":"ok","oid":11},{"status":"err","oid":22,"error":"order_in_flight"},{"status":"err","oid":33,"error":"not_found"},{"status":"err","oid":44,"error":"order_in_flight"}]}"#,
+            if lost { "eof" } else { reply },
+        ]
+        let sent: Vec<str> = [AUTH_SENT.clone(), SUB_SENT.clone(), "[11,22,33,44]", "[22,44]"]
+        provide { PerpsScript(frames, sent), PerpsAccountStub, std.sys.Clock.Test, std.sys.Random.Fixed, BloodKeccak, ProxySigner, std.tasks.Tasks.Deterministic } {
+            std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+            let s = open_perps_session(137, synthetic_perps()?)?
+            defer s.close()
+            let report = s.cancel_orders([.Exchange(11), .Exchange(22), .Exchange(33), .Exchange(44)])?
+            assert report.attempts == 2 && SocketStats.sends() == 4
+            assert report.results[0].order_id == .Some(11) && report.results[2].error == .Some("not_found")
+            if lost {
+                let .Some(failed) = report.interrupted else { fail Error.Schema("retry failure") }
+                assert failed.cause is .Transport(_) && failed.pending_indexes.len() == 2
+                assert failed.pending_indexes[0] == 1 && failed.pending_indexes[1] == 3
+                assert report.results[1].error == .Some("order_in_flight")
+            } else {
+                assert report.interrupted.is_none() && report.results[1].error.is_none()
+                assert report.results[3].order_id == .Some(44) && report.results[3].error.is_none()
+            }
+        }
+    }
+}
+test "perps cancel accepts client ids and respects retry budget, expiry and malformed replies" {
+    let frames: Vec<str> = [
+        AUTH_OK.clone(), SUB_OK.clone(),
+        r#"{"id":3,"data":[{"status":"err","coid":"0123456789abcdef0123456789abcdef","error":"order_in_flight"}]}"#,
+        r#"{"id":4,"data":[{"status":"err","oid":5,"error":"order_in_flight"}]}"#,
+        r#"{"id":5,"data":[{"status":"err","error":"blocked"}]}"#, r#"{"id":6,"data":[]}"#,
+        r#"{"id":7,"data":[{"status":"ok","oid":6}]}"#,
+    ]
+    let sent: Vec<str> = [AUTH_SENT.clone(), SUB_SENT.clone(), "cancelOrdersCOID", "[5]", "[5]", "[5]", "[5]"]
+    provide { PerpsScript(frames, sent), PerpsAccountStub, std.sys.Clock.Test, std.sys.Random.Fixed, BloodKeccak, ProxySigner, std.tasks.Tasks.Deterministic } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        let s = open_perps_session(137, synthetic_perps()?)?
+        defer s.close()
+        let x = s.cancel_order(.Client(ClientOrderId.parse(SAMPLE_COID)?), max_attempts: 1)?
+        assert x.results.error == .Some("order_in_flight") && x.attempts == 1
+        let y = s.cancel_order(.Exchange(5), expires_at_ms: .Some(1700000000000))?
+        assert y.attempts == 1 && y.results.order_id == .Some(5)
+        assert (try s.cancel_order(.Exchange(5))) is .Err(.PerpsRejected(.Other))
+        assert (try s.cancel_order(.Exchange(5))) is .Err(.Schema(_))
+        assert (try s.cancel_order(.Exchange(5))) is .Err(.Schema(_))
+        assert (try s.cancel_order(.Exchange(5), max_attempts: 0)) is .Err(.Invalid(_))
+        assert SocketStats.sends() == 7
+    }
+}

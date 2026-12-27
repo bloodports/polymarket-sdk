@@ -1,0 +1,136 @@
+namespace polymarket
+
+/// A schema callback decodes the acknowledgement before the event deadline
+/// begins. Events matched during acknowledgement are still in the user queue.
+pub struct CommandEvent<T> { pub response: T, pub event: PerpsEvent }
+priv fn proxy_payload(s: PerpsSession, op: PerpsOp, expires_at_ms: Option<u64>) -> std.Redacted<str> needs { EthereumHash, TypedSigner, std.sys.Clock, std.sys.Random } fails { Error } {
+    ensure_perps(s)?
+    if expires_at_ms == .Some(0) { fail .Invalid("perps command expiration") }
+    op.signed(s.chain_id, s.auth.proxy, PerpsStamp.fresh()?, expires_at_ms)?
+}
+priv fn send_perps<T>(mut s: PerpsSession, op: PerpsOp, expires_at_ms: Option<u64>, decode: std.json.DocNode -> Result<T, Error>, predicate: PerpsEvent -> bool, mut matched: Option<PerpsEvent>) -> T needs { SessionSocket, EthereumHash, TypedSigner, std.sys.Clock, std.sys.Random } fails { Error } {
+    let _ = perps_id(s)?
+    let payload = proxy_payload(s, op, expires_at_ms)?
+    let id = next_request(mut s)?
+    let body = payload.expose()
+    let msg = "{\"id\":$id,\"req\":\"post\",${body[1..body.len()]}"
+    let raw = exchange_wait(mut s, id, std.Redacted.new(move msg), predicate, mut matched)?
+    let doc = document(raw)?
+    let n = doc.root()
+    if n.is_object() && optional(n, "status")? == .Some("err") {
+        fail perps_rejection(optional(n, "error")? ?? "")
+    }
+    decode(n)?
+}
+pub fn PerpsSession.execute_command<T>(mut s: PerpsSession, op: PerpsOp, decode: std.json.DocNode -> Result<T, Error>, expires_at_ms: Option<u64> = .None) -> T needs { SessionSocket, EthereumHash, TypedSigner, std.sys.Clock, std.sys.Random } fails { Error } {
+    let ignored: Option<PerpsEvent> = .None
+    send_perps(mut s, op, expires_at_ms, decode, { _ => false }, mut ignored)?
+}
+pub fn PerpsSession.execute_command_with_event<T>(mut s: PerpsSession, op: PerpsOp, decode: std.json.DocNode -> Result<T, Error>, predicate: PerpsEvent -> bool, expires_at_ms: Option<u64> = .None) -> CommandEvent<T> needs { SessionSocket, EthereumHash, TypedSigner, std.sys.Clock, std.sys.Random } fails { Error } {
+    let matched: Option<PerpsEvent> = .None
+    let response = send_perps(mut s, op, expires_at_ms, decode, predicate, mut matched)?
+    let start = std.sys.Clock.now()
+    while matched.is_none() {
+        let .Some(raw) = perps_receive(mut s, start, 2000)? else { fail .Timeout("acknowledged perps command without event") }
+        let _ = perps_frame(mut s, raw, 0, predicate, mut matched)?
+    }
+    let .Some(event) = matched else { fail .Schema("matched event") }
+    CommandEvent { response, event: event.clone() }
+}
+
+priv fn perps_acks(n: std.json.DocNode, count: u64, all_ok: bool) -> Vec<OrderAck> fails { Error } {
+    let acks = collect(n, { row => try order_ack(row, false) })?
+    if all_ok {
+        for ack in acks {
+            if ack.error is .Some(code) { fail perps_rejection(code) }
+        }
+    }
+    if acks.len() != count { fail .Schema("perps order result count") }
+    acks
+}
+pub fn PerpsSession.post_orders(mut s: PerpsSession, orders: Vec<PerpsOrderInput>, expires_at_ms: Option<u64> = .None) -> Vec<OrderAck> needs { SessionSocket, EthereumHash, TypedSigner, std.sys.Clock, std.sys.Random } fails { Error } {
+    let op = PerpsOp.create_orders(orders, s.builder)?
+    s.execute_command(op, { n => try perps_acks(n, orders.len(), false) }, expires_at_ms)?
+}
+@derive(Copy)
+pub struct PlacedExits { pub take_profit: Option<u64> = .None, pub stop_loss: Option<u64> = .None }
+pub struct PerpsPlacement { pub order: PerpsOrder, pub exits: Option<PlacedExits> }
+priv fn exit_count(q: ExitOrders) -> u64 {
+    let count: u64 = 0
+    if q.take_profit.is_some() { count += 1 }
+    if q.stop_loss.is_some() { count += 1 }
+    count
+}
+priv fn placed_exits(q: ExitOrders, acks: Vec<OrderAck>, start: u64) -> PlacedExits fails { Error } {
+    if start + exit_count(q) != acks.len() { fail .Schema("exit result count") }
+    let exits = PlacedExits {}
+    let index = start
+    if q.take_profit.is_some() {
+        exits.take_profit = acks[index].order_id
+        index += 1
+    }
+    if q.stop_loss.is_some() { exits.stop_loss = acks[index].order_id }
+    exits
+}
+priv fn matches_order(event: PerpsEvent, client_id: ClientOrderId) -> bool {
+    if event is .Update(_, .Order(order)) { return order.client_id == .Some(client_id.text()) }
+    false
+}
+pub fn PerpsSession.place_order(mut s: PerpsSession, order: PerpsOrderInput, exits: Option<ExitOrders> = .None, expires_at_ms: Option<u64> = .None) -> PerpsPlacement needs { SessionSocket, EthereumHash, TypedSigner, std.sys.Clock, std.sys.Random } fails { Error } {
+    let entry = order.clone()
+    let client = match entry.client_id { .Some(c) => c.clone(), .None => ClientOrderId.fresh()? }
+    entry.client_id = .Some(client.clone())
+    let op = PerpsOp.create_orders([entry], s.builder, exits)?
+    let count: u64 = if exits is .Some(q) { 1 + exit_count(q) } else { 1 }
+    let result = s.execute_command_with_event(op, { n => try perps_acks(n, count, true) }, { e => matches_order(e, client) }, expires_at_ms)?
+    let .Update(_, .Order(update)) = result.event else { fail .Schema("order event") }
+    if result.response[0].order_id != .Some(update.id) || update.instrument_id != order.instrument_id { fail .Schema("order correlation") }
+    let placed: Option<PlacedExits> = if exits is .Some(q) { .Some(placed_exits(q, result.response, 1)?) } else { .None }
+    PerpsPlacement { order: update.clone(), exits: placed }
+}
+pub fn PerpsSession.place_position_tp_sl(mut s: PerpsSession, instrument_id: u64, exits: ExitOrders, expires_at_ms: Option<u64> = .None) -> PlacedExits needs { PerpsReads, SessionSocket, EthereumHash, TypedSigner, std.sys.Clock, std.sys.Random } fails { Error } {
+    if exit_count(exits) == 0 { fail .Invalid("empty exits") }
+    let portfolio = s.fetch_portfolio()?
+    for p in portfolio.positions {
+        if p.instrument_id == instrument_id {
+            let op = PerpsOp.position_exits(instrument_id, p.size, exits, s.builder)?
+            let acks = s.execute_command(op, { n => try perps_acks(n, exit_count(exits), true) }, expires_at_ms)?
+            return placed_exits(exits, acks, 0)?
+        }
+    }
+    fail .Invalid("no open position")
+}
+
+priv fn leverage_result(n: std.json.DocNode, expected: u64) -> LeverageUpdate fails { Error } {
+    let instrument_id = integer(n, "instrument_id")?
+    if instrument_id != expected { fail .Schema("leverage instrument mismatch") }
+    if ack_error(n)? is .Some(code) { return .Rejected { instrument_id, reason: code.clone() } }
+    let row = perps_config(n)?
+    .Applied(Leverage { instrument_id, value: row.leverage, cross: row.cross })
+}
+priv fn leverage_batch(n: std.json.DocNode, updates: Vec<Leverage>) -> Vec<LeverageUpdate> fails { Error } {
+    let results: Vec<LeverageUpdate> = []
+    let rows = array(n)?
+    while rows.next(n) is .Some(row) {
+        if results.len() == updates.len() { fail .Schema("excess leverage results") }
+        let expected = updates[results.len()].instrument_id
+        results.push(leverage_result(row, expected)?)
+    }
+    if results.len() != updates.len() { fail .Schema("missing leverage results") }
+    results
+}
+pub fn PerpsSession.update_leverage(mut s: PerpsSession, q: Leverage) -> Leverage needs { SessionSocket, EthereumHash, TypedSigner, std.sys.Clock, std.sys.Random } fails { Error } {
+    let result = s.execute_command(PerpsOp.update_leverage(q)?, { n => try leverage_result(n, q.instrument_id) })?
+    match result {
+        .Applied(value) => value,
+        .Rejected { reason, .. } => fail perps_rejection(reason),
+    }
+}
+pub fn PerpsSession.update_leverages(mut s: PerpsSession, updates: Vec<Leverage>) -> Vec<LeverageUpdate> needs { SessionSocket, EthereumHash, TypedSigner, std.sys.Clock, std.sys.Random } fails { Error } {
+    s.execute_command(PerpsOp.update_leverages(updates)?, { n => try leverage_batch(n, updates) })?
+}
+pub fn PerpsSession.update_margin(mut s: PerpsSession, instrument_id: u64, value: SignedAmount) needs { SessionSocket, EthereumHash, TypedSigner, std.sys.Clock, std.sys.Random } fails { Error } {
+    let op = PerpsOp.update_margin(instrument_id, value)
+    let status = s.execute_command(op, { n => try ack_error(n) })?
+    if status is .Some(code) { fail perps_rejection(code) }
+}

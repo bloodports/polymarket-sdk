@@ -32,7 +32,7 @@ pub struct PerpsSession {
     priv socket: Option<u64> = .None, priv ended: bool = false,
     priv builder_request: Option<u64> = .None, priv counter: u64 = 0, priv ping: u64 = 0, priv received: u64 = 0,
     priv queue: Vec<PerpsEvent> = [], priv sequences: Vec<ChannelSequence> = [],
-    priv dropped: u64 = 0, priv waiting: Option<str> = .None, priv matched: Option<PerpsOrder> = .None,
+    priv dropped: u64 = 0,
 }
 pub fn PerpsSession.new(chain_id: u64, credentials: PerpsCredentials, options: PerpsSessionOptions = PerpsSessionOptions {}) -> PerpsSession fails { Error } {
     if chain_id == 0 || options.capacity == 0 || credentials.secret.expose().is_empty() { fail .Invalid("perps session options") }
@@ -54,8 +54,6 @@ priv fn disconnect_perps(mut s: PerpsSession) needs { SessionSocket } {
     s.socket = .None
     s.builder_request = .None
     s.sequences = []
-    s.waiting = .None
-    s.matched = .None
 }
 pub fn PerpsSession.close(mut s: PerpsSession) needs { SessionSocket } {
     disconnect_perps(mut s)
@@ -87,11 +85,6 @@ priv fn observe_perps(mut s: PerpsSession, event: PerpsEvent) fails { Error } {
         if sequence_gap(mut s.sequences, info.channel, info.sequence) is .Some(prev) {
             queue_event(mut s, .SequenceGap { channel: info.channel.clone(), previous: prev, current: info.sequence })?
         }
-        if s.waiting is .Some(id) {
-            if update is .Order(order) {
-                if order.client_id == .Some(id.clone()) && s.matched.is_none() { s.matched = .Some(order.clone()) }
-            }
-        }
     }
     queue_event(mut s, event.clone())?
 }
@@ -115,7 +108,7 @@ priv fn perps_receive(mut s: PerpsSession, start: u64, timeout_ms: u64) -> Optio
         left = std.num.min(left - wait, remaining_ms(start, timeout_ms))
     }
 }
-priv fn perps_frame(mut s: PerpsSession, raw: str, expected: u64) -> Option<str> fails { Error } {
+priv fn perps_frame(mut s: PerpsSession, raw: str, expected: u64, predicate: PerpsEvent -> bool, mut matched: Option<PerpsEvent>) -> Option<str> fails { Error } {
     let doc = document(raw)?
     let n = doc.root()
     if optional_uint(n, "id")? is .Some(id) {
@@ -137,18 +130,25 @@ priv fn perps_frame(mut s: PerpsSession, raw: str, expected: u64) -> Option<str>
         let json = std.bytes.to_str(payload.raw_bytes()) catch { _ => fail .Schema("command JSON") }
         return .Some(json)
     }
-    if PerpsEvent.decode(raw)? is .Some(event) { observe_perps(mut s, event)? }
+    if PerpsEvent.decode(raw)? is .Some(event) {
+        if matched.is_none() && predicate(event) { matched = .Some(event.clone()) }
+        observe_perps(mut s, event)?
+    }
     .None
 }
-priv fn perps_exchange(mut s: PerpsSession, request: u64, frame: std.Redacted<str>) -> str needs { SessionSocket, std.sys.Clock } fails { Error } {
+priv fn exchange_wait(mut s: PerpsSession, request: u64, frame: std.Redacted<str>, predicate: PerpsEvent -> bool, mut matched: Option<PerpsEvent>) -> str needs { SessionSocket, std.sys.Clock } fails { Error } {
     let id = perps_id(s)?
     let start = std.sys.Clock.now()
     errdefer disconnect_perps(mut s)
     SessionSocket.send(id, frame)?
     loop {
         let .Some(raw) = perps_receive(mut s, start, 30000)? else { fail .Timeout("perps command") }
-        if perps_frame(mut s, raw, request)? is .Some(data) { return data.clone() }
+        if perps_frame(mut s, raw, request, predicate, mut matched)? is .Some(data) { return data.clone() }
     }
+}
+priv fn perps_exchange(mut s: PerpsSession, request: u64, frame: std.Redacted<str>) -> str needs { SessionSocket, std.sys.Clock } fails { Error } {
+    let matched: Option<PerpsEvent> = .None
+    exchange_wait(mut s, request, frame, { _ => false }, mut matched)?
 }
 priv fn perps_ok(body: str) fails { Error } {
     let doc = document(body)?
@@ -208,7 +208,8 @@ priv fn next_private_event(mut s: PerpsSession, timeout_ms: u64) -> Option<Perps
     let start = std.sys.Clock.now()
     while s.queue.is_empty() {
         let .Some(raw) = perps_receive(mut s, start, timeout_ms)? else { return .None }
-        let _ = perps_frame(mut s, raw, 0)?
+        let ignored: Option<PerpsEvent> = .None
+        let _ = perps_frame(mut s, raw, 0, { _ => false }, mut ignored)?
     }
     let e = s.queue.remove(0) catch { _ => fail .Schema("perps event queue") }
     .Some(e)

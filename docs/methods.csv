@@ -83,16 +83,16 @@ perps-session,approveBuilderFee,approve_builder_fee,PerpsSession.approve_builder
 perps-session,armAutoCancel,arm_auto_cancel,,open,
 perps-session,cancelAllOrders,cancel_all_orders,,open,
 perps-session,cancelChase,cancel_chase,,open,
-perps-session,cancelOrder,cancel_order,,open,
-perps-session,cancelOrders,cancel_orders,,open,
+perps-session,cancelOrder,cancel_order,PerpsSession.cancel_order,tested,"perps cancel accepts client ids and respects retry budget, expiry and malformed replies"
+perps-session,cancelOrders,cancel_orders,PerpsSession.cancel_orders,tested,perps cancellation retries only in flight orders and retains earlier results on interruption
 perps-session,cancelTwap,cancel_twap,,open,
 perps-session,close,close,PerpsSession.close,tested,perps session authenticates once and surfaces sequence gaps and resync
 perps-session,connect,open,PerpsSession.connect,tested,perps session authenticates once and surfaces sequence gaps and resync
 perps-session,createChase,create_chase,,open,
 perps-session,createTwap,create_twap,,open,
 perps-session,disarmAutoCancel,disarm_auto_cancel,,open,
-perps-session,executeCommand,,,open,
-perps-session,executeCommandWithEvent,,,open,
+perps-session,executeCommand,,PerpsSession.execute_command,tested,perps placement correlates event before or after ack without consuming user updates
+perps-session,executeCommandWithEvent,,PerpsSession.execute_command_with_event,tested,perps placement correlates event before or after ack without consuming user updates
 perps-session,executeDeleteCommand,,,open,
 perps-session,fetchAccountConfig,fetch_account_config,PerpsSession.fetch_account_config,tested,perps private account reads preserve position risk and schedule metadata
 perps-session,fetchAutoCancelStatus,fetch_auto_cancel_status,PerpsSession.fetch_auto_cancel_status,tested,perps private account reads preserve position risk and schedule metadata
@@ -118,14 +118,14 @@ perps-session,listPnlHistory,list_pnl_history,,open,
 perps-session,listWithdrawals,list_withdrawals,,open,
 perps-session,markNotificationsRead,mark_notifications_read,PerpsSession.mark_notifications_read,tested,perps notifications backfill from the durable sequence and mark receipts
 perps-session,pauseTwap,pause_twap,,open,
-perps-session,placeOrder,place_order,,open,
-perps-session,placePositionTpSl,place_position_tp_sl,,open,
-perps-session,postOrders,post_orders,,open,
+perps-session,placeOrder,place_order,PerpsSession.place_order,tested,perps placement correlates event before or after ack without consuming user updates
+perps-session,placePositionTpSl,place_position_tp_sl,PerpsSession.place_position_tp_sl,tested,perps placement correlates event before or after ack without consuming user updates
+perps-session,postOrders,post_orders,PerpsSession.post_orders,tested,perps placement correlates event before or after ack without consuming user updates
 perps-session,resumeTwap,resume_twap,,open,
 perps-session,revokeBuilderFee,revoke_builder_fee,PerpsSession.revoke_builder_fee,tested,perps builder attribution takes the lower cap then updates approval version and revokes
-perps-session,updateLeverage,update_leverage,,open,
-perps-session,updateLeverages,update_leverages,,open,
-perps-session,updateMargin,update_margin,,open,
+perps-session,updateLeverage,update_leverage,PerpsSession.update_leverage,tested,perps leverage matches each instrument and margin distinguishes request rejection
+perps-session,updateLeverages,update_leverages,PerpsSession.update_leverages,tested,perps leverage matches each instrument and margin distinguishes request rejection
+perps-session,updateMargin,update_margin,PerpsSession.update_margin,tested,perps leverage matches each instrument and margin distinguishes request rejection
 rewards,fetchCurrentRebates,get_current_rebates,rebates,tested,reward pagination and daily rebates
 rewards,listCurrentRewards,list_current_rewards,rewards,tested,reward directory repeats tag and event filters and retains signed price changes
 rewards,listMarketRewards,list_market_rewards,rewards,tested,reward pagination and daily rebates
