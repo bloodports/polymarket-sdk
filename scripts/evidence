@@ -1,0 +1,168 @@
+#!/usr/bin/env python3
+"""Check comparison output against the operation inventory and keep a local proof ledger."""
+import argparse
+from collections import Counter, defaultdict
+import csv
+from hashlib import sha256
+import json
+from pathlib import Path
+import subprocess
+
+ROOT = Path(__file__).resolve().parents[1]
+OUT = ROOT / "build" / "comparisons.json"
+# Additional low-level TS actions exposed as client methods only in Python.
+ALIASES = {
+    "fetchBalanceAllowance": "python/get_balance_allowance",
+    "fetchOrderScoring": "python/get_order_scoring",
+    "fetchOrdersScoring": "python/get_orders_scoring",
+    "fetchRewardPercentages": "python/get_reward_percentages",
+    "listUserEarningsForDay": "python/list_user_earnings_for_day",
+    "fetchTotalEarningsForUserForDay": "python/get_total_earnings_for_user_for_day",
+    "listUserEarningsAndMarketsConfig": "python/list_user_earnings_and_markets_config",
+}
+# One output row per case. Low-level ABI, typed-data and stream fixtures
+# support multiple workflows and are counted separately from named actions.
+SUITES = ("wire", "gamma", "data", "account", "depth", "community")
+AUXILIARY = ("", "order", "abi", "perps", "streams")
+LANGUAGES = ("ts", "py", "blood")
+
+
+def fail(message):
+    raise SystemExit(message)
+
+
+def fingerprint():
+    digest = sha256()
+    for folder in ("sdk", "native", "examples", "fixtures", "scripts", "docs"):
+        for path in sorted((ROOT / folder).rglob("*")):
+            if not path.is_file() or "__pycache__" in path.parts or path.suffix == ".pyc":
+                continue
+            if folder == "docs" and path.name != "methods.csv":
+                continue
+            digest.update(str(path.relative_to(ROOT)).encode() + b"\0")
+            digest.update(sha256(path.read_bytes()).digest())
+    for name in ("package.lock", "workspace.blood"):
+        digest.update((ROOT / name).read_bytes())
+    return digest.hexdigest()
+
+
+def read_cases(suite):
+    rows = json.loads((ROOT / "fixtures" / (suite + ".json")).read_text())
+    if suite == "gamma":
+        rows = rows["cases"]
+    elif suite == "depth":
+        rows = rows["entries"] + [
+            {"operation": "estimateMarketPrice", **entry} for entry in rows["estimates"]
+        ]
+    if not rows:
+        fail(f"{suite} has no fixtures")
+    return rows
+
+
+def inventory():
+    with (ROOT / "docs" / "methods.csv").open() as source:
+        rows = list(csv.DictReader(source))
+    keys = {}
+    ambiguous = set()
+    for row in rows:
+        name = row["typescript"] or row["python"]
+        key = row["group"] + "/" + name
+        keys[key] = key
+        if name in keys:
+            ambiguous.add(name)
+        keys[name] = key
+    for name in ambiguous:
+        del keys[name]
+    for src, dst in ALIASES.items():
+        keys[src] = keys[dst]
+    return keys
+
+
+def direct_cases():
+    keys = inventory()
+    for suite in SUITES:
+        for i, row in enumerate(read_cases(suite), 1):
+            name = row["operation"]
+            key = row.get("key", name)
+            if suite == "account" and name in ("cancelOrder", "cancelOrders"):
+                key = "trading/" + name
+            if key not in keys:
+                fail(f"{suite} fixture {i} has unknown or ambiguous action {key}")
+            yield suite, i, name, keys[key]
+
+
+def results(suite):
+    suffix = "-" + suite if suite else ""
+    payloads = {lang: (ROOT / "build" / f"{lang}{suffix}.txt").read_bytes() for lang in LANGUAGES}
+    lines = {lang: raw.decode().splitlines() for lang, raw in payloads.items()}
+    if not lines["blood"] or len(set(map(len, lines.values()))) != 1:
+        fail(f"missing or unequal output lengths for {suite}")
+    differences = []
+    for i, row in enumerate(zip(*lines.values()), 1):
+        if len(set(row)) == 1:
+            continue
+        for lang, actual in zip(LANGUAGES[:2], row[:2]):
+            if actual == row[2]:
+                continue
+            pinned = ROOT / "fixtures" / f"{suite}-{lang}.txt"
+            if not pinned.is_file() or pinned.read_bytes() != payloads[lang]:
+                fail(f"unrecorded {lang} difference in {suite} comparison {i}")
+            differences.append({"row": i, "language": lang})
+    return {
+        "cases": len(lines["blood"]),
+        "differences": differences,
+        "sha256": {lang: sha256(raw).hexdigest() for lang, raw in payloads.items()},
+    }, lines
+
+
+def record():
+    report = {"input_sha256": fingerprint(), "comparisons": {}, "operations": defaultdict(list)}
+    cases = defaultdict(list)
+    for suite, i, name, key in direct_cases():
+        cases[suite].append((i, name, key))
+    for suite in (*SUITES, *AUXILIARY):
+        meta, lines = results(suite)
+        report["comparisons"][suite or "discovery"] = meta
+        if suite in AUXILIARY:
+            continue
+        if len(cases[suite]) != meta["cases"]:
+            fail(f"{suite} skipped or duplicated cases")
+        for i, name, key in cases[suite]:
+            if any(not rows[i - 1].startswith(name + " ") for rows in lines.values()):
+                fail(f"{suite} row {i} did not execute {name} in every SDK")
+            report["operations"][key].append(f"{suite}:{i}")
+    report["compiler"] = subprocess.check_output(["blood", "--version"], text=True).strip()
+    OUT.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
+    return report
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--record", action="store_true", help="called after scripts/compare succeeds")
+    mode.add_argument("--require-current", action="store_true", help="reject missing or stale local results")
+    args = parser.parse_args()
+    if args.record:
+        report = record()
+    elif args.require_current:
+        if not OUT.exists():
+            fail("Missing comparisons. Run scripts/ci --upstreams TS PYTHON.")
+        report = json.loads(OUT.read_text())
+        if report["input_sha256"] != fingerprint():
+            fail("Comparison inputs changed. Run scripts/ci --upstreams TS PYTHON.")
+        for suite in (*SUITES, *AUXILIARY):
+            if results(suite)[0] != report["comparisons"][suite or "discovery"]:
+                fail(f"Comparison results changed for {suite}")
+    else:
+        direct = Counter(item[3] for item in direct_cases())
+        print(f"{sum(direct.values())} named action fixtures spanning {len(direct)} operations")
+        return
+    comparisons = report["comparisons"]
+    total = sum(v["cases"] for v in comparisons.values())
+    different = sum(len(v["differences"]) for v in comparisons.values())
+    count = len(report["operations"])
+    print(f"{total} compared output rows | {different} documented differences | {count} operations exercised directly")
+
+
+if __name__ == "__main__":
+    main()

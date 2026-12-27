@@ -101,6 +101,8 @@ def main():
     print(f'{len(rows)} operations | TS {len(ts)} | Python {len(py)} | {dict(sorted(states.items()))}')
     if errors:
         raise SystemExit('\n'.join(errors))
+    if args.require_complete:
+        subprocess.run([ROOT / 'scripts' / 'evidence', '--require-current'], check=True)
     if args.require_complete and states['verified'] != len(rows):
         raise SystemExit('Parity unproven. See docs/methods.csv and docs/parity.md.')
 
