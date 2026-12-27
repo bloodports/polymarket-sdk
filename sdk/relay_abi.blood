@@ -81,4 +81,21 @@ pub fn Transaction.deposit_typed_data(tx: Transaction, nonce: Units, deadline_s:
     let fields = "\"Batch\":$BATCH_FIELDS,\"Call\":$CALL_FIELDS"
     typed_data_json(domain: domain, message: msg, primary: "Batch", fields: fields)
 }
+
+/// EIP-712 digest of the same batch passed to the external TypedSigner.
+/// Calls are individually hashed in execution order before hashing the array.
+pub fn Transaction.deposit_signing_digest(tx: Transaction, nonce: Units, deadline_s: u64) -> str needs { EthereumHash } fails { Error } {
+    if tx.wallet.kind != .Deposit || tx.calls.is_empty() { fail .Invalid("deposit batch") }
+    let domain = domain_hash("DepositWallet", "1", tx.chain_id, tx.wallet.funder)?
+    let call_type = "Call(address target,uint256 value,bytes data)"
+    let kind = text_hash(call_type)
+    let encoded = ""
+    for call in tx.calls {
+        let data_hash = digest(call_bytes(call)?)?
+        encoded.push(digest("$kind${address_word(call.to)}${word(call.value.value)}$data_hash")?)
+    }
+    let batch = text_hash("Batch(address wallet,uint256 nonce,uint256 deadline,Call[] calls)$call_type")
+    let message = digest("$batch${address_word(tx.wallet.funder)}${word(nonce.value)}${word_u64(deadline_s)}${digest(encoded)?}")?
+    "0x${digest("1901$domain$message")?}"
+}
 pub struct RelayParams { pub address: Address, pub nonce: Units }

@@ -69,3 +69,31 @@ test "session owner wallet and venue restrictions reject mismatches while readin
         }
     }
 }
+test "session key grants and revocations match Ox and eth-account batch digests" {
+    provide { BloodKeccak } {
+        let w = Wallet.derive(Contracts.polygon()?, demo_account(1)?, .Beacon)?
+        let grant = Call.authorize_session(w.funder, demo_account(171)?, 1715534000)
+        let revoke = Call.revoke_session(w.funder, demo_account(171)?)
+        let tx = Transaction { wallet: w.clone(), chain_id: 137, calls: [grant.clone()] }
+        let nonce = Units.parse("5")?
+        assert tx.deposit_signing_digest(nonce, 1700000600)? == "0x687f98abdfc3f860b1253a8d780fe323efdb19fcf5a097a1a141bc11d8c4cf38"
+        tx.calls = [revoke.clone()]
+        assert tx.deposit_signing_digest(nonce, 1700000600)? == "0xd0c2489515e56df5f803f785227a790d3bd8f2a48f6824199f06d2b578121398"
+        tx.calls = [grant.clone(), revoke.clone()]
+        let before = tx.deposit_signing_digest(nonce, 1700000600)?
+        tx.calls = [revoke, grant]
+        assert before != tx.deposit_signing_digest(nonce, 1700000600)?
+        tx.calls = []
+        assert (try tx.deposit_signing_digest(nonce, 1700000600)) is .Err(.Invalid(_))
+    }
+}
+test "session revocation exposes a separate confirmation handle" {
+    provide { Registry(0), RelayStub(0), RelaySigners, FixtureSigner, BloodKeccak, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.Tasks.Deterministic } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        let w = demo_batch(.Deposit)?.wallet
+        let h = revoke_session_key_tracked(Contracts.polygon()?, w, demo_account(10)?)?
+        assert h.id is .Relayed("r/1") && h.hash.is_none()
+        // This stub confirms without a transaction hash. A registry result must never supply it.
+        assert (try wait_for_relay(h)) is .Err(.Schema(_))
+    }
+}
