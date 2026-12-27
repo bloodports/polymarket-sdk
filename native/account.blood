@@ -30,7 +30,12 @@ priv fn private_call(request: http.ClientRequest) -> polymarket.Response needs {
     polymarket.Response { status: result.status.to_u64(), body }
 }
 
-pub layer SignedReads: polymarket.AccountHttp needs { http.Client } {
+pub layer SignedReads: polymarket.AccountHttp, polymarket.ScoringHttp needs { http.Client } {
+    fn scores(body: str, timestamp_s: u64, auth: polymarket.Authorization) -> polymarket.Response fails { polymarket.Error } {
+        let req = clob_request(.Post, "/orders-scoring")?
+        let signed = signed_headers(move req, timestamp_s, auth)?
+        private_call(signed.with_json_body(body))?
+    }
     fn get(target: str, timestamp_s: u64, auth: polymarket.Authorization) -> polymarket.Response fails { polymarket.Error } {
         let request = clob_request(.Get, target)?
         private_call(signed_headers(move request, timestamp_s, auth)?)?

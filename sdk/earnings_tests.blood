@@ -1,0 +1,44 @@
+namespace polymarket
+
+priv layer EarningsStub: AccountHttp, ScoringHttp {
+    fn get(target: str, timestamp_s: u64, auth: Authorization) -> Response fails { Error } {
+        let c = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        let earning = r#"{"asset_address":"asset","asset_rate":1,"earnings":"4.2000","date":"2026-12-27","condition_id":"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","maker_address":"maker","native_earnings":"4","sponsored_earnings":0.2}"#
+        let body = match target {
+            "/order-scoring?order_id=a%2Bb" => r#"{"scoring":false}"#,
+            "/rewards/user?date=2026-12-27&signature_type=3&next_cursor=YQ%3D%3D" => "{\"next_cursor\":\"LTE=\",\"data\":[$earning]}",
+            "/rewards/user/total?date=2026-12-27&signature_type=2&sponsored=true" => "[$earning]",
+            "/rewards/user/markets?date=2026-12-27&signature_type=0&no_competition=false&order_by=volume&page_size=10&position=ASC" => "{\"next_cursor\":\"LTE=\",\"data\":[{\"condition_id\":\"$c\",\"earning_percentage\":5.5,\"earnings\":[$earning],\"maker_address\":\"maker\",\"tokens\":[],\"rewards_config\":[]}]}",
+            "/rewards/user/percentages?signature_type=1" => "{\"$c\":5.500}",
+            _ => fail .Transport("unexpected earnings route"),
+        }
+        Response { status: 200, body }
+    }
+    fn scores(body: str, timestamp_s: u64, auth: Authorization) -> Response fails { Error } {
+        if body != r#"["a\"b","b"]"# || !auth.signature.eq_str(vector("1700000000POST/orders-scoring$body")) { fail .Signing }
+        Response { status: 200, body: r#"{"a\"b":true,"b":false}"# }
+    }
+}
+test "order scoring signs the same escaped bytes it posts" {
+    provide { std.sys.Clock.Test, FixtureSigner, EarningsStub } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        assert !order_scoring("a+b")?
+        let scores = orders_scoring(["a\"b", "b"])?
+        assert scores.len() == 2 && scores[0].id == "a\"b" && scores[0].scoring && !scores[1].scoring
+        assert (try orders_scoring([])) is .Err(.Invalid(_))
+        assert (try orders_scoring([""])) is .Err(.Invalid(_))
+    }
+}
+test "account rewards preserve fractions, signature types and page limits" {
+    provide { std.sys.Clock.Test, FixtureSigner, EarningsStub } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        let date = std.time.date(2026, 12, 27)?
+        let daily = earnings_for_day(.Deposit, date, .Some("YQ=="))?
+        assert daily.items[0].value.earnings.text() == "4.2000" && daily.next.is_none()
+        assert total_earnings(.Safe, date, .Some(true))?[0].sponsored is .Some(s) && s.text() == "0.2"
+        let markets = market_earnings(.Eoa, date, no_competition: .Some(false), order_by: .Some("volume"), limit: 10, position: .Some("ASC"))?
+        assert markets.items[0].percentage.text() == "5.5"
+        assert markets.items[0].earnings[0].asset == "asset"
+        assert reward_percentages(.Proxy)?[0].percentage.text() == "5.500"
+    }
+}

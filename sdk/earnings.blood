@@ -1,0 +1,113 @@
+namespace polymarket
+
+pub fn order_scoring(id: str) -> bool needs { AccountSigner, AccountHttp, std.sys.Clock } fails { Error } {
+    if id.is_empty() { fail .Invalid("order id") }
+    let doc = document(account_read("/order-scoring", "?order_id=${component(id)}")?)?
+    boolean(doc.root(), "scoring")?
+}
+
+/// Separate capability for the sole authenticated read that posts an ID list.
+pub service ScoringHttp {
+    fn scores(body: str, timestamp_s: u64, auth: Authorization) -> Response fails { Error }
+}
+pub struct OrderScore { pub id: str, pub scoring: bool }
+pub fn orders_scoring(ids: Vec<str>) -> Vec<OrderScore> needs { AccountSigner, ScoringHttp, std.sys.Clock } fails { Error } {
+    if ids.is_empty() || ids.contains("") { fail .Invalid("order ids") }
+    let body = std.json.encode<Vec<str>>(ids)
+    let timestamp_s = seconds_now()?
+    let input = signing_input(timestamp_s, .Post, "/orders-scoring", body)?
+    let auth = AccountSigner.authorize(timestamp_s, input)?
+    let response = ScoringHttp.scores(body, timestamp_s, auth)?
+    let doc = document(account_body(move response)?)?
+    let n = doc.root()
+    if !n.is_object() { fail .Schema("scores") }
+    let it = n.fields()
+    let results: Vec<OrderScore> = []
+    while it.next(n) is .Some(kv) {
+        let id = kv.key_str()
+        let .Some(scoring) = kv.value.as_bool() else { fail .Schema("scoring") }
+        if !ids.contains(id) { fail .Schema("unexpected score") }
+        results.push(OrderScore { id, scoring })
+    }
+    results
+}
+
+pub struct Earning { pub asset: str, pub rate: Decimal, pub earnings: Decimal }
+priv fn earning(n: std.json.DocNode) -> Earning fails { Error } {
+    Earning {
+        asset: required(n, "asset_address")?, rate: amount(required(n, "asset_rate")?)?,
+        earnings: amount(required(n, "earnings")?)?,
+    }
+}
+pub struct DailyEarning { pub condition_id: ConditionId, pub date: str, pub maker: str, pub value: Earning }
+priv fn daily_earning(n: std.json.DocNode) -> DailyEarning fails { Error } {
+    DailyEarning {
+        condition_id: condition(required(n, "condition_id")?)?, date: required(n, "date")?,
+        maker: required(n, "maker_address")?, value: earning(n)?,
+    }
+}
+pub struct TotalEarning {
+    pub date: str, pub maker: str, pub value: Earning, pub native_earnings: Option<Decimal>, pub sponsored: Option<Decimal>,
+}
+priv fn total_earning(n: std.json.DocNode) -> TotalEarning fails { Error } {
+    TotalEarning {
+        date: required(n, "date")?, maker: required(n, "maker_address")?, value: earning(n)?,
+        native_earnings: optional_amount(n, "native_earnings")?, sponsored: optional_amount(n, "sponsored_earnings")?,
+    }
+}
+priv fn earnings_query(kind: WalletKind, date: std.time.Date) -> Query fails { Error } {
+    if date.year < 1 || date.year > 9999 { fail .Invalid("earnings date") }
+    let p = Query {}
+    p.add("date", std.time.format_date(date))
+    p.add("signature_type", "${kind.signature_type()}")
+    p
+}
+pub fn earnings_for_day(kind: WalletKind, date: std.time.Date, cursor: Option<str> = .None) -> Page<DailyEarning> needs { AccountSigner, AccountHttp, std.sys.Clock } fails { Error } {
+    clob_cursor(cursor)?
+    let p = earnings_query(kind, date)?
+    p.maybe("next_cursor", cursor)
+    clob_page(account_read("/rewards/user", p.suffix())?, cursor, { r => try daily_earning(r) })?
+}
+pub fn total_earnings(kind: WalletKind, date: std.time.Date, sponsored: Option<bool> = .None) -> Vec<TotalEarning> needs { AccountSigner, AccountHttp, std.sys.Clock } fails { Error } {
+    let p = earnings_query(kind, date)?
+    p.flag("sponsored", sponsored)
+    let doc = document(account_read("/rewards/user/total", p.suffix())?)?
+    collect(doc.root(), { r => try total_earning(r) })?
+}
+pub struct EarningsFilter {
+    pub no_competition: Option<bool> = .None, pub order_by: Option<str> = .None,
+    pub limit: RewardPageSize = 100, pub position: Option<str> = .None, pub cursor: Option<str> = .None,
+}
+pub struct MarketEarnings {
+    pub market: Reward, pub percentage: Decimal, pub maker: str, pub earnings: Vec<Earning>,
+}
+priv fn market_payout(n: std.json.DocNode) -> MarketEarnings fails { Error } {
+    MarketEarnings {
+        market: reward(n)?, percentage: amount(required(n, "earning_percentage")?)?,
+        maker: required(n, "maker_address")?, earnings: collect(field(n, "earnings")?, { r => try earning(r) })?,
+    }
+}
+pub fn market_earnings(kind: WalletKind, date: std.time.Date, q: EarningsFilter = EarningsFilter {}) -> Page<MarketEarnings> needs { AccountSigner, AccountHttp, std.sys.Clock } fails { Error } {
+    clob_cursor(q.cursor)?
+    let p = earnings_query(kind, date)?
+    p.flag("no_competition", q.no_competition)
+    p.maybe("order_by", q.order_by)
+    let limit: u64 = q.limit
+    p.add("page_size", "$limit")
+    p.maybe("position", q.position)
+    p.maybe("next_cursor", q.cursor)
+    clob_page(account_read("/rewards/user/markets", p.suffix())?, q.cursor, { r => try market_payout(r) })?
+}
+
+pub struct RewardShare { pub condition_id: ConditionId, pub percentage: Decimal }
+pub fn reward_percentages(kind: WalletKind) -> Vec<RewardShare> needs { AccountSigner, AccountHttp, std.sys.Clock } fails { Error } {
+    let doc = document(account_read("/rewards/user/percentages", "?signature_type=${kind.signature_type()}")?)?
+    let n = doc.root()
+    if !n.is_object() { fail .Schema("reward percentages") }
+    let it = n.fields()
+    let result: Vec<RewardShare> = []
+    while it.next(n) is .Some(kv) {
+        result.push(RewardShare { condition_id: condition(kv.key_str())?, percentage: amount(scalar(kv.value)?)? })
+    }
+    result
+}

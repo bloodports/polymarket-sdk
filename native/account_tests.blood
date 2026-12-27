@@ -26,8 +26,9 @@ test "native signed adapters keep L1 and L2 headers separate" {
             body: std.Redacted.new(data.clone()), auth: fake_authorization()?,
         }
         let _ = polymarket.AccountCommands.send(request)?
+        let _ = polymarket.ScoringHttp.scores(data, 12, a)?
         let sent = http.ClientStubCtrl.requests()
-        assert sent.len() == 3
+        assert sent.len() == 4 && sent[3].url == sent[2].url
         assert sent[0].headers.get("POLY_NONCE") == .Some("12") && !sent[0].headers.contains("POLY_API_KEY")
         assert sent[0].headers.get("POLY_SIGNATURE") == .Some("fake-wallet")
         assert sent[1].headers.get("POLY_TIMESTAMP") == .Some("10") && !sent[1].headers.contains("POLY_NONCE")
