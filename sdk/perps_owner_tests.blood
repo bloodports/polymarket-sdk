@@ -1,0 +1,146 @@
+namespace polymarket
+
+priv fn perps_owner() -> Wallet fails { Error } {
+    Wallet { signer: demo_account(1)?, funder: demo_account(3)?, kind: .Safe }
+}
+priv layer OwnerStub(mode: u64): PerpsKeyring, PerpsOwnerCommands, PerpsReads, TypedSigner, Attempts {
+    let calls: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn count() -> u64 { calls.load(.SeqCst) }
+    fn create_proxy() -> Address fails { Error } { demo_account(2)? }
+    fn has_proxy(proxy: Address) -> bool fails { Error } { proxy == demo_account(2)? && mode != 1 }
+    fn get(target: str, auth: PerpsCredentials) -> Response fails { Error } {
+        if target != "/v1/account/credentials" || auth.secret.expose() != "stub only" { fail .Signing }
+        let body = match mode {
+            2 => r#"{"address":"0x0000000000000000000000000000000000000002","keys":[]}"#,
+            3 => r#"{"address":"0x0000000000000000000000000000000000000001","keys":[]}"#,
+            4 => r#"{"address":"0x0000000000000000000000000000000000000001","keys":[{"proxy":"0x0000000000000000000000000000000000000002","expiry":1700000000000}]}"#,
+            5 => r#"{"address":"0x0000000000000000000000000000000000000001","keys":[{"proxy":"0x0000000000000000000000000000000000000002","expiry":1700000040000}]}"#,
+            _ => r#"{"address":"0x0000000000000000000000000000000000000001","keys":[{"proxy":"0x0000000000000000000000000000000000000002","expiry":1700000040000000000}]}"#,
+        }
+        Response { status: 200, body }
+    }
+    fn sign_typed_data(signer: Address, typed_data: str) -> std.Redacted<str> fails { Error } {
+        if signer != demo_account(1)? || mode == 7 { fail .Signing }
+        let doc = document(typed_data)?
+        let n = doc.root()
+        let msg = field(n, "message")?
+        let domain = field(n, "domain")?
+        if integer(domain, "chainId")? != 137 || required(domain, "name")? != "Polymarket" { fail .Signing }
+        let kind = required(n, "primaryType")?
+        if kind == "Withdraw" {
+            if integer(msg, "ts")? != 1700000000 || required(msg, "amount")? != "12345" || integer(msg, "fee")? != 0 { fail .Signing }
+            if address_field(domain, "verifyingContract")? != Contracts.polygon()?.perps_deposit_contract { fail .Signing }
+            if address_field(msg, "to")? != demo_account(3)? || address_field(msg, "account")? != signer { fail .Signing }
+        } else {
+            if integer(msg, "ts")? != 1700000000000 || typed_data.contains("unsigned") { fail .Signing }
+            if kind == "CreateProxy" {
+                if address_field(msg, "addr")? != demo_account(2)? || integer(msg, "exp")? != 1700604800000 { fail .Signing }
+            } else if kind != "Op" || required(msg, "data")?.len() != 66 { fail .Signing }
+        }
+        std.Redacted.new(EVM_FIXTURE.clone())
+    }
+    fn execute(method: Method, path: str, payload: std.Redacted<str>) -> Response fails { Error } {
+        let _ = calls.fetch_add(1, .SeqCst)
+        if mode == 6 { fail .Transport("unknown outcome") }
+        let doc = document(payload.expose())?
+        let n = doc.root()
+        if required(n, "sig")? != EVM_FIXTURE { fail .Signing }
+        let op = field(n, "op")?
+        let args = field(op, "args")?
+        let kind = required(op, "type")?
+        let response = match path {
+            "/v1/account/proxy" => {
+                if address_field(args, "proxy")? != demo_account(2)? { fail .Signing }
+                if method == .Delete {
+                    if kind != "deleteProxy" { fail .Signing }
+                    r#"{"status":"ok"}"#
+                } else {
+                    if method != .Post || kind != "createProxy" || integer(args, "expiry")? != 1700604800000 { fail .Signing }
+                    if address_field(args, "owner")? != demo_account(1)? || required(n, "label")? != "unsigned" { fail .Signing }
+                    r#"{"secret":"stub only"}"#
+                }
+            },
+            "/v1/account/withdraw" => {
+                if method != .Post || kind != "withdraw" || integer(n, "ts")? != 1700000000 { fail .Signing }
+                if wire_string(args, "amount")? != "12345" || address_field(args, "to")? != demo_account(3)? { fail .Signing }
+                r#"{"status":"ok","withdraw_id":77}"#
+            },
+            "/v1/account/internal-transfer" => {
+                if method != .Post || kind != "internalTransfer" || integer(n, "ts")? != 1700000000000 { fail .Signing }
+                if wire_string(args, "amount")? != "1.230000" || address_field(args, "to")? != demo_account(4)? { fail .Signing }
+                if required(n, "label")? != "unsigned" || args.get("label").is_some() { fail .Signing }
+                r#"{"status":"ok","transfer_id":83}"#
+            },
+            _ => fail .Transport("unexpected account command"),
+        }
+        Response { status: 200, body: response }
+    }
+}
+test "perps owner provisions, resumes and revokes an externally held proxy" {
+    let frames: Vec<str> = [AUTH_OK.clone(), SUB_OK.clone()]
+    let sent: Vec<str> = [AUTH_SENT.clone(), SUB_SENT.clone()]
+    provide { OwnerStub(0), PerpsScript(frames, sent), BloodKeccak, std.sys.Clock.Test, std.sys.Random.Fixed } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        let c = Contracts.polygon()?
+        let owner = perps_owner()?
+        let provision = CreatePerpsProxy { label: .Some("unsigned") }
+        let saved = create_perps_credentials(c, owner.signer, provision)?
+        assert saved.expires_at_ms == 1700000040000
+        let resumed = open_perps_session(c, owner, .Resume(saved.clone()))?
+        assert resumed.credentials().proxy == demo_account(2)?
+        resumed.close()
+        revoke_perps_credentials(c, owner.signer, saved.proxy)?
+        assert Attempts.count() == 2 && SocketStats.closes() == 1
+    }
+}
+test "perps proxy key ownership, account identity and server expiry must all match" {
+    for mode in 1..6 {
+        provide { OwnerStub(mode), std.sys.Clock.Test } {
+            std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+            let creds = synthetic_perps()?
+            creds.proxy = demo_account(2)?
+            let result = try validate_perps_credentials(demo_account(1)?, creds)
+            if mode == 1 { assert result is .Err(.Signing) }
+            else if mode == 5 {
+                let .Ok(saved) = result else { fail Error.Schema("expiry") }
+                assert saved.expires_at_ms == 1700000040000
+            } else { assert result is .Err(.Schema(_)) }
+        }
+    }
+}
+test "perps collateral separates owner from wallet, preserves amounts and signs the correct time units" {
+    provide { OwnerStub(0), TxStub, BloodKeccak, std.sys.Clock.Test, std.sys.Random.Fixed } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        let c = Contracts.polygon()?
+        let owner = perps_owner()?
+        let amount = Units.parse("12345")?
+        let call = Call.perps_deposit(c, owner.signer, amount)?
+        assert call.to == c.perps_deposit_contract && call.data.ends_with(address_word(owner.signer))
+        assert deposit_to_perps(c, owner, amount)?.id is .Relayed(_)
+        let eoa = Wallet { signer: demo_account(1)?, funder: demo_account(1)?, kind: .Eoa }
+        assert deposit_to_perps(c, eoa, amount)?.id is .Direct(_)
+        assert (try deposit_to_perps(c, owner, Units.parse("0")?)) is .Err(.Invalid(_))
+        assert withdraw_from_perps(c, owner, amount)? == 77
+        let request = CollateralTransfer { recipient: demo_account(4)?, amount: Decimal.parse("1.230000")?, label: .Some("unsigned") }
+        assert transfer_perps_collateral(c, owner, request)? == 83
+        assert Attempts.count() == 2 && WalletStats.calls() == 2
+    }
+}
+test "perps transfer validation and signing failures never retry or submit on missing authorization" {
+    for mode in [6u64, 7u64] {
+        provide { OwnerStub(mode), BloodKeccak, std.sys.Clock.Test, std.sys.Random.Fixed } {
+            std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+            let c = Contracts.polygon()?
+            let owner = perps_owner()?
+            let q = CollateralTransfer { recipient: demo_account(1)?, amount: amount("1")? }
+            assert (try transfer_perps_collateral(c, owner, q)) is .Err(.Invalid(_))
+            q.recipient = demo_account(4)?
+            q.label = .Some("ééééééééééééééééééééééééééééééééé")
+            assert (try transfer_perps_collateral(c, owner, q)) is .Err(.Invalid(_))
+            q.label = .None
+            let result = try transfer_perps_collateral(c, owner, q)
+            if mode == 7 { assert result is .Err(.Signing) && Attempts.count() == 0 }
+            else { assert result is .Err(.Transport(_)) && Attempts.count() == 1 }
+        }
+    }
+}

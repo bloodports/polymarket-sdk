@@ -3,7 +3,7 @@ namespace polymarket
 // Public synthetic identities only. Scripted messages exercise the real
 // session loop, including data arriving between a send and its response.
 priv fn synthetic_perps() -> PerpsCredentials fails { Error } {
-    PerpsCredentials { proxy: demo_account(1)?, secret: std.Redacted.new("stub only"), expires_at: 1700100000 }
+    PerpsCredentials { proxy: demo_account(1)?, secret: std.Redacted.new("stub only"), expires_at_ms: 1700100000 }
 }
 priv const FAKE_BALANCE: str = r#"{"asset":"USDC","balance":"100.00000000000000001","value":"98.700"}"#
 priv const AUTH_OK: str = r#"{"id":1,"data":{"status":"ok"}}"#
@@ -47,7 +47,7 @@ test "perps session authenticates once and surfaces sequence gaps and resync" {
     ]
     let sent: Vec<str> = [AUTH_SENT.clone(), SUB_SENT.clone(), r#""chs":["builderFills"]"#, r#""type":"ping""#]
     provide { PerpsScript(frames, sent), PerpsAccountStub, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.Tasks.Deterministic } {
-        let s = open_perps_session(137, synthetic_perps()?, builder_fills: true)?
+        let s = connect_perps(137, synthetic_perps()?, builder_fills: true)?
         s.connect()?
         assert !s.closed() && s.credentials().proxy == demo_account(1)?
         let .Some(.Update(meta, .Balance(b))) = s.next()? else { fail Error.Schema("balance") }
@@ -78,7 +78,7 @@ test "perps session bounds its queue and authenticates a fresh socket after EOF"
     ]
     let sent: Vec<str> = [AUTH_SENT.clone(), SUB_SENT.clone(), AUTH_SENT.clone(), SUB_SENT.clone()]
     provide { PerpsScript(frames, sent), PerpsAccountStub, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.Tasks.Deterministic } {
-        let s = open_perps_session(137, synthetic_perps()?, capacity: 1)?
+        let s = connect_perps(137, synthetic_perps()?, capacity: 1)?
         defer s.close()
         assert s.dropped_events() == 1
         let .Some(.Update(info, _)) = s.next()? else { fail Error.Schema("queue") }
@@ -91,7 +91,7 @@ test "perps session bounds its queue and authenticates a fresh socket after EOF"
 test "perps session rejects malformed or refused authentication and cleans up" {
     for msg in [r#"{"id":1,"data":{"status":"err","error":"redact me"}}"#, "timeout", "malformed"] {
         provide { PerpsScript([msg.clone()], [AUTH_SENT.clone()]), PerpsAccountStub, std.sys.Clock.Test } {
-            let opened = try open_perps_session(137, synthetic_perps()?)
+            let opened = try connect_perps(137, synthetic_perps()?)
             if msg == "timeout" { assert opened is .Err(.Timeout(_)) }
             else if msg == "malformed" { assert opened is .Err(.Schema(_)) }
             else { assert opened is .Err(.PerpsRejected(.Other)) }

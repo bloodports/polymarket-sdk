@@ -26,7 +26,7 @@ test "perps placement correlates event before or after ack without consuming use
         let sent: Vec<str> = [AUTH_SENT.clone(), SUB_SENT.clone(), r#""grp":"order""#, r#""buy":true,"qty":"0""#, r#""exp":1700000009000"#]
         provide { PerpsScript(frames, sent), PerpsAccountStub, std.sys.Clock.Test, std.sys.Random.Fixed, BloodKeccak, ProxySigner, std.tasks.Tasks.Deterministic } {
             std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
-            let s = open_perps_session(137, synthetic_perps()?)?
+            let s = connect_perps(137, synthetic_perps()?)?
             defer s.close()
             let entry = s.place_order(sample_entry()?, .Some(exit_pair()?))?
             assert entry.order.id == 21 && entry.order.filled.text() == "1.50"
@@ -56,7 +56,7 @@ test "perps command loss and event timeout never replay a write" {
         let sent: Vec<str> = [AUTH_SENT.clone(), SUB_SENT.clone(), "createOrders"]
         provide { PerpsScript(frames, sent), PerpsAccountStub, std.sys.Clock.Test, std.sys.Random.Fixed, BloodKeccak, ProxySigner } {
             std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
-            let s = open_perps_session(137, synthetic_perps()?)?
+            let s = connect_perps(137, synthetic_perps()?)?
             defer s.close()
             let result = try s.place_order(sample_entry()?)
             if mode == 0 { assert result is .Err(.Transport(_)) && SocketStats.closes() == 1 }
@@ -78,7 +78,7 @@ test "perps leverage matches each instrument and margin distinguishes request re
     let sent: Vec<str> = [AUTH_SENT.clone(), SUB_SENT.clone(), "updateLeverage", "updateLeverages", "updateLeverages", "updateMargin", "updateMargin"]
     provide { PerpsScript(frames, sent), PerpsAccountStub, std.sys.Clock.Test, std.sys.Random.Fixed, BloodKeccak, ProxySigner } {
         std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
-        let s = open_perps_session(137, synthetic_perps()?)?
+        let s = connect_perps(137, synthetic_perps()?)?
         defer s.close()
         let first = Leverage { instrument_id: 7, value: 5, cross: true }
         assert s.update_leverage(first)?.value == 5
@@ -102,7 +102,7 @@ test "perps cancellation retries only in flight orders and retains earlier resul
         let sent: Vec<str> = [AUTH_SENT.clone(), SUB_SENT.clone(), "[11,22,33,44]", "[22,44]"]
         provide { PerpsScript(frames, sent), PerpsAccountStub, std.sys.Clock.Test, std.sys.Random.Fixed, BloodKeccak, ProxySigner, std.tasks.Tasks.Deterministic } {
             std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
-            let s = open_perps_session(137, synthetic_perps()?)?
+            let s = connect_perps(137, synthetic_perps()?)?
             defer s.close()
             let report = s.cancel_orders([.Exchange(11), .Exchange(22), .Exchange(33), .Exchange(44)])?
             assert report.attempts == 2 && SocketStats.sends() == 4
@@ -130,7 +130,7 @@ test "perps cancel accepts client ids and respects retry budget, expiry and malf
     let sent: Vec<str> = [AUTH_SENT.clone(), SUB_SENT.clone(), "cancelOrdersCOID", "[5]", "[5]", "[5]", "[5]"]
     provide { PerpsScript(frames, sent), PerpsAccountStub, std.sys.Clock.Test, std.sys.Random.Fixed, BloodKeccak, ProxySigner, std.tasks.Tasks.Deterministic } {
         std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
-        let s = open_perps_session(137, synthetic_perps()?)?
+        let s = connect_perps(137, synthetic_perps()?)?
         defer s.close()
         let x = s.cancel_order(.Client(ClientOrderId.parse(SAMPLE_COID)?), max_attempts: 1)?
         assert x.results.error == .Some("order_in_flight") && x.attempts == 1

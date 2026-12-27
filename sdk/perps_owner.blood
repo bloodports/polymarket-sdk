@@ -1,0 +1,92 @@
+namespace polymarket
+
+/// An external signer creates or resolves a proxy key and keeps it outside
+/// the SDK. TypedSigner must route commands by the requested signing address.
+pub service PerpsKeyring {
+    fn create_proxy() -> Address fails { Error }
+    fn has_proxy(proxy: Address) -> bool fails { Error }
+}
+/// Owner operations have no POLYMARKET-PROXY or POLYMARKET-SECRET headers.
+/// Commands are not replayable, even on an ambiguous transport failure.
+pub service PerpsOwnerCommands {
+    fn execute(method: Method, path: str, payload: std.Redacted<str>) -> Response fails { Error }
+}
+pub struct CreatePerpsProxy {
+    pub expires_in_ms: u64 = 604800000, pub label: Option<str> = .None,
+}
+pub enum PerpsAccess { Create(CreatePerpsProxy), Resume(PerpsCredentials) }
+pub struct ProxyRegistration {
+    pub chain_id: u64, pub owner: Address, pub proxy: Address, pub stamp: PerpsStamp, pub expiry_ms: u64,
+}
+priv const REGISTER_FIELDS: str = r#"[{"name":"addr","type":"address"},{"name":"exp","type":"uint64"},{"name":"salt","type":"uint64"},{"name":"ts","type":"uint64"}]"#
+pub fn ProxyRegistration.typed_data(q: ProxyRegistration) -> str {
+    let domain = "{\"chainId\":${q.chain_id},\"name\":\"Polymarket\",\"version\":\"1\"}"
+    let msg = "{\"addr\":\"${q.proxy.text()}\",\"exp\":\"${q.expiry_ms}\",\"salt\":\"${q.stamp.salt}\",\"ts\":\"${q.stamp.timestamp_ms}\"}"
+    let types = "{\"EIP712Domain\":$PERPS_DOMAIN_FIELDS,\"CreateProxy\":$REGISTER_FIELDS}"
+    "{\"domain\":$domain,\"message\":$msg,\"primaryType\":\"CreateProxy\",\"types\":$types}"
+}
+priv fn with_perps_label(raw: std.Redacted<str>, label: Option<str>) -> std.Redacted<str> {
+    let .Some(s) = label else { return raw.clone() }
+    let body = raw.expose()
+    std.Redacted.new("${body[0..body.len() - 1]},\"label\":${std.json.encode(s)}}")
+}
+priv fn owner_payload(signer: Address, typed: str, op: str, salt: u32, timestamp: u64) -> std.Redacted<str> needs { TypedSigner } fails { Error } {
+    let sig = TypedSigner.sign_typed_data(signer, typed)?
+    check_signature(sig)?
+    std.Redacted.new("{\"op\":$op,\"salt\":$salt,\"sig\":\"${sig.expose()}\",\"ts\":$timestamp}")
+}
+priv fn owner_command(method: Method, path: str, payload: std.Redacted<str>) -> str needs { PerpsOwnerCommands } fails { Error } {
+    account_body(PerpsOwnerCommands.execute(method, path, payload)?)?
+}
+pub fn validate_perps_credentials(owner: Address, credentials: PerpsCredentials) -> PerpsCredentials needs { PerpsKeyring, PerpsReads, std.sys.Clock } fails { Error } {
+    if credentials.secret.expose().is_empty() || credentials.expires_at_ms == 0 { fail .Invalid("perps credentials") }
+    if !PerpsKeyring.has_proxy(credentials.proxy)? { fail .Signing }
+    let response = PerpsReads.get("/v1/account/credentials", credentials)?
+    let doc = document(account_body(move response)?)?
+    if !same_address(address_field(doc.root(), "address")?, owner) { fail .Schema("perps credential owner") }
+    let keys = field(doc.root(), "keys")?
+    let it = array(keys)?
+    while it.next(keys) is .Some(k) {
+        if !same_address(address_field(k, "proxy")?, credentials.proxy) { continue }
+        // The server currently returns nanoseconds. Also accept milliseconds.
+        let expiry = integer(k, "expiry")?
+        let expires_at_ms = if expiry > 9007199254740991 { expiry / 1000000 } else { expiry }
+        if expires_at_ms <= now_ms()? { fail .Schema("expired perps credentials") }
+        return PerpsCredentials { proxy: credentials.proxy.clone(), secret: credentials.secret.clone(), expires_at_ms }
+    }
+    fail .Schema("perps proxy missing")
+}
+pub fn create_perps_credentials(c: Contracts, owner: Address, request: CreatePerpsProxy = CreatePerpsProxy {}) -> PerpsCredentials needs { PerpsKeyring, PerpsOwnerCommands, PerpsReads, TypedSigner, std.sys.Clock, std.sys.Random } fails { Error } {
+    let stamp = PerpsStamp.fresh()?
+    if c.chain_id == 0 || request.label == .Some("") || request.expires_in_ms == 0 || request.expires_in_ms > 9007199254740991 - stamp.timestamp_ms {
+        fail .Invalid("perps proxy request")
+    }
+    let proxy = PerpsKeyring.create_proxy()?
+    if same_address(owner, proxy) { fail .Invalid("perps proxy address must be distinct") }
+    let expires_at_ms = stamp.timestamp_ms + request.expires_in_ms
+    let q = ProxyRegistration { chain_id: c.chain_id, owner: owner.clone(), proxy: proxy.clone(), stamp, expiry_ms: expires_at_ms }
+    let args = "{\"expiry\":$expires_at_ms,\"owner\":\"${owner.text()}\",\"proxy\":\"${proxy.text()}\"}"
+    let op = "{\"args\":$args,\"type\":\"createProxy\"}"
+    let signed = owner_payload(owner, q.typed_data(), op, stamp.salt, stamp.timestamp_ms)?
+    let body = owner_command(.Post, "/v1/account/proxy", with_perps_label(signed, request.label))?
+    let doc = document(body)?
+    let secret = std.Redacted.new(wire_string(doc.root(), "secret")?)
+    validate_perps_credentials(owner, PerpsCredentials { proxy, secret, expires_at_ms })?
+}
+/// Use this entry point to provision a new proxy or resume a saved proxy.
+/// A failed socket handshake never retries provisioning.
+pub fn open_perps_session(c: Contracts, wallet: Wallet, access: PerpsAccess, options: PerpsSessionOptions = PerpsSessionOptions {}) -> PerpsSession needs { PerpsKeyring, PerpsOwnerCommands, PerpsReads, TypedSigner, SessionSocket, std.sys.Clock, std.sys.Random } fails { Error } {
+    if options.capacity == 0 || c.chain_id == 0 { fail .Invalid("perps session options") }
+    let credentials = match access {
+        .Create(q) => create_perps_credentials(c, wallet.signer, q)?,
+        .Resume(saved) => validate_perps_credentials(wallet.signer, saved)?,
+    }
+    connect_perps(c.chain_id, credentials, options)?
+}
+pub fn revoke_perps_credentials(c: Contracts, owner: Address, proxy: Address) needs { PerpsOwnerCommands, TypedSigner, EthereumHash, std.sys.Clock, std.sys.Random } fails { Error } {
+    let args = OpObject {}
+    op_field(mut args, "proxy", op_text(proxy.text()))
+    let op = perps_command("deleteProxy", op_object(args))
+    let body = op.signed(c.chain_id, owner, PerpsStamp.fresh()?)?
+    perps_ok(owner_command(.Delete, "/v1/account/proxy", body)?)?
+}

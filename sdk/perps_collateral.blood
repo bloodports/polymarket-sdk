@@ -1,0 +1,66 @@
+namespace polymarket
+
+pub fn Call.perps_deposit(c: Contracts, owner: Address, amount: Units) -> Call needs { EthereumHash } fails { Error } {
+    if amount.is_zero() { fail .Invalid("perps deposit amount") }
+    let args = "${address_word(c.collateral_token)}${word(amount.value)}${address_word(owner)}"
+    encode_call(c.perps_deposit_contract, "deposit(address,uint256,address)", args)
+}
+pub fn deposit_to_perps(c: Contracts, wallet: Wallet, amount: Units, metadata: Option<str> = .None) -> TransactionHandle needs { EthereumHash, WalletExecution } fails { Error } {
+    let call = Call.perps_deposit(c, wallet.signer, amount)?
+    let label = metadata ?? "Deposit ${amount.text()} of ${c.collateral_token.text()} to Perps"
+    execute_calls(c, wallet, [call], label)?
+}
+
+pub struct CollateralTransfer { pub recipient: Address, pub amount: Decimal, pub label: Option<str> = .None }
+/// Label is unsigned metadata. The signed tuple covers exactly account,
+/// token, amount and recipient. Never retry a transfer after an unknown result.
+pub fn PerpsOp.internal_transfer(c: Contracts, wallet: Wallet, q: CollateralTransfer) -> PerpsOp fails { Error } {
+    if wallet.session_key || same_address(q.recipient, wallet.signer) { fail .Invalid("perps collateral owner or recipient") }
+    if q.amount.normalized() == "0" { fail .Invalid("positive collateral amount") }
+    if q.label is .Some(label) {
+        if label.is_empty() || label.len() > 64 { fail .Invalid("transfer label must contain 1 to 64 UTF-8 bytes") }
+    }
+    let args = OpObject {}
+    op_field(mut args, "account", op_text(wallet.signer.text()))
+    op_field(mut args, "token", op_text(c.collateral_token.text()))
+    op_field(mut args, "amount", op_text(q.amount.text()))
+    op_field(mut args, "to", op_text(q.recipient.text()))
+    perps_command("internalTransfer", op_object(args))
+}
+pub fn transfer_perps_collateral(c: Contracts, wallet: Wallet, q: CollateralTransfer) -> u64 needs { PerpsOwnerCommands, EthereumHash, TypedSigner, std.sys.Clock, std.sys.Random } fails { Error } {
+    let op = PerpsOp.internal_transfer(c, wallet, q)?
+    let raw = op.signed(c.chain_id, wallet.signer, PerpsStamp.fresh()?)?
+    let body = owner_command(.Post, "/v1/account/internal-transfer", with_perps_label(raw, q.label))?
+    perps_ok(body)?
+    let doc = document(body)?
+    integer(doc.root(), "transfer_id")?
+}
+
+/// Unlike collateral transfers and proxy registration, the Withdraw
+/// message and its HTTP envelope carry seconds. The fee is always zero.
+pub struct PerpsWithdrawalRequest {
+    pub chain_id: u64, pub contract: Address, pub token: Address, pub owner: Address, pub to: Address,
+    pub amount: Units, pub salt: u32, pub timestamp_s: u64,
+}
+priv const WITHDRAW_FIELDS: str = r#"[{"name":"account","type":"address"},{"name":"token","type":"address"},{"name":"amount","type":"uint256"},{"name":"fee","type":"uint256"},{"name":"to","type":"address"},{"name":"salt","type":"uint64"},{"name":"ts","type":"uint64"}]"#
+pub fn PerpsWithdrawalRequest.typed_data(q: PerpsWithdrawalRequest) -> str {
+    let domain = domain_json("Polymarket", "1", q.chain_id, q.contract)
+    let msg = "{\"account\":\"${q.owner.text()}\",\"amount\":\"${q.amount.text()}\",\"fee\":\"0\",\"salt\":\"${q.salt}\",\"token\":\"${q.token.text()}\",\"to\":\"${q.to.text()}\",\"ts\":\"${q.timestamp_s}\"}"
+    typed_data_json(domain: domain, message: msg, primary: "Withdraw", fields: "\"Withdraw\":$WITHDRAW_FIELDS")
+}
+pub fn withdraw_from_perps(c: Contracts, wallet: Wallet, amount: Units) -> u64 needs { PerpsOwnerCommands, TypedSigner, std.sys.Clock, std.sys.Random } fails { Error } {
+    if amount.is_zero() { fail .Invalid("perps withdrawal amount") }
+    let stamp = PerpsStamp.fresh()?
+    let q = PerpsWithdrawalRequest {
+        chain_id: c.chain_id, contract: c.perps_deposit_contract.clone(), token: c.collateral_token.clone(),
+        owner: wallet.signer.clone(), to: wallet.funder.clone(), amount,
+        salt: stamp.salt, timestamp_s: stamp.timestamp_ms / 1000,
+    }
+    let args = "{\"account\":\"${q.owner.text()}\",\"token\":\"${q.token.text()}\",\"amount\":\"${amount.text()}\",\"to\":\"${q.to.text()}\"}"
+    let op = "{\"type\":\"withdraw\",\"args\":$args}"
+    let signed = owner_payload(q.owner, q.typed_data(), op, q.salt, q.timestamp_s)?
+    let body = owner_command(.Post, "/v1/account/withdraw", signed)?
+    perps_ok(body)?
+    let doc = document(body)?
+    integer(doc.root(), "withdraw_id")?
+}

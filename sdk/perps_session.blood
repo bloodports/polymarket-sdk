@@ -199,7 +199,7 @@ pub fn PerpsSession.connect(mut s: PerpsSession) needs { SessionSocket, PerpsRea
     }
     open_private_socket(mut s, s.counter != 0)?
 }
-pub fn open_perps_session(chain_id: u64, credentials: PerpsCredentials, options: PerpsSessionOptions = PerpsSessionOptions {}) -> PerpsSession needs { SessionSocket, PerpsReads, std.sys.Clock } fails { Error } {
+pub fn connect_perps(chain_id: u64, credentials: PerpsCredentials, options: PerpsSessionOptions = PerpsSessionOptions {}) -> PerpsSession needs { SessionSocket, PerpsReads, std.sys.Clock } fails { Error } {
     let s = PerpsSession.new(chain_id, credentials, options)?
     s.connect()?
     s

@@ -116,7 +116,7 @@ test "perps builder receipts pin the report window and use only the continuation
 test "perps builder attribution takes the lower cap then updates approval version and revokes" {
     provide { PerpsScript([AUTH_OK.clone(), SUB_OK.clone()], [AUTH_SENT.clone(), SUB_SENT.clone()]), PerpsAccountStub, std.sys.Clock.Test, std.sys.Random.Fixed, BloodKeccak, ProxySigner } {
         std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
-        let s = open_perps_session(137, synthetic_perps()?, builder: .Resolve(demo_account(2)?))?
+        let s = connect_perps(137, synthetic_perps()?, builder: .Resolve(demo_account(2)?))?
         defer s.close()
         let .Some(terms) = s.builder_attribution() else { fail Error.Schema("terms") }
         assert terms.fee_rate.text() == "0.0008"
