@@ -1,0 +1,137 @@
+namespace polymarket
+
+/// Empty markets means all user markets. Identifiers are compared
+/// case-insensitively and only the initial frame carries credentials.
+pub struct UserSubscription { priv markets: Vec<str> }
+pub fn UserSubscription.new(markets: Vec<ConditionId> = []) -> UserSubscription {
+    let ids: Vec<str> = []
+    for market in markets {
+        let id = std.text.lower(market.text())
+        if !ids.contains(id) { ids.push(id) }
+    }
+    UserSubscription { markets: ids }
+}
+priv fn socket_auth(keys: Credentials) -> str fails { Error } {
+    if keys.key.expose().is_empty() || keys.secret.expose().is_empty() || keys.passphrase.expose().is_empty() { fail .Signing }
+    let key = std.json.encode<str>(keys.key.expose())
+    let secret = std.json.encode<str>(keys.secret.expose())
+    let passphrase = std.json.encode<str>(keys.passphrase.expose())
+    "{\"apiKey\":$key,\"secret\":$secret,\"passphrase\":$passphrase}"
+}
+pub fn UserSubscription.initial(q: UserSubscription, keys: Credentials) -> std.Redacted<str> fails { Error } {
+    let body = "{\"auth\":${socket_auth(keys)?},\"type\":\"user\""
+    if !q.markets.is_empty() { body.push(",\"markets\":${std.json.encode(q.markets)}") }
+    body.push("}")
+    std.Redacted.new(move body)
+}
+pub fn UserSubscription.update(q: UserSubscription, subscribe: bool) -> str fails { Error } {
+    if q.markets.is_empty() { fail .Invalid("user delta needs named markets") }
+    let op = if subscribe { "subscribe" } else { "unsubscribe" }
+    "{\"operation\":\"$op\",\"markets\":${std.json.encode(q.markets)}}"
+}
+pub fn UserSubscription.matches(q: UserSubscription, event: UserEvent) -> bool {
+    q.markets.is_empty() || q.markets.contains(std.text.lower(event.condition_id.text()))
+}
+pub enum UserOrderAction { Placement, Update, Cancellation, Unknown(str) }
+pub struct UserOrder {
+    pub action: UserOrderAction, pub owner: Option<str>, pub original_size: Decimal, pub size_matched: Decimal,
+    pub associate_trades: Vec<str>, pub created_at: Option<std.time.Timestamp>, pub expires_at: Option<std.time.Timestamp>,
+    pub order_type: Option<str>, pub status: Option<str>,
+}
+pub struct UserMaker {
+    pub order_id: str, pub owner: str, pub maker: Option<str>, pub matched: Decimal, pub price: Price,
+    pub fee_bps: Option<Decimal>, pub asset_id: AssetId, pub outcome: Option<str>, pub outcome_index: Option<u64>,
+    pub side: TradeSide,
+}
+pub struct UserTrade {
+    pub taker_order_id: str, pub size: Decimal, pub fee_bps: Option<Decimal>, pub status: str,
+    pub matched_at: Option<std.time.Timestamp>, pub updated_at: Option<std.time.Timestamp>, pub owner: Option<str>,
+    pub transaction_hash: Option<str>, pub bucket: Option<u64>, pub maker_orders: Vec<UserMaker>, pub trader_side: Option<str>,
+}
+pub enum UserUpdate { Order(UserOrder), Trade(UserTrade) }
+pub struct UserEvent {
+    pub id: str, pub condition_id: ConditionId, pub asset_id: AssetId, pub owner: str, pub side: TradeSide,
+    pub price: Price, pub outcome: Option<str>, pub maker: Option<str>, pub timestamp_ms: u64,
+    pub update: UserUpdate,
+}
+priv fn user_maker(n: std.json.DocNode) -> UserMaker fails { Error } {
+    UserMaker {
+        order_id: required(n, "order_id")?, owner: required(n, "owner")?, maker: optional(n, "maker_address")?,
+        matched: amount(required(n, "matched_amount")?)?, price: price(required(n, "price")?)?,
+        fee_bps: optional_amount(n, "fee_rate_bps")?, asset_id: exchange_asset(n)?, outcome: optional(n, "outcome")?,
+        outcome_index: optional_uint(n, "outcome_index")?, side: trade_side(std.text.upper(required(n, "side")?)),
+    }
+}
+priv fn user_time(n: std.json.DocNode, key: str) -> Option<std.time.Timestamp> fails { Error } {
+    let .Some(s) = nonempty(n, key)? else { return .None }
+    if key == "expiration" && s == "0" { return .None }
+    .Some(clob_time(s)?)
+}
+priv fn user_order(n: std.json.DocNode) -> UserOrder fails { Error } {
+    let action: UserOrderAction = match required(n, "type")? {
+        "PLACEMENT" => .Placement, "UPDATE" => .Update, "CANCELLATION" => .Cancellation, other => .Unknown(other.clone()),
+    }
+    UserOrder {
+        action, owner: optional(n, "order_owner")?, original_size: amount(required(n, "original_size")?)?,
+        size_matched: amount(required(n, "size_matched")?)?, associate_trades: children(n, "associate_trades", { v => try scalar(v) })?,
+        created_at: user_time(n, "created_at")?, expires_at: user_time(n, "expiration")?,
+        order_type: optional(n, "order_type")?, status: optional(n, "status")?,
+    }
+}
+priv fn user_trade(n: std.json.DocNode) -> UserTrade fails { Error } {
+    if required(n, "type")? != "TRADE" { fail .Schema("user trade type") }
+    let matched_at = user_time(n, "match_time_micro")?
+    if matched_at.is_none() { matched_at = user_time(n, "match_time")? }
+    if matched_at.is_none() { matched_at = user_time(n, "matchtime")? }
+    UserTrade {
+        taker_order_id: required(n, "taker_order_id")?, size: amount(required(n, "size")?)?,
+        fee_bps: optional_amount(n, "fee_rate_bps")?, status: required(n, "status")?, matched_at,
+        updated_at: user_time(n, "last_update")?, owner: optional(n, "trade_owner")?,
+        transaction_hash: optional(n, "transaction_hash")?, bucket: optional_uint(n, "bucket_index")?,
+        maker_orders: children(n, "maker_orders", { row => try user_maker(row) })?, trader_side: optional(n, "trader_side")?,
+    }
+}
+priv fn user_event(n: std.json.DocNode) -> Option<UserEvent> fails { Error } {
+    let update: UserUpdate = match optional(n, "event_type")? {
+        .Some("order") => .Order(user_order(n)?),
+        .Some("trade") => .Trade(user_trade(n)?),
+        _ => return .None,
+    }
+    .Some(UserEvent {
+        id: required(n, "id")?, condition_id: condition(required(n, "market")?)?, asset_id: exchange_asset(n)?,
+        owner: required(n, "owner")?, side: trade_side(std.text.upper(required(n, "side")?)),
+        price: price(required(n, "price")?)?, outcome: optional(n, "outcome")?, maker: optional(n, "maker_address")?,
+        timestamp_ms: integer(n, "timestamp")?, update,
+    })
+}
+pub fn UserSubscription.decode(q: UserSubscription, text: str) -> Vec<UserEvent> fails { Error } {
+    let doc = document(text)?
+    let root = doc.root()
+    let events: Vec<UserEvent> = []
+    if root.is_array() {
+        let rows = array(root)?
+        while rows.next(root) is .Some(row) {
+            if user_event(row)? is .Some(event) && q.matches(event) { events.push(event.clone()) }
+        }
+    } else if user_event(root)? is .Some(event) && q.matches(event) { events.push(event.clone()) }
+    events
+}
+
+pub struct SportsResult {
+    pub game_id: u64, pub sportradar_id: Option<str>, pub slug: Option<str>, pub league: str,
+    pub home_team: Option<str>, pub away_team: Option<str>, pub status: str, pub live: bool,
+    pub ended: bool, pub score: str, pub period: Option<str>, pub elapsed: Option<str>,
+    pub finished_ms: Option<u64>, pub turn: Option<str>,
+}
+pub fn SportsResult.decode(text: str) -> SportsResult fails { Error } {
+    let doc = document(text)?
+    let n = doc.root()
+    let finished_ms = optional_uint(n, "finishedTimestamp")?
+    if finished_ms.is_none() { finished_ms = optional_uint(n, "finished_timestamp")? }
+    SportsResult {
+        game_id: integer(n, "gameId")?, sportradar_id: optional(n, "sportradarGameId")?, slug: optional(n, "slug")?,
+        league: wire_string(n, "leagueAbbreviation")?, home_team: optional(n, "homeTeam")?, away_team: optional(n, "awayTeam")?,
+        status: wire_string(n, "status")?, live: boolean(n, "live")?, ended: boolean(n, "ended")?, score: wire_string(n, "score")?,
+        period: optional(n, "period")?, elapsed: optional(n, "elapsed")?, finished_ms, turn: optional(n, "turn")?,
+    }
+}

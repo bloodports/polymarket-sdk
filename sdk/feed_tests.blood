@@ -1,0 +1,67 @@
+namespace polymarket
+
+test "user feed filters conditions and preserves cancellation reasons and microsecond timestamps" {
+    let c = ConditionId.parse(BUILDER_A)?
+    let q = UserSubscription.new([c.clone(), c.clone()])
+    let scoped = q.initial(rfq_creds())?
+    let doc = document(scoped.expose())?
+    assert required(field(doc.root(), "auth")?, "apiKey")? == "local-key"
+    assert field(doc.root(), "markets")?.len() == 1
+    let all = UserSubscription.new()
+    assert !all.initial(rfq_creds())?.expose().contains("markets")
+    assert q.update(false)?.contains("unsubscribe") && (try all.update(true)).is_err()
+    let frames = r#"[{"asset_id":"1","market":"0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","id":"opaque","side":"buy","price":"0.51","owner":"test","timestamp":"1700000000123","event_type":"order","type":"CANCELLATION","status":"CANCELED_CUSTOM_REASON","original_size":"10","size_matched":"1.30000","expiration":"0","created_at":"1700000000","associate_trades":["t1"]},{"event_type":"future"},{"asset_id":"1","market":"0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","id":"opaque","side":"buy","price":"0.51","owner":"test","timestamp":"1700000000123","event_type":"trade","type":"TRADE","taker_order_id":"t","size":"2.00","fee_rate_bps":"0.1","status":"MATCHED","match_time_micro":"1700000000123456","match_time":"1700000000","maker_orders":[{"order_id":"m","owner":"other","matched_amount":"2","price":"0.49","asset_id":"9","outcome_index":1,"side":"sell"}]}]"#
+    let events = q.decode(frames)?
+    assert events.len() == 2 && events[0].timestamp_ms == 1700000000123
+    let .Order(order) = events[0].update else { fail Error.Schema("order") }
+    assert order.action is .Cancellation && order.status == .Some("CANCELED_CUSTOM_REASON")
+    assert order.size_matched.text() == "1.30000" && order.expires_at.is_none()
+    assert order.associate_trades[0] == "t1"
+    let .Trade(trade) = events[1].update else { fail Error.Schema("trade") }
+    assert trade.maker_orders[0].outcome_index == .Some(1) && trade.maker_orders[0].price.text() == "0.49"
+    let .Some(matched) = trade.matched_at else { fail Error.Schema("match timestamp") }
+    assert matched.ns == 1700000000123456000
+    let other = UserSubscription.new([ConditionId.parse("0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")?])
+    assert other.decode(frames)?.is_empty()
+}
+test "sports results accept both completion timestamp fields without conflating null with zero" {
+    let reply = SportsResult.decode(r#"{"gameId":7,"leagueAbbreviation":"NHL","status":"FINAL","live":false,"ended":true,"score":"2-1","finishedTimestamp":null,"finished_timestamp":1700000000000}"#)?
+    assert reply.finished_ms == .Some(1700000000000) && reply.ended && reply.score == "2-1"
+    assert reply.period.is_none() && reply.away_team.is_none()
+}
+test "public perps channel selection coalesces global feeds and validates streaming intervals" {
+    let q = PerpsSubscription.new([.Trades(7), .Trades(7), .Statistics(.Some(1)), .Statistics(.None), .Tickers(.None), .Tickers(.Some(3))])?
+    assert q.frame(1, true)? == r#"{"id":1,"req":"sub","chs":["trades::7","statistics::all","tickers::all"]}"#
+    assert q.frame(2, false)?.contains("unsub")
+    assert (try q.frame(0, true)) is .Err(.Invalid(_))
+    assert (try PerpsSubscription.new([.Candles(7, .Second)])) is .Err(.Invalid(_))
+    assert q.decode(r#"{"id":1,"data":{"status":"ok"}}"#)?.is_none()
+    assert q.decode(event_frame("trades::9", 1, "[]"))?.is_none()
+    let trade = r#"[{"tid":91,"iid":7,"side":"short","qty":"1.0","p":"62250.10000","ts":32,"hash":"0x"}]"#
+    let .Some(t) = q.decode(event_frame("trades::7", 9, trade))? else { fail Error.Schema("trades") }
+    let .Trades(rows) = t.data else { fail Error.Schema("trades") }
+    assert rows[0].hash.is_none() && !rows[0].settlement && rows[0].price.text() == "62250.10000"
+    let ticker = r#"{"iid":7,"idx":"10","mark":"11","last":"10","mid":"10.5","oi":"101","fr":"-0.01","nxf":4000}"#
+    let .Some(tick) = q.decode(event_frame("tickers::all", 4, ticker))? else { fail Error.Schema("ticker") }
+    let .Ticker(v) = tick.data else { fail Error.Schema("ticker") }
+    assert v.funding_rate.text() == "-0.01" && tick.info.event_ms.is_none()
+    let stat = r#"{"iid":2,"vol":"100","open":"99","klines":[]}"#
+    let .Some(st) = q.decode(event_frame("statistics::all", 1, stat))? else { fail Error.Schema("statistics") }
+    assert st.data is .Statistics(_)
+}
+test "perps depth quote and candle streams carry the instrument, sequence and horizon" {
+    let q = PerpsSubscription.new([.Book(7), .BestBidAsk(7), .Candles(7, .Minute)])?
+    let depth = r#"{"ch":"book::7","ts":5,"ets":3,"sq":7,"data":{"b":[["50.0001","2.1"]],"a":[]}}"#
+    let .Some(e) = q.decode(depth)? else { fail Error.Schema("book") }
+    assert e.info.event_ms == .Some(3)
+    let .Book(book) = e.data else { fail Error.Schema("depth") }
+    assert book.sequence == 7 && book.instrument_id == 7 && book.bids[0].quantity.text() == "2.1"
+    let quote = r#"{"iid":7,"bp":"50.0001","bq":"2.1","ap":"51","aq":"1.5"}"#
+    let .Some(bbo) = q.decode(event_frame("bbo::7", 2, quote))? else { fail Error.Schema("BBO") }
+    let .BestBidAsk(b) = bbo.data else { fail Error.Schema("quote") }
+    assert b.ask.text() == "51" && b.bid.text() == "50.0001"
+    let candles = r#"[[0,"100","105","98.1","101","900",25]]"#
+    let .Some(bar) = q.decode(event_frame("klines::7::1m", 1, candles))? else { fail Error.Schema("candle") }
+    assert bar.data is .Candles { instrument_id: 7, interval: .Minute, .. }
+    assert (try q.decode(event_frame("bbo::7", 3, r#"{"iid":9}"#))) is .Err(.Schema(_))
+}

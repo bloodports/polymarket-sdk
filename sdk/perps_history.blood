@@ -92,14 +92,14 @@ priv fn perps_side(s: str) -> PerpsSide {
 }
 pub struct PerpsTrade {
     pub id: u64, pub instrument_id: u64, pub side: PerpsSide, pub settlement: bool,
-    pub price: Decimal, pub quantity: Decimal, pub timestamp_ms: u64, pub hash: str,
+    pub price: Decimal, pub quantity: Decimal, pub timestamp_ms: u64, pub hash: Option<str>,
 }
 priv fn perps_trade(n: std.json.DocNode) -> PerpsTrade fails { Error } {
     PerpsTrade {
         id: integer(n, "trade_id")?, instrument_id: integer(n, "instrument_id")?,
         side: perps_side(required(n, "side")?), settlement: flag(n, "settlement")? ?? false,
         price: amount(required(n, "price")?)?, quantity: amount(required(n, "quantity")?)?,
-        timestamp_ms: integer(n, "timestamp")?, hash: required(n, "hash")?,
+        timestamp_ms: integer(n, "timestamp")?, hash: perps_tx_hash(n, "hash")?,
     }
 }
 

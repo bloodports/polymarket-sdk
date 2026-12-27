@@ -1,0 +1,103 @@
+namespace polymarket
+
+/// Public perps subscriptions share the perps endpoint with the private
+/// session, on an independent connection without an authentication frame.
+@derive(Copy, Eq)
+pub enum PerpsTopic {
+    Trades(u64), BestBidAsk(u64), Book(u64), Candles(u64, CandleInterval),
+    Tickers(Option<u64>), Statistics(Option<u64>),
+}
+priv fn topic_suffix(id: Option<u64>) -> str {
+    match id { .Some(n) => "$n", .None => "all" }
+}
+pub fn PerpsTopic.channel(topic: PerpsTopic) -> str fails { Error } {
+    match topic {
+        .Trades(id) => "trades::$id", .BestBidAsk(id) => "bbo::$id", .Book(id) => "book::$id",
+        .Tickers(id) => "tickers::${topic_suffix(id)}", .Statistics(id) => "statistics::${topic_suffix(id)}",
+        .Candles(id, interval) => {
+            if interval == .Second { fail .Invalid("one-second candles are HTTP only") }
+            "klines::$id::${interval.wire()}"
+        },
+    }
+}
+pub struct PerpsSubscription { priv topics: Vec<PerpsTopic>, priv channels: Vec<str> }
+pub fn PerpsSubscription.new(topics: Vec<PerpsTopic>) -> PerpsSubscription fails { Error } {
+    if topics.is_empty() { fail .Invalid("empty perps subscription") }
+    let chosen: Vec<PerpsTopic> = []
+    let channels: Vec<str> = []
+    for topic in topics {
+        if chosen.contains(topic) { continue }
+        if topic is .Tickers(.Some(_)) && topics.contains(.Tickers(.None)) { continue }
+        if topic is .Statistics(.Some(_)) && topics.contains(.Statistics(.None)) { continue }
+        chosen.push(topic)
+        channels.push(topic.channel()?)
+    }
+    PerpsSubscription { topics: chosen, channels }
+}
+pub fn PerpsSubscription.frame(q: PerpsSubscription, id: u64, subscribe: bool) -> str fails { Error } {
+    if id == 0 { fail .Invalid("subscription id zero is reserved for heartbeat") }
+    let req = if subscribe { "sub" } else { "unsub" }
+    "{\"id\":$id,\"req\":\"$req\",\"chs\":${std.json.encode(q.channels)}}"
+}
+pub struct PerpsQuote {
+    pub instrument_id: u64, pub bid: Decimal, pub bid_size: Decimal, pub ask: Decimal, pub ask_size: Decimal,
+}
+pub struct PerpsTickerUpdate {
+    pub instrument_id: u64, pub index: Decimal, pub mark: Decimal, pub last: Decimal, pub midpoint: Decimal,
+    pub open_interest: Decimal, pub funding_rate: SignedAmount, pub next_funding_ms: u64,
+}
+pub struct PerpsStatisticsUpdate {
+    pub instrument_id: u64, pub volume: Decimal, pub open: Decimal, pub candles: Vec<Candle>,
+}
+pub enum PerpsData {
+    Trades(Vec<PerpsTrade>), BestBidAsk(PerpsQuote), Book(PerpsBook), Ticker(PerpsTickerUpdate),
+    Statistics(PerpsStatisticsUpdate), Candles { instrument_id: u64, interval: CandleInterval, candles: Vec<Candle> },
+}
+pub struct PerpsMarketEvent { pub info: PerpsEventInfo, pub data: PerpsData }
+priv fn feed_instrument(n: std.json.DocNode, expected: Option<u64>) -> u64 fails { Error } {
+    let id = integer(n, "iid")?
+    if expected is .Some(iid) && iid != id { fail .Schema("unexpected perps instrument") }
+    id
+}
+priv fn feed_trade(n: std.json.DocNode, id: u64) -> PerpsTrade fails { Error } {
+    PerpsTrade {
+        id: integer(n, "tid")?, instrument_id: feed_instrument(n, .Some(id))?, side: perps_side(required(n, "side")?),
+        settlement: flag(n, "settlement")? ?? false, price: amount(required(n, "p")?)?, quantity: amount(required(n, "qty")?)?,
+        timestamp_ms: integer(n, "ts")?, hash: perps_tx_hash(n, "hash")?,
+    }
+}
+priv fn perps_market_data(topic: PerpsTopic, n: std.json.DocNode, info: PerpsEventInfo) -> PerpsData fails { Error } {
+    match topic {
+        .Trades(id) => .Trades(collect(n, { row => try feed_trade(row, id) })?),
+        .BestBidAsk(id) => .BestBidAsk(PerpsQuote {
+            instrument_id: feed_instrument(n, .Some(id))?, bid: amount(required(n, "bp")?)?, bid_size: amount(required(n, "bq")?)?,
+            ask: amount(required(n, "ap")?)?, ask_size: amount(required(n, "aq")?)?,
+        }),
+        .Book(id) => .Book(PerpsBook {
+            instrument_id: id, sequence: info.sequence, timestamp_ms: info.timestamp_ms,
+            bids: collect(field(n, "b")?, { v => try perps_level(v) })?, asks: collect(field(n, "a")?, { v => try perps_level(v) })?,
+        }),
+        .Tickers(id) => .Ticker(PerpsTickerUpdate {
+            instrument_id: feed_instrument(n, id)?, index: amount(required(n, "idx")?)?, mark: amount(required(n, "mark")?)?,
+            last: amount(required(n, "last")?)?, midpoint: amount(required(n, "mid")?)?, open_interest: amount(required(n, "oi")?)?,
+            funding_rate: signed(required(n, "fr")?)?, next_funding_ms: integer(n, "nxf")?,
+        }),
+        .Statistics(id) => .Statistics(PerpsStatisticsUpdate {
+            instrument_id: feed_instrument(n, id)?, volume: amount(required(n, "vol")?)?, open: amount(required(n, "open")?)?,
+            candles: collect(field(n, "klines")?, { row => try candle(row) })?,
+        }),
+        .Candles(id, interval) => .Candles { instrument_id: id, interval, candles: collect(n, { row => try candle(row) })? },
+    }
+}
+pub fn PerpsSubscription.decode(q: PerpsSubscription, text: str) -> Option<PerpsMarketEvent> fails { Error } {
+    let doc = document(text)?
+    let root = doc.root()
+    let .Some(ch) = optional(root, "ch")? else { return .None }
+    for i in 0..q.channels.len() {
+        if q.channels[i] != ch { continue }
+        let info = event_info(root)?
+        let data = perps_market_data(q.topics[i], field(root, "data")?, info)?
+        return .Some(PerpsMarketEvent { info, data })
+    }
+    .None
+}
