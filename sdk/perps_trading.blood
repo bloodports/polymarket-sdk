@@ -1,0 +1,153 @@
+namespace polymarket
+
+@derive(Eq, Show)
+pub struct ClientOrderId { priv value: str }
+pub fn ClientOrderId.parse(s: str) -> ClientOrderId fails { Error } {
+    if s.len() != 32 || !valid_hex("0x$s") || s != std.text.lower(s) { fail .Invalid("client order id") }
+    ClientOrderId { value: s.clone() }
+}
+pub fn ClientOrderId.text(id: ClientOrderId) -> str { id.value.clone() }
+pub fn ClientOrderId.fresh() -> ClientOrderId needs { std.sys.Random } fails { Error } {
+    let bs = std.sys.Random.bytes(16) catch { _ => fail .Signing }
+    if bs.len() != 16 { fail .Signing }
+    let id = ""
+    for i in 0..16 { id.push(mp_bytes(bs[i].to_u64(), 1)) }
+    ClientOrderId { value: id }
+}
+pub struct PerpsBuilderTerms { pub address: Address, pub fee_rate: Decimal }
+pub enum PerpsPolicy {
+    Gtc { price: Decimal, post_only: bool },
+    Gtd { price: Decimal, post_only: bool, expiry_ms: u64 },
+    Ioc(Option<Decimal>), Fok(Option<Decimal>),
+}
+pub struct PerpsOrderInput {
+    pub instrument_id: u64, pub side: Side, pub quantity: Decimal, pub policy: PerpsPolicy,
+    pub reduce_only: bool = false, pub client_id: Option<ClientOrderId> = .None,
+}
+pub enum PerpsTrigger {
+    Fixed { trigger: Decimal, limit: Option<Decimal> },
+    Trailing { bps: u64, activation: Option<Decimal> },
+}
+pub struct ExitLeg { pub trigger: PerpsTrigger, pub quantity: Option<Decimal> = .None }
+pub struct ExitOrders { pub take_profit: Option<ExitLeg> = .None, pub stop_loss: Option<ExitLeg> = .None }
+
+priv fn builder_arg(terms: PerpsBuilderTerms) -> OpArg fails { Error } {
+    if terms.fee_rate.scale() > 28 { fail .Invalid("builder fee scale") }
+    let obj = OpObject {}
+    op_field(mut obj, "address", op_text(terms.address.text()))
+    op_field(mut obj, "fee_rate", op_text(terms.fee_rate.text()))
+    op_object(obj)
+}
+priv fn validate_perps_decimal(value: Decimal) fails { Error } {
+    if value.scale() > 28 { fail .Precision }
+    let n = scaled(value, value.scale(), false)?
+    let max = Units.parse("79228162514264337593543950335")?
+    if n == uint.U256.ZERO || n > max.value { fail .Invalid("positive 96-bit decimal") }
+}
+priv fn entry_arg(q: PerpsOrderInput, builder: Option<PerpsBuilderTerms>, now: u64) -> OpArg fails { Error } {
+    let o = OpObject {}
+    op_field(mut o, "iid", op_number(q.instrument_id))
+    op_field(mut o, "buy", op_bool(q.side == .Buy))
+    let expiry: Option<u64> = .None
+    let passive = false
+    let tif = match q.policy {
+        .Gtc { price, post_only } => {
+            op_field(mut o, "p", op_text(price.text()))
+            passive = post_only
+            "gtc"
+        },
+        .Gtd { price, post_only, expiry_ms } => {
+            if expiry_ms <= now || expiry_ms > 18446744073709 { fail .Invalid("GTD expiry") }
+            op_field(mut o, "p", op_text(price.text()))
+            expiry = .Some(expiry_ms)
+            passive = post_only
+            "gtd"
+        },
+        .Ioc(price) => {
+            if price is .Some(p) { op_field(mut o, "p", op_text(p.text())) }
+            "ioc"
+        },
+        .Fok(price) => {
+            if price is .Some(p) { op_field(mut o, "p", op_text(p.text())) }
+            "fok"
+        },
+    }
+    op_field(mut o, "qty", op_text(q.quantity.text()))
+    op_field(mut o, "tif", op_text(tif))
+    op_field(mut o, "po", op_bool(passive))
+    if q.reduce_only { op_field(mut o, "ro", op_bool(true)) }
+    if q.client_id is .Some(id) { op_field(mut o, "c", op_text(id.value)) }
+    if expiry is .Some(ms) { op_field(mut o, "gtd_expiry", op_number(ms)) }
+    if builder is .Some(b) { op_field(mut o, "builder", builder_arg(b)?) }
+    op_object(o)
+}
+priv struct ExitContext {
+    iid: u64, buy: bool, entry_size: Option<Decimal>, builder: Option<PerpsBuilderTerms>,
+}
+priv fn exit_arg(ctx: ExitContext, leg: ExitLeg, kind: str) -> OpArg fails { Error } {
+    let o = OpObject {}
+    op_field(mut o, "iid", op_number(ctx.iid))
+    op_field(mut o, "buy", op_bool(ctx.buy))
+    let trigger = OpObject {}
+    match leg.trigger {
+        .Fixed { trigger: px, limit } => {
+            if limit is .Some(p) {
+                if ctx.entry_size.is_none() { fail .Invalid("position exit limit") }
+                op_field(mut o, "p", op_text(p.text()))
+            } else { op_field(mut trigger, "market", op_bool(true)) }
+            op_field(mut trigger, "trp", op_text(px.text()))
+            op_field(mut trigger, "tpsl", op_text(kind))
+        },
+        .Trailing { bps, activation } => {
+            if kind != "sl" || bps < 10 || bps > 2000 { fail .Invalid("trailing stop") }
+            op_field(mut trigger, "market", op_bool(true))
+            op_field(mut trigger, "tpsl", op_text(kind))
+            op_field(mut trigger, "trail_bps", op_number(bps))
+            if activation is .Some(p) {
+                validate_perps_decimal(p)?
+                op_field(mut trigger, "act", op_text(p.text()))
+            }
+        },
+    }
+    let size = if ctx.entry_size is .Some(q) {
+        if leg.quantity.is_some() { fail .Invalid("attached exit uses the entry quantity") }
+        q.text()
+    } else if leg.quantity is .Some(q) {
+        validate_perps_decimal(q)?
+        q.text()
+    } else { "0" }
+    op_field(mut o, "qty", op_text(size))
+    op_field(mut o, "po", op_bool(false))
+    op_field(mut o, "ro", op_bool(true))
+    op_field(mut o, "tr", op_object(trigger))
+    if ctx.builder is .Some(b) { op_field(mut o, "builder", builder_arg(b)?) }
+    op_object(o)
+}
+priv fn append_exits(mut args: Vec<OpArg>, ctx: ExitContext, exits: ExitOrders) fails { Error } {
+    if exits.take_profit.is_none() && exits.stop_loss.is_none() { fail .Invalid("empty exit orders") }
+    if exits.take_profit is .Some(leg) { args.push(exit_arg(ctx, leg, "tp")?) }
+    if exits.stop_loss is .Some(leg) { args.push(exit_arg(ctx, leg, "sl")?) }
+}
+pub fn PerpsOp.create_orders(orders: Vec<PerpsOrderInput>, builder: Option<PerpsBuilderTerms> = .None, exits: Option<ExitOrders> = .None) -> PerpsOp needs { std.sys.Clock } fails { Error } {
+    if orders.is_empty() { fail .Invalid("empty orders") }
+    let now = now_ms()?
+    let args: Vec<OpArg> = []
+    for order in orders { args.push(entry_arg(order, builder, now)?) }
+    if exits is .Some(pair) {
+        if orders.len() != 1 { fail .Invalid("one entry for attached exits") }
+        let ctx = ExitContext {
+            iid: orders[0].instrument_id, buy: orders[0].side == .Sell,
+            entry_size: .Some(orders[0].quantity.clone()), builder: builder.clone(),
+        }
+        append_exits(mut args, ctx, pair)?
+        return perps_command("createOrders", op_array(args), .Some("order"))
+    }
+    perps_command("createOrders", op_array(args))
+}
+pub fn PerpsOp.position_exits(instrument_id: u64, size: SignedAmount, exits: ExitOrders, builder: Option<PerpsBuilderTerms> = .None) -> PerpsOp fails { Error } {
+    if size.magnitude.normalized() == "0" { fail .Invalid("no open position") }
+    let ctx = ExitContext { iid: instrument_id, buy: size.negative, entry_size: .None, builder: builder.clone() }
+    let args: Vec<OpArg> = []
+    append_exits(mut args, ctx, exits)?
+    perps_command("createOrders", op_array(args), .Some("position"))
+}

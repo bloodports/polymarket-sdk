@@ -1,0 +1,39 @@
+namespace discover.perps_vectors
+
+pub fn projection() -> str fails { polymarket.Error } {
+    provide { polymarket.BloodKeccak, std.sys.Clock.Test } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        let stamp = polymarket.PerpsStamp { salt: 42, timestamp_ms: 1700000000000 }
+        let order = polymarket.PerpsOrderInput {
+            instrument_id: 7, side: .Buy, quantity: polymarket.Decimal.parse("1.50")?, policy: .Ioc(.None),
+        }
+        let v = polymarket.SignedAmount { negative: true, magnitude: polymarket.Decimal.parse("1.25")? }
+        let ops = [
+            polymarket.PerpsOp.create_orders([order])?, polymarket.PerpsOp.cancel_all(),
+            polymarket.PerpsOp.auto_cancel(.Some(1700000005000))?,
+            polymarket.PerpsOp.update_leverage(instrument_id: 7, value: 3, cross: true)?,
+            polymarket.PerpsOp.update_margin(7, v),
+            polymarket.PerpsOp.create_twap(instrument_id: 7, side: .Buy, quantity: polymarket.Decimal.parse("2.0")?, duration_ms: 300000)?,
+            polymarket.PerpsOp.create_chase(instrument_id: 7, side: .Sell, quantity: polymarket.Decimal.parse("1")?, max_distance_bps: .Some(1))?,
+        ]
+        let out = ""
+        for op in ops {
+            let doc = std.json.Doc.parse(op.body()) catch { _ => fail .Schema("command") }
+            let .Some(t) = doc.root().get("type") else { fail .Schema("type") }
+            let typed = std.json.Doc.parse(op.typed_data(137, stamp)?) catch { _ => fail .Schema("Op") }
+            let .Some(m) = typed.root().get("message") else { fail .Schema("message") }
+            let .Some(d) = m.get("data") else { fail .Schema("data") }
+            let packed = op.message_pack()
+            out.push("${t.as_str() ?? ""} ${packed[2..packed.len()]} ${d.as_str() ?? ""} ${op.signing_digest(137, stamp)?}\n")
+        }
+        out
+    }
+}
+pub fn main() fails { std.sys.IoError, polymarket.Error } {
+    provide { std.sys.Host } { std.sys.Stdio.write_out(projection()?)? }
+}
+test "perps command tuples hashes and signing digests match both unified SDKs" {
+    provide { std.sys.Host } {
+        assert projection()? == std.sys.Fs.read_text("fixtures/perps.txt")?
+    }
+}

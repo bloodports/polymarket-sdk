@@ -1,0 +1,109 @@
+namespace polymarket
+
+priv fn perps_input() -> PerpsOrderInput fails { Error } {
+    PerpsOrderInput { instrument_id: 7, side: .Buy, quantity: amount("1.50")?, policy: .Ioc(.None) }
+}
+priv layer ProxySigner: TypedSigner {
+    fn sign_typed_data(signer: Address, typed_data: str) -> std.Redacted<str> fails { Error } {
+        if signer != demo_account(1)? { fail .Signing }
+        let doc = document(typed_data)?
+        let n = doc.root()
+        if required(n, "primaryType")? != "Op" || required(field(n, "domain")?, "name")? != "Polymarket" { fail .Signing }
+        let m = field(n, "message")?
+        if integer(m, "ts")? != 1700000000000 || wire_string(m, "data")?.len() != 66 { fail .Signing }
+        std.Redacted.new(EVM_FIXTURE.clone())
+    }
+}
+test "perps typed operation signs compact MessagePack arrays and sends named JSON fields" {
+    provide { BloodKeccak, std.sys.Random.Fixed, std.sys.Clock.Test, ProxySigner } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        let q = perps_input()?
+        let op = PerpsOp.create_orders([q.clone()])?
+        assert op.message_pack() == "0x92ac6372656174654f7264657273919507c3a4312e3530a3696f63c2"
+        assert op.body() == r#"{"type":"createOrders","args":[{"iid":7,"buy":true,"qty":"1.50","tif":"ioc","po":false}]}"#
+        let stamp = PerpsStamp.fresh()?
+        let payload = op.signed(137, demo_account(1)?, stamp, .Some(1700000005555))?
+        let doc = document(payload.expose())?
+        assert integer(doc.root(), "exp")? == 1700000005555 && wire_string(doc.root(), "sig")? == EVM_FIXTURE
+        let typed = op.typed_data(137, stamp)?
+        let data = document(typed)?
+        assert required(field(data.root(), "message")?, "data")? == "0x${digest("92ac6372656174654f7264657273919507c3a4312e3530a3696f63c2")?}"
+        assert PerpsOp.cancel_all().message_pack() == "0x92a963616e63656c416c6c90"
+        assert PerpsOp.cancel_all(.Some(128)).message_pack() == "0x92a963616e63656c416c6c91cc80"
+        assert op_number(255).packed == "ccff" && op_number(256).packed == "cd0100"
+        assert op_number(65536).packed == "ce00010000" && op_number(4294967296).packed == "cf0000000100000000"
+        assert op_text("é").packed == "a2c3a9"
+        assert op_text("0123456789abcdef0123456789abcdef").packed.starts_with("d920")
+        let long: Vec<OpArg> = []
+        for i in 0..16 { long.push(op_number(i)) }
+        assert op_array(long).packed.starts_with("dc0010")
+    }
+}
+test "perps GTD expiry attached exits position direction and bounded trailing stops" {
+    provide { std.sys.Random.Fixed, std.sys.Clock.Test } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        let q = perps_input()?
+        q.policy = .Gtd { price: amount("72500.01")?, post_only: true, expiry_ms: 1700000000000 }
+        assert (try PerpsOp.create_orders([q.clone()])) is .Err(.Invalid(_))
+        q.policy = .Gtd { price: amount("72500.01")?, post_only: true, expiry_ms: 1700000000001 }
+        q.client_id = .Some(ClientOrderId.fresh()?)
+        let builder = PerpsBuilderTerms { address: demo_account(1)?, fee_rate: amount("0.001")? }
+        let pair = ExitOrders {
+            take_profit: .Some(ExitLeg { trigger: .Fixed { trigger: amount("75000")?, limit: .Some(amount("74999")?) } }),
+            stop_loss: .Some(ExitLeg { trigger: .Trailing { bps: 75, activation: .Some(amount("74000")?) } }),
+        }
+        let op = PerpsOp.create_orders([q.clone()], .Some(builder), .Some(pair.clone()))?
+        let doc = document(op.body())?
+        let args = field(doc.root(), "args")?
+        assert required(doc.root(), "grp")? == "order" && integer(at(args, 0)?, "gtd_expiry")? == 1700000000001
+        assert !boolean(at(args, 1)?, "buy")? && boolean(at(args, 1)?, "ro")?
+        assert integer(field(at(args, 2)?, "tr")?, "trail_bps")? == 75
+        assert (try PerpsOp.position_exits(7, signed("-3")?, pair)).is_err()
+        pair.take_profit = .None
+        let exit = PerpsOp.position_exits(7, signed("-3")?, pair)?
+        assert exit.body().contains("\"buy\":true") && exit.body().contains("\"qty\":\"0\"")
+        assert (try PerpsOp.position_exits(7, signed("0.0")?, pair)).is_err()
+        pair.stop_loss = .Some(ExitLeg { trigger: .Trailing { bps: 9, activation: .None } })
+        assert (try PerpsOp.create_orders([q.clone()], .None, .Some(pair.clone()))).is_err()
+        pair.stop_loss = .Some(ExitLeg { trigger: .Fixed { trigger: amount("42")?, limit: .None }, quantity: .Some(amount("0.25")?) })
+        assert PerpsOp.position_exits(7, signed("1")?, pair)?.body().contains("\"market\":true")
+        assert (try PerpsOp.create_orders([q.clone()], .None, .Some(pair))).is_err()
+        assert (try validate_perps_decimal(amount("79228162514264337593543950336")?)).is_err()
+    }
+}
+test "perps cancellations margin leverage and auto cancel validate inputs before signing" {
+    provide { std.sys.Clock.Test } {
+        let id = ClientOrderId.parse("0123456789abcdef0123456789abcdef")?
+        assert id.text().len() == 32 && (try ClientOrderId.parse("bad")).is_err()
+        assert PerpsOp.cancel_orders([.Client(id.clone())])?.body().contains("cancelOrdersCOID")
+        assert (try PerpsOp.cancel_orders([.Exchange(2), .Client(id)])) is .Err(.Invalid(_))
+        assert PerpsOp.update_margin(7, signed("-1.25")?).body().contains("\"amt\":\"-1.25\"")
+        let a = Leverage { instrument_id: 7, value: 3, cross: true }
+        assert PerpsOp.update_leverage(a)?.body().contains("\"lev\":3")
+        assert (try PerpsOp.update_leverages([a, a])).is_err()
+        assert PerpsOp.update_leverages([a])?.body().contains("updateLeverages")
+        assert (try PerpsOp.auto_cancel(.Some(4999))).is_err()
+        assert PerpsOp.auto_cancel(.Some(5000))?.body().contains("\"time\":5000")
+        assert PerpsOp.auto_cancel(.None)?.body().contains("\"time\":0")
+    }
+}
+test "TWAP interval bounds and chase distance methods are mutually constrained" {
+    let q = TwapInput { instrument_id: 7, side: .Buy, quantity: amount("2.000")?, duration_ms: 300000 }
+    assert PerpsOp.create_twap(q)?.body().contains("\"qty\":\"2\"")
+    q.interval_ms = .Some(31000)
+    assert (try PerpsOp.create_twap(q)).is_err()
+    q.interval_ms = .Some(30000)
+    q.min_price = .Some(amount("10.0001")?)
+    q.max_price = .Some(amount("10.00009")?)
+    assert (try PerpsOp.create_twap(q)).is_err()
+    q.max_price = .Some(amount("10.00011")?)
+    assert PerpsOp.create_twap(q)?.body().contains("\"ivl\":30000")
+    let chase = ChaseInput { instrument_id: 7, side: .Sell, quantity: amount("1.00")?, max_distance_bps: .Some(1) }
+    assert PerpsOp.create_chase(chase)?.body().contains("\"po\":true")
+    chase.max_distance = .Some(amount("0.0001")?)
+    assert (try PerpsOp.create_chase(chase)).is_err()
+    assert PerpsOp.schedule(.PauseTwap, 9)?.body().contains("pause")
+    assert PerpsOp.schedule(.ResumeTwap, 9)?.body().contains("resume")
+    assert PerpsOp.schedule(.CancelChase, 9)?.body().contains("\"chid\":9")
+    assert (try PerpsOp.schedule(.CancelTwap, 0)).is_err()
+}

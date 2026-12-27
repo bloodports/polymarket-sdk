@@ -142,3 +142,36 @@ for call in [
 PY
 blood --frozen run discover.abi.main >build/blood-abi.txt
 for lang in ts py blood; do diff -u fixtures/abi.txt "build/$lang-abi.txt"; done
+
+# Compare the positional command bytes and both public hashes. Only the
+# unsigned typed-data builders are invoked. No private key exists here.
+fixtures_dir="$PWD/fixtures"
+(cd "$ts/packages/client" && node --input-type=module - "$fixtures_dir" <<'JS'
+import {readFileSync} from "node:fs"
+import {encode} from "@msgpack/msgpack"
+import * as TypedData from "ox/TypedData"
+import {createPerpsOpTypedDataPayload} from "./src/websockets/perps/signing.ts"
+function compact(x) {
+  return Array.isArray(x) ? x.filter(v => v !== undefined).map(compact) : x
+}
+const ops = JSON.parse(readFileSync(process.argv[2]+"/perps.json"), (_, v) => v === null ? undefined : v)
+for (const op of ops) {
+  const t = createPerpsOpTypedDataPayload({op,chainId:137,timestamp:1700000000000,salt:42})
+  console.log(op[0], Buffer.from(encode(compact(op))).toString("hex"), t.message.data, TypedData.getSignPayload(t))
+}
+JS
+) > build/ts-perps.txt
+"$py/.venv/bin/python" - > build/py-perps.txt <<'PY'
+import json
+import msgpack
+from eth_account.messages import encode_typed_data
+from eth_utils.crypto import keccak
+from polymarket._internal.actions.perps.signing import build_perps_op_typed_data, compact_signable_value
+for op in json.load(open("fixtures/perps.json")):
+    typed = build_perps_op_typed_data(chain_id=137, op=op, salt=42, timestamp_ms=1700000000000)
+    message = encode_typed_data(full_message=typed)
+    digest = keccak(b"\x19"+message.version+message.header+message.body)
+    print(op[0], msgpack.packb(compact_signable_value(op)).hex(), typed["message"]["data"], "0x"+digest.hex())
+PY
+blood --frozen run discover.perps_vectors.main >build/blood-perps.txt
+for lang in ts py blood; do diff -u fixtures/perps.txt "build/$lang-perps.txt"; done

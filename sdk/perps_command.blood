@@ -1,0 +1,110 @@
+namespace polymarket
+
+/// The proxy's signing key lives in TypedSigner. The secret authorizes
+/// private HTTP reads and socket authentication. Do not log either input.
+pub struct PerpsCredentials {
+    pub proxy: Address, pub secret: std.Redacted<str>, pub expires_at: u64,
+}
+/// Only typed constructors can pair JSON arguments with a signed tuple.
+/// In particular, omitted fields have no MessagePack nil placeholder.
+pub struct PerpsOp { priv body: str, priv packed: str }
+pub fn PerpsOp.body(op: PerpsOp) -> str { op.body.clone() }
+pub fn PerpsOp.message_pack(op: PerpsOp) -> str { "0x${op.packed}" }
+
+/// Small MessagePack subset used by the unified command protocol. The
+/// supported values are booleans, unsigned integers, UTF-8 strings and arrays.
+priv struct OpArg { json: str, packed: str }
+priv fn mp_bytes(n: u64, bytes: u64) -> str {
+    let v = word_u64(n)
+    v[64 - 2 * bytes..64].clone()
+}
+priv fn op_number(n: u64) -> OpArg {
+    let bytes = if n < 128 { mp_bytes(n, 1) }
+        else if n < 256 { "cc${mp_bytes(n, 1)}" }
+        else if n < 65536 { "cd${mp_bytes(n, 2)}" }
+        else if n < 4294967296 { "ce${mp_bytes(n, 4)}" }
+        else { "cf${mp_bytes(n, 8)}" }
+    OpArg { json: "$n", packed: bytes }
+}
+priv fn op_bool(b: bool) -> OpArg {
+    OpArg { json: "$b", packed: if b { "c3" } else { "c2" } }
+}
+priv fn op_text(value: str) -> OpArg {
+    let n = value.len()
+    let prefix = if n < 32 { mp_bytes(160 + n, 1) }
+        else if n < 256 { "d9${mp_bytes(n, 1)}" }
+        else if n < 65536 { "da${mp_bytes(n, 2)}" }
+        else { "db${mp_bytes(n, 4)}" }
+    OpArg { json: std.json.encode(value), packed: "$prefix${std.enc.hex_str(value)}" }
+}
+priv fn op_array(values: Vec<OpArg>) -> OpArg {
+    let n = values.len()
+    let packed = if n < 16 { mp_bytes(144 + n, 1) }
+        else if n < 65536 { "dc${mp_bytes(n, 2)}" }
+        else { "dd${mp_bytes(n, 4)}" }
+    let json = "["
+    for i in 0..n {
+        if i > 0 { json.push(",") }
+        json.push(values[i].json)
+        packed.push(values[i].packed)
+    }
+    json.push("]")
+    OpArg { json, packed }
+}
+/// Object arguments use field names on the wire and ordered values when signed.
+priv struct OpObject { priv fields: Vec<str> = [], priv values: Vec<OpArg> = [] }
+priv fn op_field(mut obj: OpObject, name: str, move value: OpArg) {
+    obj.fields.push("\"$name\":${value.json}")
+    obj.values.push(move value)
+}
+priv fn op_object(obj: OpObject) -> OpArg {
+    let result = op_array(obj.values)
+    result.json = "{${std.text.join(obj.fields, ",")}}"
+    result
+}
+priv fn perps_command(name: str, args: OpArg, group: Option<str> = .None) -> PerpsOp {
+    let tuple: Vec<OpArg> = [op_text(name), args.clone()]
+    let body = "{\"type\":\"$name\",\"args\":${args.json}"
+    if group is .Some(g) {
+        tuple.push(op_text(g))
+        body.push(",\"grp\":${std.json.encode(g)}")
+    }
+    body.push("}")
+    PerpsOp { body, packed: op_array(tuple).packed }
+}
+
+@derive(Copy)
+pub struct PerpsStamp { pub timestamp_ms: u64, pub salt: u32 }
+pub fn PerpsStamp.fresh() -> PerpsStamp needs { std.sys.Random, std.sys.Clock } fails { Error } {
+    let bs = std.sys.Random.bytes(4) catch { _ => fail .Signing }
+    if bs.len() != 4 { fail .Signing }
+    let n: u64 = 0
+    for i in 0..4 { n = n * 256 + bs[i].to_u64() }
+    PerpsStamp { timestamp_ms: now_ms()?, salt: n.to_u32() }
+}
+priv const PERPS_DOMAIN_FIELDS: str = r#"[{"name":"name","type":"string"},{"name":"version","type":"string"},{"name":"chainId","type":"uint256"}]"#
+priv const PERPS_OP_FIELDS: str = r#"[{"name":"data","type":"bytes32"},{"name":"salt","type":"uint64"},{"name":"ts","type":"uint64"}]"#
+pub fn PerpsOp.typed_data(op: PerpsOp, chain_id: u64, stamp: PerpsStamp) -> str needs { EthereumHash } fails { Error } {
+    let domain = "{\"chainId\":$chain_id,\"name\":\"Polymarket\",\"version\":\"1\"}"
+    let message = "{\"data\":\"0x${digest(op.packed)?}\",\"salt\":\"${stamp.salt}\",\"ts\":\"${stamp.timestamp_ms}\"}"
+    let types = "{\"EIP712Domain\":$PERPS_DOMAIN_FIELDS,\"Op\":$PERPS_OP_FIELDS}"
+    "{\"domain\":$domain,\"message\":$message,\"primaryType\":\"Op\",\"types\":$types}"
+}
+pub fn PerpsOp.signed(op: PerpsOp, chain_id: u64, proxy: Address, stamp: PerpsStamp, expires_at_ms: Option<u64> = .None) -> std.Redacted<str> needs { EthereumHash, TypedSigner } fails { Error } {
+    let payload = op.typed_data(chain_id, stamp)?
+    let signature = TypedSigner.sign_typed_data(proxy, payload)?
+    check_signature(signature)?
+    let body = "{\"op\":${op.body},\"salt\":${stamp.salt},\"sig\":\"${signature.expose()}\",\"ts\":${stamp.timestamp_ms}"
+    if expires_at_ms is .Some(exp) { body.push(",\"exp\":$exp") }
+    body.push("}")
+    std.Redacted.new(move body)
+}
+
+/// EIP-712 digest for a remote signer or offline interoperability check.
+pub fn PerpsOp.signing_digest(op: PerpsOp, chain_id: u64, stamp: PerpsStamp) -> str needs { EthereumHash } fails { Error } {
+    let domain_type = text_hash("EIP712Domain(string name,string version,uint256 chainId)")
+    let domain = digest("$domain_type${text_hash("Polymarket")}${text_hash("1")}${word_u64(chain_id)}")?
+    let op_type = text_hash("Op(bytes32 data,uint64 salt,uint64 ts)")
+    let message = digest("$op_type${digest(op.packed)?}${word_u64(stamp.salt.to_u64())}${word_u64(stamp.timestamp_ms)}")?
+    "0x${digest("1901$domain$message")?}"
+}

@@ -1,0 +1,59 @@
+namespace polymarket
+
+pub enum PerpsOrderKey { Exchange(u64), Client(ClientOrderId) }
+@derive(Copy)
+pub struct Leverage { pub instrument_id: u64, pub value: u64, pub cross: bool }
+pub enum LeverageUpdate { Applied(Leverage), Rejected { instrument_id: u64, reason: str } }
+
+pub fn PerpsOp.cancel_orders(keys: Vec<PerpsOrderKey>) -> PerpsOp fails { Error } {
+    if keys.is_empty() { fail .Invalid("empty cancel batch") }
+    let numeric = keys[0] is .Exchange(_)
+    let values: Vec<OpArg> = []
+    for key in keys {
+        if numeric != (key is .Exchange(_)) { fail .Invalid("mixed cancellation identifiers") }
+        values.push(match key { .Exchange(n) => op_number(n), .Client(c) => op_text(c.text()) })
+    }
+    perps_command(if numeric { "cancelOrders" } else { "cancelOrdersCOID" }, op_array(values))
+}
+pub fn PerpsOp.cancel_all(instrument_id: Option<u64> = .None) -> PerpsOp {
+    let args = OpObject {}
+    if instrument_id is .Some(iid) { op_field(mut args, "iid", op_number(iid)) }
+    perps_command("cancelAll", op_object(args))
+}
+pub fn PerpsOp.auto_cancel(cancel_at_ms: Option<u64>) -> PerpsOp needs { std.sys.Clock } fails { Error } {
+    if cancel_at_ms is .Some(t) {
+        if t < now_ms()? + 5000 { fail .Invalid("auto-cancel needs at least five seconds") }
+    }
+    let args = OpObject {}
+    op_field(mut args, "time", op_number(cancel_at_ms ?? 0))
+    perps_command("autoCancel", op_object(args))
+}
+priv fn leverage_args(q: Leverage) -> OpArg fails { Error } {
+    if q.value == 0 { fail .Invalid("zero leverage") }
+    let args = OpObject {}
+    op_field(mut args, "iid", op_number(q.instrument_id))
+    op_field(mut args, "lev", op_number(q.value))
+    op_field(mut args, "cross", op_bool(q.cross))
+    op_object(args)
+}
+pub fn PerpsOp.update_leverage(q: Leverage) -> PerpsOp fails { Error } {
+    perps_command("updateLeverage", leverage_args(q)?)
+}
+pub fn PerpsOp.update_leverages(updates: Vec<Leverage>) -> PerpsOp fails { Error } {
+    if updates.is_empty() || updates.len() > 100 { fail .Invalid("batch leverage count") }
+    let args: Vec<OpArg> = []
+    let ids: Vec<u64> = []
+    for q in updates {
+        if ids.contains(q.instrument_id) { fail .Invalid("duplicate leverage target") }
+        if q.instrument_id > 4294967295 || q.value > 4294967295 { fail .Invalid("batch leverage range") }
+        ids.push(q.instrument_id)
+        args.push(leverage_args(q)?)
+    }
+    perps_command("updateLeverages", op_array(args))
+}
+pub fn PerpsOp.update_margin(instrument_id: u64, value: SignedAmount) -> PerpsOp {
+    let args = OpObject {}
+    op_field(mut args, "iid", op_number(instrument_id))
+    op_field(mut args, "amt", op_text(value.text()))
+    perps_command("updateMargin", op_object(args))
+}

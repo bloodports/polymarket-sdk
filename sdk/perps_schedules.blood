@@ -1,0 +1,143 @@
+namespace polymarket
+
+/// The venue's TWAP and chase commands describe server-side orders. No
+/// client-side execution loop or background placement is started by the SDK.
+pub struct TwapInput {
+    pub instrument_id: u64, pub side: Side, pub quantity: Decimal, pub duration_ms: u64,
+    pub interval_ms: Option<u64> = .None, pub randomize: bool = false,
+    pub slippage_bps: u64 = 0, pub min_price: Option<Decimal> = .None,
+    pub max_price: Option<Decimal> = .None, pub reduce_only: bool = false,
+    pub client_id: Option<ClientOrderId> = .None,
+}
+pub struct ChaseInput {
+    pub instrument_id: u64, pub side: Side, pub quantity: Decimal,
+    pub limit: Option<Decimal> = .None, pub max_distance: Option<Decimal> = .None,
+    pub max_distance_bps: Option<u64> = .None, pub post_only: bool = true,
+    pub reduce_only: bool = false, pub client_id: Option<ClientOrderId> = .None,
+}
+@derive(Copy)
+pub struct ScheduleReceipt { pub id: u64, pub timestamp_ms: u64 }
+pub struct PerpsTwap {
+    pub id: u64, pub instrument_id: u64, pub side: Side, pub quantity: Decimal,
+    pub filled: Decimal, pub duration_ms: u64, pub interval_ms: u64, pub randomized: bool,
+    pub slippage_bps: u64, pub min_price: Decimal, pub max_price: Decimal,
+    pub reduce_only: bool, pub status: str, pub slices: u64, pub slice_count: u64,
+    pub start_ms: u64, pub end_ms: u64, pub created_ms: u64, pub avg_price: Option<Decimal>,
+    pub client_id: Option<ClientOrderId>, pub order_id: Option<u64>,
+}
+pub struct PerpsChase {
+    pub id: u64, pub instrument_id: u64, pub side: Side, pub quantity: Decimal, pub filled: Decimal,
+    pub limit: Decimal, pub max_distance: Decimal, pub max_distance_bps: u64,
+    pub post_only: bool, pub reduce_only: bool, pub reference_price: Decimal, pub reprices: u64,
+    pub post_only_rejections: u64, pub created_ms: u64, pub client_id: Option<ClientOrderId>,
+    pub order_id: Option<u64>,
+}
+
+priv fn schedule_arg(value: Decimal, positive: bool) -> OpArg fails { Error } {
+    let v = Decimal.parse(value.normalized())?
+    if positive || v.value != "0" { validate_perps_decimal(v)? }
+    op_text(v.value)
+}
+priv fn schedule_args(iid: u64, side: Side, quantity: Decimal) -> OpObject fails { Error } {
+    if iid > 4294967295 { fail .Invalid("instrument id") }
+    let args = OpObject {}
+    op_field(mut args, "iid", op_number(iid))
+    op_field(mut args, "buy", op_bool(side == .Buy))
+    op_field(mut args, "qty", schedule_arg(quantity, true)?)
+    args
+}
+pub fn PerpsOp.create_twap(q: TwapInput) -> PerpsOp fails { Error } {
+    if q.duration_ms < 300000 || q.duration_ms > 86400000 || q.slippage_bps > 10000 { fail .Invalid("TWAP duration or slippage") }
+    let args = schedule_args(q.instrument_id, q.side, q.quantity)?
+    op_field(mut args, "dur", op_number(q.duration_ms))
+    if q.interval_ms is .Some(i) {
+        if i != 0 && (i < 30000 || i > q.duration_ms || q.duration_ms % i != 0) { fail .Invalid("TWAP interval") }
+        op_field(mut args, "ivl", op_number(i))
+    }
+    op_field(mut args, "rnd", op_bool(q.randomize))
+    op_field(mut args, "slip_bps", op_number(q.slippage_bps))
+    if q.min_price is .Some(min) { op_field(mut args, "min_px", schedule_arg(min, false)?) }
+    if q.max_price is .Some(max) {
+        op_field(mut args, "max_px", schedule_arg(max, false)?)
+        if q.min_price is .Some(min) {
+            let lo = scaled(min, 28, false)?
+            let hi = scaled(max, 28, false)?
+            if lo != uint.U256.ZERO && hi != uint.U256.ZERO && lo >= hi { fail .Invalid("TWAP price bounds") }
+        }
+    }
+    op_field(mut args, "ro", op_bool(q.reduce_only))
+    if q.client_id is .Some(c) { op_field(mut args, "c", op_text(c.value)) }
+    perps_command("createTwap", op_object(args))
+}
+pub fn PerpsOp.create_chase(q: ChaseInput) -> PerpsOp fails { Error } {
+    let args = schedule_args(q.instrument_id, q.side, q.quantity)?
+    if q.limit is .Some(px) { op_field(mut args, "lim", schedule_arg(px, false)?) }
+    if q.max_distance is .Some(d) {
+        if q.max_distance_bps.is_some() && d.normalized() != "0" { fail .Invalid("two chase distance limits") }
+        op_field(mut args, "max_dist", schedule_arg(d, false)?)
+    }
+    if q.max_distance_bps is .Some(bps) {
+        if bps < 1 || bps > 1000 { fail .Invalid("chase distance") }
+        op_field(mut args, "max_dist_bps", op_number(bps))
+    }
+    op_field(mut args, "po", op_bool(q.post_only))
+    op_field(mut args, "ro", op_bool(q.reduce_only))
+    if q.client_id is .Some(c) { op_field(mut args, "c", op_text(c.value)) }
+    perps_command("createChase", op_object(args))
+}
+@derive(Copy, Eq)
+pub enum ScheduleAction { PauseTwap, ResumeTwap, CancelTwap, CancelChase }
+priv fn schedule_id(id: u64) -> bool { id > 0 && id <= 9007199254740991 }
+pub fn PerpsOp.schedule(action: ScheduleAction, id: u64) -> PerpsOp fails { Error } {
+    if !schedule_id(id) { fail .Invalid("schedule id") }
+    let args = OpObject {}
+    op_field(mut args, if action == .CancelChase { "chid" } else { "twid" }, op_number(id))
+    match action {
+        .CancelChase => perps_command("cancelChase", op_object(args)),
+        .CancelTwap => perps_command("cancelTwap", op_object(args)),
+        .PauseTwap | .ResumeTwap => {
+            op_field(mut args, "act", op_text(if action == .PauseTwap { "pause" } else { "resume" }))
+            perps_command("controlTwap", op_object(args))
+        },
+    }
+}
+priv fn perps_client_id(n: std.json.DocNode, key: str) -> Option<ClientOrderId> fails { Error } {
+    if optional(n, key)? is .Some(s) {
+        let id = ClientOrderId.parse(s) catch { _ => fail .Schema("client order id") }
+        return .Some(id)
+    }
+    .None
+}
+priv fn perps_optional_decimal(n: std.json.DocNode, key: str) -> Option<Decimal> fails { Error } {
+    if optional(n, key)? is .Some(v) { return .Some(amount(v)?) }
+    .None
+}
+priv fn perps_twap(n: std.json.DocNode) -> PerpsTwap fails { Error } {
+    let q = PerpsTwap {
+        id: integer(n, "twid")?, instrument_id: integer(n, "iid")?, side: if boolean(n, "buy")? { .Buy } else { .Sell },
+        quantity: amount(required(n, "qty")?)?, filled: amount(required(n, "fill")?)?,
+        duration_ms: integer(n, "dur")?, interval_ms: integer(n, "ivl")?, randomized: boolean(n, "rnd")?,
+        slippage_bps: integer(n, "slip_bps")?, min_price: amount(required(n, "min_px")?)?,
+        max_price: amount(required(n, "max_px")?)?, reduce_only: boolean(n, "ro")?, status: required(n, "st")?,
+        slices: integer(n, "slices")?, slice_count: integer(n, "slice_count")?, start_ms: integer(n, "sts")?,
+        end_ms: integer(n, "ets")?, created_ms: integer(n, "cts")?, avg_price: perps_optional_decimal(n, "avg_px")?,
+        client_id: perps_client_id(n, "coid")?, order_id: optional_uint(n, "oid")?,
+    }
+    if !schedule_id(q.id) || q.interval_ms == 0 || q.duration_ms == 0 || q.slice_count == 0 || q.slippage_bps > 10000 {
+        fail .Schema("TWAP")
+    }
+    q
+}
+priv fn perps_chase(n: std.json.DocNode) -> PerpsChase fails { Error } {
+    let q = PerpsChase {
+        id: integer(n, "chid")?, instrument_id: integer(n, "iid")?, side: if boolean(n, "buy")? { .Buy } else { .Sell },
+        quantity: amount(required(n, "qty")?)?, filled: amount(required(n, "fill")?)?,
+        limit: amount(required(n, "lim")?)?, max_distance: amount(required(n, "max_dist")?)?,
+        max_distance_bps: integer(n, "max_dist_bps")?, post_only: boolean(n, "po")?, reduce_only: boolean(n, "ro")?,
+        reference_price: amount(required(n, "reference_price")?)?, reprices: integer(n, "reprices")?,
+        post_only_rejections: integer(n, "post_only_rejections")?, created_ms: integer(n, "cts")?,
+        client_id: perps_client_id(n, "coid")?, order_id: optional_uint(n, "oid")?,
+    }
+    if !schedule_id(q.id) || q.max_distance_bps > 1000 { fail .Schema("chase") }
+    q
+}
