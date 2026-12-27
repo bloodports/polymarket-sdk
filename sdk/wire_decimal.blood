@@ -1,0 +1,39 @@
+namespace polymarket
+
+// JSON numbers can use exponents. Move the radix point on the original
+// digits, never through an IEEE-754 value. Cap expansion of untrusted input.
+priv fn wire_decimal(value: str) -> str fails { Error } {
+    let at = value.find("e") ?? (value.find("E") ?? value.len())
+    if at == value.len() { return value.clone() }
+    let base = value[0..at].clone()
+    let literal = Decimal.parse(base) catch { _ => fail .Schema("mantissa") }
+    let power = value[at + 1..value.len()].clone()
+    let left = power.starts_with("-")
+    let skip: u64 = if left || power.starts_with("+") { 1 } else { 0 }
+    let exponent = power[skip..power.len()].clone()
+    if !digits(exponent) { fail .Schema("exponent") }
+    let shift = std.num.parse_u64(exponent) catch { _ => fail .Schema("exponent") }
+    if shift > 256 { fail .Schema("decimal expansion") }
+    if shift == 0 { return base }
+    let mantissa = base[0..literal.point].clone()
+    if literal.point < base.len() { mantissa.push(base[literal.point + 1..base.len()]) }
+    let result = ""
+    if left && shift >= literal.point {
+        result.push("0.")
+        for _ in literal.point..shift { result.push("0") }
+        result.push(mantissa)
+        return result
+    }
+    let point = if left { literal.point - shift } else { literal.point + shift }
+    if point < mantissa.len() {
+        result.push(mantissa[0..point])
+        result.push(".")
+        result.push(mantissa[point..mantissa.len()])
+    } else {
+        result.push(mantissa)
+        for _ in mantissa.len()..point { result.push("0") }
+    }
+    let start: u64 = 0
+    while start + 1 < point && result.byte(start) == 48 { start += 1 }
+    result[start..result.len()].clone()
+}

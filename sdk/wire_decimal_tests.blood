@@ -1,0 +1,21 @@
+namespace polymarket
+
+test "wire decimals preserve exact exponent quantities" (seed: u64) {
+    let places = seed % 16
+    let mantissa = seed % 10000000
+    let amount_text = "${mantissa}e-$places"
+    assert amount(amount_text)?.atoms(places)? == mantissa
+    assert (try Decimal.parse(amount_text)).is_err()
+}
+test "wire precision and expansion bounds" {
+    assert amount("1.234567890123456789012345E+22")?.text() == "12345678901234567890123.45"
+    assert amount("0.00120e3")?.text() == "1.20"
+    assert price("5.00E-7")?.text() == "0.000000500"
+    assert amount("120e-1")?.text() == "12.0"
+    assert signed("-2.5e+4")?.text() == "-25000"
+    assert amount("12E0")?.text() == "12"
+    assert (try price("5e+1")).is_err()
+    for bad in ["12e257", "1e-2000", "1.0e3e1", "abcE2", "e+0", "2e", "1E++2", "1e-"] {
+        assert (try amount(bad)).is_err()
+    }
+}

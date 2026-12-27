@@ -33,10 +33,10 @@ priv fn integer(n: std.json.DocNode, key: str) -> u64 fails { Error } {
     std.num.parse_u64(s) catch { _ => fail .Schema(key.clone()) }
 }
 priv fn price(s: str) -> Price fails { Error } {
-    Price.parse(s) catch { _ => fail .Schema("price") }
+    Price.parse(wire_decimal(s)?) catch { _ => fail .Schema("price") }
 }
 priv fn amount(s: str) -> Decimal fails { Error } {
-    Decimal.parse(s) catch { _ => fail .Schema("amount") }
+    Decimal.parse(wire_decimal(s)?) catch { _ => fail .Schema("amount") }
 }
 priv fn asset(s: str) -> AssetId fails { Error } {
     AssetId.parse(s) catch { _ => fail .Schema("asset id") }
