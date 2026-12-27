@@ -246,4 +246,10 @@ node scripts/session_reads.mjs "$ts" > build/ts-session_reads.txt
 blood --frozen run discover.session_reads.main > build/blood-session_reads.txt
 diff -u build/ts-session_reads.txt build/py-session_reads.txt
 diff -u build/ts-session_reads.txt build/blood-session_reads.txt
+
+node scripts/session_rest.mjs "$ts" > build/ts-session_rest.txt
+"$py/.venv/bin/python" -B scripts/session_rest.py > build/py-session_rest.txt
+blood --frozen run discover.session_rest.main > build/blood-session_rest.txt
+diff -u build/ts-session_rest.txt build/py-session_rest.txt
+diff -u build/ts-session_rest.txt build/blood-session_rest.txt
 scripts/evidence --record

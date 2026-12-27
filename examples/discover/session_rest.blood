@@ -1,0 +1,86 @@
+namespace discover.session_rest
+
+priv struct Fixture {
+    op: str, method: str, path: str, wire: str, hash: str, expiry: Option<u64>, response: str,
+}
+priv service Counter { fn total() -> u64 }
+priv layer Replay(row: Fixture, malformed: bool): polymarket.PerpsWrites, Counter needs { discover.perps_replay.Signature } {
+    let calls: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn total() -> u64 { calls.load(.SeqCst) }
+    fn send(method: polymarket.Method, path: str, body: std.Redacted<str>, auth: polymarket.PerpsCredentials) -> polymarket.Response fails { polymarket.Error } {
+        if calls.fetch_add(1, .SeqCst) != 0 { fail .Transport("unexpected retry") }
+        let verb = match method { .Delete => "DELETE", .Patch => "PATCH", .Post => "POST", _ => "" }
+        if path != row.path || row.method != verb { fail .Transport("method or path") }
+        if auth.proxy.text() != discover.perps_replay.PROXY || auth.secret.expose() != "stub only" { fail .Signing }
+        let doc = discover.perps_replay.parse(body.expose())?
+        discover.perps_replay.check(doc.root(), row.wire, row.expiry)?
+        polymarket.Response { status: 200, body: if malformed { "{}" } else { row.response.clone() } }
+    }
+}
+
+priv fn command(row: Fixture) -> str needs { polymarket.PerpsWrites, polymarket.EthereumHash, polymarket.TypedSigner, std.sys.Clock, std.sys.Random } fails { polymarket.Error } {
+    let s = polymarket.PerpsSession.new(137, discover.perps_replay.credentials()?)?
+    match row.op {
+        "cancelAllOrders" => s.cancel_all_orders(.Some(7), row.expiry)?,
+        "executeDeleteCommand" => s.execute_delete_command(.AllOrders(.None), row.expiry)?,
+        "armAutoCancel" => s.arm_auto_cancel(1700000005000, row.expiry)?,
+        "disarmAutoCancel" => s.disarm_auto_cancel(row.expiry)?,
+        "createTwap" => {
+            let input = polymarket.TwapInput { instrument_id: 7, side: .Sell, quantity: polymarket.Decimal.parse("30")?, duration_ms: 300000 }
+            let r = s.create_twap(input, row.expiry)?
+            return "${r.id} ${r.timestamp_ms}"
+        },
+        "createChase" => {
+            let input = polymarket.ChaseInput { instrument_id: 7, side: .Buy, quantity: polymarket.Decimal.parse("1.0")? }
+            let r = s.create_chase(input, row.expiry)?
+            return "${r.id} ${r.timestamp_ms}"
+        },
+        "pauseTwap" => s.pause_twap(37, row.expiry)?,
+        "resumeTwap" => s.resume_twap(37, row.expiry)?,
+        "cancelTwap" => s.cancel_twap(37, row.expiry)?,
+        "cancelChase" => s.cancel_chase(89, row.expiry)?,
+        _ => fail .Invalid("unknown command"),
+    }
+    "ok"
+}
+
+priv fn run_case(row: Fixture, malformed: bool) -> str fails { polymarket.Error } {
+    provide { discover.perps_replay.Signer(row.hash), polymarket.BloodKeccak, std.sys.Random.Fixed, std.sys.Clock.Test } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        provide { Replay(row.clone(), malformed) } {
+            let outcome = try command(row)
+            if Counter.total() != 1 { fail .Transport("perps command attempt count") }
+            match outcome { .Ok(v) => return v, .Err(e) => fail e }
+        }
+    }
+}
+
+pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let body = std.sys.Fs.read_text("fixtures/session_rest.json")?
+    let doc = discover.perps_replay.parse(body)?
+    let rows = doc.root()
+    let it = rows.elems()
+    let lines = ""
+    while it.next(rows) is .Some(row) {
+        let op = discover.perps_replay.read(row, "operation")?
+        let p = discover.perps_replay.need(row.get("params"))?
+        let expires: Option<u64> = if p.get("expiresAt").is_some() { .Some(1700000030000) } else { .None }
+        let item = Fixture {
+            op: op.clone(), expiry: expires, hash: discover.perps_replay.read(row, "hash")?,
+            method: discover.perps_replay.read(row, "method")?, path: discover.perps_replay.read(row, "path")?,
+            wire: discover.perps_replay.read(row, "wire")?, response: discover.perps_replay.raw(row, "response")?,
+        }
+        let result = run_case(item, false)?
+        if result != discover.perps_replay.read(row, "expected")? { fail .Schema("receipt $op") }
+        if !((try run_case(item, true)) is .Err(.Schema(_))) { fail .Schema("accepted malformed receipt $op") }
+        lines.push("$op ${item.hash} $result\n")
+    }
+    lines
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } { std.sys.Stdio.write_out(cases()?)? }
+}
+test "perps REST command auth, signed content, receipts and malformed responses" {
+    provide { std.sys.Host } { assert !cases()?.is_empty() }
+}
