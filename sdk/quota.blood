@@ -1,0 +1,61 @@
+namespace polymarket
+
+/// Order and cancellation limits have independent token balances per signer.
+@derive(Copy, Eq, Show)
+pub enum RateBucket { Order, Cancel }
+
+/// Do not infer rejection from a zero balance. Some tiers permit a negative
+/// cancellation balance. The reset is an absolute Unix time in seconds.
+@derive(Eq, Show)
+pub struct RateLimit {
+    pub bucket: Option<RateBucket>,
+    pub remaining: Option<i64>,
+    pub reset_s: Option<u64>,
+    pub tier: Option<str>,
+    pub warning: bool,
+}
+/// Decoded Poly-RateLimit-* header values, without a dependency on an HTTP client.
+pub struct RateHeaders {
+    pub remaining: Option<str> = .None, pub reset: Option<str> = .None,
+    pub tier: Option<str> = .None, pub warning: Option<str> = .None,
+}
+priv fn rate_header_int(s: str) -> Option<u64> {
+    if !digits(s) { return .None }
+    let parsed: Option<u64> = try std.num.parse_u64(s)
+    let .Some(n) = parsed else { return .None }
+    if n > 9007199254740991 { return .None }
+    .Some(n)
+}
+priv fn remaining_header(s: str) -> Option<i64> {
+    let v = std.text.trim(s)
+    let negative = v.starts_with("-")
+    let raw = if negative { v[1..v.len()].clone() } else { v.clone() }
+    let .Some(n) = rate_header_int(raw) else { return .None }
+    .Some(if negative { -n.to_i64() } else { n.to_i64() })
+}
+/// Ignore each malformed field independently, including unsafe JSON integers.
+pub fn RateHeaders.parse(h: RateHeaders, bucket: Option<RateBucket> = .None) -> Option<RateLimit> {
+    let remaining = remaining_header(h.remaining ?? "")
+    let reset_s = rate_header_int(std.text.trim(h.reset ?? ""))
+    let warning = std.text.lower(std.text.trim(h.warning ?? "")) == "true"
+    let tier: Option<str> = .None
+    if h.tier is .Some(t) && !std.text.trim(t).is_empty() { tier = .Some(t.clone()) }
+    if remaining.is_none() && reset_s.is_none() && tier.is_none() && !warning { return .None }
+    .Some(RateLimit { bucket, remaining, reset_s, tier, warning })
+}
+
+/// Host telemetry. A listener cannot fail a request or receive the body,
+/// credentials or the signer. Each host scopes its listener to one account.
+pub shareable service RateUpdates {
+    fn observed(limit: RateLimit)
+}
+pub layer RateUpdates.Ignore: RateUpdates {
+    fn observed(limit: RateLimit) {}
+}
+pub fn rate_bucket(method: Method, path: str) -> Option<RateBucket> {
+    if method == .Post && (path == "/order" || path == "/orders") { return .Some(.Order) }
+    if method == .Delete && (path == "/order" || path == "/orders" || path == "/cancel-all" || path == "/cancel-market-orders" || path == "/cancel-wallet-orders") {
+        return .Some(.Cancel)
+    }
+    .None
+}

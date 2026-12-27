@@ -1,0 +1,41 @@
+namespace polymarket
+
+test "per signer limits distinguish debt warning reset and zero from absent data" {
+    let h = RateHeaders {
+        remaining: .Some(" -2 "), reset: .Some(" 1700000000 "), tier: .Some("standard"), warning: .Some("True "),
+    }
+    let .Some(v) = h.parse(rate_bucket(.Delete, "/orders")) else { fail Error.Schema("limits") }
+    assert v.remaining == .Some(-2) && v.reset_s == .Some(1700000000)
+    assert v.tier == .Some("standard") && v.warning && v.bucket == .Some(.Cancel)
+    let empty = RateHeaders { remaining: .Some("+1"), reset: .Some("-1"), tier: .Some(" "), warning: .Some("false") }
+    assert empty.parse().is_none()
+    let large = RateHeaders { remaining: .Some("9007199254740992"), reset: .Some("99999999999999999999999") }
+    assert large.parse().is_none()
+    let zero = RateHeaders { remaining: .Some("0") }
+    assert zero.parse(rate_bucket(.Post, "/order")) is .Some(z) && z.bucket == .Some(.Order) && z.remaining == .Some(0)
+    assert rate_bucket(.Post, "/v1/heartbeats").is_none()
+    assert rate_bucket(.Delete, "/notifications").is_none()
+    provide { RateUpdates.Ignore } { RateUpdates.observed(v) }
+}
+
+test "rate header parsing tolerates malformed peers without losing valid signed counts" (seed: u64) {
+    let n = seed % 9007199254740992
+    let h = RateHeaders { remaining: .Some("-$n"), reset: .Some("1e5") }
+    assert h.parse() is .Some(v) && v.remaining == .Some(-n.to_i64()) && v.reset_s.is_none()
+}
+
+test "retry after accepts all three HTTP dates and never shortens a delay" {
+    let now = std.time.parse_rfc3339("1994-11-06T08:49:34.900Z")?
+    for header in ["Sun, 06 Nov 1994 08:49:37 GMT", "Sunday, 06-Nov-94 08:49:37 GMT", "Sun Nov  6 08:49:37 1994"] {
+        assert retry_after_seconds(header, now) == .Some(3)
+    }
+    assert retry_after_seconds("Sunday, 06-Nov-94 08:49:34 GMT", now) == .Some(0)
+    let modern = std.time.parse_rfc3339("2026-01-01T00:00:00Z")?
+    assert retry_after_seconds("Sunday, 06-Nov-94 08:49:37 GMT", modern) == .Some(0)
+    assert retry_after_seconds(" 12 ", now) == .Some(12)
+    assert retry_after_seconds("0", now) == .Some(0)
+    assert retry_after_seconds("99999999999999999999999", now) == .Some(std.u64.MAX)
+    for bad in ["-3", "1.5", "10 Sep 2026", "Sun, 31 Feb 2020 08:49:37 GMT", "Sun, 06 NOV 1994 08:49:37 GMT", "Mon, 06 Nov 1994 09:59:60 GMT", "Sun, 06 Nov 1994 08:49:37 EST"] {
+        assert retry_after_seconds(bad, now).is_none()
+    }
+}

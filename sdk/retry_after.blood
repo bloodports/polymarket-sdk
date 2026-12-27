@@ -1,0 +1,71 @@
+namespace polymarket
+
+priv fn http_month(name: str) -> str {
+    match name {
+        "Jan" => "01", "Feb" => "02", "Mar" => "03", "Apr" => "04",
+        "May" => "05", "Jun" => "06", "Jul" => "07", "Aug" => "08",
+        "Sep" => "09", "Oct" => "10", "Nov" => "11", "Dec" => "12",
+        _ => "",
+    }
+}
+
+priv struct HttpDate { year: str, month: str, day: str, time: str }
+priv fn http_deadline(d: HttpDate) -> Option<std.time.Timestamp> {
+    let HttpDate { year, month, day, time } = d
+    let mm = http_month(month)
+    if mm.is_empty() || !digits(year) || !digits(day) || time.len() != 8 { return .None }
+    if time.byte(2) != 58 || time.byte(5) != 58 || time[6..8] > "59" { return .None }
+    let date = "$year-$mm-${day}T${time}Z"
+    let .Ok(parsed) = try std.time.parse_rfc3339(date) else { return .None }
+    .Some(parsed)
+}
+
+priv fn http_date(s: str, now: std.time.Timestamp) -> Option<std.time.Timestamp> {
+    if s.len() < 24 || s.len() > 33 { return .None }
+    for i in 0..s.len() { if s.byte(i) >= 128 { return .None } }
+    let short: Vec<str> = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+    // IMF-fixdate, e.g. Sun, 06 Nov 1994 08:49:37 GMT.
+    if s.len() == 29 && s[3..5] == ", " && short.contains(s[0..3]) {
+        if s[7..8] != " " || s[11..12] != " " || s[16..17] != " " || !s.ends_with(" GMT") { return .None }
+        return http_deadline(year: s[12..16].clone(), month: s[8..11].clone(), day: s[5..7].clone(), time: s[17..25].clone())
+    }
+    // Obsolete asctime, e.g. Sun Nov  6 08:49:37 1994.
+    if s.len() == 24 && short.contains(s[0..3]) {
+        if s[3..4] != " " || s[7..8] != " " || s[10..11] != " " || s[19..20] != " " { return .None }
+        let day = if s[8..9] == " " { "0${s[9..10]}" } else { s[8..10].clone() }
+        return http_deadline(year: s[20..24].clone(), month: s[4..7].clone(), day: day, time: s[11..19].clone())
+    }
+    // Obsolete RFC 850, e.g. Sunday, 06-Nov-94 08:49:37 GMT.
+    let .Ok(i) = try s.find(", ") else { return .None }
+    let long: Vec<str> = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+    if !long.contains(s[0..i]) || s.len() != i + 24 { return .None }
+    let tail = s[i + 2..s.len()]
+    if tail[2..3] != "-" || tail[6..7] != "-" || tail[9..10] != " " || !tail.ends_with(" GMT") { return .None }
+    if !digits(tail[7..9]) { return .None }
+    let parsed: Option<u64> = try std.num.parse_u64(tail[7..9])
+    let .Some(yy) = parsed else { return .None }
+    let year = std.time.utc(now).date.year.to_u64() / 100 * 100 + yy
+    let .Some(t) = http_deadline(year: "$year", month: tail[3..6].clone(), day: tail[0..2].clone(), time: tail[10..18].clone()) else { return .None }
+    if (t.ns / 1000000000) - (now.ns / 1000000000) > 1577880000 {
+        return http_deadline(year: "${year - 100}", month: tail[3..6].clone(), day: tail[0..2].clone(), time: tail[10..18].clone())
+    }
+    .Some(t)
+}
+
+/// RFC 9110 Retry-After, relative to the supplied wall clock. Round up
+/// future deadlines, including those less than one second away.
+pub fn retry_after_seconds(header: str, now: std.time.Timestamp) -> Option<u64> {
+    let s = std.text.trim(header)
+    if digits(s) {
+        let parsed: Option<u64> = try std.num.parse_u64(s)
+    let .Some(delay) = parsed else { return .Some(std.u64.MAX) }
+        return .Some(delay)
+    }
+    let .Some(t) = http_date(s, now) else { return .None }
+    if t.ns <= now.ns { return .Some(0) }
+    // HTTP dates are on whole seconds. Splitting the clock before the
+    // subtraction avoids overflowing on timestamps at opposite extremes.
+    let seconds = t.ns / 1000000000 - now.ns / 1000000000
+    if now.ns < 0 && now.ns % 1000000000 != 0 { return .Some((seconds + 1).to_u64()) }
+    .Some(seconds.to_u64())
+}
