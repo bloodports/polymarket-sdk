@@ -3,8 +3,8 @@ namespace polymarket
 pub struct RelatedTag { pub id: str, pub tag_id: Option<u64>, pub related_id: Option<u64>, pub rank: Option<u64> }
 priv fn relation(n: std.json.DocNode) -> RelatedTag fails { Error } {
     RelatedTag {
-        id: required(n, "id")?, tag_id: optional_integer(n, "tagID")?,
-        related_id: optional_integer(n, "relatedTagID")?, rank: optional_integer(n, "rank")?,
+        id: required(n, "id")?, tag_id: optional_uint(n, "tagID")?,
+        related_id: optional_uint(n, "relatedTagID")?, rank: optional_uint(n, "rank")?,
     }
 }
 pub fn related_tags(key: Lookup) -> Vec<RelatedTag> needs { Http } fails { Error } {

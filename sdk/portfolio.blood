@@ -66,10 +66,6 @@ pub struct UserStats {
     pub wallet: Address, pub traded_market_count: u64, pub biggest_win: Decimal,
     pub views: u64, pub joined_s: Option<u64>, pub all_time: Option<PnlPoint>,
 }
-priv fn optional_integer(n: std.json.DocNode, key: str) -> Option<u64> fails { Error } {
-    if n.get(key) is .Some(v) && !v.is_null() { return .Some(integer(n, key)?) }
-    .None
-}
 pub fn user_stats(user: Address) -> Option<UserStats> needs { Http } fails { Error } {
     let doc = document(user_data("user-stats", user)?)?
     let n = field(doc.root(), "data")?
@@ -77,7 +73,7 @@ pub fn user_stats(user: Address) -> Option<UserStats> needs { Http } fails { Err
     .Some(UserStats {
         wallet: wallet(n)?, traded_market_count: integer(n, "trades")?,
         biggest_win: amount(required(n, "biggest_win")?)?, views: integer(n, "views")?,
-        joined_s: optional_integer(n, "join_date")?,
+        joined_s: optional_uint(n, "join_date")?,
         all_time: if n.get("all_time_pnl") is .Some(p) && !p.is_null() { .Some(pnl_point(p)?) } else { .None },
     })
 }
@@ -87,7 +83,7 @@ pub fn standing(user: Address) -> Option<Standing> needs { Http } fails { Error 
     let n = field(doc.root(), "data")?
     if n.is_null() { return .None }
     .Some(Standing {
-        rank_pnl: optional_integer(n, "rank_pnl")?, rank_volume: optional_integer(n, "rank_volume")?,
+        rank_pnl: optional_uint(n, "rank_pnl")?, rank_volume: optional_uint(n, "rank_volume")?,
         pnl: signed(required(n, "pnl")?)?, volume: amount(required(n, "volume")?)?,
     })
 }

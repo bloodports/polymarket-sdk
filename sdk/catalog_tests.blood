@@ -7,6 +7,8 @@ priv layer Catalog: Http {
             "/tags?limit=1&offset=2" => r#"[{"id":"1","label":"A"}]"#,
             "/tags/slug/a%2Fb" => r#"{"id":"1","slug":"a/b"}"#,
             "/markets/5/tags" => r#"[{"id":"2"}]"#,
+            "/events/3/tags" => r#"[{"id":"4"}]"#,
+            "/tags/slug/test/related-tags/tags" => r#"[{"id":"6"}]"#,
             "/series?exclude_events=true&limit=20&offset=0" => r#"[{"id":"1","title":"NFL"}]"#,
             "/series/1" => r#"{"id":"1","recurrence":"daily"}"#,
             "/teams?limit=20&offset=0" => r#"[{"id":50,"name":"A"}]"#,
@@ -25,6 +27,8 @@ test "Gamma offsets and path components" {
         assert list_tags(limit: 1, offset: 2)?.next == .Some(3)
         assert fetch_tag(.Slug("a/b"))?.slug == .Some("a/b")
         assert tags_for(.Market(5))?[0].id == "2"
+        assert tags_for(.Event(3))?[0].id == "4"
+        assert tags_for(.Related(.Slug("test")))?[0].id == "6"
         assert list_series()?.next.is_none()
         assert fetch_series(1)?.recurrence == .Some("daily")
         assert list_teams()?.items[0].id == "50"
