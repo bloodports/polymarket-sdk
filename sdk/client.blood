@@ -1,0 +1,89 @@
+namespace polymarket
+
+/// Explicit routing for transport layers. A fork starts with production(),
+/// changes only the desired fields and is passed to the relevant provider.
+/// Secrets and headers belong to providers, never to the environment.
+pub struct Environment {
+    pub name: str, pub contracts: Contracts,
+    pub gamma: str, pub clob: str, pub data: str, pub perps: str, pub combos: str,
+    pub rpc: str, pub predictions: str, pub relayer: str, pub combo_builder: str, pub collateral_return: str,
+    pub market_socket: str, pub user_socket: str, pub perps_socket: str,
+    pub realtime_socket: str, pub sports_socket: str, pub quoter_socket: str,
+    pub relayer_max_polls: u64 = 100, pub relayer_poll_ms: u64 = 2000,
+}
+pub fn Environment.production() -> Environment fails { Error } {
+    Environment {
+        name: "production", contracts: Contracts.polygon()?,
+        gamma: origin(.Gamma), clob: origin(.Clob), data: origin(.Data), perps: origin(.Perps), combos: origin(.Combos),
+        rpc: "https://polygon.drpc.org", predictions: "https://api.defi.polymarket.com", relayer: "https://relayer-v2.polymarket.com",
+        combo_builder: "https://combos-rfq-gateway-builder.polymarket.com", collateral_return: "https://combos-rfq-collateral-return.polymarket.com",
+        market_socket: Channel.Market.url(), user_socket: Channel.User.url(), perps_socket: Channel.Perps.url(),
+        realtime_socket: Channel.Realtime.url(), sports_socket: Channel.Sports.url(), quoter_socket: Channel.Quoter.url(),
+    }
+}
+/// The upstream preproduction fork retains production contracts, RPC, perps,
+/// combo and socket origins. It is not a sandbox for signing or trading.
+pub fn Environment.preproduction() -> Environment fails { Error } {
+    let env = Environment.production()?
+    env.name = "preproduction"
+    env.predictions = "https://api-defi-staging.polymarket.dev"
+    env.clob = "https://clob-preprod-int-v2.polymarket.com"
+    env.data = "https://data-api-preprod-int.polymarket.com"
+    env.gamma = "https://gamma-api-preprod-int.polymarket.com"
+    env.relayer = "https://relayer-v2-preprod-int.polymarket.com"
+    env
+}
+pub fn Environment.rest(env: Environment, api: Api) -> str {
+    match api {
+        .Gamma => env.gamma.clone(), .Clob => env.clob.clone(), .Data => env.data.clone(),
+        .Perps => env.perps.clone(), .Combos => env.combos.clone(),
+    }
+}
+pub fn Environment.socket(env: Environment, channel: Channel) -> str {
+    match channel {
+        .Market => env.market_socket.clone(), .User => env.user_socket.clone(), .Perps => env.perps_socket.clone(),
+        .Realtime => env.realtime_socket.clone(), .Sports => env.sports_socket.clone(), .Quoter => env.quoter_socket.clone(),
+    }
+}
+
+/// A client is a scoped context. It has no global session, signing authority,
+/// background tasks or implicit connections. Effects grant those separately.
+pub struct ClientAccount { priv identity: Wallet, priv keys: Credentials }
+pub fn ClientAccount.signer(a: ClientAccount) -> Address { a.identity.signer.clone() }
+pub fn ClientAccount.wallet(a: ClientAccount) -> Address { a.identity.funder.clone() }
+pub fn ClientAccount.wallet_type(a: ClientAccount) -> WalletKind { a.identity.kind }
+pub fn ClientAccount.identity(a: ClientAccount) -> Wallet { a.identity.clone() }
+pub fn ClientAccount.credentials(a: ClientAccount) -> Credentials { a.keys.clone() }
+
+pub struct Client { priv env: Environment, priv account: Option<ClientAccount> = .None }
+pub fn Client.new(env: Environment) -> Client { Client { env: env.clone() } }
+pub fn Client.production() -> Client fails { Error } { Client.new(Environment.production()?) }
+pub fn Client.environment(c: Client) -> Environment { c.env.clone() }
+pub fn Client.is_public(c: Client) -> bool { c.account.is_none() }
+pub fn Client.is_secure(c: Client) -> bool { c.account.is_some() }
+pub fn Client.account(c: Client) -> Option<ClientAccount> { c.account.clone() }
+pub fn Client.public_only(c: Client) -> Client { Client.new(c.env) }
+/// Bind the credentials already established by a trusted host. Does not
+/// validate an API key over the network. Use begin_authentication for that.
+pub fn Client.with_account(c: Client, wallet: Wallet, credentials: Credentials) -> Client fails { Error } {
+    if wallet.kind != .Deposit && wallet.session_key { fail .Invalid("session key requires deposit wallet") }
+    if wallet.kind == .Eoa && !same_address(wallet.signer, wallet.funder) { fail .Invalid("EOA signer mismatch") }
+    if credentials.key.expose().is_empty() || credentials.secret.expose().is_empty() || credentials.passphrase.expose().is_empty() {
+        fail .Invalid("incomplete credentials")
+    }
+    let account = ClientAccount { identity: wallet.clone(), keys: credentials.clone() }
+    Client { env: c.env.clone(), account: .Some(account) }
+}
+
+/// Static composition preserves action types and prevents name collisions.
+/// A decorator receives the current access context explicitly.
+pub struct ExtendedClient<A> { pub client: Client, pub actions: A }
+@derive(Copy)
+pub struct Extensions<A, B> { pub previous: A, pub added: B }
+pub fn Client.extend<A>(c: Client, decorate: Client -> A) -> ExtendedClient<A> {
+    ExtendedClient { client: c.clone(), actions: decorate(c) }
+}
+pub fn ExtendedClient.extend<A, B>(move c: ExtendedClient<A>, decorate: Client -> B) -> ExtendedClient<Extensions<A, B>> {
+    let added = decorate(c.client)
+    ExtendedClient { client: c.client, actions: Extensions { previous: c.actions, added } }
+}

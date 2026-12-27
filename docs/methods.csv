@@ -20,9 +20,9 @@ analytics,listTraderLeaderboard,list_trader_leaderboard,traders,partial,rankings
 base,beginAuthentication,create,begin_authentication,tested,"key management reuses credentials, checks builder keys and releases the host scope"
 base,closeSubscriptions,close,stream,partial,every session exit invalidates downstream state before retry or return
 base,endAuthentication,end_authentication,end_authentication,tested,"key management reuses credentials, checks builder keys and releases the host scope"
-base,extend,,,open,
-base,isPublicClient,,,open,
-base,isSecureClient,,,open,
+base,extend,,Client.extend,tested,client forks isolate endpoint choices and extensions compose without losing the account
+base,isPublicClient,,Client.is_public,tested,client forks isolate endpoint choices and extensions compose without losing the account
+base,isSecureClient,,Client.is_secure,tested,client forks isolate endpoint choices and extensions compose without losing the account
 data,estimateMarketPrice,estimate_market_price,Book.estimate,partial,depth walks best first and distinguishes USD from shares
 data,fetchEventLiveVolume,get_event_live_volume,event_volume,partial,data pages retain filters and exact signed quantities
 data,fetchLastTradePrice,get_last_trade_price,fetch_last_trade,partial,"single quotes, tick and absent trade"
@@ -179,9 +179,9 @@ wallet,setupTradingApprovals,setup_trading_approvals,setup_trading_approvals,tes
 wallet,splitPosition,split_position,split_position,tested,market splits and merges select CTF adapters and V2 router from versioned market data
 wallet,transferErc20,transfer_erc20,transfer_erc20,tested,ERC20 transfer and approve plus ERC1155 revoke use exact ABI bytes and explicit execution
 python,,create_builder_api_key,create_builder_key,tested,"key management reuses credentials, checks builder keys and releases the host scope"
-python,,credentials,,open,
+python,,credentials,ClientAccount.credentials,tested,client forks isolate endpoint choices and extensions compose without losing the account
 python,,delete_api_key,delete_api_key,tested,"key management reuses credentials, checks builder keys and releases the host scope"
-python,,environment,,open,
+python,,environment,Client.environment,tested,client forks isolate endpoint choices and extensions compose without losing the account
 python,,execute_transaction,execute_transaction,tested,transaction execution sequences EOA calls and validates the whole batch before dispatch
 python,,fetch_api_keys,api_keys,tested,"key management reuses credentials, checks builder keys and releases the host scope"
 python,,fetch_builder_api_keys,builder_keys,tested,"key management reuses credentials, checks builder keys and releases the host scope"
@@ -198,9 +198,9 @@ python,,list_user_earnings_for_day,earnings_for_day,tested,"account rewards pres
 python,,merge_multiple_positions,merge_multiple_positions,tested,multiple merges validate all conditions and disallow reusing complementary balances
 python,,revoke_builder_api_key,revoke_builder_key,tested,"key management reuses credentials, checks builder keys and releases the host scope"
 python,,setup_gasless_wallet,setup_gasless_wallet,tested,default wallet prefers deployed UUPS and only allows owner beacon creation
-python,,signer,,open,
-python,,wallet,,open,
-python,,wallet_type,,open,
+python,,signer,ClientAccount.signer,tested,client forks isolate endpoint choices and extensions compose without losing the account
+python,,wallet,ClientAccount.wallet,tested,client forks isolate endpoint choices and extensions compose without losing the account
+python,,wallet_type,ClientAccount.wallet_type,tested,client forks isolate endpoint choices and extensions compose without losing the account
 perps-session,,builder_attribution,PerpsSession.builder_attribution,tested,perps builder attribution takes the lower cap then updates approval version and revokes
 perps-session,,closed,PerpsSession.closed,tested,perps session authenticates once and surfaces sequence gaps and resync
 perps-session,,credentials,PerpsSession.credentials,tested,perps session authenticates once and surfaces sequence gaps and resync

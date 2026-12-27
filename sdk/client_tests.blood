@@ -1,0 +1,35 @@
+namespace polymarket
+
+test "client forks isolate endpoint choices and extensions compose without losing the account" {
+    let c = Client.production()?
+    let fork = Environment.preproduction()?
+    assert fork.rest(.Gamma) != c.environment().rest(.Gamma)
+    assert c.environment().socket(.User) == fork.socket(.User)
+    assert fork.contracts.chain_id == 137 && c.environment().relayer_max_polls == 100
+    let with_ext = Client.new(fork).extend({ ctx => ctx.environment().rest(.Clob) })
+    let both = with_ext.extend({ ctx => ctx.is_public() })
+    assert both.actions.previous == fork.clob && both.actions.added
+    assert both.client.environment().name == "preproduction" && c.environment().name == "production"
+    assert c.is_public() && !c.is_secure() && c.account().is_none()
+    let secured = c.with_account(perps_owner()?, rfq_creds())?
+    assert secured.is_secure() && !secured.is_public()
+    let .Some(account) = secured.account() else { fail Error.Schema("secure client") }
+    assert account.wallet_type() == .Safe && account.identity().kind == .Safe
+    assert account.wallet() == demo_account(3)? && account.signer() == demo_account(1)?
+    assert account.credentials().key.expose() == "local-key"
+    let extension = secured.extend({ ctx => ctx.is_secure() })
+    assert extension.actions && extension.client.public_only().is_public() && c.is_public()
+}
+test "client rejects incompatible wallet scopes and empty credentials" {
+    let c = Client.production()?
+    let w = perps_owner()?
+    w.kind = .Eoa
+    assert (try c.with_account(w, rfq_creds())) is .Err(.Invalid(_))
+    w.kind = .Safe
+    w.session_key = true
+    assert (try c.with_account(w, rfq_creds())) is .Err(.Invalid(_))
+    w.kind = .Deposit
+    let creds = rfq_creds()
+    creds.secret = std.Redacted.new("")
+    assert (try c.with_account(w, creds)) is .Err(.Invalid(_))
+}
