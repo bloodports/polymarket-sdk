@@ -184,3 +184,10 @@ node scripts/wire.mjs "$ts" > build/ts-wire.txt
 blood --frozen run discover.wire.main > build/blood-wire.txt
 diff -u build/ts-wire.txt build/py-wire.txt
 diff -u build/ts-wire.txt build/blood-wire.txt
+
+(cd "$ts" && node_modules/.bin/tsup packages/client/src/actions/{markets,events,tags,series,teams,sports,profiles,market-clarifications,search}.ts --format esm --out-dir .compare/gamma --no-dts)
+node scripts/gamma.mjs "$ts" > build/ts-gamma.txt
+"$py/.venv/bin/python" scripts/gamma.py > build/py-gamma.txt
+blood --frozen run discover.gamma.main > build/blood-gamma.txt
+diff -u build/ts-gamma.txt build/py-gamma.txt
+diff -u build/ts-gamma.txt build/blood-gamma.txt

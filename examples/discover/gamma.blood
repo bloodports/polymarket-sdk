@@ -1,0 +1,143 @@
+namespace discover.gamma
+
+priv fn need<T: std.Clone>(value: Option<T>) -> T fails { polymarket.Error } {
+    let .Some(v) = value else { fail .Schema("absent projection") }
+    v.clone()
+}
+priv fn read(n: std.json.DocNode, key: str) -> str fails { polymarket.Error } {
+    let .Some(node) = n.get(key) else { fail .Schema("fixture field") }
+    need(node.as_str())?
+}
+priv layer Gamma(target: str, body: str): polymarket.Http {
+    fn get(api: polymarket.Api, path: str) -> polymarket.Response fails { polymarket.Error } {
+        if api != .Gamma || path != target { fail .Transport("unexpected Gamma request $path") }
+        polymarket.Response { status: 200, body: body.clone() }
+    }
+}
+
+priv fn market(m: polymarket.Market) -> str fails { polymarket.Error } {
+    let volume = need(m.metrics.volume)?.text()
+    let change = need(m.prices.change_1d)?.text()
+    let delay = need(m.trading.taker_delay_ms)?
+    let rate = need(m.trading.fee_schedule)?.rate.text()
+    let daily = m.rewards.incentives[0].daily_rate.text()
+    let index = need(m.instrument)?.index
+    "${m.id} $volume $change $delay $rate $daily $index ${m.tags[0].id}"
+}
+priv fn event(e: polymarket.Event) -> str fails { polymarket.Error } {
+    let interest = need(e.metrics.open_interest)?.text()
+    let line = need(e.sports.best_lines[0].line)?.text()
+    let sport = need(e.sports.sport)?.id
+    let partner = need(e.partners[0].partner)?.name
+    "${e.id} $interest $line ${e.sports.teams[0].id} $sport ${e.series[0].id} $partner"
+}
+priv fn reference(t: polymarket.Tag) -> str fails { polymarket.Error } {
+    "${t.id} ${need(t.slug)?}"
+}
+priv fn tag(t: polymarket.Tag) -> str fails { polymarket.Error } {
+    "${reference(t)?} ${need(t.active_count)?} ${need(t.templates[0].event_slug)?}"
+}
+priv fn series(s: polymarket.Series) -> str fails { polymarket.Error } {
+    "${s.id} ${need(s.title)?} ${need(s.volume)?.text()} ${s.tags[0].id}"
+}
+
+priv fn call(op: str) -> str needs { polymarket.Http } fails { polymarket.Error } {
+    match op {
+        "fetchMarket" => market(polymarket.fetch_market(.Id(510))?)?,
+        "fetchEvent" => event(polymarket.fetch_event(.Id(22))?)?,
+        "listMarkets" => {
+            let page = polymarket.list_markets()?
+            if page.items.len() != 1 || page.next != .Some("m+/=") { fail .Schema("keyset markets") }
+            market(page.items[0])?
+        },
+        "listEvents" => {
+            let page = polymarket.list_events()?
+            if page.items.len() != 1 || page.next != .Some("e+/=") { fail .Schema("keyset events") }
+            event(page.items[0])?
+        },
+        "fetchMarketTags" => reference(polymarket.tags_for(.Market(510))?[0])?,
+        "fetchEventTags" => reference(polymarket.tags_for(.Event(22))?[0])?,
+        "listTags" => {
+            let q = polymarket.TagQuery { include_template: .Some(true), page: polymarket.Offset { limit: 2 } }
+            tag(q.fetch()?.items[0])?
+        },
+        "fetchTag" => {
+            let q = polymarket.TagDetail { key: .Slug("one"), locale: .Some("de") }
+            tag(q.fetch()?)?
+        },
+        "fetchRelatedTags" => {
+            let q = polymarket.Relations { key: .Id(9), omit_empty: .Some(true), status: .Some(.Active) }
+            let r = q.links()?[0]
+            "${r.id} ${need(r.related_id)?} ${need(r.rank)?}"
+        },
+        "fetchRelatedTagResources" => {
+            let q = polymarket.Relations { key: .Slug("world") }
+            tag(q.tags(.Some("en"))?[0])?
+        },
+        "listSeries" => {
+            let q = polymarket.SeriesQuery { slugs: ["f", "g"], recurrence: .Some(.Weekly) }
+            series(q.fetch()?.items[0])?
+        },
+        "fetchSeries" => series(polymarket.series_by_id("40", .Some("fr"))?)?,
+        "listTeams" => {
+            let q = polymarket.TeamQuery { leagues: ["red", "blue"], provider_ids: [1, 2] }
+            let t = q.fetch()?.items[0]
+            "${t.id} ${need(t.name)?} ${need(t.ordering)?}"
+        },
+        "listSports" => {
+            let sport = polymarket.list_sports()?[0]
+            "${sport.id} ${sport.sport} ${need(sport.series)?}"
+        },
+        "fetchSportsMarketTypes" => std.text.join(polymarket.sports_market_types()?, " "),
+        "fetchPublicProfile" => {
+            let a = polymarket.Address.parse("0x1111111111111111111111111111111111111111")?
+            let p = polymarket.public_profile(a)?
+            "${need(p.name)?} ${need(p.proxy_wallet)?} ${p.users[0].id}"
+        },
+        "listMarketClarifications" => {
+            let q = polymarket.ClarificationQuery { market_ids: ["510", "511"] }
+            let c = q.fetch()?.items[0]
+            "${c.id} ${need(c.market_id)?} ${need(c.event_id)?} ${need(c.state)?}"
+        },
+        "search" => {
+            let q = polymarket.Search {
+                limit: 7, search_profiles: .Some(true), search_tags: .Some(true),
+                exclude_tag_ids: [9], sort: .Some(.Volume24h),
+            }
+            let result = polymarket.search("up or down", q)?
+            if result.next != .Some(2) { fail .Schema("pagination") }
+            "${need(result.total)?} ${result.events[0].id} ${need(result.tags[0].event_count)?} ${need(result.profiles[0].name)?}"
+        },
+        _ => fail .Invalid("unknown Gamma vector"),
+    }
+}
+
+priv fn project(op: str, path: str, body: str) -> str fails { polymarket.Error } {
+    provide { Gamma(path.clone(), body.clone()) } { return call(op)? }
+}
+pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let raw = std.sys.Fs.read_text("fixtures/gamma.json")?
+    let doc = std.json.Doc.parse(raw) catch { _ => fail .Schema("Gamma fixtures") }
+    let root = doc.root()
+    let .Some(rows) = root.get("cases") else { fail .Schema("cases") }
+    let .Some(payloads) = root.get("payloads") else { fail .Schema("payloads") }
+    let it = rows.elems()
+    let lines = ""
+    while it.next(rows) is .Some(row) {
+        let op = read(row, "operation")?
+        let target = read(row, "target")?
+        let .Some(n) = payloads.get(read(row, "payload")?) else { fail .Schema("payload") }
+        let body = std.bytes.to_str(n.raw_bytes()) catch { _ => fail .Schema("payload bytes") }
+        let result = project(op, target, body)?
+        if result != read(row, "expected")? { fail .Schema("mismatched $op: $result") }
+        if !((try project(op, target, "null")) is .Err(.Schema(_))) { fail .Schema("$op accepted null") }
+        lines.push("$op $result\n")
+    }
+    lines
+}
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } { std.sys.Stdio.write_out(cases()?)? }
+}
+test "Gamma HTTP targets responses and errors through the imported package" {
+    provide { std.sys.Host } { assert !cases()?.is_empty() }
+}
