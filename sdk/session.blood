@@ -41,12 +41,33 @@ pub fn Heartbeat.receive(mut h: Heartbeat, text: str) -> bool needs { std.sys.Cl
     true
 }
 
-pub fn reconnect_ms(attempt: u64) -> u64 needs { std.sys.Random } fails { Error } {
-    let ceiling: u64 = 250
-    for _ in 0..std.num.min(attempt, 7) { ceiling *= 2 }
+priv fn jitter_ms(ceiling: u64) -> u64 needs { std.sys.Random } fails { Error } {
     let r = std.sys.Random.bytes(2) catch { _ => fail .Transport("jitter source") }
     if r.len() != 2 { fail .Transport("jitter source") }
-    (r[0].to_u64() * 256 + r[1].to_u64()) * std.num.min(ceiling, 30000) / 65536
+    (r[0].to_u64() * 256 + r[1].to_u64()) * ceiling / 65536
+}
+priv fn retry_ceiling(initial_ms: u64, attempt: u64) -> u64 {
+    let ceiling = initial_ms
+    for _ in 0..std.num.min(attempt, 7) { ceiling *= 2 }
+    std.num.min(ceiling, 30000)
+}
+pub fn reconnect_ms(attempt: u64) -> u64 needs { std.sys.Random } fails { Error } {
+    jitter_ms(retry_ceiling(250, attempt))?
+}
+
+/// None means terminal. Use full jitter, with a different starting
+/// interval and a special server-drain window for reference prices.
+pub fn Channel.retry_delay_ms(ch: Channel, cause: Error, attempt: u64) -> Option<u64> needs { std.sys.Random } fails { Error } {
+    let code: u16 = match cause {
+        .SocketClosed(c) => c,
+        .Transport(_) => 1006,
+        _ => return .None,
+    }
+    if code == 1008 { return .None }
+    if ch != .Realtime { return .Some(reconnect_ms(attempt)?) }
+    if code == 4001 || code == 4008 { return .None }
+    let ceiling: u64 = if code == 4003 { 10000 } else { retry_ceiling(1000, attempt) }
+    .Some(jitter_ms(ceiling)?)
 }
 
 /// No detached tasks. Cancellation interrupts backoff and the provider's socket waits.

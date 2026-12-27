@@ -166,3 +166,40 @@ test "a rejected Polybolt filter ends only that interest and never silently retr
         assert (try policy.receive(limited)) is .Err(.RealtimeRejected(PriceRefusal { code: "rate_limited", .. }))
     }
 }
+
+priv layer HighJitter: std.sys.Random {
+    fn bytes(n: u64) -> Vec<u8> { if n == 2 { [255, 255] } else { [] } }
+}
+test "Polybolt retries draining servers but never retries authentication or policy closures" {
+    provide { HighJitter } {
+        let ch = Channel.Realtime
+        for code in [1008u16, 4001u16, 4008u16] {
+            assert ch.retry_delay_ms(.SocketClosed(code), 0)?.is_none()
+        }
+        assert ch.retry_delay_ms(.Cancelled, 0)?.is_none()
+        assert ch.retry_delay_ms(.SocketClosed(4003), 0)? == .Some(9999)
+        assert ch.retry_delay_ms(.SocketClosed(4003), 8)? == .Some(9999)
+        assert ch.retry_delay_ms(.SocketClosed(4002), 1)? == .Some(1999)
+        assert ch.retry_delay_ms(.SocketClosed(1006), 0)? == .Some(999)
+        assert ch.retry_delay_ms(.Transport("lost"), 60)? == .Some(29999)
+        assert Channel.Market.retry_delay_ms(.Transport("lost"), 0)? == .Some(249)
+    }
+}
+priv layer DeniedFeed: RealtimeConnection {
+    fn listen(feed: Feed, stop: std.tasks.CancelSource) fails { Error } { fail .SocketClosed(4001) }
+}
+priv layer PriceDisconnects: RealtimeObserver, FeedMetrics {
+    let ended: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn exits() -> u64 { ended.load(.SeqCst) }
+    fn on_event(event: RealtimeEvent) -> bool { true }
+    fn disconnected(channel: Channel, attempt: u64) { let _ = ended.fetch_add(1, .SeqCst) }
+}
+test "a terminal price disconnect bypasses unused reconnect budget and releases the handle" {
+    provide { PriceDisconnects, DeniedFeed, std.tasks.Tasks.Deterministic, std.sys.Random.Fixed } {
+        let q = PriceSubscription { query: .Crypto(["ethusd"]), provider: .Pyth }
+        let handles = feed_client()?.subscribe([.Prices(q)])?
+        defer handles.close()
+        assert (try handles.run(4)) is .Err(.SocketClosed(4001))
+        assert FeedMetrics.exits() == 1 && handles.cancelled()
+    }
+}

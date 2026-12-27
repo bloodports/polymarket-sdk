@@ -108,13 +108,21 @@ priv fn run_feed(feed: Feed, stop: std.tasks.CancelSource, retries: u64) -> u64 
             let result = try RealtimeConnection.listen(feed, stop)
             RealtimeObserver.disconnected(feed.channel(), attempt)
             if stop.is_cancelled() { return attempt }
-            match result {
-                .Ok(_) => return attempt,
-                .Err(err) => {
-                    if !(err is .Transport(_)) || attempt >= retries { fail err.clone() }
+            let .Err(err) = result else { return attempt }
+            if attempt >= retries {
+                stop.cancel()
+                fail err.clone()
+            }
+            let retry = feed.channel().retry_delay_ms(err, attempt) catch {
+                failure => {
+                    stop.cancel()
+                    fail failure
                 },
             }
-            let delay = reconnect_ms(attempt)?
+            let .Some(delay) = retry else {
+                stop.cancel()
+                fail err.clone()
+            }
             attempt += 1
             if stop.token().wait_timeout(delay * 1000000) { return attempt }
         }
