@@ -8,11 +8,10 @@ priv fn relation(n: std.json.DocNode) -> RelatedTag fails { Error } {
     }
 }
 pub fn related_tags(key: Lookup) -> Vec<RelatedTag> needs { Http } fails { Error } {
-    let doc = document(fetch(.Gamma, "/tags/${lookup(key)?}/related-tags")?)?
-    collect(doc.root(), { row => try relation(row) })?
+    Relations { key: key.clone() }.links()?
 }
 
 pub fn clarifications(market_id: u64, q: Offset = Offset {}) -> Slice<Clarification> needs { Http } fails { Error } {
-    catalog("/market-clarifications?market_id=$market_id", q, { row => try clarification(row) })?
+    ClarificationQuery { market_ids: ["$market_id"], page: q }.fetch()?
 }
 

@@ -39,10 +39,10 @@ pub struct EventQuery {
     pub series_ids: Vec<u64> = [], pub start_time_max: Option<str> = .None, pub start_time_min: Option<str> = .None,
     pub tag_ids: Vec<u64> = [], pub tag_slug: Option<str> = .None, pub title_search: Option<str> = .None,
 }
-priv fn Query.many(mut p: Query, key: str, values: Vec<str>) {
+pub fn Query.many(mut p: Query, key: str, values: Vec<str>) {
     for s in values { p.add(key, s) }
 }
-priv fn Query.ids(mut p: Query, key: str, ids: Vec<u64>) {
+pub fn Query.ids(mut p: Query, key: str, ids: Vec<u64>) {
     for i in ids { p.add(key, "$i") }
 }
 priv fn gamma_query(q: GammaFilters, events: bool) -> Query fails { Error } {

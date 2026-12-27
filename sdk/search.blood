@@ -1,0 +1,67 @@
+namespace polymarket
+
+@derive(Copy, Eq)
+pub enum SearchSort { Volume, Volume24h, Liquidity, Competitive, ClosedTime, StartDate, EndDate }
+pub struct Search {
+    pub page: PageSize = 1, pub limit: u64 = 10,
+    pub ascending: Option<bool> = .None, pub cache: Option<bool> = .None,
+    pub events_status: Option<str> = .None, pub event_tags: Vec<str> = [],
+    pub exclude_tag_ids: Vec<u64> = [], pub keep_closed_markets: Option<u64> = .None,
+    pub optimized: Option<bool> = .None, pub presets: Vec<str> = [],
+    pub recurrence: Option<Recurrence> = .None,
+    pub search_profiles: Option<bool> = .None, pub search_tags: Option<bool> = .None,
+    pub sort: Option<SearchSort> = .None,
+}
+pub struct Results {
+    pub events: Vec<Event>, pub profiles: Vec<Profile>, pub tags: Vec<Tag>,
+    pub has_more: bool, pub next: Option<u64>, pub total: Option<u64>, pub limit_reached: bool,
+}
+pub fn Search.path(q: Search, text: str) -> str fails { Error } {
+    if text.trim().is_empty() || q.limit == 0 { fail .Invalid("search query or limit") }
+    if q.events_status is .Some(s) && s.is_empty() { fail .Invalid("events status") }
+    let page: u64 = q.page
+    let p = Query {}
+    p.add("q", text.trim())
+    p.add("limit_per_type", "${q.limit}")
+    p.add("page", "$page")
+    p.flag("search_tags", q.search_tags)
+    p.flag("search_profiles", q.search_profiles)
+    p.flag("ascending", q.ascending)
+    p.flag("cache", q.cache)
+    p.maybe("events_status", q.events_status)
+    p.many("events_tag", q.event_tags)
+    p.ids("exclude_tag_id", q.exclude_tag_ids)
+    p.number("keep_closed_markets", q.keep_closed_markets)
+    p.flag("optimized", q.optimized)
+    p.many("presets", q.presets)
+    p.recurrence(q.recurrence)
+    if q.sort is .Some(s) {
+        p.add("sort", match s {
+            .Volume => "volume", .Volume24h => "volume_24hr", .Liquidity => "liquidity",
+            .Competitive => "competitive", .ClosedTime => "closed_time",
+            .StartDate => "start_date", .EndDate => "end_date",
+        })
+    }
+    "/public-search${p.suffix()}"
+}
+
+pub fn search(text: str, q: Search = Search {}) -> Results needs { Http } fails { Error } {
+    let doc = document(fetch(.Gamma, q.path(text)?)?)?
+    let n = doc.root()
+    if !n.is_object() { fail .Schema("search") }
+    let more = false
+    let total: Option<u64> = .None
+    if n.get("pagination") is .Some(p) && !p.is_null() {
+        if !p.is_object() { fail .Schema("pagination") }
+        more = flag(p, "hasMore")? ?? false
+        total = optional_uint(p, "totalResults")?
+    }
+    let page: u64 = q.page
+    Results {
+        events: children(n, "events", { row => try event_node(row) })?,
+        profiles: children(n, "profiles", { row => try profile(row) })?,
+        tags: children(n, "tags", { row => try tag_node(row) })?,
+        has_more: more, total, limit_reached: more && page >= 100,
+        next: if more && page < 100 { .Some(page + 1) } else { .None },
+    }
+}

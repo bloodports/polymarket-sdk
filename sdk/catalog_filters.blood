@@ -1,0 +1,127 @@
+namespace polymarket
+
+pub struct TagQuery {
+    pub page: Offset = Offset {},
+    pub order: Option<str> = .None, pub ascending: Option<bool> = .None,
+    pub include_template: Option<bool> = .None, pub carousel: Option<bool> = .None,
+    pub locale: Option<str> = .None,
+}
+pub fn TagQuery.fetch(q: TagQuery) -> Slice<Tag> needs { Http } fails { Error } {
+    let p = Query {}
+    p.maybe("order", q.order)
+    p.flag("ascending", q.ascending)
+    p.flag("include_template", q.include_template)
+    p.flag("is_carousel", q.carousel)
+    p.maybe("locale", q.locale)
+    catalog("/tags${p.suffix()}", q.page, { row => try tag_node(row) })?
+}
+
+pub struct TagDetail {
+    pub key: Lookup, pub locale: Option<str> = .None, pub include_template: Option<bool> = .None,
+}
+pub fn TagDetail.fetch(q: TagDetail) -> Tag needs { Http } fails { Error } {
+    if q.key is .Slug(_) && q.include_template.is_some() { fail .Invalid("templates require tag id") }
+    let p = Query {}
+    p.flag("include_template", q.include_template)
+    p.maybe("locale", q.locale)
+    let doc = document(fetch(.Gamma, "/tags/${lookup(q.key)?}${p.suffix()}")?)?
+    tag_node(doc.root())?
+}
+
+@derive(Copy, Eq)
+pub enum TagStatus { Active, Closed, All }
+pub struct Relations {
+    pub key: Lookup, pub status: Option<TagStatus> = .None, pub omit_empty: Option<bool> = .None,
+}
+priv fn Relations.params(q: Relations) -> Query {
+    let p = Query {}
+    p.flag("omit_empty", q.omit_empty)
+    if q.status is .Some(s) {
+        p.add("status", match s { .Active => "active", .Closed => "closed", .All => "all" })
+    }
+    p
+}
+pub fn Relations.links(q: Relations) -> Vec<RelatedTag> needs { Http } fails { Error } {
+    if q.key is .Slug(_) && (q.omit_empty.is_some() || q.status.is_some()) { fail .Invalid("link filters require tag id") }
+    let doc = document(fetch(.Gamma, "/tags/${lookup(q.key)?}/related-tags${q.params().suffix()}")?)?
+    collect(doc.root(), { row => try relation(row) })?
+}
+pub fn Relations.tags(q: Relations, locale: Option<str> = .None) -> Vec<Tag> needs { Http } fails { Error } {
+    let p = q.params()
+    p.maybe("locale", locale)
+    let doc = document(fetch(.Gamma, "/tags/${lookup(q.key)?}/related-tags/tags${p.suffix()}")?)?
+    collect(doc.root(), { row => try tag_node(row) })?
+}
+
+pub fn Query.recurrence(mut p: Query, r: Option<Recurrence>) {
+    if r is .Some(interval) {
+        p.add("recurrence", match interval { .Daily => "daily", .Weekly => "weekly", .Monthly => "monthly" })
+    }
+}
+
+pub struct SeriesQuery {
+    pub page: Offset = Offset {}, pub slugs: Vec<str> = [],
+    pub locale: Option<str> = .None, pub closed: Option<bool> = .None,
+    pub recurrence: Option<Recurrence> = .None, pub exclude_events: Option<bool> = .None,
+    pub order: Option<str> = .None, pub ascending: Option<bool> = .None,
+}
+pub fn SeriesQuery.fetch(q: SeriesQuery) -> Slice<Series> needs { Http } fails { Error } {
+    if q.page.limit > 50 { fail .Invalid("series page size") }
+    let p = Query {}
+    p.many("slug", q.slugs)
+    p.maybe("locale", q.locale)
+    p.flag("closed", q.closed)
+    p.recurrence(q.recurrence)
+    p.flag("exclude_events", q.exclude_events)
+    p.maybe("order", q.order)
+    p.flag("ascending", q.ascending)
+    catalog("/series${p.suffix()}", q.page, { row => try series_node(row) })?
+}
+pub fn series_by_id(id: str, locale: Option<str> = .None) -> Series needs { Http } fails { Error } {
+    let p = Query {}
+    p.maybe("locale", locale)
+    let doc = document(fetch(.Gamma, "/series/${lookup(.Key(id.clone()))?}${p.suffix()}")?)?
+    series_node(doc.root())?
+}
+
+pub struct TeamQuery {
+    pub page: Offset = Offset {}, pub abbreviations: Vec<str> = [], pub leagues: Vec<str> = [],
+    pub names: Vec<str> = [], pub provider_ids: Vec<u64> = [],
+    pub order: Option<str> = .None, pub ascending: Option<bool> = .None,
+}
+pub fn TeamQuery.fetch(q: TeamQuery) -> Slice<Team> needs { Http } fails { Error } {
+    let p = Query {}
+    p.many("abbreviation", q.abbreviations)
+    p.many("league", q.leagues)
+    p.many("name", q.names)
+    p.ids("provider_id", q.provider_ids)
+    p.maybe("order", q.order)
+    p.flag("ascending", q.ascending)
+    catalog("/teams${p.suffix()}", q.page, { row => try team(row) })?
+}
+
+@derive(Copy, Eq)
+pub enum ClarificationState { Pending, Queued, Success, Failed, Cancelled }
+pub struct ClarificationQuery {
+    pub page: Offset = Offset {}, pub market_ids: Vec<str> = [], pub event_ids: Vec<str> = [],
+    pub question_ids: Vec<str> = [], pub states: Vec<ClarificationState> = [],
+    pub show_in_frontend: Option<bool> = .None, pub tx_hash: Option<str> = .None,
+    pub order: Option<str> = .None, pub ascending: Option<bool> = .None,
+}
+pub fn ClarificationQuery.fetch(q: ClarificationQuery) -> Slice<Clarification> needs { Http } fails { Error } {
+    let p = Query {}
+    p.many("market_id", q.market_ids)
+    p.many("event_id", q.event_ids)
+    p.many("question_id", q.question_ids)
+    for state in q.states {
+        p.add("state", match state {
+            .Pending => "pending", .Queued => "queued", .Success => "success",
+            .Failed => "failed", .Cancelled => "cancelled",
+        })
+    }
+    p.flag("show_in_frontend", q.show_in_frontend)
+    p.maybe("tx_hash", q.tx_hash)
+    p.maybe("order", q.order)
+    p.flag("ascending", q.ascending)
+    catalog("/market-clarifications${p.suffix()}", q.page, { row => try clarification(row) })?
+}

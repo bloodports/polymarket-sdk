@@ -10,38 +10,36 @@ priv fn catalog<T>(path: str, q: Offset, parse: std.json.DocNode -> Result<T, Er
     let sep = if path.contains("?") { "&" } else { "?" }
     let doc = document(fetch(.Gamma, "$path${sep}limit=$limit&offset=${q.offset}")?)?
     let items = collect(doc.root(), parse)?
-    let next: Option<u64> = if items.len() == limit { .Some(q.offset + limit) } else { .None }
+    let next: Option<u64> = if items.len() >= limit { .Some(q.offset + limit) } else { .None }
     Slice { items, next }
 }
 
 pub fn list_tags(q: Offset = Offset {}) -> Slice<Tag> needs { Http } fails { Error } {
-    catalog("/tags", q, { row => try tag_node(row) })?
+    TagQuery { page: q }.fetch()?
 }
 pub fn fetch_tag(key: Lookup) -> Tag needs { Http } fails { Error } {
-    let doc = document(fetch(.Gamma, "/tags/${lookup(key)?}")?)?
-    tag_node(doc.root())?
+    TagDetail { key: key.clone() }.fetch()?
 }
 pub enum TagSource { Market(u64), Event(u64), Related(Lookup) }
 pub fn tags_for(source: TagSource) -> Vec<Tag> needs { Http } fails { Error } {
     let path = match source {
         .Market(id) => "/markets/$id/tags",
         .Event(id) => "/events/$id/tags",
-        .Related(key) => "/tags/${lookup(key)?}/related-tags/tags",
+        .Related(key) => return Relations { key: key.clone() }.tags()?,
     }
     let doc = document(fetch(.Gamma, path)?)?
     collect(doc.root(), { row => try tag_node(row) })?
 }
 
 pub fn list_series(q: Offset = Offset {}) -> Slice<Series> needs { Http } fails { Error } {
-    catalog("/series?exclude_events=true", q, { row => try series_node(row) })?
+    SeriesQuery { page: q }.fetch()?
 }
 pub fn fetch_series(id: u64) -> Series needs { Http } fails { Error } {
-    let doc = document(fetch(.Gamma, "/series/$id")?)?
-    series_node(doc.root())?
+    series_by_id("$id")?
 }
 
 pub fn list_teams(q: Offset = Offset {}) -> Slice<Team> needs { Http } fails { Error } {
-    catalog("/teams", q, { row => try team(row) })?
+    TeamQuery { page: q }.fetch()?
 }
 
 pub fn list_sports() -> Vec<Sport> needs { Http } fails { Error } {
@@ -56,27 +54,4 @@ pub fn sports_market_types() -> Vec<str> needs { Http } fails { Error } {
 pub fn public_profile(user: Address) -> Profile needs { Http } fails { Error } {
     let doc = document(fetch(.Gamma, "/public-profile?address=${user.text()}")?)?
     profile(doc.root())?
-}
-
-@derive(Copy)
-pub struct Search { pub page: PageSize = 1, pub limit: PageSize = 10 }
-pub struct Results {
-    pub events: Vec<Event>, pub profiles: Vec<Profile>, pub tags: Vec<Tag>,
-    pub has_more: bool, pub next: Option<u64>,
-}
-pub fn search(text: str, q: Search = Search {}) -> Results needs { Http } fails { Error } {
-    if text.trim().is_empty() { fail .Invalid("search query") }
-    let page: u64 = q.page
-    let limit: u64 = q.limit
-    let doc = document(fetch(.Gamma, "/public-search?q=${component(text)}&limit_per_type=$limit&page=$page&search_tags=true&search_profiles=true")?)?
-    let n = doc.root()
-    if !n.is_object() { fail .Schema("search") }
-    let more = if n.get("pagination") is .Some(p) { flag(p, "hasMore")? ?? false } else { false }
-    Results {
-        events: if n.get("events") is .Some(e) && !e.is_null() { collect(e, { row => try event_node(row) })? } else { [] },
-        profiles: if n.get("profiles") is .Some(ps) && !ps.is_null() { collect(ps, { row => try profile(row) })? } else { [] },
-        tags: if n.get("tags") is .Some(ts) && !ts.is_null() { collect(ts, { row => try tag_node(row) })? } else { [] },
-        has_more: more,
-        next: if more && page < 100 { .Some(page + 1) } else { .None },
-    }
 }

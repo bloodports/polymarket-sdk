@@ -221,10 +221,14 @@ pub fn list_markets(q: Discovery = Discovery {}) -> Page<Market> needs { Http } 
 pub fn list_events(q: Discovery = Discovery {}) -> Page<Event> needs { Http } fails { Error } {
     EventQuery { common: GammaFilters { page: q.clone() } }.fetch()?
 }
-pub enum Lookup { Id(u64), Slug(str) }
+pub enum Lookup { Id(u64), Key(str), Slug(str) }
 priv fn lookup(key: Lookup) -> str fails { Error } {
     match key {
         .Id(id) => "$id",
+        .Key(s) => {
+            if s.is_empty() || s == "." || s == ".." { fail .Invalid("key") }
+            component(s)
+        },
         .Slug(s) => {
             if s.is_empty() || s == "." || s == ".." { fail .Invalid("slug") }
             "slug/${component(s)}"

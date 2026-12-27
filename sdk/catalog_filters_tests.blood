@@ -1,0 +1,75 @@
+namespace polymarket
+
+priv layer CatalogRequests: Http {
+    fn get(api: Api, path: str) -> Response fails { Error } {
+        if api != .Gamma { fail .Transport("unexpected api") }
+        let body = match path {
+            "/tags?order=score&ascending=false&include_template=true&is_carousel=false&locale=en&limit=2&offset=8" => r#"[{"id":"14"},{"id":"11"}]"#,
+            "/tags/a%2Fb?include_template=false&locale=de" => r#"{"id":"a/b"}"#,
+            "/tags/11/related-tags?omit_empty=true&status=active" => r#"[{"id":"1","relatedTagID":8}]"#,
+            "/tags/slug/world/related-tags/tags?omit_empty=false&status=closed&locale=de" => r#"[{"id":"8","label":"Test"}]"#,
+            "/series?slug=f&slug=g&locale=it&closed=true&recurrence=monthly&exclude_events=true&limit=50&offset=0" => r#"[{"id":"5"}]"#,
+            "/series/a%2Fb?locale=pt-BR" => r#"{"id":"a/b","title":"Test"}"#,
+            "/teams?abbreviation=ABC&league=red&league=blue&name=A%20B&provider_id=1&provider_id=2&limit=20&offset=0" => r#"[{"id":7,"ordering":"away"}]"#,
+            "/market-clarifications?market_id=1&market_id=2&event_id=9&question_id=ab&state=pending&state=success&show_in_frontend=false&tx_hash=0x1&limit=20&offset=0" => r#"[{"id":12}]"#,
+            "/public-search?q=100%25&limit_per_type=7&page=2&search_tags=true&search_profiles=false&cache=false&events_status=active&events_tag=football&events_tag=demo&exclude_tag_id=9&keep_closed_markets=1&presets=hot&recurrence=weekly&sort=volume_24hr" => r#"{"pagination":{"totalResults":20,"hasMore":true},"profiles":[{"name":"test"}]}"#,
+            _ => fail .Transport(path.clone()),
+        }
+        Response { status: 200, body }
+    }
+}
+
+test "tag filters preserve repeated paths and distinguish links from resources" {
+    provide { CatalogRequests } {
+        let q = TagQuery {
+            order: .Some("score"), ascending: .Some(false), include_template: .Some(true),
+            carousel: .Some(false), locale: .Some("en"), page: Offset { limit: 2, offset: 8 },
+        }
+        assert q.fetch()?.next == .Some(10)
+        let detail = TagDetail { key: .Key("a/b"), include_template: .Some(false), locale: .Some("de") }
+        assert detail.fetch()?.id == "a/b"
+        let by_id = Relations { key: .Id(11), status: .Some(.Active), omit_empty: .Some(true) }
+        assert by_id.links()?[0].related_id == .Some(8)
+        let by_slug = Relations { key: .Slug("world"), status: .Some(.Closed), omit_empty: .Some(false) }
+        assert by_slug.tags(.Some("de"))?[0].label == .Some("Test")
+        assert (try by_slug.links()).is_err()
+        assert (try fetch_tag(.Key(".."))).is_err()
+    }
+}
+test "series team and clarification filters include repeated parameters" {
+    provide { CatalogRequests } {
+        let series = SeriesQuery {
+            slugs: ["f", "g"], locale: .Some("it"), closed: .Some(true),
+            recurrence: .Some(.Monthly), exclude_events: .Some(true), page: Offset { limit: 50 },
+        }
+        assert series.fetch()?.items[0].id == "5"
+        assert (try list_series(limit: 51)).is_err()
+        assert series_by_id("a/b", .Some("pt-BR"))?.title == .Some("Test")
+        let teams = TeamQuery { abbreviations: ["ABC"], leagues: ["red", "blue"], names: ["A B"], provider_ids: [1, 2] }
+        assert teams.fetch()?.items[0].ordering == .Some("away")
+        let q = ClarificationQuery {
+            market_ids: ["1", "2"], event_ids: ["9"], question_ids: ["ab"],
+            states: [.Pending, .Success], show_in_frontend: .Some(false), tx_hash: .Some("0x1"),
+        }
+        assert q.fetch()?.items[0].id == 12
+    }
+}
+test "search trims and preserves filters counts and depth limits" {
+    provide { CatalogRequests } {
+        let q = Search {
+            limit: 7, page: 2, search_tags: .Some(true), search_profiles: .Some(false),
+            cache: .Some(false), events_status: .Some("active"), event_tags: ["football", "demo"],
+            exclude_tag_ids: [9], keep_closed_markets: .Some(1), presets: ["hot"],
+            recurrence: .Some(.Weekly), sort: .Some(.Volume24h),
+        }
+        let page = search("  100% ", q)?
+        assert page.total == .Some(20) && page.next == .Some(3) && !page.limit_reached
+        assert page.profiles[0].name == .Some("test")
+        assert (try search("empty", limit: 0)).is_err()
+        assert (try search("  ")).is_err()
+    }
+    provide { Catalog } {
+        let last = search("a&b", page: 100)?
+        assert last.limit_reached && last.has_more && last.next.is_none()
+    }
+}
