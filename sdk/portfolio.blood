@@ -1,0 +1,121 @@
+namespace polymarket
+
+pub struct Activity {
+    pub wallet: Address, pub timestamp_s: u64, pub kind: str, pub size: Decimal,
+    pub usdc_size: Decimal, pub transaction_hash: str, pub asset_id: Option<AssetId>,
+}
+priv fn activity(row: std.json.DocNode) -> Activity fails { Error } {
+    let token = optional(row, "token_id")?
+    Activity {
+        wallet: wallet(row)?, timestamp_s: integer(row, "timestamp")?, kind: required(row, "type")?,
+        size: amount(required(row, "size")?)?, usdc_size: amount(required(row, "usdc_size")?)?,
+        transaction_hash: required(row, "transaction_hash")?,
+        asset_id: if token is .Some(s) && !s.is_empty() { .Some(asset(s)?) } else { .None },
+    }
+}
+pub fn list_activity(user: Address, q: Paging = Paging {}) -> Page<Activity> needs { Http } fails { Error } {
+    data_page("/v2/activity?user=${user.text()}", q, { row => try activity(row) })?
+}
+
+priv fn user_data(route: str, user: Address) -> str needs { Http } fails { Error } {
+    fetch(.Data, "/v2/$route?user=${user.text()}")?
+}
+pub fn portfolio_value(user: Address) -> Decimal needs { Http } fails { Error } {
+    let doc = document(user_data("value", user)?)?
+    let n = field(doc.root(), "data")?
+    amount(required(n, "value")?)?
+}
+pub struct UserVolume { pub shares: Decimal, pub usdc: Decimal, pub trade_count: u64 }
+pub fn user_volume(user: Address) -> UserVolume needs { Http } fails { Error } {
+    let doc = document(user_data("user-volume", user)?)?
+    let n = field(doc.root(), "data")?
+    UserVolume {
+        shares: amount(required(n, "volume")?)?, usdc: amount(required(n, "volume_usdc")?)?,
+        trade_count: integer(n, "trade_count")?,
+    }
+}
+pub struct PnlPoint {
+    pub timestamp_s: u64, pub source_block: u64, pub realized: SignedAmount,
+    pub unrealized: Option<SignedAmount>, pub economic: Option<SignedAmount>,
+}
+priv fn optional_signed(n: std.json.DocNode, key: str) -> Option<SignedAmount> fails { Error } {
+    if optional(n, key)? is .Some(s) { return .Some(signed(s)?) }
+    .None
+}
+priv fn pnl_point(n: std.json.DocNode) -> PnlPoint fails { Error } {
+    PnlPoint {
+        timestamp_s: integer(n, "timestamp")?, source_block: integer(n, "source_block")?,
+        realized: signed(required(n, "realized_pnl")?)?,
+        unrealized: optional_signed(n, "unrealized_pnl")?, economic: optional_signed(n, "economic_pnl")?,
+    }
+}
+pub struct PnlSeries {
+    pub wallet: Address, pub interval: str, pub fidelity: str, pub source_fidelity: str,
+    pub points: Vec<PnlPoint>,
+}
+pub fn user_pnl(user: Address) -> PnlSeries needs { Http } fails { Error } {
+    let doc = document(user_data("user-pnl", user)?)?
+    let n = field(doc.root(), "data")?
+    PnlSeries {
+        wallet: wallet(n)?, interval: required(n, "interval")?, fidelity: required(n, "fidelity")?,
+        source_fidelity: required(n, "source_fidelity")?,
+        points: collect(field(n, "points")?, { row => try pnl_point(row) })?,
+    }
+}
+pub struct UserStats {
+    pub wallet: Address, pub traded_market_count: u64, pub biggest_win: Decimal,
+    pub views: u64, pub joined_s: Option<u64>, pub all_time: Option<PnlPoint>,
+}
+priv fn optional_integer(n: std.json.DocNode, key: str) -> Option<u64> fails { Error } {
+    if n.get(key) is .Some(v) && !v.is_null() { return .Some(integer(n, key)?) }
+    .None
+}
+pub fn user_stats(user: Address) -> Option<UserStats> needs { Http } fails { Error } {
+    let doc = document(user_data("user-stats", user)?)?
+    let n = field(doc.root(), "data")?
+    if n.is_null() { return .None }
+    .Some(UserStats {
+        wallet: wallet(n)?, traded_market_count: integer(n, "trades")?,
+        biggest_win: amount(required(n, "biggest_win")?)?, views: integer(n, "views")?,
+        joined_s: optional_integer(n, "join_date")?,
+        all_time: if n.get("all_time_pnl") is .Some(p) && !p.is_null() { .Some(pnl_point(p)?) } else { .None },
+    })
+}
+pub struct Standing { pub rank_pnl: Option<u64>, pub rank_volume: Option<u64>, pub pnl: SignedAmount, pub volume: Decimal }
+pub fn standing(user: Address) -> Option<Standing> needs { Http } fails { Error } {
+    let doc = document(user_data("leaderboard", user)?)?
+    let n = field(doc.root(), "data")?
+    if n.is_null() { return .None }
+    .Some(Standing {
+        rank_pnl: optional_integer(n, "rank_pnl")?, rank_volume: optional_integer(n, "rank_volume")?,
+        pnl: signed(required(n, "pnl")?)?, volume: amount(required(n, "volume")?)?,
+    })
+}
+pub struct BuilderVolume { pub date: str, pub builder: Builder }
+priv fn builder_point(n: std.json.DocNode) -> BuilderVolume fails { Error } {
+    BuilderVolume { date: required(n, "date")?, builder: builder(n)? }
+}
+pub fn builder_volume(buckets: u64) -> Vec<BuilderVolume> needs { Http } fails { Error } {
+    if buckets == 0 || buckets > 90 { fail .Invalid("bucket count") }
+    let doc = document(fetch(.Data, "/v2/builders/volume?limit=$buckets")?)?
+    collect(field(doc.root(), "data")?, { row => try builder_point(row) })?
+}
+
+/// Oracle price codes may exceed one. They are distinct from a CLOB price.
+pub struct Resolution {
+    pub question_id: Option<str>, pub condition_id: Option<ConditionId>, pub status: str,
+    pub oracle_price: Option<str>, pub disputed: bool, pub expected_settlement: Option<str>,
+}
+priv fn resolution(n: std.json.DocNode) -> Resolution fails { Error } {
+    let .Some(disputed) = flag(n, "was_disputed")? else { fail .Schema("was_disputed") }
+    Resolution {
+        question_id: optional(n, "question_id")?,
+        condition_id: if optional(n, "condition_id")? is .Some(id) { .Some(condition(id)?) } else { .None },
+        status: required(n, "status")?, disputed, oracle_price: optional(n, "price")?,
+        expected_settlement: optional(n, "expected_settlement_time")?,
+    }
+}
+pub fn resolutions(id: ConditionId) -> Vec<Resolution> needs { Http } fails { Error } {
+    let doc = document(fetch(.Data, "/v2/resolutions?condition=${id.text()}")?)?
+    collect(field(doc.root(), "data")?, { row => try resolution(row) })?
+}

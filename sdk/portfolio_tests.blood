@@ -1,0 +1,51 @@
+namespace polymarket
+
+priv layer Portfolio: Http {
+    fn get(api: Api, path: str) -> Response fails { Error } {
+        if api != .Data { fail .Transport("unexpected service") }
+        let u = "0x0000000000000000000000000000000000000001"
+        let data = if path == "/v2/user-volume?user=$u" {
+            r#"{"volume":10.00,"volume_usdc":5,"trade_count":1}"#
+        } else if path == "/v2/user-stats?user=$u" {
+            "{\"proxy_wallet\":\"$u\",\"trades\":8,\"biggest_win\":123.01,\"views\":6,\"join_date\":null}"
+        } else if path == "/v2/user-pnl?user=$u" {
+            "{\"proxy_wallet\":\"$u\",\"interval\":\"1d\",\"fidelity\":\"1h\",\"source_fidelity\":\"1d\",\"points\":[{\"timestamp\":123,\"source_block\":7,\"realized_pnl\":-0.123,\"unrealized_pnl\":null,\"economic_pnl\":10}]}"
+        } else if path == "/v2/activity?user=$u&limit=20" {
+            "[{\"proxy_wallet\":\"$u\",\"timestamp\":123,\"type\":\"SPLIT\",\"size\":5,\"usdc_size\":5,\"transaction_hash\":\"tx\"}]"
+        } else if path == "/v2/leaderboard?user=$u" {
+            r#"{"rank_pnl":1,"rank_volume":null,"volume":40,"pnl":-5}"#
+        } else if path == "/v2/value?user=$u" {
+            r#"{"value":100.5}"#
+        } else if path == "/v2/builders/volume?limit=1" {
+            r#"[{"date":"2026-12-27","rank":1,"builder_name":"sample","volume":20,"active_users":8}]"#
+        } else if path.starts_with("/v2/resolutions?condition=") {
+            r#"[{"status":"posed","price":"69","was_disputed":false}]"#
+        } else { fail .Transport("unknown route") }
+        Response { status: 200, body: "{\"data\":$data,\"pagination\":{\"limit\":20,\"offset\":0,\"has_more\":false,\"next_cursor\":null}}" }
+    }
+}
+
+test "public user reads distinguish zero from missing data" {
+    provide { Portfolio } {
+        let user = Address.parse("0x0000000000000000000000000000000000000001")?
+        let pnl = user_pnl(user)?
+        assert pnl.points[0].realized.text() == "-0.123"
+        assert pnl.points[0].unrealized.is_none()
+        assert pnl.source_fidelity == "1d"
+        assert portfolio_value(user)?.text() == "100.5"
+        assert list_activity(user)?.items[0].asset_id.is_none()
+        assert user_volume(user)?.shares.text() == "10.00"
+        if user_stats(user)? is .Some(stats) { assert stats.traded_market_count == 8 && stats.joined_s.is_none() }
+        else { assert false }
+        if standing(user)? is .Some(row) { assert row.rank_volume.is_none() && row.rank_pnl == .Some(1) }
+        else { assert false }
+    }
+}
+test "builder history and oracle price codes retain wire meaning" {
+    provide { Portfolio } {
+        let id = ConditionId.parse("0xa467b14d51f01b957109d9cbb1d6c124fab2a089d52ed8f471d23c2812e743b7")?
+        assert resolutions(id)?[0].oracle_price == .Some("69")
+        assert builder_volume(1)?[0].builder.active_users == 8
+        assert (try builder_volume(91)).is_err()
+    }
+}
