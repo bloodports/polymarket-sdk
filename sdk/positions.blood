@@ -71,8 +71,9 @@ priv fn available(requested: Quantity, balances: Vec<Units>) -> Units fails { Er
 priv fn pair_balance(c: Contracts, w: Wallet, pair: ThresholdPair, action: PairAction, quantity: Quantity) -> Units needs { ChainReader, EthereumHash } fails { Error } {
     if action == .Split && w.session_key { fail .Invalid("directional split requires owner") }
     let ids: Vec<AssetId> = if action == .Split { pair.buckets()? } else { [pair.above.clone(), pair.below.clone()] }
+    let collateral: Option<Units> = if action == .Split { .Some(token_balance(c, c.collateral_token, w.funder)?) } else { .None }
     let balances = position_balances(c, c.position_manager, w.funder, ids)?
-    if action == .Split { balances.push(token_balance(c, c.collateral_token, w.funder)?) }
+    if collateral is .Some(n) { balances.push(n) }
     available(quantity, balances)?
 }
 priv fn pair_call(c: Contracts, ctx: PositionContext, action: PairAction, amount: Units) -> Call needs { EthereumHash } fails { Error } {

@@ -44,7 +44,10 @@ async function run(row) {
     }
     const step = http.shift()
     assert.equal(req.method, "GET")
-    assert.equal(req.url, step.url)
+    const actual = new URL(req.url), expected = new URL(step.url)
+    actual.searchParams.sort()
+    expected.searchParams.sort()
+    assert.equal(actual.href, expected.href)
     return Response.json(JSON.parse(step.body))
   }
   const c = createPublicClient({ fetch })

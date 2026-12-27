@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+from urllib.parse import parse_qsl, urlsplit
 
 import httpx
 from polymarket._internal.actions.relayer.calls import TransactionCall
@@ -46,7 +47,10 @@ async def run(row):
             result = [answer(m) for m in body][::-1] if isinstance(body, list) else answer(body)
             return httpx.Response(200, json=result)
         step = http.pop(0)
-        assert request.method == "GET" and str(request.url) == step["url"], request.url
+        actual = urlsplit(str(request.url))
+        expected = urlsplit(step["url"])
+        assert request.method == "GET" and actual._replace(query="") == expected._replace(query="")
+        assert sorted(parse_qsl(actual.query, keep_blank_values=True)) == sorted(parse_qsl(expected.query, keep_blank_values=True))
         return httpx.Response(200, json=json.loads(step["body"]))
 
     init = httpx.AsyncClient.__init__

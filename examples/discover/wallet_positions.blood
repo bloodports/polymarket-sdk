@@ -1,0 +1,89 @@
+namespace discover.wallet_positions
+
+pub fn quantity(p: std.json.DocNode) -> polymarket.Quantity fails { polymarket.Error } {
+    if discover.replay.read(p, "amount")? == "max" { return .Maximum }
+    .Exact(discover.execution.units(p, "amount")?)
+}
+pub fn market(p: std.json.DocNode, condition: str, id: str) -> polymarket.MarketRef fails { polymarket.Error } {
+    if p.get(id).is_some() {
+        let n = std.num.parse_u64(discover.replay.read(p, id)?) catch { _ => fail .Invalid("market id") }
+        return .Id(n)
+    }
+    .Condition(polymarket.ConditionId.parse(discover.replay.read(p, condition)?)?)
+}
+priv fn positions(p: std.json.DocNode) -> polymarket.PositionSet fails { polymarket.Error } {
+    if p.get("legs") is .Some(items) {
+        let legs: Vec<polymarket.AssetId> = []
+        let it = items.elems()
+        while it.next(items) is .Some(n) { legs.push(polymarket.AssetId.parse(discover.replay.need(n.as_str())?)?) }
+        return .Combo(polymarket.ComboLegs.new(legs)?)
+    }
+    if p.get("abovePositionId").is_some() {
+        let above = polymarket.AssetId.parse(discover.replay.read(p, "abovePositionId")?)?
+        let below = polymarket.AssetId.parse(discover.replay.read(p, "belowPositionId")?)?
+        return .Directional(polymarket.ThresholdPair.new(above, below)?)
+    }
+    .Market(market(p, "conditionId", "marketId")?)
+}
+
+priv fn act(op: str, p: std.json.DocNode) -> polymarket.TransactionHandle needs { polymarket.Http, polymarket.ChainReader, polymarket.WalletExecution, polymarket.EthereumHash } fails { polymarket.Error } {
+    let w = discover.execution.account()?
+    let c = polymarket.Contracts.polygon()?
+    if op == "redeemPositions" {
+        let q: polymarket.RedeemTarget = if p.get("positionId").is_some() {
+            .Position(polymarket.AssetId.parse(discover.replay.read(p, "positionId")?)?)
+        } else { .Market(market(p, "conditionId", "marketId")?) }
+        return polymarket.redeem_positions(c, w, q)?
+    }
+    let q = polymarket.PositionChange { positions: positions(p)?, amount: quantity(p)? }
+    match op {
+        "splitPosition" => polymarket.split_position(c, w, q)?,
+        "mergePositions" => polymarket.merge_positions(c, w, q)?,
+        _ => fail .Schema("position action"),
+    }
+}
+
+priv fn run_case(row: std.json.DocNode, op: str) -> str fails { polymarket.Error } {
+    let calls = discover.chain_replay.lookups(row)?
+    let conf = http.ClientStubConfig.empty()
+    let p = discover.replay.need(row.get("params"))?
+    provide {
+        discover.execution.Inspect, polymarket.BloodKeccak, discover.chain_replay.Polygon(calls),
+        polymarket.RpcReads, http.Client.Stub(move conf), polymarket_native.Public,
+    } {
+        let requests = discover.chain_replay.routes(row)?
+        let result = match try act(op, p) {
+            .Ok(h) => {
+                discover.execution.check_handle(h)?
+                discover.execution.Trace.result()
+            },
+            .Err(.Invalid(_)) => {
+                if !discover.execution.Trace.result().is_empty() { fail .Schema("partial position write") }
+                "input"
+            },
+            .Err(e) => fail e.clone(),
+        }
+        discover.chain_replay.check(calls.len(), requests)?
+        return result
+    }
+}
+
+pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/wallet_positions.json")?)?
+    let rows = doc.root()
+    let it = rows.elems()
+    let lines = ""
+    while it.next(rows) is .Some(row) {
+        let op = discover.replay.read(row, "operation")?
+        let result = run_case(row, op)?
+        if result != discover.replay.read(row, "expected")? { fail .Schema("wallet_positions replay $op $result") }
+        lines.push("$op $result\n")
+    }
+    lines
+}
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } { std.sys.Stdio.write_out(cases()?)? }
+}
+test "CTF, V2, directional and combo position calls with balances, confirmation and rejection" {
+    provide { std.sys.Host } { assert !cases()?.is_empty() }
+}
