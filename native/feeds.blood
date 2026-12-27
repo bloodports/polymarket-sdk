@@ -11,6 +11,17 @@ pub layer Feeds: polymarket.RealtimeConnection needs {
         drive_feed(feed, feed.url(), stop, http.WsDialConfig {})?
     }
 }
+/// Host-provided subscriptions can change on an open connection. The
+/// provider must replay its latest watchlist on each initial poll.
+pub layer ControlledFeeds: polymarket.RealtimeConnection needs {
+    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots,
+    http.HostLookup, polymarket.RealtimeObserver, polymarket.RealtimeControl, std.tasks.Tasks,
+} {
+    fn listen(feed: polymarket.Feed, stop: std.tasks.CancelSource) fails { polymarket.Error } {
+        if !feed.url().starts_with("wss://") { fail .Invalid("expected a secure WebSocket origin") }
+        drive_controlled(feed, feed.url(), stop, http.WsDialConfig {})?
+    }
+}
 priv fn send_frame(mut socket: http.WsConn, frame: Option<std.Redacted<str>>) needs { std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random } fails { polymarket.Error } {
     if frame is .Some(payload) {
         socket.send_text(payload.expose(), std.sys.Clock.now() + 5000000000) catch {
@@ -20,15 +31,32 @@ priv fn send_frame(mut socket: http.WsConn, frame: Option<std.Redacted<str>>) ne
     }
 }
 priv fn drive_feed(feed: polymarket.Feed, url: str, stop: std.tasks.CancelSource, config: http.WsDialConfig) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, polymarket.RealtimeObserver, std.tasks.Tasks } fails { polymarket.Error } {
+    provide { polymarket.RealtimeControl.Static } {
+        drive_controlled(feed, url, stop, config)?
+    }
+}
+priv fn drive_controlled(feed: polymarket.Feed, url: str, stop: std.tasks.CancelSource, config: http.WsDialConfig) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, polymarket.RealtimeObserver, polymarket.RealtimeControl, std.tasks.Tasks } fails { polymarket.Error } {
     scope {
         if stop.is_cancelled() || std.tasks.scope_token().is_cancelled() { fail .Cancelled }
         let socket = http.WsConn.connect(url, [], .None, config) catch { _ => fail .Transport("WebSocket handshake failed") }
         defer socket.close(http.WsClose.normal(), 1000)
         let driver = polymarket.FeedDriver.start(feed)
+        if driver.refresh(true)?.is_none() {
+            stop.cancel()
+            return
+        }
         send_frame(mut socket, driver.initial()?)?
         loop {
             if stop.is_cancelled() { return }
             if std.tasks.scope_token().is_cancelled() { fail .Cancelled }
+            let .Some(changes) = driver.refresh(false)? else {
+                stop.cancel()
+                return
+            }
+            for frame in changes {
+                if stop.is_cancelled() { return }
+                send_frame(mut socket, .Some(std.Redacted.new(frame.clone())))?
+            }
             send_frame(mut socket, driver.poll()?)?
             let frame = socket.next_event(std.sys.Clock.now() + 100000000) catch {
                 http.WsConnError.Transport(http.FetchError.Timeout {}) => continue,
@@ -38,6 +66,7 @@ priv fn drive_feed(feed: polymarket.Feed, url: str, stop: std.tasks.CancelSource
             match frame {
                 .Some(.Message(.Text(text))) => {
                     let step = driver.receive(text)?
+                    if step.dropped > 0 { polymarket.RealtimeControl.dropped(feed.channel(), step.dropped) }
                     send_frame(mut socket, step.send)?
                     for event in step.events {
                         if stop.is_cancelled() { return }

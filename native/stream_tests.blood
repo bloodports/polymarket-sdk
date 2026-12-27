@@ -17,6 +17,9 @@ test "dial failure becomes a typed transport failure without external DNS" {
 
 // One ephemeral loopback socket. Use first-party framing and handshake helpers.
 priv fn serve(listener: std.os.Fd, expected: str, payload: str) -> bool needs { std.sys.Net } fails { std.sys.IoError, std.Malformed } {
+    serve_frames(listener, [expected.clone()], payload)?
+}
+priv fn serve_frames(listener: std.os.Fd, expected: Vec<str>, payload: str) -> bool needs { std.sys.Net } fails { std.sys.IoError, std.Malformed } {
     let fd = std.sys.Net.accept(listener)?
     defer std.sys.Net.close_quiet(move fd)
     let bytes = std.bytes.Bytes.new()
@@ -31,11 +34,17 @@ priv fn serve(listener: std.os.Fd, expected: str, payload: str) -> bool needs { 
     let accept = http.websocket_accept_key(key)
     std.sys.Net.send(fd, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: $accept\r\n\r\n")?
     bytes.clear()
-    loop {
-        if std.sys.Net.recv(fd, mut bytes)? == 0 { return false }
-        if http.ws_decode_frame(bytes.view_of(), 8192) is .Frame { frame, .. } {
-            if !frame.masked || frame.payload.to_str()? != expected { return false }
-            break
+    for message in expected {
+        loop {
+            match http.ws_decode_frame(bytes.view_of(), 8192) {
+                .Frame { frame, consumed } => {
+                    if !frame.masked || frame.opcode != 1 || frame.payload.to_str()? != message { return false }
+                    bytes.consume(consumed)
+                    break
+                },
+                .Incomplete => { if std.sys.Net.recv(fd, mut bytes)? == 0 { return false } },
+                _ => return false,
+            }
         }
     }
     let greeting = http.ws_encode_frame(true, 1, payload, .None)
@@ -118,5 +127,62 @@ test "real time dial failure without external DNS closes the subscription set" {
         defer handles.close()
         assert (try handles.run(0)) is .Err(.Transport(_))
         assert handles.cancelled()
+    }
+}
+
+priv service LossCount { fn lost() -> u64 }
+priv layer Watch: polymarket.RealtimeControl, LossCount {
+    let count: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn lost() -> u64 { count.load(.SeqCst) }
+    fn dropped(channel: polymarket.Channel, amount: u64) {
+        if channel == .Market { let _ = count.fetch_add(amount, .SeqCst) }
+    }
+    fn poll(channel: polymarket.Channel, initial: bool) -> polymarket.FeedChange fails { polymarket.Error } {
+        let id = polymarket.AssetId.parse(if initial { "2" } else { "1" })?
+        .Markets([polymarket.Subscription.new([id], true)?])
+    }
+}
+priv layer LiveLoopback(address: str): polymarket.RealtimeConnection needs {
+    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots,
+    http.HostLookup, polymarket.RealtimeObserver, polymarket.RealtimeControl, std.tasks.Tasks,
+} {
+    fn listen(feed: polymarket.Feed, stop: std.tasks.CancelSource) fails { polymarket.Error } {
+        drive_controlled(feed, address, stop, allow_private_ips: true, allow_insecure: true)?
+    }
+}
+
+@timeout(ms: 15000)
+test "watchlist changes use the same live socket and preserve valid frames in a damaged batch" {
+    provide { std.sys.Host, http.LiteralLookup, std.tasks.PoolTasks, FirstQuote, Watch } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let initial = polymarket.Subscription.new([polymarket.AssetId.parse("3")?], false)?
+        let handles = polymarket.Client.production()?.subscribe([.Market(initial)])?
+        defer handles.close()
+        let expected: Vec<str> = [
+            r#"{"assets_ids":["2"],"custom_feature_enabled":true,"type":"market"}"#,
+            r#"{"assets_ids":["1"],"custom_feature_enabled":true,"operation":"subscribe"}"#,
+            r#"{"assets_ids":["2"],"operation":"unsubscribe"}"#,
+        ]
+        let payload = r#"[{"event_type":"book"},{"event_type":"best_bid_ask","market":"m","asset_id":"1","best_bid":"0.13","best_ask":"0.15"}]"#
+        provide { LiveLoopback("ws://127.0.0.1:$port/ws/market") } {
+            let results = scope {
+                let task = fork { serve_frames(listener, expected, payload) ?? false }
+                let result = try handles.run(0)
+                (result, std.tasks.Task.join_ok(move task))
+            }
+            assert results.0.is_ok() && results.1
+            assert handles.cancelled() && LossCount.lost() == 1
+        }
+    }
+}
+
+test "controlled feeds reject failed dials before sending any subscription" {
+    provide { std.sys.Host, http.LiteralLookup, std.tasks.PoolTasks, FirstQuote, Watch, ControlledFeeds } {
+        let handles = polymarket.Client.production()?.subscribe([.Sports])?
+        defer handles.close()
+        assert (try handles.run(0)) is .Err(.Transport(_))
+        assert handles.cancelled() && LossCount.lost() == 0
     }
 }
