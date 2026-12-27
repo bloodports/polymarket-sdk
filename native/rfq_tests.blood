@@ -43,3 +43,42 @@ test "RFQ gateway isolates reads, creation and acceptance headers and scopes the
         assert sent[2].body is .Json { data: raw } && body.eq_str(raw)
     }
 }
+test "RFQ builder signing delegates only the two POSTs and preserves wire bytes" {
+    let conf = http.ClientStubConfig.empty()
+    let signer = polymarket.Address.parse("0x0000000000000000000000000000000000000001")?
+    let w = polymarket.Wallet { signer: signer.clone(), funder: signer.clone(), kind: .Eoa }
+    let keys = rfq_keys("owner", "dGVzdC1zZWNyZXQ=")
+    let endpoint = std.Redacted.new(MOCK_SIGNER.clone())
+    let headers: Vec<SignerHeader> = []
+    provide {
+        http.Client.Stub(move conf), std.sys.Clock.Test, polymarket.BloodHmac(w, .Some(keys)),
+        RemoteBuilder(endpoint, headers), RfqStatus, BuilderQuoteRequests, BuilderQuoteAcceptances,
+    } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        http.ClientStubCtrl.on(.Post, .Url(MOCK_SIGNER.clone()), 200, MOCK_PROOF)
+        let root = polymarket.Environment.production()?.combo_builder
+        let paths = [RFQ_ROOT.clone(), "$RFQ_ROOT/r%2F1/accept"]
+        let bodies = ["{ \"size\": \"2\" }", "{\"quote_id\":\"1\"}"]
+        let status = "$RFQ_ROOT/r%2F1"
+        for path in paths { http.ClientStubCtrl.on(.Post, .Url("$root$path"), 200, "{}") }
+        http.ClientStubCtrl.on(.Get, .Url("$root$status"), 200, "{}")
+        let acceptance = std.Redacted.new(bodies[1].clone())
+        assert (try polymarket.RfqRequester.request(status, "{}", 1)) is .Err(.Invalid(_))
+        assert (try polymarket.RfqAcceptance.accept(status, acceptance, 1)) is .Err(.Invalid(_))
+        let _ = polymarket.RfqRequester.request(paths[0], bodies[0], 105)?
+        let _ = polymarket.RfqAcceptance.accept(paths[1], acceptance, 106)?
+        let _ = polymarket.RfqStatusReader.get(status)?
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 5 && !sent[4].headers.contains("POLY_BUILDER_SIGNATURE")
+        for i in 0..2 {
+            let sign = sent[i * 2]
+            let app = sent[i * 2 + 1]
+            let wire = polymarket.builder_signing_request(.Post, paths[i], std.Redacted.new(bodies[i].clone()))?
+            assert sign.body is .Json { data: raw } && wire.eq_str(raw)
+            assert sign.url == MOCK_SIGNER && !sign.headers.contains("POLY_SIGNATURE")
+            assert app.body is .Json { data: payload } && payload == bodies[i]
+            assert app.timeout.total_ms == i + 105 && app.headers.get("POLY_BUILDER_SIGNATURE") == .Some("mac")
+            assert app.headers.get("POLY_API_KEY") == .Some("owner")
+        }
+    }
+}

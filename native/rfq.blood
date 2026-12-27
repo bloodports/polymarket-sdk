@@ -63,3 +63,21 @@ pub layer QuoteAcceptances(builder: polymarket.Credentials): polymarket.RfqAccep
         private_json(move req, body)?
     }
 }
+
+/// Inject LocalBuilder, RemoteBuilder or an application signer. The signer
+/// receives only the final JSON bytes. Status polling remains L2-only.
+pub layer BuilderQuoteRequests: polymarket.RfqRequester needs { polymarket.AccountSigner, polymarket.BuilderSigner, http.Client, std.sys.Clock } {
+    fn request(path: str, body: str, timeout_ms: u64) -> polymarket.Response fails { polymarket.Error } {
+        if path != RFQ_ROOT { fail .Invalid("quote request target") }
+        let req = signed_rfq(.Post, path, body, timeout_ms, .None)?
+        private_call(builder_signed(req.with_json_body(body), path)?)?
+    }
+}
+pub layer BuilderQuoteAcceptances: polymarket.RfqAcceptance needs { polymarket.AccountSigner, polymarket.BuilderSigner, http.Client, std.sys.Clock } {
+    fn accept(path: str, body: std.Redacted<str>, timeout_ms: u64) -> polymarket.Response fails { polymarket.Error } {
+        if !rfq_target(path, true) { fail .Invalid("quote acceptance target") }
+        let req = signed_rfq(.Post, path, body.expose(), timeout_ms, .None)?
+        let proof = polymarket.BuilderSigner.sign(.Post, path, body)?
+        private_json(proof_headers(move req, proof)?, body)?
+    }
+}
