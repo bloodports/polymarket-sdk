@@ -11,6 +11,10 @@ from eth_utils.crypto import keccak
 import httpx
 from polymarket.clients.async_secure import AsyncSecureClient
 from polymarket.models.clob.api_key import ApiKeyCreds
+from polymarket.errors import (
+    InsufficientLiquidityError, RequestRejectedError, TransactionFailedError,
+    UnexpectedResponseError, UserInputError,
+)
 
 ADDRESS = "0x" + "0" * 39 + "1"
 SIG = bytes.fromhex("ab" * 64 + "1b")
@@ -49,7 +53,8 @@ async def run(row):
         assert path == ("/orders" if op == "postOrders" else "/order")
         assert request.headers["POLY_API_KEY"] == CREDS.key
         writes.append(request.headers["POLY_SIGNATURE"])
-        return httpx.Response(200, json=row["response"])
+        headers = {"Retry-After": row["header"]} if "header" in row else {}
+        return httpx.Response(row.get("status", 200), headers=headers, json=row["response"])
 
     init = httpx.AsyncClient.__init__
 
@@ -64,15 +69,31 @@ async def run(row):
         s = await AsyncSecureClient.create(private_key="unused", wallet=ADDRESS, credentials=CREDS)
         async with s:
             params = {snake(k): v for k, v in row["params"].items()}
-            if op in ("postOrder", "postOrders"):
-                signed = await s.create_limit_order(**params)
-                v = await s.post_order(signed) if op == "postOrder" else await s.post_orders([signed, signed])
-            elif op == "waitForOrderFillSettlement":
-                v = await s.wait_for_order_fill_settlement(await s.place_market_order(**params))
-            else:
-                v = await getattr(s, snake(op))(**params)
+            reason = None
+            try:
+                if op in ("postOrder", "postOrders"):
+                    signed = await s.create_limit_order(**params)
+                    v = await s.post_order(signed) if op == "postOrder" else await s.post_orders([signed, signed])
+                elif op == "waitForOrderFillSettlement":
+                    v = await s.wait_for_order_fill_settlement(await s.place_market_order(**params))
+                else:
+                    v = await getattr(s, snake(op))(**params)
+            except InsufficientLiquidityError:
+                reason = "depth"
+            except UserInputError:
+                reason = "input"
+            except TransactionFailedError:
+                reason = "failed"
+            except UnexpectedResponseError:
+                reason = "schema"
+            except RequestRejectedError as exc:
+                delay = "-" if exc.retry_after is None else f"{exc.retry_after:g}"
+                reason = f"{exc.status} {exc.restriction or 'unknown'} {delay}"
             assert sorted(reads) == sorted(row["reads"]), reads
             assert len(writes) == int("response" in row)
+            if reason:
+                assert row.get("failure") and len(signatures) == len(writes)
+                return " ".join(writes + [reason])
             if op == "get_builder_fee_rates":
                 return f"{v.maker} {v.taker}"
             assert len(signatures) == 1

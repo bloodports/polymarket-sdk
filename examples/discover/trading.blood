@@ -103,7 +103,13 @@ priv fn install(context: std.json.DocNode, row: std.json.DocNode, target: str) n
         http.ClientStubCtrl.on(.Get, .Url("$CLOB$path"), 200, discover.replay.raw(q, "response")?)
     }
     if row.get("response").is_some() {
-        http.ClientStubCtrl.on(.Post, .Url(target.clone()), 200, discover.replay.raw(row, "response")?)
+        let status: u16 = if row.get("status").is_some() { discover.replay.number(row, "status")?.to_u16() } else { 200u16 }
+        let h = http.ClientHeaders.new()
+        if row.get("header").is_some() {
+            h.append("Retry-After", discover.replay.read(row, "header")?) catch { _ => fail .Schema("retry header") }
+        }
+        let body = discover.replay.raw(row, "response")?
+        http.ClientStubCtrl.add_route(http.StubRoute.ok(.Post, .Url(target.clone()), status, move h, std.bytes.of_str(body)))
     }
 }
 priv fn check_requests(row: std.json.DocNode, target: str, result: str) -> str needs { http.ClientStubCtrl } fails { polymarket.Error } {
@@ -134,6 +140,21 @@ priv fn check_requests(row: std.json.DocNode, target: str, result: str) -> str n
     }
     fail .Transport("missing signed request")
 }
+priv fn reason(e: polymarket.Error) -> str fails { polymarket.Error } {
+    let code = match e {
+        .Invalid(_) => return "input", .InsufficientLiquidity => return "depth",
+        .TransactionFailed(_) => return "failed", .Schema(_) => return "schema",
+        .RequestDeferred { status, .. } | .AccountStatus(status) => status,
+        _ => fail e.clone(),
+    }
+    let kind = match e.trading_restriction() {
+        .Some(.Restarting) => "restarting", .Some(.PostOnly) => "post_only",
+        .Some(.CancelOnly) => "cancel_only", .None => "unknown",
+    }
+    let delay = match e.retry_after() { .Some(d) => d.normalized(), .None => "-" }
+    "$code $kind $delay"
+}
+
 priv fn run_case(context: std.json.DocNode, row: std.json.DocNode, op: str) -> str fails { polymarket.Error } {
     let signer = polymarket.Address.parse(ADDRESS)?
     let w = polymarket.Wallet { signer: signer.clone(), funder: signer.clone(), kind: .Eoa }
@@ -149,8 +170,20 @@ priv fn run_case(context: std.json.DocNode, row: std.json.DocNode, op: str) -> s
     } {
         std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
         install(context, row, target)?
-        let result = act(op, discover.replay.need(row.get("params"))?, w)?
-        if Signatures.count() != (if op == "get_builder_fee_rates" { 0 } else { 1 }) { fail .Signing }
+        let failure = row.get("failure").is_some()
+        let p = discover.replay.need(row.get("params"))?
+        let result = match try act(op, p, w) {
+            .Ok(v) => {
+                if failure { fail .Schema("expected rejection") }
+                v
+            },
+            .Err(e) => {
+                if !failure { fail e }
+                reason(e)?
+            },
+        }
+        let unsigned = op == "get_builder_fee_rates" || (failure && row.get("response").is_none())
+        if Signatures.count() != (if unsigned { 0 } else { 1 }) { fail .Signing }
         return check_requests(row, target, result)?
     }
 }

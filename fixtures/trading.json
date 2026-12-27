@@ -254,5 +254,190 @@
       ]
     },
     "expected": "4rlPinVnih-EgC7ZmAiBjPoLfxzGdof6h8T3INBiB2M= 0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  {
+    "operation": "createLimitOrder",
+    "key": "trading/createLimitOrder",
+    "params": {
+      "assetId": "1",
+      "side": "SELL",
+      "price": "0.47",
+      "size": "10.01",
+      "expiration": 1700000179,
+      "builderCode": "0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    },
+    "reads": [],
+    "failure": true,
+    "expected": "input"
+  },
+  {
+    "operation": "createMarketOrder",
+    "key": "trading/createMarketOrder",
+    "params": {
+      "assetId": "1",
+      "side": "SELL",
+      "shares": "51",
+      "orderType": "FOK"
+    },
+    "reads": [
+      "/book?token_id=1"
+    ],
+    "failure": true,
+    "expected": "depth"
+  },
+  {
+    "operation": "postOrder",
+    "key": "trading/postOrder",
+    "params": {
+      "assetId": "1",
+      "side": "BUY",
+      "price": "0.53",
+      "size": "12.34",
+      "postOnly": true
+    },
+    "reads": [
+      "/markets-by-token/1",
+      "/clob-markets/0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ],
+    "response": {
+      "error": "restarting"
+    },
+    "status": 425,
+    "header": "3",
+    "failure": true,
+    "expected": "S5CUS7Iw0ODH49_Zxs3kL8ZV497_HpXMOeeCYX_qwpU= 425 restarting 3"
+  },
+  {
+    "operation": "postOrder",
+    "key": "trading/postOrder",
+    "params": {
+      "assetId": "1",
+      "side": "BUY",
+      "price": "0.53",
+      "size": "12.34",
+      "postOnly": true
+    },
+    "reads": [
+      "/markets-by-token/1",
+      "/clob-markets/0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ],
+    "response": {
+      "error": "post only",
+      "code": "post_only_mode",
+      "retry_after_seconds": 79.25
+    },
+    "status": 503,
+    "failure": true,
+    "expected": "S5CUS7Iw0ODH49_Zxs3kL8ZV497_HpXMOeeCYX_qwpU= 503 post_only 79.25"
+  },
+  {
+    "operation": "postOrder",
+    "key": "trading/postOrder",
+    "params": {
+      "assetId": "1",
+      "side": "BUY",
+      "price": "0.53",
+      "size": "12.34",
+      "postOnly": true
+    },
+    "reads": [
+      "/markets-by-token/1",
+      "/clob-markets/0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ],
+    "response": {
+      "error": "trading is disabled"
+    },
+    "status": 503,
+    "failure": true,
+    "expected": "S5CUS7Iw0ODH49_Zxs3kL8ZV497_HpXMOeeCYX_qwpU= 503 unknown -"
+  },
+  {
+    "operation": "postOrders",
+    "key": "trading/postOrders",
+    "params": {
+      "assetId": "1",
+      "side": "BUY",
+      "price": "0.53",
+      "size": "12.34",
+      "postOnly": true
+    },
+    "reads": [
+      "/markets-by-token/1",
+      "/clob-markets/0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ],
+    "response": {
+      "error": "post only",
+      "code": "post_only_mode",
+      "retry_after_seconds": 3
+    },
+    "status": 503,
+    "header": "79",
+    "failure": true,
+    "expected": "7rpqaTwsd-mbKEc2AeyRY-4ZPHQiQvjZs9fKHIA2Pxc= 503 post_only 79"
+  },
+  {
+    "operation": "placeLimitOrder",
+    "key": "trading/placeLimitOrder",
+    "params": {
+      "assetId": "1",
+      "side": "SELL",
+      "price": "0.47",
+      "size": "10.01",
+      "expiration": 1700000180,
+      "builderCode": "0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    },
+    "reads": [
+      "/markets-by-token/1",
+      "/clob-markets/0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ],
+    "response": {},
+    "failure": true,
+    "expected": "jirUU1J0WOrxv4-M3b9af-qceK_i1ON2WkNV92z6zX0= schema"
+  },
+  {
+    "operation": "placeMarketOrder",
+    "key": "trading/placeMarketOrder",
+    "params": {
+      "assetId": "1",
+      "side": "BUY",
+      "amount": "5.25",
+      "maxPrice": "0.53"
+    },
+    "reads": [
+      "/markets-by-token/1",
+      "/clob-markets/0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ],
+    "response": {},
+    "failure": true,
+    "expected": "4rlPinVnih-EgC7ZmAiBjPoLfxzGdof6h8T3INBiB2M= schema"
+  },
+  {
+    "operation": "waitForOrderFillSettlement",
+    "key": "trading/waitForOrderFillSettlement",
+    "params": {
+      "assetId": "1",
+      "side": "BUY",
+      "amount": "5.25",
+      "maxPrice": "0.53"
+    },
+    "reads": [
+      "/markets-by-token/1",
+      "/clob-markets/0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "/data/trades?id=dead"
+    ],
+    "response": {
+      "success": true,
+      "status": "matched",
+      "orderID": "o",
+      "errorMsg": "",
+      "makingAmount": "5.25",
+      "takingAmount": "10.50",
+      "tradeIDs": [
+        "dead"
+      ],
+      "transactionsHashes": []
+    },
+    "failure": true,
+    "expected": "4rlPinVnih-EgC7ZmAiBjPoLfxzGdof6h8T3INBiB2M= failed"
   }
 ]

@@ -48,7 +48,10 @@ async function run(row) {
     const auth = req.headers.get("poly_signature")
     assert.ok(auth)
     writes.push(auth)
-    return Response.json(row.response)
+    return Response.json(row.response, {
+      status: row.status ?? 200,
+      headers: row.header ? { "Retry-After": row.header } : {},
+    })
   }
   const c = createPublicClient({ fetch })
   const s = await c.beginAuthentication({ wallet: address, credentials: creds }, signer).then(authenticateWith(signer))
@@ -74,6 +77,18 @@ async function run(row) {
     const project = r => r.ok ? r.orderId + "/" + r.status : "rejected/" + r.message
     const result = op === "waitForOrderFillSettlement" ? v : (Array.isArray(v) ? v : [v]).map(project)
     return [...writes, ...result].join(" ")
+  } catch (e) {
+    if (!row.failure) throw e
+    let reason
+    if (e.name === "InsufficientLiquidityError") reason = "depth"
+    else if (e.name === "UserInputError") reason = "input"
+    else if (e.name === "TransactionFailedError") reason = "failed"
+    else if (e.name === "UnexpectedResponseError") reason = "schema"
+    else if (e.name === "RequestRejectedError") {
+      reason = [e.status, e.restriction ?? "unknown", e.retryAfter ?? "-"].join(" ")
+    } else throw e
+    assert.equal(signatures.length, writes.length)
+    return [...writes, reason].join(" ")
   } finally {
     await s.closeSubscriptions()
     assert.deepEqual(reads.sort(), row.reads.slice().sort(), op)
