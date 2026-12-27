@@ -1,0 +1,84 @@
+namespace polymarket
+
+pub type ReadRetries = u64 where self <= 5
+/// Applies separately to every page and every underlying read.
+@derive(Copy)
+pub struct ReadPolicy {
+    pub retries: ReadRetries = 2,
+    pub timeout_ms: Option<u64> = .Some(30000),
+}
+
+/// Exhaustive allowlist for a replayable request. There is deliberately no
+/// generic signed command, settlement, key exchange or wallet operation here.
+pub enum ReadRequest {
+    Get { api: Api, path: str },
+    BatchPost { route: Batch, body: str },
+}
+pub struct ReadReply {
+    pub response: Response,
+    pub rate: Option<RateLimit> = .None,
+    pub retry_after_s: Option<u64> = .None,
+}
+pub shareable service ReadTransport {
+    /// Perform one attempt. Report deadline expiration as Timeout, never Transport.
+    fn attempt(request: ReadRequest, timeout_ms: Option<u64>) -> ReadReply fails { Error }
+}
+pub shareable service ReadDelay {
+    /// Return Cancelled if the parent stops while this delay is pending.
+    fn wait_ms(ms: u64) fails { Error }
+}
+pub layer ReadDelay.Scoped: ReadDelay needs { std.tasks.Tasks } {
+    fn wait_ms(ms: u64) fails { Error } {
+        scope {
+            if std.tasks.scope_token().is_cancelled() { fail .Cancelled }
+            std.tasks.sleep(std.time.millis(ms.to_i64())) catch { _ => fail .Cancelled }
+        }
+    }
+}
+
+priv fn retry_read(policy: ReadPolicy, request: ReadRequest) -> Response needs { ReadTransport, ReadDelay, RateUpdates } fails { Error } {
+    if policy.timeout_ms == .Some(0) { fail .Invalid("read timeout") }
+    let budget: u64 = policy.retries
+    let used: u64 = 0
+    let delay: u64 = 300
+    loop {
+        let reply = ReadTransport.attempt(request, policy.timeout_ms) catch {
+            Error.Transport(msg) => {
+                if used == budget { fail .Transport(msg.clone()) }
+                ReadDelay.wait_ms(delay)?
+                used += 1
+                delay *= 2
+                continue
+            },
+            e => fail e,
+        }
+        if reply.rate is .Some(limit) { RateUpdates.observed(limit) }
+        let status = reply.response.status
+        if status == 429 {
+            let pause = reply.retry_after_s ?? 1
+            if used == budget || pause > 5 {
+                fail .RateLimited { retry_after_s: reply.retry_after_s, rate: reply.rate }
+            }
+            ReadDelay.wait_ms(pause * 1000)?
+        } else if used < budget && (status == 408 || status == 500 || status == 502 || status == 503 || status == 504) {
+            if reply.retry_after_s is .Some(wait) {
+                if wait > 5 { return reply.response }
+                ReadDelay.wait_ms(wait * 1000)?
+            } else { ReadDelay.wait_ms(delay)? }
+        } else { return reply.response }
+        used += 1
+        delay *= 2
+    }
+}
+
+/// GET and explicit read-only POSTs share one policy. Write capabilities
+/// cannot be provided by this layer.
+pub layer RetryingReads(policy: ReadPolicy): Http, BatchHttp needs { ReadTransport, ReadDelay, RateUpdates } {
+    fn get(api: Api, path: str) -> Response fails { Error } {
+        if !path.starts_with("/") || path.starts_with("//") { fail .Invalid("path") }
+        retry_read(policy, .Get { api, path: path.clone() })?
+    }
+    fn read(route: Batch, body: str) -> Response fails { Error } {
+        retry_read(policy, .BatchPost { route, body: body.clone() })?
+    }
+}

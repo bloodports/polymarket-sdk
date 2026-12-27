@@ -17,6 +17,7 @@ pub fn origin(api: Api) -> str {
 pub enum Error {
     Invalid(str),
     Transport(str),
+    RateLimited { retry_after_s: Option<u64>, rate: Option<RateLimit> },
     Api { status: u64, body: str },
     Schema(str),
     Pagination(str),

@@ -1,0 +1,87 @@
+namespace polymarket
+
+priv service ReadCounts {
+    fn calls() -> u64
+    fn waits() -> u64
+    fn updates() -> u64
+}
+priv layer ReadSequence(mode: str): ReadTransport, ReadDelay, RateUpdates, ReadCounts {
+    let calls_count: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    let delay_total: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    let event_count: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn calls() -> u64 { calls_count.load(.SeqCst) }
+    fn waits() -> u64 { delay_total.load(.SeqCst) }
+    fn updates() -> u64 { event_count.load(.SeqCst) }
+    fn observed(limit: RateLimit) {
+        if limit.warning { let _ = event_count.fetch_add(1, .SeqCst) }
+    }
+    fn wait_ms(ms: u64) fails { Error } {
+        if mode == "stop" { fail .Cancelled }
+        let _ = delay_total.fetch_add(ms, .SeqCst)
+    }
+    fn attempt(request: ReadRequest, timeout_ms: Option<u64>) -> ReadReply fails { Error } {
+        let i = calls_count.fetch_add(1, .SeqCst)
+        if timeout_ms != .Some(30000) { fail .Invalid("lost timeout") }
+        if mode == "timeout" { fail .Timeout("headers") }
+        if mode == "transport" || (mode == "mixed" && i == 0) { fail .Transport("lost") }
+        let ok = ReadReply { response: Response { status: 200, body: r#"{"mid":"0.123"}"# } }
+        if request is .BatchPost { route: .Midpoints, body } {
+            if body != r#"[{"token_id":"7"}]"# { fail .Invalid("batch payload changed") }
+            if i == 0 { return ReadReply { response: Response { status: 503, body: "" } } }
+            return ReadReply { response: Response { status: 200, body: r#"{"7":"0.8"}"# } }
+        }
+        if !(request is .Get { api: .Clob, path: "/midpoint?token_id=7" }) { fail .Invalid("unexpected GET") }
+        if mode == "mixed" && i % 3 == 2 { return ok }
+        let retry_after_s: Option<u64> = match mode { "long" => .Some(6), "mixed" => .Some(2), _ => .None }
+        let headers = RateHeaders { warning: .Some("true"), remaining: .Some("-1") }
+        ReadReply { response: Response { status: 429, body: "private" }, retry_after_s, rate: headers.parse() }
+    }
+}
+
+test "transport and rate limit failures consume one budget per request" {
+    let id = AssetId.parse("7")?
+    provide { ReadSequence("mixed"), RetryingReads(ReadPolicy {}) } {
+        assert fetch_midpoint(id)?.text() == "0.123"
+        assert ReadCounts.calls() == 3 && ReadCounts.waits() == 2300 && ReadCounts.updates() == 1
+        assert fetch_midpoint(id)?.text() == "0.123"
+        assert ReadCounts.calls() == 6 && ReadCounts.waits() == 6300 && ReadCounts.updates() == 3
+    }
+    provide { ReadSequence("batch"), RetryingReads(ReadPolicy {}) } {
+        assert fetch_midpoints([id])?.len() == 1
+        assert ReadCounts.calls() == 2 && ReadCounts.waits() == 300
+    }
+}
+
+test "read retries honor timeouts cancellation and long retry after without replay" {
+    let id = AssetId.parse("7")?
+    provide { ReadSequence("timeout"), RetryingReads(ReadPolicy {}) } {
+        assert (try fetch_midpoint(id)) is .Err(.Timeout(_))
+        assert ReadCounts.calls() == 1 && ReadCounts.waits() == 0
+    }
+    provide { ReadSequence("stop"), RetryingReads(ReadPolicy {}) } {
+        assert (try fetch_midpoint(id)) == .Err(.Cancelled)
+        assert ReadCounts.calls() == 1
+    }
+    provide { ReadSequence("long"), RetryingReads(ReadPolicy {}) } {
+        assert (try fetch_midpoint(id)) is .Err(.RateLimited { retry_after_s: .Some(6), .. })
+        assert ReadCounts.calls() == 1 && ReadCounts.waits() == 0 && ReadCounts.updates() == 1
+    }
+    provide { ReadSequence("transport"), RetryingReads(ReadPolicy { retries: 0 }) } {
+        assert (try fetch_midpoint(id)) == .Err(.Transport("lost"))
+        assert ReadCounts.calls() == 1
+    }
+    provide { ReadSequence("transport"), RetryingReads(ReadPolicy { timeout_ms: .Some(0) }) } {
+        assert (try fetch_midpoint(id)) is .Err(.Invalid(_))
+        assert ReadCounts.calls() == 0
+    }
+    provide { std.tasks.Tasks.Deterministic, ReadDelay.Scoped } { ReadDelay.wait_ms(0)? }
+}
+
+test "each rate limit retry has exactly one wait and one notification per response" (seed: u64) {
+    let retries = seed % 6
+    provide { ReadSequence("limited"), RetryingReads(ReadPolicy { retries }) } {
+        assert (try fetch_midpoint(AssetId.parse("7")?)) is .Err(.RateLimited { retry_after_s: .None, .. })
+        assert ReadCounts.calls() == retries + 1 && ReadCounts.updates() == retries + 1
+        assert ReadCounts.waits() == 1000 * retries
+    }
+}
