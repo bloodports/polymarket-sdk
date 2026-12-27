@@ -41,16 +41,18 @@ pub layer SignedReads: polymarket.AccountHttp, polymarket.ScoringHttp needs { ht
         private_call(signed_headers(move request, timestamp_s, auth)?)?
     }
 }
+priv fn signed_command(request: polymarket.AuthorizedRequest) -> http.ClientRequest fails { polymarket.Error } {
+    let raw = clob_request(request.method, request.target)?
+    let req = signed_headers(move raw, request.timestamp_s, request.auth)?
+    if request.body.eq_str("") { return req }
+    let copy = request.body.clone()
+    let payload = copy.into_inner()
+    defer std.text.zeroize(mut payload)
+    req.with_json_body(payload)
+}
 pub layer SignedCommands: polymarket.AccountCommands needs { http.Client } {
     fn send(request: polymarket.AuthorizedRequest) -> polymarket.Response fails { polymarket.Error } {
-        let raw = clob_request(request.method, request.target)?
-        let req = signed_headers(move raw, request.timestamp_s, request.auth)?
-        if request.body.eq_str("") { return private_call(req)? }
-        let copy = request.body.clone()
-        let payload = copy.into_inner()
-        defer std.text.zeroize(mut payload)
-        let signed = req.with_json_body(payload)
-        private_call(signed)?
+        private_call(signed_command(request)?)?
     }
 }
 pub layer KeyExchange: polymarket.KeyExchange needs { http.Client } {

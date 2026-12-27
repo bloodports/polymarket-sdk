@@ -1,0 +1,72 @@
+namespace polymarket_native
+
+priv fn quota(h: http.ClientHeaders, bucket: Option<polymarket.RateBucket>) -> Option<polymarket.RateLimit> {
+    let values = polymarket.RateHeaders {
+        remaining: h.get("poly-ratelimit-remaining"), reset: h.get("poly-ratelimit-reset"),
+        tier: h.get("poly-ratelimit-tier"), warning: h.get("poly-ratelimit-warning"),
+    }
+    values.parse(bucket)
+}
+
+priv fn retry_hint(h: http.ClientHeaders) -> Option<u64> needs { std.sys.Clock } {
+    let .Some(s) = h.get("retry-after") else { return .None }
+    polymarket.retry_after_seconds(s, std.sys.Clock.wall())
+}
+priv fn one_request(request: http.ClientRequest) -> http.ClientResponse needs { http.Client } fails { polymarket.Error } {
+    http.Client.execute(request) catch {
+        http.ClientError.Request { kind, .. } => match kind {
+            .Timeout { .. } => fail .Timeout("HTTP"),
+            .Cancelled => fail .Cancelled,
+            .InvalidUrl { .. } | .Insecure | .PrivateAddress { .. } => fail .Invalid("HTTP destination"),
+            .InvalidHeader { .. } => fail .Invalid("HTTP header"),
+            .Tls { .. } => fail .Transport("TLS"),
+            _ => fail .Transport("HTTP request failed"),
+        },
+        http.ClientError.Response { .. } => fail .Transport("HTTP response failed"),
+    }
+}
+priv fn read_attempt(env: polymarket.Environment, request: polymarket.ReadRequest) -> http.ClientRequest fails { polymarket.Error } {
+    match request {
+        .Get { api, path } => {
+            if !path.starts_with("/") || path.starts_with("//") || path.contains("\\") || path.contains("#") {
+                fail .Invalid("read target")
+            }
+            http.ClientRequest.get("${env.rest(api)}$path")
+        },
+        .BatchPost { route, body } => {
+            let req = http.ClientRequest.post("${env.rest(route.api())}${route.path()}")
+            req.with_json_body(body)
+        },
+    }
+}
+
+/// One bounded, single-hop public HTTP exchange. Use with RetryingReads.
+/// An explicit None disables phase timeouts subject to the transport's own limits.
+pub layer DataTransport(env: polymarket.Environment): polymarket.ReadTransport needs { http.Client, std.sys.Clock } {
+    fn attempt(request: polymarket.ReadRequest, timeout_ms: Option<u64>) -> polymarket.ReadReply fails { polymarket.Error } {
+        let raw = read_attempt(env, request)?
+        let ms = timeout_ms ?? 0
+        let config = http.ClientTimeout { connect_ms: ms, headers_ms: ms, total_ms: ms, idle_ms: ms }
+        let result = one_request(raw.with_timeout(config).with_max_response_bytes(16777216))?
+        let status = result.status.to_u64()
+        let body = result.body.to_str() catch { _ => fail .Schema("response encoding") }
+        polymarket.ReadReply {
+            response: polymarket.Response { status, body },
+            rate: quota(result.headers, .None), retry_after_s: retry_hint(result.headers),
+        }
+    }
+}
+
+/// Explicitly opt in to observing authenticated order and cancellation headers.
+/// Never retry a command. An outstanding limit is reported even on rejection.
+pub layer MeteredCommands: polymarket.AccountCommands needs { http.Client, polymarket.RateUpdates, std.sys.Clock } {
+    fn send(request: polymarket.AuthorizedRequest) -> polymarket.Response fails { polymarket.Error } {
+        let bucket = polymarket.rate_bucket(request.method, request.target)
+        let result = one_request(signed_command(request)?)?
+        let rate = quota(result.headers, bucket)
+        if rate is .Some(limit) { polymarket.RateUpdates.observed(limit) }
+        if result.status == 429 { fail .RateLimited { retry_after_s: retry_hint(result.headers), rate } }
+        let body = result.body.to_str() catch { _ => fail .Schema("response encoding") }
+        polymarket.Response { status: result.status.to_u64(), body }
+    }
+}

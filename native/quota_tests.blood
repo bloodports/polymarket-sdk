@@ -1,0 +1,51 @@
+namespace polymarket_native
+
+priv service ObservedLimits { fn count() -> u64 }
+priv layer QuotaListener: polymarket.RateUpdates, ObservedLimits {
+    let events: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn count() -> u64 { events.load(.SeqCst) }
+    fn observed(limit: polymarket.RateLimit) {
+        if limit.bucket == .Some(.Cancel) && limit.warning && limit.remaining == .Some(-1) {
+            let _ = events.fetch_add(1, .SeqCst)
+        }
+    }
+}
+
+test "signed command limits reach the observer even on HTTP 429 with no replay" {
+    let config = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move config), std.sys.Clock.Test, QuotaListener, MeteredCommands } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        let h = http.ClientHeaders.new()
+        h.append("Poly-RateLimit-Remaining", "-1")?
+        h.append("poly-ratelimit-warning", "TRUE")?
+        h.append("Retry-After", "Tue, 14 Nov 2023 22:13:23 GMT")?
+        let target = http.StubMatch.Url("https://clob.polymarket.com/orders")
+        http.ClientStubCtrl.add_route(http.StubRoute.ok(.Delete, move target, 429, move h, std.bytes.of_str("private")))
+        let request = polymarket.AuthorizedRequest {
+            method: .Delete, target: "/orders", timestamp_s: 1700000000,
+            body: std.Redacted.new(r#"["a"]"#), auth: fake_authorization()?,
+        }
+        let result = try polymarket.AccountCommands.send(request)
+        assert result is .Err(.RateLimited { retry_after_s: .Some(3), rate: .Some(_) })
+        assert ObservedLimits.count() == 1 && http.ClientStubCtrl.request_count() == 1
+    }
+}
+test "read transport honors environment timeout and batch allowlist" {
+    let config = http.ClientStubConfig.empty()
+    let env = polymarket.Environment.production()?
+    env.clob = "https://fixture.invalid"
+    provide { http.Client.Stub(move config), std.sys.Clock.Test, DataTransport(env) } {
+        http.ClientStubCtrl.on_get("/test", 200, "ok")
+        http.ClientStubCtrl.on_post("/books", 200, "[]")
+        http.ClientStubCtrl.on_error(.Get, .Url("https://fixture.invalid/late"), .Timeout { phase: .Header })
+        let ok = polymarket.ReadTransport.attempt(.Get { api: .Clob, path: "/test" }, .Some(42))?
+        assert ok.response.body == "ok" && ok.rate.is_none() && ok.retry_after_s.is_none()
+        let rows = polymarket.ReadTransport.attempt(.BatchPost { route: .Books, body: "[]" }, .None)?
+        assert rows.response.body == "[]"
+        assert (try polymarket.ReadTransport.attempt(.Get { api: .Clob, path: "/late" }, .Some(1))) is .Err(.Timeout(_))
+        assert (try polymarket.ReadTransport.attempt(.Get { api: .Clob, path: "//other" }, .None)) is .Err(.Invalid(_))
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 3 && sent[0].timeout.total_ms == 42 && sent[0].timeout.headers_ms == 42
+        assert sent[1].timeout.total_ms == 0 && sent[1].url == "https://fixture.invalid/books"
+    }
+}
