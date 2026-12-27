@@ -1,0 +1,35 @@
+namespace polymarket
+
+pub fn is_wallet_deployed(w: Wallet) -> bool needs { RelayReads } fails { Error } {
+    if w.kind == .Eoa { return false }
+    let path = "/deployed?address=${w.funder.text()}"
+    if w.kind == .Deposit { path.push("&type=WALLET") }
+    let doc = document(account_body(RelayReads.get(path)?)?)?
+    boolean(doc.root(), "deployed")?
+}
+/// Secure client default selection prefers an existing UUPS wallet even
+/// when the factory now deploys beacon wallets.
+pub fn default_wallet(c: Contracts, signer: Address) -> Wallet needs { EthereumHash, RelayReads } fails { Error } {
+    let legacy = Wallet.derive(c, signer, .Uups)?
+    if is_wallet_deployed(legacy)? { return legacy }
+    Wallet.derive(c, signer, .Beacon)?
+}
+/// Proof that deployment was checked. This does not grant trading approvals.
+pub struct ReadyWallet { priv identity: Wallet }
+pub fn ReadyWallet.wallet(r: ReadyWallet) -> Wallet { r.identity.clone() }
+pub fn ReadyWallet.is_gasless_ready(r: ReadyWallet) -> bool { r.identity.kind != .Eoa }
+/// Only the signer's own beacon wallet may be created. A separate command
+/// capability is mandatory even when most calls only check deployment.
+pub fn setup_gasless_wallet(c: Contracts, w: Wallet, policy: RelayPolicy = RelayPolicy {}) -> ReadyWallet needs { RelayReads, RelayCommands, EthereumHash, std.tasks.Tasks } fails { Error } {
+    validate_relay_policy(policy)?
+    if w.kind == .Eoa || is_wallet_deployed(w)? { return ReadyWallet { identity: w.clone() } }
+    let current = Wallet.derive(c, w.signer, .Beacon)?
+    if w.session_key || w.kind != .Deposit || !same_address(current.funder, w.funder) {
+        fail .Invalid("only a default beacon deposit wallet can be deployed")
+    }
+    let body = "{\"from\":\"${w.signer.text()}\",\"metadata\":\"Deploy Deposit Wallet\",\"to\":\"${c.deposit_wallet_factory.text()}\",\"type\":\"WALLET-CREATE\"}"
+    let response = RelayCommands.send(.Relayer, "/submit", std.Redacted.new(move body))?
+    let handle = submission(account_body(move response)?, c.chain_id)?
+    let _ = wait_for_relay(handle, policy)?
+    ReadyWallet { identity: w.clone() }
+}

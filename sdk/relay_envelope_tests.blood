@@ -17,11 +17,13 @@ priv fn demo_batch(kind: WalletKind) -> Transaction fails { Error } {
     }
 }
 priv const EVM_FIXTURE: str = "0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab1b"
-priv layer RelayFixture: RelayReads, GasEstimator, PersonalSigner, TypedSigner {
+priv layer RelayFixture: RelayReads {
     fn get(path: str) -> Response fails { Error } {
         if !path.starts_with("/v1/account/transactions/params?address=0x0000000000000000000000000000000000000001&type=") { fail .Transport("unexpected relay read") }
         Response { status: 200, body: r#"{"address":"0x0000000000000000000000000000000000000006","nonce":"5"}"# }
     }
+}
+priv layer RelaySigners: GasEstimator, PersonalSigner, TypedSigner {
     fn estimate(chain_id: u64, sender: Address, request: Call) -> Units fails { Error } {
         if sender != demo_account(1)? || request.to != Contracts.polygon()?.proxy_factory { fail .Schema("gas") }
         Units.parse("12345")?
@@ -41,7 +43,7 @@ priv layer RelayFixture: RelayReads, GasEstimator, PersonalSigner, TypedSigner {
     }
 }
 test "proxy and Safe calldata plus message digests match TypeScript relayer" {
-    provide { BloodKeccak, RelayFixture, std.sys.Clock.Test } {
+    provide { BloodKeccak, RelayFixture, RelaySigners, std.sys.Clock.Test } {
         let c = Contracts.polygon()?
         let safe = prepare_relay(c, demo_batch(.Safe)?)?
         let doc = document(safe.payload().expose())?
@@ -58,7 +60,7 @@ test "proxy and Safe calldata plus message digests match TypeScript relayer" {
     }
 }
 test "deposit batch uses external typed signing and preserves a ten minute deadline" {
-    provide { BloodKeccak, RelayFixture, std.sys.Clock.Test } {
+    provide { BloodKeccak, RelayFixture, RelaySigners, std.sys.Clock.Test } {
         std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
         let c = Contracts.polygon()?
         let tx = demo_batch(.Deposit)?

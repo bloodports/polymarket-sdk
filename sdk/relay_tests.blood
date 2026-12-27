@@ -1,0 +1,105 @@
+namespace polymarket
+
+priv service RelayCount { fn requests() -> u64 }
+priv fn relay_ok() -> Response {
+    Response { status: 201, body: "{\"transactionID\":\"r/1\",\"transactionHash\":\"$BUILDER_A\",\"state\":\"STATE_NEW\"}" }
+}
+priv layer RelayStub(mode: u64): RelayReads, RelayCommands, RelayCount {
+    let count: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    let polls: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn requests() -> u64 { count.load(.SeqCst) }
+    fn get(path: str) -> Response fails { Error } {
+        if path.starts_with("/v1/account/transactions/params?") {
+            return Response { status: 200, body: r#"{"address":"0x0000000000000000000000000000000000000006","nonce":"5"}"# }
+        }
+        if path.starts_with("/deployed?address=") {
+            let yes = mode == 1 && path.ends_with("&type=WALLET")
+            return Response { status: 200, body: "{\"deployed\":$yes}" }
+        }
+        if path != "/v1/account/transactions/r%2F1" { fail .Transport("unexpected relay path") }
+        let state = match mode {
+            2 => "STATE_FAILED", 3 => "STATE_QUEUED", 4 => "STATE_INVALID",
+            _ => if polls.fetch_add(1, .SeqCst) == 0 { "STATE_MINED" } else { "STATE_CONFIRMED" },
+        }
+        Response { status: 200, body: "{\"transaction_id\":\"r/1\",\"transaction_hash\":\"\",\"state\":\"$state\"}" }
+    }
+    fn send(target: RelayTarget, path: str, payload: std.Redacted<str>) -> Response fails { Error } {
+        if target != .Relayer || path != "/submit" { fail .Transport("unexpected relay submit") }
+        let doc = document(payload.expose())?
+        let n = doc.root()
+        let attempt = count.fetch_add(1, .SeqCst)
+        if mode == 5 { return Response { status: 503, body: "wallet busy with active action" } }
+        if mode == 6 { fail .Transport("uncertain") }
+        if mode == 7 { return Response { status: 429, body: "" } }
+        if mode == 8 {
+            if required(n, "type")? != "WALLET-CREATE" { fail .Schema("deployment") }
+            return relay_ok()
+        }
+        if attempt == 0 { return Response { status: 400, body: r#"{"error":"Wallet Busy with active action"}"# } }
+        if attempt == 1 { return Response { status: 400, body: r#"{"message":"Batch nonce 5 does not match on-chain nonce 987."}"# } }
+        if attempt != 2 || required(n, "nonce")? != "987" { fail .Schema("wrong retry nonce") }
+        relay_ok()
+    }
+}
+test "relay retries explicit rejection and signs corrected deposit nonce before confirming" {
+    let c = Contracts.polygon()?
+    provide { BloodKeccak, RelayStub(0), RelaySigners, std.sys.Clock.Test, std.tasks.Tasks.Deterministic } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        provide { Relayed(move c, RelayPolicy { poll_ms: 1 }) } {
+            let h = execute_transaction(demo_batch(.Deposit)?)?
+            assert RelayCount.requests() == 3
+            assert h.wait()?.hash == BUILDER_A
+        }
+    }
+}
+test "uncertain writes are never replayed and the rate limit retry budget is finite" {
+    for mode in 5..8 {
+        provide { BloodKeccak, RelayStub(mode), RelaySigners, std.sys.Clock.Test, std.tasks.Tasks.Deterministic } {
+            std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+            let c = Contracts.polygon()?
+            let p = RelayPolicy { poll_ms: 1, retries: 2 }
+            let result = try submit_relay(c, demo_batch(.Deposit)?, .Standard, p)
+            if mode == 5 { assert result is .Err(.AccountStatus(503)) }
+            if mode == 6 { assert result is .Err(.Transport(_)) }
+            if mode == 7 { assert result is .Err(.AccountStatus(429)) }
+            let expected: u64 = if mode == 7 { 3 } else { 1 }
+            assert RelayCount.requests() == expected
+        }
+    }
+}
+test "relay polling bounds unknown states and refuses failures and missing hashes" {
+    let p = RelayPolicy { poll_ms: 1, max_polls: 2 }
+    for mode in 1..5 {
+        provide { RelayStub(mode), std.tasks.Tasks.Deterministic } {
+            let h = TransactionHandle { id: .Relayed("r/1"), chain_id: 137, hash: .None }
+            let r = try wait_for_relay(h, p)
+            assert r.is_err()
+            if mode == 1 { assert r is .Err(.Schema(_)) }
+            if mode == 3 { assert r is .Err(.Timeout(_)) }
+            if mode == 2 || mode == 4 { assert r is .Err(.TransactionFailed(_)) }
+        }
+    }
+}
+test "default wallet prefers deployed UUPS and only allows owner beacon creation" {
+    provide { BloodKeccak, std.tasks.Tasks.Deterministic } {
+        let c = Contracts.polygon()?
+        let addr = demo_account(1)?
+        let uups = Wallet.derive(c, addr, .Uups)?
+        provide { RelayStub(1) } {
+            assert default_wallet(c, addr)?.funder == uups.funder
+            let ready = setup_gasless_wallet(c, uups)?
+            assert ready.is_gasless_ready() && ready.wallet().funder == uups.funder
+            assert RelayCount.requests() == 0
+        }
+        provide { RelayStub(8) } {
+            let eoa = Wallet.derive(c, addr, .Eoa)?
+            assert !is_wallet_deployed(eoa)?
+            assert !setup_gasless_wallet(c, eoa)?.is_gasless_ready()
+            assert (try setup_gasless_wallet(c, uups)).is_err()
+            let w = default_wallet(c, addr)?
+            assert w.funder == Wallet.derive(c, addr, .Beacon)?.funder
+            assert setup_gasless_wallet(c, w, RelayPolicy { poll_ms: 1 })?.is_gasless_ready()
+            assert RelayCount.requests() == 1
+        }
+    }
+}

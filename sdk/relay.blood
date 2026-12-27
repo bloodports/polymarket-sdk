@@ -1,0 +1,144 @@
+namespace polymarket
+
+@derive(Copy)
+pub struct RelayPolicy {
+    pub poll_ms: u64 = 2000, pub max_polls: u64 = 100, pub retries: u64 = 10,
+}
+priv fn validate_relay_policy(p: RelayPolicy) fails { Error } {
+    if p.max_polls == 0 || p.poll_ms > 86400000 || p.retries > 10 { fail .Invalid("relay policy") }
+}
+pub enum RelayState { New, Mined, Executed, Confirmed, Failed, Invalid, Unknown(str) }
+pub struct RelayTransaction { pub id: str, pub hash: Option<str>, pub state: RelayState }
+priv fn relay_hash(value: str) -> Option<str> fails { Error } {
+    if value.is_empty() { return .None }
+    if value.len() != 66 || !valid_hex(value) { fail .Schema("relay transaction hash") }
+    .Some(value.clone())
+}
+priv fn submission(body: str, chain_id: u64) -> TransactionHandle fails { Error } {
+    let doc = document(body)?
+    let n = doc.root()
+    let id = wire_string(n, "transactionID")?
+    if id.is_empty() || wire_string(n, "state")?.is_empty() { fail .Schema("relay response") }
+    let h = optional(n, "transactionHash")?
+    if h is .Some("") { fail .Schema("relay submission hash") }
+    TransactionHandle { id: .Relayed(id), chain_id, hash: relay_hash(h ?? "")? }
+}
+pub fn fetch_relay_transaction(id: str) -> RelayTransaction needs { RelayReads } fails { Error } {
+    if id.is_empty() || id == "." || id == ".." { fail .Invalid("transaction id") }
+    let r = RelayReads.get("/v1/account/transactions/${component(id)}")?
+    let doc = document(account_body(move r)?)?
+    let n = doc.root()
+    if wire_string(n, "transaction_id")? != id { fail .Schema("unrelated relay transaction") }
+    let state: RelayState = match wire_string(n, "state")? {
+        "STATE_NEW" => .New, "STATE_MINED" => .Mined, "STATE_EXECUTED" => .Executed,
+        "STATE_CONFIRMED" => .Confirmed, "STATE_FAILED" => .Failed, "STATE_INVALID" => .Invalid,
+        "" => fail .Schema("relay state"), s => .Unknown(s.clone()),
+    }
+    RelayTransaction { id: id.clone(), state, hash: relay_hash(wire_string(n, "transaction_hash")?)? }
+}
+pub fn wait_for_relay(h: TransactionHandle, policy: RelayPolicy = RelayPolicy {}) -> Receipt needs { RelayReads, std.tasks.Tasks } fails { Error } {
+    validate_relay_policy(policy)?
+    let .Relayed(id) = h.id else { fail .Invalid("relay transaction handle") }
+    scope {
+        for i in 0..policy.max_polls {
+            if std.tasks.scope_token().is_cancelled() { fail .Cancelled }
+            let t = fetch_relay_transaction(id)?
+            match t.state {
+                .Confirmed => {
+                    let hash = t.hash ?? h.hash.clone() ?? ""
+                    if hash.len() != 66 || !valid_hex(hash) { fail .Schema("confirmed without transaction hash") }
+                    return Receipt { hash }
+                },
+                .Failed | .Invalid => fail .TransactionFailed(id.clone()),
+                _ => {},
+            }
+            if i + 1 < policy.max_polls {
+                std.tasks.sleep(std.time.millis(policy.poll_ms.to_i64())) catch { _ => fail .Cancelled }
+            }
+        }
+        fail .Timeout(id.clone())
+    }
+}
+
+/// A rejection for a stale batch permits a new signature. Timeouts, 5xx
+/// and malformed successes do not establish that the transaction was rejected.
+priv enum RelayRejection { Busy, Nonce(Units, Units), Fatal }
+priv fn relay_message(body: str) -> str {
+    let .Ok(doc) = try document(body) else { return body.clone() }
+    let n = doc.root()
+    for key in ["error", "message"] {
+        if n.get(key) is .Some(v) {
+            if v.as_str() is .Some(msg) { return msg.clone() }
+        }
+    }
+    n.as_str() ?? ""
+}
+priv fn rejection(r: Response) -> RelayRejection {
+    if r.status == 429 { return .Busy }
+    if r.status != 400 { return .Fatal }
+    let msg = std.text.lower(relay_message(r.body))
+    let words = std.text.split_whitespace(msg)
+    for i in 0..words.len() {
+        if i + 8 >= words.len() { break }
+        if !words[i].ends_with("batch") || words[i + 1] != "nonce" || words[i + 3] != "does" || words[i + 4] != "not" { continue }
+        if words[i + 5] != "match" || words[i + 6] != "on-chain" || words[i + 7] != "nonce" { continue }
+        let last = words[i + 8].clone()
+        let j: u64 = 0
+        while j < last.len() && last.byte(j) >= 48 && last.byte(j) <= 57 { j += 1 }
+        let .Ok(sent) = try Units.parse(words[i + 2]) else { return .Fatal }
+        let .Ok(chain) = try Units.parse(last[0..j]) else { return .Fatal }
+        return .Nonce(sent, chain)
+    }
+    if (msg.contains("wallet busy") && msg.contains("active action")) || msg.contains("wallet has in-flight action") {
+        return .Busy
+    }
+    .Fatal
+}
+priv enum RelayRoute { Standard, Combo(str), Directional(str, bool) }
+priv fn send_envelope(route: RelayRoute, e: RelayEnvelope) -> Response needs { RelayCommands } fails { Error } {
+    match route {
+        .Standard => RelayCommands.send(.Relayer, "/submit", e.body)?,
+        .Combo(hash) => {
+            let body = "{\"envelope\":${e.body.expose()},\"plan_hash\":\"$hash\"}"
+            RelayCommands.send(.Plans, "/v1/collateral-return/submit", std.Redacted.new(move body))?
+        },
+        .Directional(hash, split) => {
+            let name = if split { "directional_split" } else { "directional" }
+            let body = "{\"envelope\":${e.body.expose()},\"plan_hash\":\"$hash\",\"scope\":\"$name\"}"
+            RelayCommands.send(.Plans, "/v1/positions/plan/submit", std.Redacted.new(move body))?
+        },
+    }
+}
+priv fn submit_relay(c: Contracts, tx: Transaction, route: RelayRoute, policy: RelayPolicy) -> TransactionHandle needs { RelayReads, RelayCommands, PersonalSigner, TypedSigner, EthereumHash, GasEstimator, std.sys.Clock, std.tasks.Tasks } fails { Error } {
+    validate_relay_policy(policy)?
+    scope {
+        for attempt in 0..(policy.retries + 1) {
+            if std.tasks.scope_token().is_cancelled() { fail .Cancelled }
+            let e = prepare_relay(c, tx, route is .Directional(_, _))?
+            let response = send_envelope(route, e)?
+            if e.deadline is .Some(deadline) {
+                if rejection(response) is .Nonce(sent, nonce) {
+                    if sent != e.nonce { fail .AccountStatus(response.status) }
+                    let fixed = deposit_envelope(tx, c.deposit_wallet_factory, nonce, deadline)?
+                    response = send_envelope(route, fixed)?
+                }
+            }
+            if response.status >= 200 && response.status < 300 { return submission(response.body, c.chain_id)? }
+            let retry = match rejection(response) {
+                .Fatal => false, .Busy => true, .Nonce(sent, chain) => sent.value < chain.value,
+            }
+            if !retry || attempt == policy.retries { fail .AccountStatus(response.status) }
+            std.tasks.sleep(std.time.millis(policy.poll_ms.to_i64())) catch { _ => fail .Cancelled }
+        }
+        fail .Invalid("relay attempt limit")
+    }
+}
+pub layer Relayed(move c: Contracts, policy: RelayPolicy): WalletExecution needs { RelayReads, RelayCommands, PersonalSigner, TypedSigner, EthereumHash, GasEstimator, std.sys.Clock, std.tasks.Tasks } {
+    fn submit(request: Transaction) -> TransactionHandle fails { Error } {
+        submit_relay(c, request, .Standard, policy)?
+    }
+    fn confirm(handle: TransactionHandle) -> Receipt fails { Error } {
+        if handle.chain_id != c.chain_id { fail .Invalid("relay chain") }
+        wait_for_relay(handle, policy)?
+    }
+}
