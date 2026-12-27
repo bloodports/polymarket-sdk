@@ -1,0 +1,73 @@
+namespace polymarket
+
+@derive(Copy, Eq, Show)
+pub enum Api { Gamma, Clob, Data }
+
+pub fn origin(api: Api) -> str {
+    match api {
+        .Gamma => "https://gamma-api.polymarket.com",
+        .Clob => "https://clob.polymarket.com",
+        .Data => "https://data-api.polymarket.com",
+    }
+}
+
+@derive(Eq, Show)
+pub enum Error {
+    Invalid(str),
+    Transport(str),
+    Api { status: u64, body: str },
+    Schema(str),
+    Pagination(str),
+    Cancelled,
+}
+
+pub struct Response { pub status: u64, pub body: str }
+
+pub service Http {
+    fn get(api: Api, path: str) -> Response fails { Error }
+}
+
+pub fn fetch(api: Api, path: str) -> str needs { Http } fails { Error } {
+    if !path.starts_with("/") || path.starts_with("//") { fail .Invalid("path") }
+    let response = Http.get(api, path)?
+    if response.status < 200 || response.status >= 300 {
+        fail .Api { status: response.status, body: response.body }
+    }
+    response.body
+}
+
+/// Percent encode a single RFC 3986 component, including opaque cursors.
+pub fn component(value: str) -> str {
+    let hex = "0123456789ABCDEF"
+    let bytes = std.bytes.Bytes.new()
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        if (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 45 || c == 46 || c == 95 || c == 126 {
+            bytes.push_byte(c)
+        } else {
+            bytes.push_byte(37)
+            bytes.push_byte(hex.byte(c.to_u64() / 16))
+            bytes.push_byte(hex.byte(c.to_u64() % 16))
+        }
+    }
+    bytes.to_str() ?? ""
+}
+
+pub struct Page<T> { pub items: Vec<T>, pub next: Option<str> }
+
+/// Per-walk state. Reject non-adjacent cycles as well as a stuck server.
+pub struct Walk {
+    priv seen: Vec<str> = [],
+    priv done: bool = false,
+}
+pub fn Walk.new() -> Walk { Walk {} }
+pub fn Walk.advance(mut w: Walk, next: Option<str>) -> bool fails { Error } {
+    if w.done { fail .Pagination("exhausted") }
+    let .Some(s) = next else {
+        w.done = true
+        return false
+    }
+    if s.is_empty() || w.seen.contains(s) { fail .Pagination("empty or repeated cursor") }
+    w.seen.push(s.clone())
+    true
+}

@@ -1,0 +1,21 @@
+namespace polymarket
+
+priv layer Limited: Http {
+    fn get(api: Api, path: str) -> Response { Response { status: 429, body: "slow down" } }
+}
+
+test "HTTP status and error bodies survive" {
+    provide { Limited } {
+        assert (try fetch(.Gamma, "/markets")) == .Err(.Api { status: 429, body: "slow down" })
+    }
+}
+test "cursor encoding preserves UTF-8 bytes" {
+    assert component("a %/+=?&雪") == "a%20%25%2F%2B%3D%3F%26%E9%9B%AA"
+}
+test "cursor walk rejects cycles and exhaustion" (seed: u64) {
+    let w = Walk.new()
+    for i in 0..=seed % 16 { assert w.advance(.Some("$i"))? }
+    assert (try w.advance(.Some("0"))).is_err()
+    assert !w.advance(.None)?
+    assert (try w.advance(.None)).is_err()
+}
