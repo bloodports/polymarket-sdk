@@ -1,0 +1,188 @@
+namespace discover.owner_keys
+
+priv const ROOT: str = "https://api.perpetuals.polymarket.com"
+priv const PROXY: str = "0x1a642f0e3c3af545e7acbd38b07251b3990914f1"
+priv service Check { fn done(opened: bool) -> bool }
+priv layer Fixture(expected: str): Check, polymarket.TypedSigner, polymarket.PerpsKeyring, polymarket.SessionSocket, std.sys.Random {
+    let calls: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    let opened_sockets: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    let closed_sockets: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    let sent: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    let reads: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn done(opened: bool) -> bool {
+        let sockets: u64 = if opened { 1 } else { 0 }
+        let signatures: u64 = if expected.is_empty() { 0 } else { 1 }
+        calls.load(.SeqCst) == signatures && opened_sockets.load(.SeqCst) == sockets &&
+            closed_sockets.load(.SeqCst) == sockets && sent.load(.SeqCst) == sockets * 2 && reads.load(.SeqCst) == sockets * 2
+    }
+    fn bytes(n: u64) -> Vec<u8> {
+        if n != 4 { return [] }
+        [0u8, 0u8, 0u8, 42u8]
+    }
+    fn create_proxy() -> polymarket.Address fails { polymarket.Error } { polymarket.Address.parse(PROXY)? }
+    fn has_proxy(proxy: polymarket.Address) -> bool { proxy.text() == PROXY }
+    fn sign_typed_data(signer: polymarket.Address, typed_data: str) -> std.Redacted<str> fails { polymarket.Error } {
+        if signer.text() != discover.offline_wallet.ADDRESS || calls.fetch_add(1, .SeqCst) != 0 || typed_data != expected { fail .Signing }
+        std.Redacted.new(discover.perps_replay.SIGNATURE.clone())
+    }
+    fn open(channel: polymarket.Channel) -> u64 fails { polymarket.Error } {
+        if channel != .Perps { fail .Transport("unexpected session") }
+        opened_sockets.fetch_add(1, .SeqCst) + 1
+    }
+    fn close(id: u64) { let _ = closed_sockets.fetch_add(1, .SeqCst) }
+    fn send(id: u64, payload: std.Redacted<str>) fails { polymarket.Error } {
+        let doc = discover.replay.parse(payload.expose())?
+        let n = doc.root()
+        let i = sent.fetch_add(1, .SeqCst) + 1
+        if id != 1 || discover.replay.number(n, "id")? != i { fail .Signing }
+        if i == 1 {
+            let op = discover.replay.need(n.get("op"))?
+            let args = discover.replay.need(op.get("args"))?
+            if discover.replay.read(op, "type")? != "auth" || discover.replay.read(args, "proxy")? != PROXY || discover.replay.read(args, "secret")? != "stub only" { fail .Signing }
+        } else if i != 2 || discover.replay.read(n, "req")? != "sub" { fail .Transport("unexpected perps message") }
+    }
+    fn receive(id: u64, timeout_ms: u64) -> Option<str> fails { polymarket.Error } {
+        match reads.fetch_add(1, .SeqCst) {
+            0 => .Some(r#"{"id":1,"data":{"status":"ok"}}"#),
+            1 => .Some(r#"{"id":2,"data":[{"status":"ok"}]}"#),
+            _ => fail .Transport("unexpected read"),
+        }
+    }
+}
+
+priv fn request_steps(row: std.json.DocNode, verify: bool) needs { http.ClientStubCtrl } fails { polymarket.Error } {
+    let sent = http.ClientStubCtrl.requests()
+    let steps = discover.replay.need(row.get("steps"))?
+    let it = steps.elems()
+    let i: u64 = 0
+    while it.next(steps) is .Some(step) {
+        let method: http.Method = match discover.replay.read(step, "method")? {
+            "POST" => .Post, "DELETE" => .Delete, "GET" => .Get, _ => fail .Invalid("fixture method"),
+        }
+        let url = "$ROOT${discover.replay.read(step, "path")?}"
+        if !verify {
+            http.ClientStubCtrl.on(method, .Url(url), 200, discover.replay.raw(step, "response")?)
+            continue
+        }
+        if i >= sent.len() || sent[i].method != method || sent[i].url != url { fail .Transport("perps owner request") }
+        let h = sent[i].headers
+        if method == .Get {
+            if h.get("POLYMARKET-PROXY") != .Some(PROXY) || h.get("POLYMARKET-SECRET") != .Some("stub only") { fail .Signing }
+        } else {
+            if h.contains("POLYMARKET-PROXY") || h.contains("POLYMARKET-SECRET") { fail .Signing }
+            let .Json { data: raw } = sent[i].body else { fail .Signing }
+            if raw != discover.replay.read(step, "wire")? { fail .Signing }
+        }
+        i += 1
+    }
+    if i != sent.len() || http.ClientStubCtrl.open_body_count() != 0 { fail .Transport("owner replay count") }
+}
+
+priv fn transfer(p: std.json.DocNode) -> polymarket.CollateralTransfer fails { polymarket.Error } {
+    let to = polymarket.Address.parse(discover.replay.read(p, "recipient")?)?
+    let amount = polymarket.Decimal.parse(discover.replay.read(p, "amount")?)?
+    let label: Option<str> = if p.get("label").is_some() { .Some(discover.replay.read(p, "label")?) } else { .None }
+    polymarket.CollateralTransfer { recipient: to, amount, label }
+}
+priv fn proxy_request(p: std.json.DocNode) -> polymarket.CreatePerpsProxy fails { polymarket.Error } {
+    let q = polymarket.CreatePerpsProxy { expires_in_ms: discover.replay.number(p, "expiresIn")? }
+    if p.get("label").is_some() { q.label = .Some(discover.replay.read(p, "label")?) }
+    q
+}
+priv fn audit(op: str, p: std.json.DocNode, w: polymarket.Wallet) -> str needs { polymarket.EthereumHash } fails { polymarket.Error } {
+    let c = polymarket.Contracts.polygon()?
+    let stamp = polymarket.PerpsStamp { salt: 42, timestamp_ms: 1700000000000 }
+    let proxy = polymarket.Address.parse(PROXY)?
+    match op {
+        "openPerpsSession" => {
+            let r = polymarket.ProxyRegistration {
+                chain_id: c.chain_id, owner: w.signer.clone(), proxy, stamp,
+                expiry_ms: stamp.timestamp_ms + proxy_request(p)?.expires_in_ms,
+            }
+            r.signing_digest()?
+        },
+        "revokePerpsCredentials" => polymarket.PerpsOp.delete_proxy(proxy).signing_digest(c.chain_id, stamp)?,
+        "transferPerpsCollateral" => polymarket.PerpsOp.internal_transfer(c, w, transfer(p)?)?.signing_digest(c.chain_id, stamp)?,
+        "withdrawFromPerps" => {
+            let q = polymarket.PerpsWithdrawalRequest {
+                chain_id: c.chain_id, contract: c.perps_deposit_contract.clone(), token: c.collateral_token.clone(),
+                owner: w.signer.clone(), to: w.funder.clone(), amount: polymarket.Units.parse(discover.replay.read(p, "amount")?)?,
+                salt: stamp.salt, timestamp_s: stamp.timestamp_ms / 1000,
+            }
+            q.signing_digest()?
+        },
+        _ => fail .Invalid("unknown owner signature"),
+    }
+}
+
+priv fn act(op: str, p: std.json.DocNode, w: polymarket.Wallet) -> str needs { polymarket.PerpsKeyring, polymarket.PerpsOwnerCommands, polymarket.PerpsReads, polymarket.SessionSocket, polymarket.TypedSigner, polymarket.EthereumHash, std.sys.Clock, std.sys.Random } fails { polymarket.Error } {
+    let c = polymarket.Contracts.polygon()?
+    match op {
+        "openPerpsSession" => {
+            let access: polymarket.PerpsAccess = if p.get("resume").is_some() {
+                .Resume(polymarket.PerpsCredentials {
+                    proxy: polymarket.Address.parse(PROXY)?, secret: std.Redacted.new("stub only"), expires_at_ms: 4102444700000,
+                })
+            } else { .Create(proxy_request(p)?) }
+            let s = polymarket.open_perps_session(c, w, access)?
+            defer s.close()
+            let keys = s.credentials()
+            "${keys.proxy.text()} ${keys.expires_at_ms}"
+        },
+        "revokePerpsCredentials" => {
+            polymarket.revoke_perps_credentials(c, w.signer, polymarket.Address.parse(discover.replay.read(p, "proxy")?)?)?
+            "revoked"
+        },
+        "withdrawFromPerps" => {
+            let units = polymarket.Units.parse(discover.replay.read(p, "amount")?)?
+            "${polymarket.withdraw_from_perps(c, w, units)?}"
+        },
+        "transferPerpsCollateral" => "${polymarket.transfer_perps_collateral(c, w, transfer(p)?)?}",
+        _ => fail .Invalid("unknown owner action"),
+    }
+}
+priv fn run_case(row: std.json.DocNode, op: str) -> str fails { polymarket.Error } {
+    let owner = polymarket.Address.parse(discover.offline_wallet.ADDRESS)?
+    let w = polymarket.Wallet { signer: owner.clone(), funder: owner.clone(), kind: .Eoa }
+    let typed = if row.get("typed").is_some() { discover.replay.read(row, "typed")? } else { "" }
+    let p = discover.replay.need(row.get("params"))?
+    let conf = http.ClientStubConfig.empty()
+    provide {
+        http.Client.Stub(move conf), polymarket_native.ProxyReads, polymarket_native.OwnerCommands,
+        Fixture(typed), std.sys.Clock.Test, polymarket.BloodKeccak,
+    } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        request_steps(row, false)?
+        let result = match try act(op, p, w) {
+            .Ok(v) => v.clone(),
+            .Err(.Schema(_)) => "schema",
+            .Err(.PerpsRejected(_)) => "rejected",
+            .Err(.Invalid(_)) => "input",
+            .Err(e) => fail e.clone(),
+        }
+        request_steps(row, true)?
+        if !Check.done(op == "openPerpsSession" && row.get("failure").is_none()) { fail .Transport("unexpected owner lifecycle") }
+        let digest = if typed.is_empty() { "-" } else { audit(op, p, w)? }
+        return "$digest $result"
+    }
+}
+
+pub fn cases(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let doc = discover.replay.parse(std.sys.Fs.read_text(path)?)?
+    let rows = doc.root()
+    let it = rows.elems()
+    let lines = ""
+    while it.next(rows) is .Some(row) {
+        let op = discover.replay.read(row, "operation")?
+        let result = run_case(row, op)?
+        if result != discover.replay.read(row, "expected")? { fail .Schema("owner replay $op $result") }
+        lines.push("$op $result\n")
+    }
+    lines
+}
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } { std.sys.Stdio.write_out(cases("fixtures/owner_keys.json")?)? }
+}
+test "perps proxy validation, expiration, revocation and owner withdrawal through native adapters" {
+    provide { std.sys.Host } { assert !cases("fixtures/owner_keys.json")?.is_empty() }
+}
