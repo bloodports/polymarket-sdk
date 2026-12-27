@@ -1,0 +1,48 @@
+namespace polymarket
+
+// Public signer and expected CREATE2 results from ts-sdk wallet.test.ts.
+priv fn derived(mode: WalletDeployment, kind: WalletKind, address: str) needs { EthereumHash } fails { Error } {
+    let c = Contracts.polygon()?
+    let signer = demo_wallet()?.signer
+    let w = Wallet.derive(c, signer, mode)?
+    assert w.funder.text() == address && w.kind == kind
+    let classified = Wallet.classify(c, signer, w.funder)?
+    assert classified.kind == kind && !classified.session_key
+}
+test "wallet derivation and classification match all five upstream identities" {
+    provide { BloodKeccak } {
+        derived(.Eoa, .Eoa, "0x0000000000000000000000000000000000000001")?
+        derived(.Beacon, .Deposit, "0x94bf330955a0b957662feaf878de77bf25f76cd9")?
+        derived(.Uups, .Deposit, "0x57ffbc34de23124faeb8387fcd689d314e57accd")?
+        derived(.Proxy, .Proxy, "0x7754536ecd85c00b2e0cf9c1aa679340d8550756")?
+        derived(.Safe, .Safe, "0x766b6851a199bf91ae3fa13b1cfac5187355118f")?
+        let signer = demo_wallet()?.signer
+        let w = Wallet.classify(Contracts.polygon()?, signer, Address.parse("0x0000000000000000000000000000000000000002")?)?
+        assert w.session_key && w.kind == .Deposit
+    }
+}
+priv layer Factory: ChainReader {
+    fn batch(chain_id: u64, calls: Vec<Call>) -> Vec<str> fails { Error } {
+        if calls.len() != 1 || calls[0].data != "0x49493a4d" { fail .Schema("beacon call") }
+        match chain_id {
+            137 => ["0x${word_u64(42)}"],
+            1 => fail .ContractReverted,
+            2 => ["0x"],
+            3 => [ZERO_WORD.clone()],
+            _ => fail .Transport("factory"),
+        }
+    }
+}
+test "current deposit wallet falls back on contract revert but propagates transport failures" {
+    provide { Factory, BloodKeccak } {
+        let c = Contracts.polygon()?
+        let signer = demo_wallet()?.signer
+        assert Wallet.current_deposit(c, signer)?.funder == Wallet.derive(c, signer, .Beacon)?.funder
+        for n in 1..4 {
+            c.chain_id = n
+            assert Wallet.current_deposit(c, signer)?.funder == Wallet.derive(c, signer, .Uups)?.funder
+        }
+        c.chain_id = 4
+        assert (try Wallet.current_deposit(c, signer)) is .Err(.Transport(_))
+    }
+}

@@ -1,0 +1,66 @@
+namespace polymarket
+
+/// CREATE2 derivation uses the deployed factories and fixed creation bytes
+/// from the pinned SDK (wallet.ts). No private material enters this function.
+@derive(Copy, Eq)
+pub enum WalletDeployment { Eoa, Proxy, Safe, Beacon, Uups }
+priv fn packed(a: Address) -> str { std.text.lower(a.value[2..42]) }
+priv fn create2(factory: Address, salt: str, init_hash: str) -> Address needs { EthereumHash } fails { Error } {
+    let h = digest("ff${packed(factory)}$salt$init_hash")?
+    Address.parse("0x${h[24..64]}")?
+}
+priv fn proxy_address(c: Contracts, signer: Address) -> Address needs { EthereumHash } fails { Error } {
+    let code = "3d3d606380380380913d393d73${packed(c.proxy_factory)}5af4602a57600080fd5b602d8060366000396000f3363d3d373d3d3d363d73"
+    code.push("${packed(c.proxy_implementation)}5af43d82803e903d91602b57fd5bf352e831dd${word_u64(32)}${word_u64(0)}")
+    create2(c.proxy_factory, digest(packed(signer))?, digest(code)?)?
+}
+priv fn deposit_address(c: Contracts, signer: Address, beacon: bool) -> Address needs { EthereumHash } fails { Error } {
+    let args = "${address_word(c.deposit_wallet_factory)}${address_word(signer)}"
+    // Two 32-byte constructor arguments add 0x40 to the code length.
+    let code = if beacon {
+        let s = "6100923d8160233d3973${packed(c.deposit_wallet_beacon)}60195155f3363d3d373d3d363d602036600436635c60da"
+        s.push("1b60e01b36527fa3f0ad74e5423aebfd80d3ef4346578335a9a72aeaee59ff6c")
+        s.push("b3582b35133d50545afa5036515af43d6000803e604d573d6000fd5b3d6000f3")
+        s
+    } else {
+        let s = "61007d3d8160233d3973${packed(c.deposit_wallet_implementation)}6009"
+        s.push("5155f3363d3d373d3d363d7f360894a13ba1a3210667c828492db98dca3e2076")
+        s.push("cc3735a920a3ca505d382bbc545af43d6000803e6038573d6000fd5b3d6000f3")
+        s
+    }
+    create2(c.deposit_wallet_factory, digest(args)?, digest("$code$args")?)?
+}
+pub fn Wallet.derive(c: Contracts, signer: Address, deployment: WalletDeployment) -> Wallet needs { EthereumHash } fails { Error } {
+    let funder = match deployment {
+        .Eoa => signer.clone(),
+        .Proxy => proxy_address(c, signer)?,
+        .Beacon => deposit_address(c, signer, true)?,
+        .Uups => deposit_address(c, signer, false)?,
+        .Safe => {
+            if c.safe_init_code_hash.len() != 66 || !valid_hex(c.safe_init_code_hash) { fail .Invalid("Safe init code hash") }
+            create2(c.safe_factory, digest(address_word(signer))?, c.safe_init_code_hash[2..66])?
+        },
+    }
+    let kind: WalletKind = match deployment {
+        .Eoa => .Eoa, .Proxy => .Proxy, .Safe => .Safe, .Beacon | .Uups => .Deposit,
+    }
+    Wallet { signer: signer.clone(), funder, kind }
+}
+/// Classification is a routing hint. A session key still needs authorization.
+pub fn Wallet.classify(c: Contracts, signer: Address, funder: Address) -> Wallet needs { EthereumHash } fails { Error } {
+    for mode in [WalletDeployment.Eoa, .Beacon, .Uups, .Safe, .Proxy] {
+        let w = Wallet.derive(c, signer, mode)?
+        if same_address(w.funder, funder) {
+            return Wallet { signer: signer.clone(), funder: funder.clone(), kind: w.kind }
+        }
+    }
+    Wallet { signer: signer.clone(), funder: funder.clone(), kind: .Deposit, session_key: true }
+}
+pub fn Wallet.current_deposit(c: Contracts, signer: Address) -> Wallet needs { ChainReader, EthereumHash } fails { Error } {
+    let call = Call { to: c.deposit_wallet_factory.clone(), data: "0x49493a4d", value: Units { value: uint.U256.ZERO } }
+    let data = read_call(c, move call) catch { Error.ContractReverted => "0x", _ => ? }
+    if !valid_hex(data) { fail .Schema("beacon result") }
+    if data.len() < 66 { return Wallet.derive(c, signer, .Uups)? }
+    let addr = Address.parse("0x${data[data.len() - 40..data.len()]}")?
+    Wallet.derive(c, signer, if addr.value == ZERO_ADDRESS { .Uups } else { .Beacon })?
+}
