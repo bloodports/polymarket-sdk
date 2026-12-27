@@ -40,6 +40,7 @@ pub struct TradeFilter {
 }
 pub fn account_trades(q: TradeFilter = TradeFilter {}) -> Page<AccountTrade> needs { AccountSigner, AccountHttp, std.sys.Clock } fails { Error } {
     clob_cursor(q.cursor)?
+    if q.id == .Some("") || q.after == .Some("") || q.before == .Some("") { fail .Invalid("empty trade filter") }
     let p = Query {}
     p.maybe("after", q.after)
     if q.asset_id is .Some(id) { p.add("asset_id", id.text()) }

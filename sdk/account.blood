@@ -43,6 +43,8 @@ pub struct OrderFilter {
 }
 pub fn open_orders(q: OrderFilter = OrderFilter {}) -> Page<OpenOrder> needs { AccountSigner, AccountHttp, std.sys.Clock } fails { Error } {
     clob_cursor(q.cursor)?
+    if q.asset_id.is_some() && q.condition_id.is_none() { fail .Invalid("market required with asset") }
+    if q.id == .Some("") { fail .Invalid("order id") }
     let p = Query {}
     if q.asset_id is .Some(id) { p.add("asset_id", id.text()) }
     p.maybe("id", q.id)
@@ -55,26 +57,28 @@ pub fn list_open_orders(cursor: Option<str>) -> Page<OpenOrder> needs { AccountS
 }
 pub struct WalletOrders {
     pub asset_id: Option<AssetId> = .None, pub condition_id: Option<ConditionId> = .None,
-    pub session_keys: Vec<Address> = [], pub cursor: Option<str> = .None,
+    pub session_keys: Option<Vec<Address>> = .None, pub cursor: Option<str> = .None,
 }
 pub struct WalletOrder { pub order: OpenOrder, pub signer: Address, pub maker: Address }
 priv fn wallet_order(n: std.json.DocNode) -> WalletOrder fails { Error } {
     WalletOrder { order: open_order(n)?, signer: address_field(n, "signer_address")?, maker: address_field(n, "maker_address")? }
 }
-pub fn wallet_orders(q: WalletOrders = WalletOrders {}) -> Page<WalletOrder> needs { AccountSigner, AccountHttp, std.sys.Clock } fails { Error } {
+/// Omit session_keys for every signer. Supplying an empty filter is an error.
+pub fn wallet_orders(kind: WalletKind, q: WalletOrders = WalletOrders {}) -> Page<WalletOrder> needs { AccountSigner, AccountHttp, std.sys.Clock } fails { Error } {
     check_cursor(q.cursor)?
-    if q.session_keys.len() > 50 { fail .Invalid("wallet session key count") }
+    if kind != .Deposit { fail .Invalid("wallet orders require deposit wallet") }
     let p = Query {}
     if q.asset_id is .Some(id) { p.add("asset_id", id.text()) }
     if q.condition_id is .Some(c) { p.add("market", c.text()) }
-    if !q.session_keys.is_empty() {
-        let ids = q.session_keys.map { k => k.text() }
+    if q.session_keys is .Some(keys) {
+        if keys.is_empty() || keys.len() > 50 { fail .Invalid("wallet session key count") }
+        let ids = keys.map { k => k.text() }
         p.add("session_keys", std.text.join(ids, ","))
     }
     p.maybe("cursor", q.cursor)
     let doc = document(account_read("/data/wallet-open-orders", p.suffix())?)?
     let n = doc.root()
-    let c = scalar(field(n, "next_cursor")?)?
+    let .Some(c) = field(n, "next_cursor")?.as_str() else { fail .Schema("wallet cursor") }
     if q.cursor == .Some(c.clone()) { fail .Pagination("stalled wallet cursor") }
     Page { items: collect(field(n, "data")?, { r => try wallet_order(r) })?, next: if c.is_empty() { .None } else { .Some(c) } }
 }
@@ -85,6 +89,12 @@ pub fn fetch_order(id: str) -> Option<OpenOrder> needs { AccountSigner, AccountH
     let order = open_order(doc.root())?
     if order.id != id { fail .Schema("order id mismatch") }
     .Some(order)
+}
+
+/// Mirrors the official client's null-as-404 behavior. Use fetch_order for an optional lookup.
+pub fn require_order(id: str) -> OpenOrder needs { AccountSigner, AccountHttp, std.sys.Clock } fails { Error } {
+    let .Some(order) = fetch_order(id)? else { fail .AccountStatus(404) }
+    order
 }
 
 pub enum BalanceAsset { Collateral, Conditional(AssetId), ConditionalV2(AssetId) }

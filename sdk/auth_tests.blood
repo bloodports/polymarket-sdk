@@ -46,6 +46,7 @@ test "read-only account boundary uses injected time and keeps error bodies priva
         let page = list_open_orders(.Some("YQ=="))?
         assert page.items[0].status == "NEW_STATUS" && page.next.is_none()
         assert fetch_order("missing")?.is_none()
+        assert (try require_order("missing")) is .Err(.AccountStatus(404))
         let funds = balance(.Deposit, .ConditionalV2(AssetId.parse("1")?))?
         assert funds.units == "123456789012345678901"
         assert funds.allowances[0].units == "999"
