@@ -21,7 +21,7 @@ pub fn SignedAmount.text(v: SignedAmount) -> str {
     if v.negative { "-${v.magnitude.text()}" } else { v.magnitude.text() }
 }
 
-pub struct Paging { pub limit: u64 = 20, pub cursor: Option<str> = .None }
+pub struct Paging { pub limit: u64 = 100, pub cursor: Option<str> = .None }
 priv fn data_page<T>(path: str, q: Paging, parse: std.json.DocNode -> Result<T, Error>) -> Page<T> needs { Http } fails { Error } {
     if q.limit == 0 || q.limit > 1000 { fail .Invalid("page size") }
     let url = path.clone()
@@ -56,13 +56,11 @@ priv fn trade(n: std.json.DocNode) -> Trade fails { Error } {
     }
 }
 pub enum Anchor { User(Address), Market(ConditionId) }
-priv fn selector(a: Anchor) -> str {
-    match a { .User(u) => "user=${u.text()}", .Market(c) => "condition=${c.text()}" }
-}
 pub fn list_trades(filter: Option<Anchor>, q: Paging = Paging {}) -> Page<Trade> needs { Http } fails { Error } {
-    let path = "/v2/trades"
-    if filter is .Some(a) { path.push("?${selector(a)}") }
-    data_page(path, q, { row => try trade(row) })?
+    let request = TradeQuery { filter: DataFilter { page: q.clone() } }
+    if filter is .Some(.User(u)) { request.user = .Some(u.clone()) }
+    if filter is .Some(.Market(c)) { request.filter.conditions.push(c.clone()) }
+    request.fetch()?
 }
 
 pub struct Position {
@@ -81,7 +79,12 @@ priv fn position(n: std.json.DocNode) -> Position fails { Error } {
     }
 }
 pub fn list_positions(a: Anchor, q: Paging = Paging {}) -> Page<Position> needs { Http } fails { Error } {
-    data_page("/v2/positions?${selector(a)}", q, { row => try position(row) })?
+    let request = PositionQuery { filter: DataFilter { page: q.clone() } }
+    match a {
+        .User(u) => { request.user = .Some(u.clone()) },
+        .Market(c) => request.filter.conditions.push(c.clone()),
+    }
+    request.fetch()?
 }
 
 pub struct Holder { pub wallet: Address, pub amount: Decimal, pub name: Option<str> }
@@ -93,7 +96,7 @@ priv fn holders(n: std.json.DocNode) -> Holders fails { Error } {
     Holders { asset_id: asset(required(n, "token_id")?)?, holders: collect(field(n, "holders")?, { row => try holder(row) })? }
 }
 pub fn list_holders(id: ConditionId, q: Paging = Paging {}) -> Page<Holders> needs { Http } fails { Error } {
-    data_page("/v2/holders?condition=${id.text()}", q, { row => try holders(row) })?
+    HolderQuery { conditions: [id.clone()], page: q.clone() }.fetch()?
 }
 
 pub struct Trader { pub rank: u64, pub user: str, pub pnl: SignedAmount, pub volume: Decimal }

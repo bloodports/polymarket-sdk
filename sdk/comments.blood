@@ -155,7 +155,8 @@ pub fn comments(parent: Parent, q: CommentQuery = CommentQuery {}) -> CommentPag
     let has_more = next.is_some()
     CommentPage { items, next, has_more, limit_reached: false }
 }
-pub fn list_comments(parent: Parent, q: Paging = Paging {}) -> Page<Comment> needs { Http } fails { Error } {
+pub struct CommentPaging { pub limit: u64 = 20, pub cursor: Option<str> = .None }
+pub fn list_comments(parent: Parent, q: CommentPaging = CommentPaging {}) -> Page<Comment> needs { Http } fails { Error } {
     let .Some(limit) = PageSize.check(q.limit) else { fail .Invalid("comments limit") }
     let cursor: Option<CommentCursor> = if q.cursor is .Some(s) { .Some(.Key(s.clone())) } else { .None }
     let r = comments(parent, limit: limit, cursor: cursor)?

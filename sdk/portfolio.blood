@@ -14,7 +14,7 @@ priv fn activity(row: std.json.DocNode) -> Activity fails { Error } {
     }
 }
 pub fn list_activity(user: Address, q: Paging = Paging {}) -> Page<Activity> needs { Http } fails { Error } {
-    data_page("/v2/activity?user=${user.text()}", q, { row => try activity(row) })?
+    ActivityQuery { user: user.clone(), filter: DataFilter { page: q.clone() } }.fetch()?
 }
 
 priv fn user_data(route: str, user: Address) -> str needs { Http } fails { Error } {

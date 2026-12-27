@@ -1,0 +1,223 @@
+namespace polymarket
+
+// The Data API joins array filters with commas. Gamma uses repeated keys.
+@derive(Copy, Eq)
+pub enum DataWindow { Default, Full, Range { start_s: Option<u64>, end_s: Option<u64> } }
+pub fn Query.window(mut p: Query, window: DataWindow) fails { Error } {
+    match window {
+        .Default => {},
+        .Full => p.add("start", "1"),
+        .Range { start_s, end_s } => {
+            validate_range(start_s, end_s)?
+            p.number("start", start_s)
+            p.number("end", end_s)
+        },
+    }
+}
+
+/// A feed uses its original identifier. Market lookups take 32 bytes, so a
+/// supported v2 condition is right-padded with the zero outcome byte.
+pub fn ConditionId.canonical_market(id: ConditionId) -> ConditionId fails { Error } {
+    let value = std.text.lower(id.text())
+    if value.len() == 64 {
+        if !value.starts_with("0x01") && !value.starts_with("0x02") {
+            let _ = id.directional()?
+        }
+        value.push("00")
+    }
+    ConditionId.parse(value)?
+}
+priv fn condition_list(ids: Vec<ConditionId>, canonical: bool) -> Vec<str> fails { Error } {
+    let keys: Vec<str> = []
+    let result: Vec<str> = []
+    for id in ids {
+        let wire = if canonical { id.canonical_market()?.text() } else { id.text() }
+        let key = std.text.lower(wire)
+        let found = for i in 0..keys.len() {
+            if keys[i] == key {
+                result[i] = wire.clone()
+                break true
+            }
+        } else { false }
+        if !found {
+            if keys.len() == 20 { fail .Invalid("more than 20 distinct conditions") }
+            keys.push(key)
+            result.push(wire)
+        }
+    }
+    result
+}
+priv fn data_events(ids: Vec<u64>) -> Vec<str> fails { Error } {
+    let events: Vec<str> = []
+    for id in ids {
+        if id == 0 || id > 2147483647 { fail .Invalid("event id") }
+        let value = "$id"
+        if !events.contains(value) { events.push(value) }
+    }
+    events
+}
+pub fn Query.csv(mut p: Query, key: str, values: Vec<str>) {
+    if !values.is_empty() { p.add(key, std.text.join(values, ",")) }
+}
+
+@derive(Copy, Eq)
+pub enum FilterBasis { Cash, Tokens }
+pub fn FilterBasis.wire(value: FilterBasis) -> str {
+    match value {
+        .Cash => "CASH",
+        .Tokens => "TOKENS",
+    }
+}
+
+@derive(Copy, Eq)
+pub enum PositionStatus { Open, Redeemable, RedeemableLost, Mergeable, Closed }
+pub fn PositionStatus.wire(value: PositionStatus) -> str {
+    match value {
+        .Open => "OPEN",
+        .Redeemable => "REDEEMABLE",
+        .RedeemableLost => "REDEEMABLE_LOST",
+        .Mergeable => "MERGEABLE",
+        .Closed => "CLOSED",
+    }
+}
+
+@derive(Copy, Eq)
+pub enum PositionSort { CurrentValue, Price, Tokens, UnrealizedPnl, RealizedPnl, TotalPnl, Timestamp }
+pub fn PositionSort.wire(value: PositionSort) -> str {
+    match value {
+        .CurrentValue => "CURRENT_VALUE",
+        .Price => "PRICE",
+        .Tokens => "TOKENS",
+        .UnrealizedPnl => "UNREALIZED_PNL",
+        .RealizedPnl => "REALIZED_PNL",
+        .TotalPnl => "TOTAL_PNL",
+        .Timestamp => "TIMESTAMP",
+    }
+}
+
+@derive(Copy, Eq)
+pub enum ActivityType { Trade, Split, Merge, Redeem, Reward, Conversion, Migration, MakerRebate, ReferralReward, Yield, Deposit, Withdrawal, TakerRebate, Tip, DirectionalSplit, DirectionalMerge, ThresholdCompose, ThresholdDecompose }
+pub fn ActivityType.wire(value: ActivityType) -> str {
+    match value {
+        .Trade => "TRADE",
+        .Split => "SPLIT",
+        .Merge => "MERGE",
+        .Redeem => "REDEEM",
+        .Reward => "REWARD",
+        .Conversion => "CONVERSION",
+        .Migration => "MIGRATION",
+        .MakerRebate => "MAKER_REBATE",
+        .ReferralReward => "REFERRAL_REWARD",
+        .Yield => "YIELD",
+        .Deposit => "DEPOSIT",
+        .Withdrawal => "WITHDRAWAL",
+        .TakerRebate => "TAKER_REBATE",
+        .Tip => "TIP",
+        .DirectionalSplit => "DIRECTIONAL_SPLIT",
+        .DirectionalMerge => "DIRECTIONAL_MERGE",
+        .ThresholdCompose => "THRESHOLD_COMPOSE",
+        .ThresholdDecompose => "THRESHOLD_DECOMPOSE",
+    }
+}
+
+pub struct DataFilter {
+    pub conditions: Vec<ConditionId> = [],
+    pub event_ids: Vec<u64> = [],
+    pub window: DataWindow = .Default,
+    pub page: Paging = Paging {},
+}
+priv fn DataFilter.query(f: DataFilter, user: Option<Address>, positions: bool) -> Query fails { Error } {
+    if !f.conditions.is_empty() && !f.event_ids.is_empty() { fail .Invalid("choose conditions or events") }
+    let ids = condition_list(f.conditions, positions)?
+    if positions && user.is_none() && ids.len() != 1 { fail .Invalid("positions require a user or one condition") }
+    let p = Query {}
+    if user is .Some(address) { p.add("user", address.text()) }
+    p.csv("condition", ids)
+    p.csv("event_id", data_events(f.event_ids)?)
+    p
+}
+priv fn Query.minimum(mut p: Query, basis: Option<FilterBasis>, amount: Option<Decimal>) {
+    if basis is .Some(kind) { p.add("filter_type", kind.wire()) }
+    p.amount("filter_amount", amount)
+}
+
+pub struct TradeQuery {
+    pub user: Option<Address> = .None, pub taker_only: Option<bool> = .None,
+    pub side: Option<Side> = .None, pub filter: DataFilter = DataFilter {},
+    pub basis: Option<FilterBasis> = .None, pub minimum: Option<Decimal> = .None,
+}
+pub fn TradeQuery.fetch(q: TradeQuery) -> Page<Trade> needs { Http } fails { Error } {
+    let p = q.filter.query(q.user, false)?
+    p.flag("taker_only", q.taker_only)
+    p.minimum(q.basis, q.minimum)
+    if q.side is .Some(side) { p.add("side", side.wire()) }
+    p.window(q.filter.window)?
+    data_page("/v2/trades${p.suffix()}", q.filter.page, { row => try trade(row) })?
+}
+
+pub struct ActivityQuery {
+    pub user: Address, pub types: Vec<ActivityType> = [],
+    pub side: Option<Side> = .None, pub direction: Option<Direction> = .None,
+    pub filter: DataFilter = DataFilter {},
+}
+pub fn ActivityQuery.fetch(q: ActivityQuery) -> Page<Activity> needs { Http } fails { Error } {
+    let p = q.filter.query(.Some(q.user.clone()), false)?
+    let kinds: Vec<str> = []
+    for kind in q.types { kinds.push(kind.wire()) }
+    p.csv("type", kinds)
+    if q.side is .Some(side) { p.add("side", side.wire()) }
+    if q.direction is .Some(d) { p.add("sort_direction", d.wire()) }
+    p.window(q.filter.window)?
+    p.add("exclude_deposits_withdrawals", "false")
+    data_page("/v2/activity${p.suffix()}", q.filter.page, { row => try activity(row) })?
+}
+
+pub struct PositionQuery {
+    pub user: Option<Address> = .None, pub status: Option<PositionStatus> = .None,
+    pub title: Option<str> = .None, pub filter: DataFilter = DataFilter {},
+    pub basis: Option<FilterBasis> = .None, pub minimum: Option<Decimal> = .None,
+    pub include_archived: Option<bool> = .None, pub sort: Option<PositionSort> = .None,
+    pub direction: Option<Direction> = .None,
+}
+priv fn position_title(s: str) -> Option<str> fails { Error } {
+    if s.trim().is_empty() { return .None }
+    let count: u64 = 0
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b < 128 || b >= 192 { count += 1 }
+        if count > 200 { fail .Invalid("position title over 200 characters") }
+    }
+    .Some(s.clone())
+}
+pub fn PositionQuery.fetch(q: PositionQuery) -> Page<Position> needs { Http } fails { Error } {
+    let p = q.filter.query(q.user, true)?
+    if q.status is .Some(s) {
+        if s == .Closed && q.include_archived == .Some(true) { fail .Invalid("closed and include_archived") }
+        if s == .RedeemableLost && q.user.is_none() { fail .Invalid("redeemable lost requires user") }
+        p.add("status", s.wire())
+    }
+    if q.title is .Some(t) { p.maybe("title", position_title(t)?) }
+    p.minimum(q.basis, q.minimum)
+    p.flag("include_archived", q.include_archived)
+    if q.sort is .Some(s) { p.add("sort_by", s.wire()) }
+    if q.direction is .Some(d) { p.add("sort_direction", d.wire()) }
+    p.window(q.filter.window)?
+    data_page("/v2/positions${p.suffix()}", q.filter.page, { row => try position(row) })?
+}
+
+pub struct HolderQuery {
+    pub conditions: Vec<ConditionId>, pub include_pnl: Option<bool> = .None,
+    pub min_balance: Option<Decimal> = .None, pub page: Paging = Paging {},
+}
+pub fn HolderQuery.fetch(q: HolderQuery) -> Page<Holders> needs { Http } fails { Error } {
+    let ids = condition_list(q.conditions, true)?
+    if ids.is_empty() { fail .Invalid("holders require conditions") }
+    if q.include_pnl == .Some(true) && (ids.len() != 1 || q.page.limit > 100) {
+        fail .Invalid("holder pnl requires one condition and a limit of 100 or less")
+    }
+    let p = Query {}
+    p.csv("condition", ids)
+    p.flag("include_pnl", q.include_pnl)
+    p.amount("min_balance", q.min_balance)
+    data_page("/v2/holders${p.suffix()}", q.page, { row => try holders(row) })?
+}

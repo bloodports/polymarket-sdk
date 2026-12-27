@@ -8,15 +8,15 @@ priv layer Analytics: Http {
         let identity = "\"proxy_wallet\":\"$wallet_id\",\"condition_id\":\"$cid\",\"token_id\":\"1\""
         let row = if path == "/v2/trades?condition=$cid&limit=5&cursor=a%2Bb" {
             "{$identity,\"side\":\"SELL\",\"price\":0.5199999792,\"size\":9.615385,\"timestamp\":1798392772,\"transaction_hash\":\"tx\"}"
-        } else if path == "/v2/positions?user=$wallet_id&limit=20" {
+        } else if path == "/v2/positions?user=$wallet_id&limit=100" {
             "{$identity,\"current_size\":2,\"total_pnl\":-0.123400,\"status\":\"OPEN\",\"redeemable\":true}"
-        } else if path == "/v2/holders?condition=$cid&limit=20" {
+        } else if path == "/v2/holders?condition=$cid&limit=100" {
             "{\"token_id\":\"1\",\"holders\":[{\"proxy_wallet\":\"$wallet_id\",\"amount\":2}]}"
-        } else if path == "/v2/leaderboard?limit=20" {
+        } else if path == "/v2/leaderboard?limit=100" {
             r#"{"user_id":"x","rank":1,"pnl":-5,"volume":200}"#
-        } else if path == "/v2/builders/leaderboard?limit=20" {
+        } else if path == "/v2/builders/leaderboard?limit=100" {
             r#"{"builder_name":"B","rank":1,"active_users":8,"volume":200}"#
-        } else if path == "/v2/biggest-winners?limit=20" {
+        } else if path == "/v2/biggest-winners?limit=100" {
             r#"{"user_id":"x","win_rank":1,"pnl":20,"resolved_at":100}"#
         } else if path == "/v2/tokens?token_id=1" {
             "{$identity,\"module\":\"future\",\"resolved\":false}"

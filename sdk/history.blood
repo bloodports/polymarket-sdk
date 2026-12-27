@@ -83,13 +83,8 @@ pub fn price_at(id: AssetId, timestamp_s: u64) -> Option<Point> needs { Http } f
 
 pub struct OpenInterest { pub condition_id: Option<ConditionId>, pub value: Decimal }
 pub fn open_interest(ids: Vec<ConditionId>) -> Vec<OpenInterest> needs { Http } fails { Error } {
-    if ids.len() > 20 { fail .Invalid("too many conditions") }
     let path = "/v2/oi"
-    let keys: Vec<str> = []
-    for id in ids {
-        if keys.contains(id.text()) { fail .Invalid("duplicate condition") }
-        keys.push(id.text())
-    }
+    let keys = condition_list(ids, true)?
     if !keys.is_empty() { path.push("?condition=${std.text.join(keys, "%2C")}") }
     let doc = document(fetch(.Data, path)?)?
     let rows = field(doc.root(), "data")?

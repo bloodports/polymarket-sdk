@@ -1,0 +1,81 @@
+namespace polymarket
+
+priv const QUERY_WALLET: str = "0x0000000000000000000000000000000000000001"
+priv const QUERY_SHORT: str = "0x01AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+priv const QUERY_PADDED: str = "0x01aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa00"
+
+priv layer DataRequests: Http {
+    fn get(api: Api, path: str) -> Response fails { Error } {
+        if api != .Data { fail .Transport("unexpected service") }
+        let empty = r#"{"data":[],"pagination":{"limit":100,"offset":0,"has_more":false,"next_cursor":null}}"#
+        if path == "/v2/oi?condition=$QUERY_PADDED" { return Response { status: 200, body: r#"{"data":[{"condition_id":"GLOBAL","value":"1234567890.009"}]}"# } }
+        if path == "/v2/trades?user=$QUERY_WALLET&condition=$QUERY_SHORT&taker_only=false&filter_type=CASH&filter_amount=5.50&side=BUY&start=1&limit=5&cursor=a%2Bb" ||
+           path == "/v2/activity?user=$QUERY_WALLET&event_id=1%2C2&type=DEPOSIT%2CWITHDRAWAL&sort_direction=DESC&start=10&end=15&exclude_deposits_withdrawals=false&limit=100" ||
+           path == "/v2/positions?condition=$QUERY_PADDED&status=OPEN&title=Team%20A&sort_by=TOTAL_PNL&sort_direction=ASC&limit=100" ||
+           path == "/v2/holders?condition=$QUERY_PADDED&include_pnl=true&min_balance=10&limit=100" {
+            return Response { status: 200, body: empty }
+        }
+        fail .Transport(path.clone())
+    }
+}
+
+test "data requests distinguish feed filters from padded market lookups" {
+    let c = ConditionId.parse(QUERY_SHORT)?
+    let user = Address.parse(QUERY_WALLET)?
+    provide { DataRequests } {
+        let q = TradeQuery {
+            user: .Some(user.clone()), side: .Some(.Buy), taker_only: .Some(false),
+            basis: .Some(.Cash), minimum: .Some(Decimal.parse("5.50")?),
+            filter: DataFilter {
+                conditions: [c.clone(), c.clone()], window: .Full,
+                page: Paging { limit: 5, cursor: .Some("a+b") },
+            },
+        }
+        assert q.fetch()?.items.is_empty()
+        let activity_request = ActivityQuery {
+            user: user.clone(), types: [.Deposit, .Withdrawal], direction: .Some(.Descending),
+            filter: DataFilter { event_ids: [1, 2, 1], window: .Range { start_s: .Some(10), end_s: .Some(15) } },
+        }
+        assert activity_request.fetch()?.next.is_none()
+        let positions = PositionQuery {
+            filter: DataFilter { conditions: [c.clone()] }, status: .Some(.Open),
+            title: .Some("Team A"), sort: .Some(.TotalPnl), direction: .Some(.Ascending),
+        }
+        assert positions.fetch()?.next.is_none()
+        let ids: Vec<ConditionId> = [c.clone(), ConditionId.parse(QUERY_PADDED)?]
+        let holders = HolderQuery { conditions: ids.clone(), include_pnl: .Some(true), min_balance: .Some(Decimal.parse("10")?) }
+        assert holders.fetch()?.next.is_none()
+        assert open_interest(ids)?[0].value.text() == "1234567890.009"
+    }
+}
+
+test "invalid data combinations fail before dispatch" {
+    let c = ConditionId.parse(QUERY_SHORT)?
+    for q in [
+        PositionQuery {},
+        PositionQuery { filter: DataFilter { event_ids: [5] } },
+        PositionQuery { filter: DataFilter { conditions: [c.clone()] }, status: .Some(.RedeemableLost) },
+        PositionQuery { filter: DataFilter { conditions: [c.clone()] }, status: .Some(.Closed), include_archived: .Some(true) },
+        PositionQuery { filter: DataFilter { conditions: [c.clone()], event_ids: [1] } },
+    ] {
+        provide { DataRequests } { assert (try q.fetch()) is .Err(.Invalid(_)) }
+    }
+    let h = HolderQuery { conditions: [c], include_pnl: .Some(true), page: Paging { limit: 101 } }
+    provide { DataRequests } { assert (try h.fetch()) is .Err(.Invalid(_)) }
+    assert (try data_events([2147483648])).is_err()
+    let prefix = ""
+    for _ in 0..200 { prefix.push("é") }
+    assert position_title(prefix)?.is_some()
+    assert (try position_title("${prefix}x")).is_err()
+}
+
+test "distinct condition limits apply after normalization" (seed: u64) {
+    let id = ConditionId.parse(QUERY_SHORT)?
+    let padded = ConditionId.parse(QUERY_PADDED)?
+    let values: Vec<ConditionId> = []
+    for i in 0..(1 + seed % 50) {
+        values.push(if i % 2 == 0 { id.clone() } else { padded.clone() })
+    }
+    let result = condition_list(values, true)?
+    assert result.len() == 1 && result[0] == QUERY_PADDED
+}
