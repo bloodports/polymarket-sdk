@@ -1,7 +1,8 @@
 namespace polymarket
 
+priv const DEPTH_BOOK: str = r#"{"market":"0xa467b14d51f01b957109d9cbb1d6c124fab2a089d52ed8f471d23c2812e743b7","asset_id":"3","tick_size":"0.01","min_order_size":"1","neg_risk":false,"bids":[{"size":"10","price":"0.08"},{"size":"2","price":"0.09"}],"asks":[{"size":"10","price":"0.2"},{"size":"3","price":"0.1"}]}"#
 priv fn depth_fixture() -> Book fails { Error } {
-    parse_book(r#"{"market":"0xa467b14d51f01b957109d9cbb1d6c124fab2a089d52ed8f471d23c2812e743b7","asset_id":"3","tick_size":"0.01","min_order_size":"1","neg_risk":false,"bids":[{"size":"10","price":"0.08"},{"size":"2","price":"0.09"}],"asks":[{"size":"10","price":"0.2"},{"size":"3","price":"0.1"}]}"#)?
+    parse_book(DEPTH_BOOK)?
 }
 test "depth walks best first and distinguishes USD from shares" {
     let book = depth_fixture()?
@@ -12,7 +13,44 @@ test "depth walks best first and distinguishes USD from shares" {
     assert book.estimate(.Buy(Decimal.parse("3")?), .Partial)?.text() == "0.2"
     assert (try book.estimate(.Buy(Decimal.parse("3")?), .Full)) == .Err(.InsufficientLiquidity)
 }
-test "depth refuses inexact scale reduction" {
-    let a = exact("0.0000000000000000000000000001")?
-    assert (try product(a, a)) == .Err(.Precision)
+priv layer DepthHttp: Http {
+    fn get(api: Api, path: str) -> Response fails { Error } {
+        if api != .Clob || path != "/book?token_id=3" { fail .Transport("unexpected depth request") }
+        Response { status: 200, body: DEPTH_BOOK.clone() }
+    }
+}
+
+test "market estimate validates before fetch and uses FOK unless FAK is explicit" {
+    provide { DepthHttp } {
+        let id = AssetId.parse("3")?
+        let empty = Depth.Buy(Decimal.parse("0.00")?)
+        assert (try estimate_market_price(AssetId.parse("4")?, empty)) == .Err(.Invalid("zero depth"))
+        assert estimate_market_price(id, .Sell(Decimal.parse("2.0")?))?.text() == "0.09"
+        let need = Depth.Buy(Decimal.parse("2.30000000000000000000000000000000000000000000001")?)
+        assert (try estimate_market_price(id, need)) == .Err(.InsufficientLiquidity)
+        assert estimate_market_price(id, need, .Partial)?.text() == "0.2"
+    }
+}
+
+test "market estimate preserves a final fractional unit at arbitrary exchange scales" (seed: u64) {
+    let extra = ""
+    for _ in 0..(seed % 75) { extra.push("0") }
+    let book = depth_fixture()?
+    assert book.estimate(.Buy(Decimal.parse("0.30$extra")?))?.text() == "0.1"
+    assert book.estimate(.Buy(Decimal.parse("0.30${extra}1")?))?.text() == "0.2"
+    assert book.estimate(.Sell(Decimal.parse("2.${extra}1")?))?.text() == "0.08"
+}
+
+test "market estimate refuses empty sides bad ticks and unrepresentable scale" {
+    let book = depth_fixture()?
+    let wanted = Depth.Buy(Decimal.parse("0.1")?)
+    book.tick_size = Price.parse("0.11")?
+    assert (try book.estimate(wanted)) is .Err(.Schema(_))
+    book.tick_size = Price.parse("0.01")?
+    let very_small = "0."
+    for _ in 0..160 { very_small.push("0") }
+    let tiny = Depth.Buy(Decimal.parse("${very_small}1")?)
+    assert (try book.estimate(tiny)) == .Err(.Precision)
+    book.asks.clear()
+    assert (try book.estimate(wanted, .Partial)) == .Err(.InsufficientLiquidity)
 }
