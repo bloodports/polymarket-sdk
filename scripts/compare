@@ -231,4 +231,12 @@ blood --frozen run discover.clob_stream.main > build/blood-clob_stream.txt
 # Python keeps arbitrary nonempty legacy hashes. TypeScript and Blood reject malformed hashes.
 diff -u fixtures/clob_stream-py.txt build/py-clob_stream.txt
 diff -u build/ts-clob_stream.txt build/blood-clob_stream.txt
+
+(cd "$ts" && node_modules/.bin/tsup packages/client/src/actions/perps.ts --format esm --out-dir .compare/perps_info --no-dts)
+(cd "$ts" && node_modules/.bin/tsup packages/client/src/actions/perps/{registration,builders,position-snapshots}.ts --format esm --out-dir .compare/perps_info --no-dts)
+node scripts/perps_info.mjs "$ts" > build/ts-perps_info.txt
+"$py/.venv/bin/python" scripts/perps_info.py > build/py-perps_info.txt
+blood --frozen run discover.perps_info.main > build/blood-perps_info.txt
+diff -u build/ts-perps_info.txt build/py-perps_info.txt
+diff -u build/ts-perps_info.txt build/blood-perps_info.txt
 scripts/evidence --record

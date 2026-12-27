@@ -1,0 +1,472 @@
+[
+  {
+    "operation": "fetchPerpsInstruments",
+    "module": "perps",
+    "params": {
+      "instrumentId": 1,
+      "category": "next/index"
+    },
+    "requests": [
+      {
+        "target": "/v1/info/instruments?instrument_id=1&category=next%2Findex",
+        "response": [
+          {
+            "instrument_id": 1,
+            "instrument_type": "perpetual",
+            "category": "next/index",
+            "isolated_only": false,
+            "symbol": "SP500-USD",
+            "display_symbol": "USA500-USD",
+            "close_only": false,
+            "post_only": false,
+            "base_asset": "SP500",
+            "quote_asset": "pUSD",
+            "funding_interval": "1h",
+            "quantity_decimals": 5,
+            "price_decimals": 1,
+            "price_bounds": "0.02",
+            "liquidation_fee": "0.01",
+            "max_order_count": 200,
+            "min_notional": "10",
+            "max_market_notional": "1000000",
+            "max_limit_notional": "5000000",
+            "max_leverage": 50,
+            "risk_tiers": [
+              {
+                "lower_bound": "0",
+                "max_leverage": 50
+              }
+            ],
+            "ui_live_time": 1785542400000,
+            "fee_override": null,
+            "funding_multiplier": null,
+            "logo": {
+              "light": "light.svg",
+              "dark": "dark.svg"
+            }
+          }
+        ]
+      }
+    ],
+    "expected": "next/index SP500-USD 50 1785542400000"
+  },
+  {
+    "operation": "fetchPerpsFees",
+    "module": "perps",
+    "params": {},
+    "requests": [
+      {
+        "target": "/v1/info/fees",
+        "response": {
+          "fee_schedule": [
+            {
+              "instrument_type": "perpetual",
+              "category": "equity",
+              "taker_fee_rate": "0.0005",
+              "maker_fee_rate": "0.0002",
+              "tiers": [
+                {
+                  "min_volume_30d": "1000000000",
+                  "taker_fee_rate": "0.0002",
+                  "maker_fee_rate": "-0.0001"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "expected": "equity 0.0005 -0.0001"
+  },
+  {
+    "operation": "fetchPerpsBook",
+    "module": "perps",
+    "params": {
+      "instrumentId": 1,
+      "depth": 100
+    },
+    "requests": [
+      {
+        "target": "/v1/info/book?instrument_id=1&depth=100",
+        "response": {
+          "instrument_id": 1,
+          "bids": [
+            [
+              "7404.5",
+              "1.07017"
+            ]
+          ],
+          "asks": [
+            [
+              "7404.6",
+              "0.3"
+            ]
+          ],
+          "timestamp": 1798394465427,
+          "sequence": 151062772077
+        }
+      }
+    ],
+    "expected": "151062772077 7404.5 0.3"
+  },
+  {
+    "operation": "fetchPerpsTicker",
+    "module": "perps",
+    "params": {
+      "instrumentId": 1
+    },
+    "requests": [
+      {
+        "target": "/v1/info/tickers?instrument_id=1",
+        "response": [
+          {
+            "instrument_id": 1,
+            "symbol": "SP500-USD",
+            "index_price": "7403.53192",
+            "mark_price": "7403.9",
+            "last_price": "7405.8",
+            "mid_price": "7403.6",
+            "open_interest": "115.84939",
+            "funding_rate": "-0.00000625",
+            "next_funding": 1798394400000,
+            "timestamp": 1798393560866
+          }
+        ]
+      },
+      {
+        "target": "/v1/info/statistics?instrument_id=1",
+        "response": [
+          {
+            "instrument_id": 2,
+            "volume": "3",
+            "open_price": "2",
+            "klines": []
+          },
+          {
+            "instrument_id": 1,
+            "volume": "250228.102984",
+            "open_price": "7400.6",
+            "klines": []
+          }
+        ]
+      }
+    ],
+    "expected": "SP500-USD 7403.9 -0.00000625 7400.6 250228.102984"
+  },
+  {
+    "operation": "fetchPerpsTickers",
+    "module": "perps",
+    "params": {
+      "instrumentId": 1
+    },
+    "requests": [
+      {
+        "target": "/v1/info/tickers?instrument_id=1",
+        "response": [
+          {
+            "instrument_id": 1,
+            "symbol": "SP500-USD",
+            "index_price": "7403.53192",
+            "mark_price": "7403.9",
+            "last_price": "7405.8",
+            "mid_price": "7403.6",
+            "open_interest": "115.84939",
+            "funding_rate": "-0.00000625",
+            "next_funding": 1798394400000,
+            "timestamp": 1798393560866
+          }
+        ]
+      },
+      {
+        "target": "/v1/info/statistics?instrument_id=1",
+        "response": [
+          {
+            "instrument_id": 2,
+            "volume": "3",
+            "open_price": "2",
+            "klines": []
+          },
+          {
+            "instrument_id": 1,
+            "volume": "250228.102984",
+            "open_price": "7400.6",
+            "klines": []
+          }
+        ]
+      }
+    ],
+    "expected": "SP500-USD 7403.9 -0.00000625 7400.6 250228.102984"
+  },
+  {
+    "operation": "listPerpsCandles",
+    "module": "perps",
+    "params": {
+      "instrumentId": 1,
+      "start": 0,
+      "end": 2000,
+      "interval": "1s"
+    },
+    "requests": [
+      {
+        "target": "/v1/info/klines?instrument_id=1&start_timestamp=0&end_timestamp=2000&interval=1s",
+        "response": {
+          "data": [
+            [
+              0,
+              "7407.7",
+              "7408.6",
+              "7407.7",
+              "7408.6",
+              "1.08082",
+              8
+            ]
+          ],
+          "more": true
+        }
+      },
+      {
+        "target": "/v1/info/klines?instrument_id=1&start_timestamp=1000&end_timestamp=2000&interval=1s",
+        "response": {
+          "data": [],
+          "more": true
+        }
+      }
+    ],
+    "expected": "0 7407.7 7408.6 1.08082 8"
+  },
+  {
+    "operation": "listPerpsFundingHistory",
+    "module": "perps",
+    "params": {
+      "instrumentId": 1,
+      "start": 0,
+      "end": 2000
+    },
+    "requests": [
+      {
+        "target": "/v1/info/funding?instrument_id=1&start_timestamp=0&end_timestamp=2000",
+        "response": {
+          "data": [
+            {
+              "timestamp": 1000,
+              "funding_rate": "-0.1"
+            }
+          ],
+          "more": true
+        }
+      },
+      {
+        "target": "/v1/info/funding?instrument_id=1&start_timestamp=0&end_timestamp=999",
+        "response": {
+          "data": [
+            {
+              "timestamp": 0,
+              "funding_rate": "0.001"
+            }
+          ],
+          "more": false
+        }
+      }
+    ],
+    "expected": "1000 -0.1 0 0.001"
+  },
+  {
+    "operation": "listPerpsTrades",
+    "module": "perps",
+    "params": {
+      "instrumentId": 1,
+      "start": 0,
+      "end": 2000
+    },
+    "requests": [
+      {
+        "target": "/v1/info/trades?instrument_id=1&start_timestamp=0&end_timestamp=2000",
+        "response": {
+          "data": [
+            {
+              "trade_id": 4241731221018397,
+              "instrument_id": 1,
+              "side": "short",
+              "price": "7407.3",
+              "quantity": "0.0324",
+              "timestamp": 1000,
+              "hash": "0x"
+            }
+          ],
+          "more": true
+        }
+      },
+      {
+        "target": "/v1/info/trades?instrument_id=1&start_timestamp=0&end_timestamp=1000",
+        "response": {
+          "data": [
+            {
+              "trade_id": 4241731221018397,
+              "instrument_id": 1,
+              "side": "short",
+              "price": "7407.3",
+              "quantity": "0.0324",
+              "timestamp": 1000,
+              "hash": "0x"
+            },
+            {
+              "trade_id": 9,
+              "instrument_id": 1,
+              "side": "long",
+              "price": "7407.3",
+              "quantity": "1",
+              "timestamp": 1000,
+              "hash": "0x"
+            }
+          ],
+          "more": true
+        }
+      },
+      {
+        "target": "/v1/info/trades?instrument_id=1&start_timestamp=0&end_timestamp=1000",
+        "response": {
+          "data": [
+            {
+              "trade_id": 4241731221018397,
+              "instrument_id": 1,
+              "side": "short",
+              "price": "7407.3",
+              "quantity": "0.0324",
+              "timestamp": 1000,
+              "hash": "0x"
+            },
+            {
+              "trade_id": 9,
+              "instrument_id": 1,
+              "side": "long",
+              "price": "7407.3",
+              "quantity": "1",
+              "timestamp": 1000,
+              "hash": "0x"
+            }
+          ],
+          "more": true
+        }
+      },
+      {
+        "target": "/v1/info/trades?instrument_id=1&start_timestamp=0&end_timestamp=999",
+        "response": {
+          "data": [],
+          "more": false
+        }
+      }
+    ],
+    "expected": "4241731221018397 7407.3 0.0324 9 1000"
+  },
+  {
+    "operation": "fetchPerpsBuilderStatus",
+    "module": "builders",
+    "params": {
+      "address": "0x0000000000000000000000000000000000000001"
+    },
+    "requests": [
+      {
+        "target": "/v1/info/builder?address=0x0000000000000000000000000000000000000001",
+        "response": {
+          "address": "0x0000000000000000000000000000000000000001",
+          "registered": true,
+          "enabled": false,
+          "admission_enabled": true,
+          "max_fee_rate": "0.001"
+        }
+      }
+    ],
+    "expected": "true false true 0.001"
+  },
+  {
+    "operation": "fetchPerpsRegistration",
+    "module": "registration",
+    "params": {
+      "address": "0x0000000000000000000000000000000000000001"
+    },
+    "requests": [
+      {
+        "target": "/v1/info/registered?address=0x0000000000000000000000000000000000000001",
+        "response": {
+          "registered": true
+        }
+      }
+    ],
+    "expected": "true"
+  },
+  {
+    "operation": "fetchPerpsPositionSnapshots",
+    "module": "position-snapshots",
+    "params": {
+      "address": "0x0000000000000000000000000000000000000001",
+      "activeInstrumentIds": [
+        0,
+        1
+      ],
+      "historyFills": [
+        {
+          "instrumentId": 7,
+          "tradeId": "18446744073709551615",
+          "timestamp": 1234
+        }
+      ]
+    },
+    "requests": [
+      {
+        "target": "/v1/info/position-snapshots",
+        "body": "{\"address\":\"0x0000000000000000000000000000000000000001\",\"active_instrument_ids\":[0,1],\"history_fills\":[{\"instrument_id\":7,\"trade_id\":\"18446744073709551615\",\"timestamp\":1234}]}",
+        "response": {
+          "history_as_of_at": 1234,
+          "active": [
+            {
+              "instrument_id": 0,
+              "status": "history_pending"
+            },
+            {
+              "instrument_id": 1,
+              "status": "history_pending"
+            }
+          ],
+          "history": [
+            {
+              "instrument_id": 7,
+              "trade_id": "18446744073709551615",
+              "status": "ok",
+              "snapshot": {
+                "position_cycle_id": "opaque:cycle",
+                "side": "long",
+                "started_at": 0,
+                "as_of_at": 1234,
+                "is_closed": true,
+                "size_after": "0",
+                "entry_price": "100.000000000000000001",
+                "as_of_price": "120",
+                "pnl": "20.000000000000000001",
+                "pnl_percent": null,
+                "leverage": null,
+                "chart": {
+                  "candles": [
+                    {
+                      "position": 0.5,
+                      "open": 100,
+                      "high": 120,
+                      "low": 99,
+                      "close": 120
+                    }
+                  ],
+                  "markers": [
+                    {
+                      "position": 1,
+                      "kind": "decrease"
+                    }
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "expected": "18446744073709551615 100.000000000000000001 20.000000000000000001"
+  }
+]
