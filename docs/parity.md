@@ -6,7 +6,7 @@ Use [methods.csv](methods.csv) for the operation-by-operation inventory. Each ro
 | --- | --- |
 | open | An implementation or the first public test is still missing. |
 | partial | A tested subset exists. Additional options, response fields, lifecycle or error cases remain. |
-| tested | Public request, response and relevant control flow work on offline fixtures. Cross-SDK comparison is pending. |
+| tested | Public request, response and relevant control flow work on offline fixtures. Further comparison or independent review remains. |
 | verified | Full scoped behavior has been cross-checked against the pinned references, including rejection paths. |
 
 Run `scripts/parity` offline to validate mappings. Run `scripts/parity --upstreams ../ts-sdk ../py-sdk` to enumerate the pinned TypeScript decorators, client methods and RFQ and perpetuals session methods, and Python public and secure clients and sessions. Add `--require-complete` for the release gate. It fails if any entry remains below verified. Test names are references, so run the tests too. The script cannot prove semantic equivalence by inspecting source text.
@@ -15,20 +15,34 @@ Run `scripts/parity` offline to validate mappings. Run `scripts/parity --upstrea
 
 | Area | Scope and remaining work |
 | --- | --- |
-| Gamma discovery | Binary market and event lists, ID and slug, keyset cursors, version selection, search, tags, teams, sports, series, profiles, comments and clarifications. Selected fields and filters. |
+| Gamma discovery | Binary market and event lists, ID and slug, keyset cursors, version selection, search, tags, teams, sports, series, profiles, comments and clarifications. The strongly typed projections retain selected fields. Nested response coverage is still being checked. |
 | Market data | Single and batch CLOB books, prices, spreads, midpoints, last trades, tick sizes, negative risk, condition resolution, market info, marginal prices. Depth calculations refuse unrepresentable scales. |
 | Data v2 | History and as-of lookups, open interest, live volume, traders, winners, builders, activity, positions, public trades, holders, token references, portfolio value, stats, PnL, standing and resolutions. Extra projections and filters remain. |
 | Rewards | Current, condition and market directories and daily maker rebates. Authenticated earnings and scoring are tracked separately. |
 | Market WebSocket | Initial subscription, add/remove message construction, snapshots, price changes, tick changes, last trade, best quote, listing, resolution, unknown events, per-asset sequence tracking, bounded retry and cancellation. |
-| Other WebSockets | Private CLOB, sports, PolyBolt crypto and equities, price and TWAP, experimental perpetuals and RFQ each need distinct protocol tests. Legacy RTDS is outside the current unified API. |
+| Other WebSockets | Private CLOB, sports, PolyBolt price and TWAP, experimental perpetuals and RFQ have separate protocol drivers and offline tests. Live subscription and reconnect behavior remain unverified. Legacy RTDS is outside the unified API. |
 | Account | External L1 typed data and L2 request signing boundary, closed-only status, balance and allowance, order details and open orders. Keep credentials and key management in the host. |
 | Orders | Limit and market preparation, signed payloads, submission, cancellation, heartbeat, settlement and wallet-scoped methods are separate operations in the inventory. No live submissions in verification. |
 | Wallet | Approvals, transfer, split, merge, redeem, negative risk conversion, horizontal plans, collateral return, relayer, gasless and session key management require explicit host authority. |
 | Combos and RFQ | Discovery, portfolio, requester, acceptance, polling, quoter and confirmation sessions are tracked separately. |
 | Perpetuals | Experimental. Instruments, fee tiers, books, joined tickers, candles, trades and funding are tested. Registration, builders, positions, authenticated sessions, account reads, transfers and order management have separate rows. |
-| Client infrastructure | Transport, clock, random, observer and signer effects. Service handles, signer-specific adapters, rate limit reporting and authorization lifetimes need separate review. Python notebook frames and JavaScript framework integrations are language-specific. |
+| Client infrastructure | Transport, clock, random, observer and signer effects. Cancellable subscriptions, signed command rate telemetry and bounded public retries are tested offline. Host signing and credential lifetimes require separate review. Python notebook frames and JavaScript framework integrations are language-specific. |
 
 The method count excludes model-only exports, generated accessors, internal helpers and platform-specific third-party wallet adapters. It cannot certify field coverage. In particular, single-method subscription overloads represent multiple independent protocols. The lower-level experimental TypeScript `predictions` getter is an internal UI surface. Treat it as unstable. Track deprecated aliases separately from current behavior, including legacy token identifiers, obsolete order book hash usage and `executeCollateralReturnPlan`.
+
+## Reading the comparison results
+
+Run `scripts/ci --upstreams ../ts-sdk ../py-sdk` after the setup in [CONTRIBUTING.md](../CONTRIBUTING.md). The optional gate checks pinned revisions, executes both official clients or their bindings on the same fixtures, compares the Blood output and writes `build/comparisons.json`. The report links operation names to fixture rows and fingerprints the inputs and results. `scripts/evidence --require-current` rejects stale results. Use `scripts/parity --require-complete` to check the stronger, deliberately unfinished parity requirement.
+
+Each comparison checks selected behavior. A row may exercise a binding, a public method, a wire payload or a protocol driver. Some controls exist in only one SDK. For example, Python exposes the unread count on the notifications page and TypeScript also has a dedicated method. Counts of fixtures, methods and instrumented functions measure different things.
+
+| Boundary | Observed behavior and decision |
+| --- | --- |
+| Marginal buy at `0.300000000000000001` | On the [depth fixture](../fixtures/depth.json), the first level covers exactly `0.3`. TypeScript accepts that level at `0.1` after binary rounding. Python and Blood reach the next level at `0.2`. Blood uses checked integer coefficients and fails on unrepresentable scales. |
+| Invalid perpetuals BBO | The TypeScript binding retains the string `invalid`. Python and Blood reject the malformed price. |
+| Legacy CLOB book hash | Python keeps a nonempty invalid hash. TypeScript and Blood ignore it. Only a valid epoch and sequence establish continuity. |
+| Data v2 conditions | The API accepts `condition`, `condition_id` and `conditionId`. Blood emits `condition`. Comparison normalizes the documented aliases and query order while retaining every value. |
+| Resolution state | A proposal or reproposal of `69` means unset. The decoder preserves absence and converts actual payouts into six-decimal units. |
 
 ## Reference pins
 
@@ -52,3 +66,4 @@ The following mutable pages were read on 2026-12-27. SHA-256 identifies the exac
 | [Order book](https://docs.polymarket.com/api-reference/market-data/get-order-book.md) | `32b3ed6299f4147178367fb687e83d0d34a54248b19662e6310a3201f91897fa` |
 | [Price history](https://docs.polymarket.com/api-reference/markets/get-a-tokens-price-history.md) | `a23112a6e07f987bd4dd265cb806d12effe3d898c19f3b83a8a260110328a4b1` |
 | [Market pagination](https://docs.polymarket.com/api-reference/markets/list-markets-keyset-pagination.md) | `c45e7c2a744fb96842583231540eabc224083748262f04f69bdc3f48eee38b6d` |
+| [Data API v2 OpenAPI](https://data-api.polymarket.com/v2/openapi.json) | `e904923f771956bc8e8e8c688279f999d1d7b7ffee04acdeb47e5f81faaf4c01` |
