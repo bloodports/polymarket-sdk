@@ -115,3 +115,10 @@ pub fn PerpsSession.list_withdrawals(s: PerpsSession, filter: WithdrawalsQuery =
     if page.next is .Some(w) { next = .Some(WithdrawalsQuery { window: w.clone(), status: filter.status.clone(), hash: filter.hash.clone() }) }
     HistoryPage { items: page.items, next }
 }
+
+/// Begin a ledger read without exposing the private overlap keys. Subsequent
+/// pages must reuse the continuation returned by the previous page.
+pub fn LedgerWindow.new(start_ms: Option<u64> = .None, end_ms: Option<u64> = .None) -> LedgerWindow fails { Error } {
+    validate_range(start_ms, end_ms)?
+    LedgerWindow { start_ms, end_ms }
+}

@@ -1,0 +1,19 @@
+namespace discover.public_api_tests
+
+// Compile in a separate package so SDK-internal access cannot mask a sealed
+// struct literal or a missing provider or constructor.
+test "consumers can construct ledger windows queries and rolling price history" {
+    let w = polymarket.LedgerWindow.new(.Some(10), .Some(100))?
+    let q = polymarket.Query.new()
+    q.number("start", w.start_ms)
+    q.number("end", w.end_ms)
+    q.add("cursor", "a+/=")
+    assert q.suffix() == "?start=10&end=100&cursor=a%2B%2F%3D"
+    let history = polymarket.PriceHistory.new()
+    let raw = r#"{"channel":"price.equity","v":1,"ts":1000,"seq":5,"payload":{"symbol":"AAPL","timestamp":1000,"source":"massive","market_status":"open","value":1.1,"full_accuracy_value":"1.1000000000000000123","is_carried_forward":true}}"#
+    let .Some(event) = polymarket.PriceEvent.decode(raw)? else { fail polymarket.Error.Schema("price") }
+    history.apply(event)?
+    assert history.current() is .Some(snapshot) && snapshot.timestamp_ms == 1000
+    history.reset()
+    assert history.current().is_none()
+}

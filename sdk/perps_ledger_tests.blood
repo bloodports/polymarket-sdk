@@ -97,3 +97,10 @@ test "replaying a funding boundary cannot duplicate retained rows" (seed: u64) {
     let .Some(next) = duplicate.next else { fail Error.Schema("second") }
     assert duplicate.items.is_empty() && next.end_ms == .Some(ms - 1)
 }
+
+test "public ledger windows validate ordered bounds and start without overlap state" {
+    let w = LedgerWindow.new(.Some(10), .Some(100))?
+    assert w.start_ms == .Some(10) && w.end_ms == .Some(100) && w.seen.is_empty()
+    assert LedgerWindow.new()?.start_ms.is_none()
+    assert (try LedgerWindow.new(.Some(2), .Some(1))) is .Err(.Invalid(_))
+}

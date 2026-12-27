@@ -66,6 +66,7 @@ pub fn PriceGroup.matches(g: PriceGroup, event: PriceEvent) -> bool {
 /// subscription. Discard history on source change. An out-of-order equity
 /// market status may be newer than the accompanying closing price.
 pub struct PriceHistory { priv snapshot: Option<PriceEvent> = .None }
+pub fn PriceHistory.new() -> PriceHistory { PriceHistory {} }
 pub fn PriceHistory.current(h: PriceHistory) -> Option<PriceEvent> { h.snapshot.clone() }
 pub fn PriceHistory.reset(mut h: PriceHistory) { h.snapshot = .None }
 pub fn PriceHistory.apply(mut h: PriceHistory, event: PriceEvent) fails { Error } {
