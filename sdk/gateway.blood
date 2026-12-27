@@ -6,7 +6,9 @@ pub struct BuilderProof {
     pub key: std.Redacted<str>, pub passphrase: std.Redacted<str>,
     pub signature: std.Redacted<str>, pub timestamp_s: u64,
 }
-pub service BuilderSigner {
+/// Implementations must support concurrent reads. A stateful signer can
+/// synchronize its own credential refresh or queue access internally.
+pub shareable service BuilderSigner {
     fn sign(method: Method, path: str, body: std.Redacted<str>) -> BuilderProof fails { Error }
 }
 

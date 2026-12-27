@@ -25,7 +25,7 @@ priv fn signed_headers(move req: http.ClientRequest, seconds: u64, auth: polymar
     header(move d, "POLY_TIMESTAMP", "$seconds")?
 }
 priv fn private_call(request: http.ClientRequest) -> polymarket.Response needs { http.Client } fails { polymarket.Error } {
-    let result = http.Client.execute(request) catch { _ => fail .Transport("authenticated HTTP request failed") }
+    let result = one_request(request)?
     let body = result.body.to_str() catch { _ => fail .Schema("response encoding") }
     polymarket.Response { status: result.status.to_u64(), body }
 }
@@ -66,14 +66,17 @@ pub layer SignedCommands: polymarket.AccountCommands needs { http.Client } {
 }
 pub layer KeyExchange: polymarket.KeyExchange needs { http.Client } {
     fn request(method: polymarket.Method, path: str, proof: polymarket.Proof) -> polymarket.Response fails { polymarket.Error } {
-        if !(method == .Get && path == "/auth/derive-api-key" || method == .Post && path == "/auth/api-key") {
-            fail .Invalid("key exchange")
-        }
-        let req = clob_request(method, path)?
-        let a = header(move req, "POLY_ADDRESS", proof.message.address.text())?
-        let b = header(move a, "POLY_NONCE", "${proof.message.nonce}")?
-        let c = header(move b, "POLY_SIGNATURE", proof.signature.expose())?
-        let d = header(move c, "POLY_TIMESTAMP", "${proof.message.timestamp_s}")?
-        private_call(d)?
+        private_call(exchange_request(method, path, proof)?)?
     }
+}
+
+priv fn exchange_request(method: polymarket.Method, path: str, proof: polymarket.Proof) -> http.ClientRequest fails { polymarket.Error } {
+    if !(method == .Get && path == "/auth/derive-api-key" || method == .Post && path == "/auth/api-key") {
+        fail .Invalid("key exchange")
+    }
+    let req = clob_request(method, path)?
+    let a = header(move req, "POLY_ADDRESS", proof.message.address.text())?
+    let b = header(move a, "POLY_NONCE", "${proof.message.nonce}")?
+    let c = header(move b, "POLY_SIGNATURE", proof.signature.expose())?
+    header(move c, "POLY_TIMESTAMP", "${proof.message.timestamp_s}")?
 }

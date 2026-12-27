@@ -1,0 +1,64 @@
+namespace polymarket_native
+
+// A builder signer receives the path without query, the HTTP method and
+// the serialized payload. Never forward the L1 or L2 headers to it.
+priv fn builder_signed(move req: http.ClientRequest, target: str) -> http.ClientRequest needs { polymarket.BuilderSigner } fails { polymarket.Error } {
+    let path = target[0..(target.find("?") ?? target.len())].clone()
+    let method: polymarket.Method = match req.method {
+        .Get => .Get, .Post => .Post, .Delete => .Delete, .Patch => .Patch,
+        _ => fail .Invalid("builder method"),
+    }
+    let payload: std.Redacted<str> = match req.body {
+        .Empty => std.Redacted.new(""), .Json { data } => std.Redacted.new(data.clone()),
+        _ => fail .Invalid("builder body"),
+    }
+    let proof = polymarket.BuilderSigner.sign(method, path, payload)?
+    proof_headers(move req, proof)?
+}
+
+/// Sign only CLOB reads. Gamma, Data, Perps and Combos never receive
+/// builder credentials through this layer. Use with RetryingReads.
+pub layer BuilderDataTransport(env: polymarket.Environment): polymarket.ReadTransport needs { polymarket.BuilderSigner, http.Client, std.sys.Clock } {
+    fn attempt(request: polymarket.ReadRequest, timeout_ms: Option<u64>) -> polymarket.ReadReply fails { polymarket.Error } {
+        let raw = read_attempt(env, request)?
+        let target = match request {
+            .Get { api, path } => if api == .Clob { path.clone() } else { "" },
+            .BatchPost { route, .. } => if route.api() == .Clob { route.path() } else { "" },
+        }
+        if target.is_empty() { return read_reply(move raw, timeout_ms)? }
+        if !https_endpoint(env.clob) || env.clob.contains("?") { fail .Invalid("builder CLOB endpoint") }
+        read_reply(builder_signed(move raw, target)?, timeout_ms)?
+    }
+}
+
+pub layer BuilderSignedReads: polymarket.AccountHttp, polymarket.ScoringHttp needs { polymarket.BuilderSigner, http.Client } {
+    fn scores(body: str, timestamp_s: u64, auth: polymarket.Authorization) -> polymarket.Response fails { polymarket.Error } {
+        let req = clob_request(.Post, "/orders-scoring")?
+        let signed = signed_headers(move req, timestamp_s, auth)?
+        private_call(builder_signed(signed.with_json_body(body), "/orders-scoring")?)?
+    }
+    fn get(target: str, timestamp_s: u64, auth: polymarket.Authorization) -> polymarket.Response fails { polymarket.Error } {
+        let req = clob_request(.Get, target)?
+        private_call(builder_signed(signed_headers(move req, timestamp_s, auth)?, target)?)?
+    }
+}
+
+/// One attempt only. Install RateUpdates.Ignore to opt out of quota events.
+pub layer BuilderSignedCommands: polymarket.AccountCommands needs { polymarket.BuilderSigner, http.Client, polymarket.RateUpdates, std.sys.Clock } {
+    fn send(request: polymarket.AuthorizedRequest) -> polymarket.Response fails { polymarket.Error } {
+        let req = builder_signed(signed_command(request)?, request.target)?
+        observed_command(move req, request)?
+    }
+}
+pub layer BuilderKeyExchange: polymarket.KeyExchange needs { polymarket.BuilderSigner, http.Client } {
+    fn request(method: polymarket.Method, path: str, proof: polymarket.Proof) -> polymarket.Response fails { polymarket.Error } {
+        private_call(builder_signed(exchange_request(method, path, proof)?, path)?)?
+    }
+}
+pub layer BuilderRevocation: polymarket.BuilderAuthority needs { polymarket.BuilderSigner, http.Client } {
+    fn revoke(timestamp_s: u64, signing_payload: str) -> polymarket.Response fails { polymarket.Error } {
+        let path = "/auth/builder-api-key"
+        if signing_payload != polymarket.signing_input(timestamp_s, .Delete, path, "")? { fail .Signing }
+        private_call(builder_signed(clob_request(.Delete, path)?, path)?)?
+    }
+}

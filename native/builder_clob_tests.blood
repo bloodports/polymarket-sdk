@@ -1,0 +1,89 @@
+namespace polymarket_native
+
+priv const MOCK_SIGNER: str = "https://signer.invalid/api"
+priv const MOCK_PROOF: str = r#"{"POLY_BUILDER_TIMESTAMP":"1700000000","POLY_BUILDER_API_KEY":"demo","POLY_BUILDER_PASSPHRASE":"test","POLY_BUILDER_SIGNATURE":"mac","untrusted":"ignored"}"#
+test "remote builder signs CLOB payloads with no access to wallet proofs or L2 credentials" {
+    let conf = http.ClientStubConfig.empty()
+    let endpoint = std.Redacted.new(MOCK_SIGNER.clone())
+    let headers: Vec<SignerHeader> = []
+    provide {
+        http.Client.Stub(move conf), RemoteBuilder(endpoint, headers), std.sys.Clock.Test,
+        BuilderSignedReads, BuilderKeyExchange, BuilderSignedCommands, BuilderRevocation, polymarket.RateUpdates.Ignore,
+    } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        http.ClientStubCtrl.on(.Post, .Url(MOCK_SIGNER.clone()), 200, MOCK_PROOF)
+        http.ClientStubCtrl.on(.Get, .Url("https://clob.polymarket.com/auth/derive-api-key"), 200, "{}")
+        http.ClientStubCtrl.on(.Get, .Url("https://clob.polymarket.com/data/orders?id=1"), 200, "{}")
+        http.ClientStubCtrl.on(.Post, .Url("https://clob.polymarket.com/orders-scoring"), 200, "{}")
+        http.ClientStubCtrl.on(.Delete, .Url("https://clob.polymarket.com/orders"), 429, "{}")
+        http.ClientStubCtrl.on(.Delete, .Url("https://clob.polymarket.com/auth/builder-api-key"), 200, "\"OK\"")
+        let a = fake_authorization()?
+        let proof = polymarket.Proof {
+            message: polymarket.Attestation { address: a.address.clone(), chain_id: 137, timestamp_s: 9, nonce: 12 },
+            signature: std.Redacted.new("fake-wallet"),
+        }
+        let _ = polymarket.KeyExchange.request(.Get, "/auth/derive-api-key", proof)?
+        let _ = polymarket.AccountHttp.get("/data/orders?id=1", 10, a)?
+        let data = "[ \"1\" ]"
+        let _ = polymarket.ScoringHttp.scores(data, 12, a)?
+        let request = polymarket.AuthorizedRequest {
+            method: .Delete, target: "/orders", timestamp_s: 13,
+            body: std.Redacted.new(data.clone()), auth: fake_authorization()?,
+        }
+        assert (try polymarket.AccountCommands.send(request)) is .Err(.RateLimited { .. })
+        assert (try polymarket.BuilderAuthority.revoke(1, "1DELETE/auth/api-key")) is .Err(.Signing)
+        polymarket.revoke_builder_key()?
+        let expected = [
+            r#"{"method":"GET","path":"/auth/derive-api-key"}"#,
+            r#"{"method":"GET","path":"/data/orders"}"#,
+            r#"{"body":"[ \"1\" ]","method":"POST","path":"/orders-scoring"}"#,
+            r#"{"body":"[ \"1\" ]","method":"DELETE","path":"/orders"}"#,
+            r#"{"method":"DELETE","path":"/auth/builder-api-key"}"#,
+        ]
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 10 && http.ClientStubCtrl.open_body_count() == 0
+        for i in 0..expected.len() {
+            let signer = sent[2 * i]
+            assert signer.url == MOCK_SIGNER && !signer.headers.contains("POLY_SIGNATURE")
+            assert signer.body is .Json { data: raw } && raw == expected[i]
+            let downstream = sent[2 * i + 1]
+            assert downstream.headers.get("POLY_BUILDER_SIGNATURE") == .Some("mac")
+            assert !downstream.headers.contains("untrusted")
+            assert downstream.headers.contains("POLY_API_KEY") == (i > 0 && i < 4)
+            assert downstream.headers.contains("POLY_NONCE") == (i == 0)
+        }
+        assert sent[7].body is .Json { data: raw } && raw == data
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on(.Post, .Url(MOCK_SIGNER.clone()), 503, "failed")
+        assert (try polymarket.AccountCommands.send(request)) is .Err(.Signing)
+        assert http.ClientStubCtrl.request_count() == 11
+    }
+}
+test "local builder headers are scoped to CLOB reads and allowlisted CLOB batches" {
+    let env = polymarket.Environment.production()?
+    let conf = http.ClientStubConfig.empty()
+    let keys = rfq_keys("builder", "YnVpbGRlcg==")
+    provide { http.Client.Stub(move conf), std.sys.Clock.Test, polymarket.LocalBuilder(keys), BuilderDataTransport(env) } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        http.ClientStubCtrl.on(.Get, .Url("https://clob.polymarket.com/book?token_id=123"), 200, "{}")
+        http.ClientStubCtrl.on(.Get, .Url("https://gamma-api.polymarket.com/events"), 200, "[]")
+        http.ClientStubCtrl.on_post("/books", 200, "[]")
+        http.ClientStubCtrl.on_post("/v1/info/position-snapshots", 200, "[]")
+        let _ = polymarket.ReadTransport.attempt(.Get { api: .Clob, path: "/book?token_id=123" }, .Some(200))?
+        let _ = polymarket.ReadTransport.attempt(.BatchPost { route: .Books, body: "[]" }, .None)?
+        let _ = polymarket.ReadTransport.attempt(.Get { api: .Gamma, path: "/events" }, .None)?
+        let _ = polymarket.ReadTransport.attempt(.BatchPost { route: .Snapshots, body: "[]" }, .None)?
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 4 && sent[0].timeout.total_ms == 200
+        let .Some(a) = sent[0].headers.get("POLY_BUILDER_SIGNATURE") else { fail polymarket.Error.Signing }
+        let .Some(b) = sent[1].headers.get("POLY_BUILDER_SIGNATURE") else { fail polymarket.Error.Signing }
+        assert keys.hmac("1700000000GET/book")?.eq_str(a) && keys.hmac("1700000000POST/books[]")?.eq_str(b)
+        for i in 2..4 { assert !sent[i].headers.contains("POLY_BUILDER_API_KEY") }
+    }
+    let bad = http.ClientStubConfig.empty()
+    env.clob = "http://insecure.invalid"
+    provide { http.Client.Stub(move bad), std.sys.Clock.Test, polymarket.LocalBuilder(keys), BuilderDataTransport(env) } {
+        assert (try polymarket.ReadTransport.attempt(.Get { api: .Clob, path: "/time" }, .None)) is .Err(.Invalid(_))
+        assert http.ClientStubCtrl.request_count() == 0
+    }
+}

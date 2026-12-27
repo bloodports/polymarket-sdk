@@ -45,15 +45,19 @@ priv fn read_attempt(env: polymarket.Environment, request: polymarket.ReadReques
 pub layer DataTransport(env: polymarket.Environment): polymarket.ReadTransport needs { http.Client, std.sys.Clock } {
     fn attempt(request: polymarket.ReadRequest, timeout_ms: Option<u64>) -> polymarket.ReadReply fails { polymarket.Error } {
         let raw = read_attempt(env, request)?
-        let ms = timeout_ms ?? 0
-        let config = http.ClientTimeout { connect_ms: ms, headers_ms: ms, total_ms: ms, idle_ms: ms }
-        let result = one_request(raw.with_timeout(config).with_max_response_bytes(16777216))?
-        let status = result.status.to_u64()
-        let body = result.body.to_str() catch { _ => fail .Schema("response encoding") }
-        polymarket.ReadReply {
-            response: polymarket.Response { status, body },
-            rate: quota(result.headers, .None), retry_after_s: retry_hint(result.headers),
-        }
+        read_reply(move raw, timeout_ms)?
+    }
+}
+
+priv fn read_reply(move raw: http.ClientRequest, timeout_ms: Option<u64>) -> polymarket.ReadReply needs { http.Client, std.sys.Clock } fails { polymarket.Error } {
+    let ms = timeout_ms ?? 0
+    let config = http.ClientTimeout { connect_ms: ms, headers_ms: ms, total_ms: ms, idle_ms: ms }
+    let result = one_request(raw.with_timeout(config).with_max_response_bytes(16777216))?
+    let status = result.status.to_u64()
+    let body = result.body.to_str() catch { _ => fail .Schema("response encoding") }
+    polymarket.ReadReply {
+        response: polymarket.Response { status, body },
+        rate: quota(result.headers, .None), retry_after_s: retry_hint(result.headers),
     }
 }
 
@@ -67,10 +71,14 @@ priv fn command_response(result: http.ClientResponse, rate: Option<polymarket.Ra
 /// Never retry a command. An outstanding limit is reported even on rejection.
 pub layer MeteredCommands: polymarket.AccountCommands needs { http.Client, polymarket.RateUpdates, std.sys.Clock } {
     fn send(request: polymarket.AuthorizedRequest) -> polymarket.Response fails { polymarket.Error } {
-        let bucket = polymarket.rate_bucket(request.method, request.target)
-        let result = one_request(signed_command(request)?)?
-        let rate = quota(result.headers, bucket)
-        if rate is .Some(limit) { polymarket.RateUpdates.observed(limit) }
-        command_response(result, rate, retry_hint(result.headers))?
+        observed_command(signed_command(request)?, request)?
     }
+}
+
+priv fn observed_command(move req: http.ClientRequest, request: polymarket.AuthorizedRequest) -> polymarket.Response needs { http.Client, polymarket.RateUpdates, std.sys.Clock } fails { polymarket.Error } {
+    let bucket = polymarket.rate_bucket(request.method, request.target)
+    let result = one_request(req)?
+    let rate = quota(result.headers, bucket)
+    if rate is .Some(limit) { polymarket.RateUpdates.observed(limit) }
+    command_response(result, rate, retry_hint(result.headers))?
 }
