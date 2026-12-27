@@ -1,0 +1,76 @@
+namespace polymarket_native
+
+test "public gateway reads cannot submit transactions or change session access" {
+    let conf = http.ClientStubConfig.empty()
+    let env = polymarket.Environment.production()?
+    let body = std.Redacted.new("{}")
+    let owner = "0x0000000000000000000000000000000000000001"
+    provide {
+        http.Client.Stub(move conf), polymarket.PublicGateway, RelayQueries, PlanQueries, RelaySubmissions, SessionUpdates,
+    } {
+        let path = "/deployed?address=$owner&type=WALLET"
+        http.ClientStubCtrl.on(.Get, .Url("${env.relayer}$path"), 200, "{}")
+        http.ClientStubCtrl.on(.Post, .Url("${env.collateral_return}/v1/positions/plan"), 200, "{}")
+        let _ = polymarket.RelayReads.get(path)?
+        let _ = polymarket.PlanReader.plan("/v1/positions/plan", "{}", 120000)?
+        for bad in ["/submit", "/deployed#x", "/v1/account/transactions/..", "/v1/account/transactions/%2e", "/v1/account/transactions/a/b", "/v1/account/transactions/a?b"] {
+            assert (try polymarket.RelayReads.get(bad)) is .Err(.Invalid(_))
+        }
+        assert (try polymarket.PlanReader.plan("/submit", "{}", 30)) is .Err(.Invalid(_))
+        assert (try polymarket.PlanReader.plan("/v1/positions/plan", "{}", 0)) is .Err(.Invalid(_))
+        assert (try polymarket.RelayCommands.send(.Relayer, "/submit", body)) is .Err(.Signing)
+        assert (try polymarket.RelayCommands.send(.Plans, "/v1/collateral-return/submit", body)) is .Err(.Signing)
+        assert (try polymarket.RelayCommands.send(.Plans, "/submit", body)) is .Err(.Invalid(_))
+        assert (try polymarket.RelayCommands.send(.Relayer, "/v1/positions/plan/submit", body)) is .Err(.Invalid(_))
+        assert (try polymarket.SessionKeyCommands.send("/submit", body, "k", 30)) is .Err(.Invalid(_))
+        assert (try polymarket.SessionKeyCommands.send("/v1/session-signers/revocations", body, "k", 30)) is .Err(.Signing)
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 2 && sent[1].timeout.total_ms == 120000
+        for req in sent {
+            assert !req.headers.contains("RELAYER_API_KEY") && !req.headers.contains("POLY_SIGNATURE")
+        }
+    }
+}
+test "relayer API key carries idempotency headers only for session changes" {
+    let conf = http.ClientStubConfig.empty()
+    let addr = polymarket.Address.parse("0x0000000000000000000000000000000000000001")?
+    let key = std.Redacted.new("local-only")
+    let body = std.Redacted.new("{\"x\":1}")
+    let env = polymarket.Environment.production()?
+    let path = "/v1/session-signers/authorizations"
+    provide { http.Client.Stub(move conf), polymarket.RelayerKey(addr, key), RelaySubmissions, SessionUpdates, RelayQueries } {
+        http.ClientStubCtrl.on(.Post, .Url("${env.relayer}$path"), 200, "{}")
+        http.ClientStubCtrl.on(.Post, .Url("${env.relayer}/submit"), 200, "{}")
+        http.ClientStubCtrl.on(.Post, .Url("${env.collateral_return}/v1/positions/plan/submit"), 200, "{}")
+        http.ClientStubCtrl.on(.Get, .Url("${env.relayer}/v1/account/transactions/r%2F1"), 200, "{}")
+        let _ = polymarket.SessionKeyCommands.send(path, body, "k", 300000)?
+        let _ = polymarket.RelayCommands.send(.Relayer, "/submit", body)?
+        let _ = polymarket.RelayCommands.send(.Plans, "/v1/positions/plan/submit", body)?
+        let _ = polymarket.RelayReads.get("/v1/account/transactions/r%2F1")?
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 4 && sent[0].timeout.total_ms == 300000
+        for i in 0..sent.len() {
+            let h = sent[i].headers
+            assert h.get("RELAYER_API_KEY") == .Some("local-only") && h.get("RELAYER_API_KEY_ADDRESS") == .Some(addr.text())
+            assert h.contains("Idempotency-Key") == (i == 0) && !h.contains("POLY_API_KEY") && !h.contains("POLY_BUILDER_SIGNATURE")
+            if i < 3 { assert sent[i].body is .Json { data: raw } && body.eq_str(raw) }
+        }
+    }
+}
+test "builder-signed relay reads sign the path and omit parameters" {
+    let conf = http.ClientStubConfig.empty()
+    let keys = polymarket.Credentials {
+        key: std.Redacted.new("builder"), secret: std.Redacted.new("YnVpbGRlcg=="), passphrase: std.Redacted.new("mock"),
+    }
+    let path = "/v1/account/transactions/params"
+    let target = "$path?address=0x0000000000000000000000000000000000000001&type=WALLET"
+    provide { http.Client.Stub(move conf), std.sys.Clock.Test, polymarket.LocalBuilder(keys), polymarket.BuilderGateway, RelayQueries } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        http.ClientStubCtrl.on(.Get, .Url("https://relayer-v2.polymarket.com$target"), 200, "{}")
+        let _ = polymarket.RelayReads.get(target)?
+        let sent = http.ClientStubCtrl.requests()
+        let .Some(signature) = sent[0].headers.get("POLY_BUILDER_SIGNATURE") else { fail polymarket.Error.Signing }
+        assert keys.hmac("1700000000GET$path")?.eq_str(signature)
+        assert !sent[0].headers.contains("RELAYER_API_KEY") && !sent[0].headers.contains("POLY_PASSPHRASE")
+    }
+}

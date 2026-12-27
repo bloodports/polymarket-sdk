@@ -1,0 +1,84 @@
+namespace polymarket_native
+
+priv const RELAY_TRANSACTIONS: str = "/v1/account/transactions/"
+priv fn relay_query(target: str) -> str fails { polymarket.Error } {
+    for i in 0..target.len() {
+        let c = target.byte(i)
+        if c < 33 || c > 126 || c == 35 || c == 92 { fail .Invalid("relay read target") }
+    }
+    if target.starts_with("/deployed?address=") { return "/deployed" }
+    if target.starts_with("${RELAY_TRANSACTIONS}params?address=") { return "${RELAY_TRANSACTIONS}params" }
+    if !target.starts_with(RELAY_TRANSACTIONS) { fail .Invalid("relay read target") }
+    let id = target[RELAY_TRANSACTIONS.len()..target.len()]
+    if id.is_empty() || id.contains("?") || id.contains("/") || id == "." || id == ".." || std.text.lower(id).contains("%2e") {
+        fail .Invalid("relay transaction id")
+    }
+    target.clone()
+}
+
+priv fn gateway_headers(move req: http.ClientRequest, proof: polymarket.GatewayProof, command: bool) -> http.ClientRequest fails { polymarket.Error } {
+    match proof {
+        .Public => {
+            if command { fail .Signing }
+            req
+        },
+        .Builder(p) => proof_headers(move req, p)?,
+        .Relayer { address, key } => {
+            let a = header(move req, "RELAYER_API_KEY", key.expose())?
+            header(move a, "RELAYER_API_KEY_ADDRESS", address.text())?
+        },
+    }
+}
+priv fn gateway_post(host: str, path: str, payload: std.Redacted<str>, command: bool, key: Option<str>, timeout_ms: u64) -> polymarket.Response needs { polymarket.GatewayAuthorizer, http.Client } fails { polymarket.Error } {
+    if timeout_ms == 0 || payload.eq_str("") { fail .Invalid("gateway request") }
+    let timeout = http.ClientTimeout { total_ms: timeout_ms, headers_ms: timeout_ms, connect_ms: timeout_ms, idle_ms: timeout_ms }
+    let raw = http.ClientRequest.post("$host$path").with_timeout(timeout).with_max_response_bytes(16777216)
+    if key is .Some(k) { raw = header(move raw, "Idempotency-Key", k)? }
+    let proof = polymarket.GatewayAuthorizer.proof(.Post, path, payload)?
+    private_json(gateway_headers(move raw, proof, command)?, payload)?
+}
+
+/// Read-only transaction parameters, deployment and status. Signed GETs
+/// send query parameters to the gateway but omit them from the preimage.
+pub layer RelayQueries: polymarket.RelayReads needs { polymarket.GatewayAuthorizer, http.Client } {
+    fn get(path: str) -> polymarket.Response fails { polymarket.Error } {
+        let route = relay_query(path)?
+        let host = polymarket.Environment.production()?.relayer
+        let req = http.ClientRequest.get("$host$path").with_max_response_bytes(16777216)
+        let proof = polymarket.GatewayAuthorizer.proof(.Get, route, std.Redacted.new(""))?
+        private_call(gateway_headers(move req, proof, false)?)?
+    }
+}
+pub layer PlanQueries: polymarket.PlanReader needs { polymarket.GatewayAuthorizer, http.Client } {
+    fn plan(path: str, body: str, timeout_ms: u64) -> polymarket.Response fails { polymarket.Error } {
+        if path != "/v1/collateral-return/plan" && path != "/v1/positions/plan" { fail .Invalid("plan target") }
+        let host = polymarket.Environment.production()?.collateral_return
+        gateway_post(host, path, std.Redacted.new(body.clone()), false, .None, timeout_ms)?
+    }
+}
+
+/// Opt-in commands. Never put this layer behind a transport that replays
+/// POSTs. Nonce adjustment and retries belong to the relay workflow.
+pub layer RelaySubmissions: polymarket.RelayCommands needs { polymarket.GatewayAuthorizer, http.Client } {
+    fn send(target: polymarket.RelayTarget, path: str, payload: std.Redacted<str>) -> polymarket.Response fails { polymarket.Error } {
+        let env = polymarket.Environment.production()?
+        let host = match target {
+            .Relayer => {
+                if path != "/submit" { fail .Invalid("relay target") }
+                env.relayer.clone()
+            },
+            .Plans => {
+                if path != "/v1/collateral-return/submit" && path != "/v1/positions/plan/submit" { fail .Invalid("plan submission target") }
+                env.collateral_return.clone()
+            },
+        }
+        gateway_post(host, path, payload, true, .None, 30000)?
+    }
+}
+pub layer SessionUpdates: polymarket.SessionKeyCommands needs { polymarket.GatewayAuthorizer, http.Client } {
+    fn send(path: str, payload: std.Redacted<str>, idempotency_key: str, timeout_ms: u64) -> polymarket.Response fails { polymarket.Error } {
+        if path != "/v1/session-signers/authorizations" && path != "/v1/session-signers/revocations" { fail .Invalid("session target") }
+        let host = polymarket.Environment.production()?.relayer
+        gateway_post(host, path, payload, true, .Some(idempotency_key.clone()), timeout_ms)?
+    }
+}
