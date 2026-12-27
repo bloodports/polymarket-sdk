@@ -4,7 +4,7 @@ namespace polymarket_native
 pub layer Public: polymarket.Http needs { http.Client } {
     fn get(api: polymarket.Api, path: str) -> polymarket.Response fails { polymarket.Error } {
         let r = http.Client.get("${polymarket.origin(api)}$path", max_response_bytes: .Some(16777216)) catch {
-            _ => fail .Transport("HTTP request failed")
+            e => fail .Transport("$e")
         }
         let body = r.body.to_str() catch { std.Malformed {} => fail .Schema("response encoding") }
         polymarket.Response { status: r.status.to_u64(), body }

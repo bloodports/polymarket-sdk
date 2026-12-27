@@ -1,0 +1,24 @@
+namespace polymarket
+
+// Adapted from @polymarket/bindings gamma/market.test.ts.
+test "skip categorical rows only in lists and preserve missing tokens" {
+    let page = parse_markets(r#"{"markets":[{"id":"1","outcomes":"[\"Yes\",\"No\"]","outcomePrices":"[\"0.4\",\"0.6\"]"},{"id":"2","outcomes":["Jeff Bezos","Elon Musk","Other"]}],"next_cursor":"a+b"}"#)?
+    assert page.items.len() == 1
+    assert page.items[0].yes.price == .Some(Price.parse("0.4")?)
+    assert page.items[0].no.token.is_none()
+    assert page.next == .Some("a+b")
+}
+test "embedded event markets and exact numeric tokens" {
+    let page = parse_events(r#"{"events":[{"id":"8","markets":[{"id":"9","outcomes":["Up","Down"],"clobTokenIds":["1","2"],"outcomePrices":[0.300000000000000001,0.7]}]}]}"#)?
+    assert page.items[0].markets[0].yes.price == .Some(Price.parse("0.300000000000000001")?)
+}
+test "malformed discovery fails closed" {
+    for s in ["{}", "[]", "true false", r#"{"markets":[{"id":"1","outcomes":"["}]}"#] {
+        assert (try parse_markets(s)).is_err()
+    }
+}
+test "page size limits" {
+    assert PageSize.check(0).is_none()
+    assert PageSize.check(100).is_some()
+    assert PageSize.check(101).is_none()
+}

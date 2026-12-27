@@ -14,6 +14,7 @@ priv fn digits(s: str) -> bool {
 }
 
 pub fn AssetId.parse(s: str) -> AssetId fails { Error } {
+    if s.len() == 66 && valid_hex(s) { return AssetId { value: s.clone() } }
     let max = "115792089237316195423570985008687907853269984665640564039457584007913129639935"
     if s.len() > max.len() || (s.len() == max.len() && s > max) || !digits(s) || (s.len() > 1 && s.starts_with("0")) {
         fail .Invalid("asset id")
@@ -25,13 +26,7 @@ pub fn AssetId.text(a: AssetId) -> str { a.value.clone() }
 @derive(Eq, Show)
 pub struct ConditionId { priv value: str }
 pub fn ConditionId.parse(s: str) -> ConditionId fails { Error } {
-    if s.len() != 66 || !s.starts_with("0x") { fail .Invalid("condition id") }
-    for i in 2..66 {
-        let c = s.byte(i)
-        if !(c >= 48 && c <= 57 || c >= 65 && c <= 70 || c >= 97 && c <= 102) {
-            fail .Invalid("condition id")
-        }
-    }
+    if (s.len() != 64 && s.len() != 66) || !valid_hex(s) { fail .Invalid("condition id") }
     ConditionId { value: s.clone() }
 }
 pub fn ConditionId.text(c: ConditionId) -> str { c.value.clone() }
@@ -81,3 +76,12 @@ pub fn Price.parse(s: str) -> Price fails { Error } {
 }
 pub fn Price.text(p: Price) -> str { p.amount.text() }
 pub fn Price.atoms(p: Price, places: u64) -> u64 fails { Error } { p.amount.atoms(places)? }
+
+priv fn valid_hex(s: str) -> bool {
+    if !s.starts_with("0x") { return false }
+    for i in 2..s.len() {
+        let c = s.byte(i)
+        if !(c >= 48 && c <= 57 || c >= 65 && c <= 70 || c >= 97 && c <= 102) { return false }
+    }
+    true
+}

@@ -1,0 +1,65 @@
+namespace polymarket
+
+pub struct Level { pub price: Price, pub size: Decimal }
+pub struct Book {
+    pub market: ConditionId,
+    pub asset_id: AssetId,
+    pub timestamp_ms: Option<u64>,
+    pub bids: Vec<Level>,
+    pub asks: Vec<Level>,
+    pub min_order_size: Decimal,
+    pub tick_size: Price,
+    pub neg_risk: bool,
+    pub last_trade: Option<Price>,
+}
+
+priv fn levels(n: std.json.DocNode, key: str) -> Vec<Level> fails { Error } {
+    let a = field(n, key)?
+    if a.is_null() { return [] }
+    let it = array(a)?
+    let result: Vec<Level> = []
+    while it.next(a) is .Some(row) {
+        result.push(Level {
+            price: price(required(row, "price")?)?,
+            size: amount(required(row, "size")?)?,
+        })
+    }
+    result
+}
+priv fn book_node(n: std.json.DocNode) -> Book fails { Error } {
+    let last: Option<Price> = .None
+    if optional(n, "last_trade_price")? is .Some(s) && !s.is_empty() { last = .Some(price(s)?) }
+    let time: Option<u64> = .None
+    if n.get("timestamp") is .Some(v) && !v.is_null() { time = .Some(integer(n, "timestamp")?) }
+    let .Some(neg_risk) = flag(n, "neg_risk")? else { fail .Schema("neg_risk") }
+    Book {
+        market: condition(required(n, "market")?)?,
+        asset_id: asset(required(n, "asset_id")?)?,
+        timestamp_ms: time,
+        bids: levels(n, "bids")?,
+        asks: levels(n, "asks")?,
+        min_order_size: amount(required(n, "min_order_size")?)?,
+        tick_size: price(required(n, "tick_size")?)?,
+        neg_risk,
+        last_trade: last,
+    }
+}
+pub fn parse_book(body: str) -> Book fails { Error } {
+    let doc = document(body)?
+    book_node(doc.root())?
+}
+pub fn fetch_book(id: AssetId) -> Book needs { Http } fails { Error } {
+    let book = parse_book(fetch(.Clob, "/book?token_id=${id.text()}")?)?
+    if book.asset_id != id { fail .Schema("unexpected book asset") }
+    book
+}
+
+// The CLOB returns each side worst first, with the touch at the end.
+pub fn Book.best_bid(b: Book) -> Option<Level> {
+    if b.bids.is_empty() { return .None }
+    b.bids.get_cloned(b.bids.len() - 1)
+}
+pub fn Book.best_ask(b: Book) -> Option<Level> {
+    if b.asks.is_empty() { return .None }
+    b.asks.get_cloned(b.asks.len() - 1)
+}

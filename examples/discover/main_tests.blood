@@ -1,0 +1,10 @@
+namespace discover
+
+test "consumer traverses keyset to order book through native transport" {
+    let config = http.ClientStubConfig.empty()
+    provide { std.sys.Host, http.Client.Stub(move config), polymarket_native.Public } {
+        http.ClientStubCtrl.on(.Get, .Url("https://gamma-api.polymarket.com/markets/keyset?limit=5&closed=false"), 200, std.sys.Fs.read_text("fixtures/markets.json")?)
+        http.ClientStubCtrl.on(.Get, .Url("https://clob.polymarket.com/book?token_id=32338220190071351435772801779725302244575775216413325951443816017994629993401"), 200, std.sys.Fs.read_text("fixtures/book.json")?)
+        assert summary()? == "Xi Jinping out before 2027?\nYes  bid 0.001  ask 0.002\n"
+    }
+}

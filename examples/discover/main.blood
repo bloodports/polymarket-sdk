@@ -1,4 +1,45 @@
 namespace discover
-pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
-    std.sys.Stdio.write_out(polymarket.origin(.Gamma))?
+
+pub fn summary() -> str needs { polymarket.Http } fails { polymarket.Error } {
+    let page = polymarket.list_markets(limit: 5)?
+    for market in page.items {
+        let .Some(id) = market.book_asset(true) else { continue }
+        if market.accepting_orders == .Some(false) { continue }
+        let book = polymarket.fetch_book(id)?
+        if market.condition_id is .Some(cid) && cid != book.market { fail .Schema("condition mismatch") }
+        let title = market.question ?? market.id.clone()
+        let bid = if book.best_bid() is .Some(b) { b.price.text() } else { "—" }
+        let ask = if book.best_ask() is .Some(a) { a.price.text() } else { "—" }
+        return "$title\n${market.yes.label}  bid $bid  ask $ask\n"
+    }
+    fail .Schema("no open book on this page")
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let mode = std.sys.Env.arg(0)
+        let proxy = std.sys.Env.var("HTTPS_PROXY").is_some() || std.sys.Env.var("https_proxy").is_some()
+        if mode == .Some("--curl") || (proxy && mode.is_none()) {
+            provide { Curl } { return run()? }
+        } else {
+            provide { http.DnsLookup, std.tasks.PoolTasks, http.Client.Live, polymarket_native.Public } {
+                return run()?
+            }
+        }
+    }
+}
+
+priv fn run() -> u8 needs { polymarket.Http, std.sys.Stdio } fails { std.sys.IoError } {
+    let report = summary() catch {
+        polymarket.Error.Api { status, .. } => {
+            std.sys.Stdio.eprintln("Polymarket returned HTTP $status")
+            return 1
+        },
+        e => {
+            std.sys.Stdio.eprintln("$e")
+            return 1
+        },
+    }
+    std.sys.Stdio.write_out(report)?
+    0
 }
