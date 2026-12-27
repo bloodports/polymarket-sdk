@@ -42,6 +42,11 @@ async function act(s, row) {
     // Both SDKs prepare the selected wallet in createSecureClient.
     // Python also exposes the two deprecated readiness methods.
     case "setup_gasless_wallet": case "is_gasless_ready": return s.account.wallet.toLowerCase()
+    case "transferErc20": {
+      const h = await s.transferErc20({ ...p, amount: BigInt(p.amount) })
+      const done = await h.wait()
+      return [h.transactionId, done.transactionHash].join(" ")
+    }
     case "planCollateralReturn": case "planDirectionalSplit":
     case "executePlan": case "executeCollateralReturnPlan": return plan(s, row)
     case "fetchSessionKeys": return (await s.fetchSessionKeys()).map(projectKey).join(" ") || "none"
@@ -58,9 +63,13 @@ async function run(row) {
   const steps = row.steps.slice(), signatures = []
   const signer = {
     getAddress: async () => address,
+    signMessage: async message => {
+      signatures.push(message)
+      return signature
+    },
     signTypedData: async t => {
       const signed = TypedData.getSignPayload(t)
-      assert.equal(TypedData.getSignPayload(JSON.parse(row.typed)), signed)
+      assert.equal(TypedData.getSignPayload(JSON.parse(row.batches?.[signatures.length] ?? row.typed)), signed)
       signatures.push(signed)
       return signature
     },
@@ -68,6 +77,14 @@ async function run(row) {
   const fetch = async (input, init) => {
     const req = new Request(input, init)
     const url = new URL(req.url)
+    if (url.origin === "https://polygon.drpc.org") {
+      const step = steps.shift(), call = await req.json()
+      assert.equal(req.url, step.url)
+      assert.equal(req.headers.get("poly_api_key"), null)
+      assert.equal(req.headers.get("relayer_api_key"), null)
+      assert.deepEqual({ ...call, id: 1 }, JSON.parse(step.wire))
+      return Response.json({ ...step.response, id: call.id })
+    }
     if (url.origin === clob) {
       assert.equal(req.headers.get("poly_api_key"), creds.key)
       assert.ok(req.headers.get("poly_signature"))
@@ -83,11 +100,11 @@ async function run(row) {
       return Response.json({ deployed: true })
     }
     const step = steps.shift()
-    assert.equal(req.url.toLowerCase(), step.url.toLowerCase())
+    assert.equal(req.url.toLowerCase(), (step.typescriptUrl ?? step.url).toLowerCase())
     assert.equal(req.method, step.wire ? "POST" : "GET")
     assert.equal(req.headers.get("idempotency-key"), step.idempotency ?? null)
     if (step.wire) assert.deepEqual(await req.json(), JSON.parse(step.wire))
-    return Response.json(step.response)
+    return Response.json(step.response, { status: step.status ?? 200 })
   }
   let result, s
   try {
@@ -95,15 +112,15 @@ async function run(row) {
     result = await act(s, row)
     assert.ok(!row.failure)
   } catch (e) {
-    const category = { UserInputError: "input", UnexpectedResponseError: "schema", TransactionFailedError: "failed" }[e.name]
+    const category = { RequestRejectedError: "rejected", UserInputError: "input", UnexpectedResponseError: "schema", TransactionFailedError: "failed" }[e.name]
     if (!category || category !== row.failure) throw e
     result = category
   } finally {
     await s?.closeSubscriptions()
   }
   assert.equal(steps.length, 0)
-  assert.ok(signatures.length <= 1)
-  return [signatures[0] ?? "-", result].join(" ")
+  assert.ok(signatures.length <= (row.batches?.length ?? 1))
+  return [signatures.join(",") || "-", result].join(" ")
 }
 
 export async function replay(suite) {

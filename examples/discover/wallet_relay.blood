@@ -1,0 +1,129 @@
+namespace discover.wallet_relay
+
+priv const RELAY: str = "https://relayer-v2.polymarket.com"
+priv const RPC: str = "https://polygon.drpc.org/"
+priv const SIGNATURE: str = "0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab1b"
+priv struct Step { url: str, wire: str, reply: polymarket.Response }
+priv fn parse(row: std.json.DocNode) -> Vec<Step> fails { polymarket.Error } {
+    let steps: Vec<Step> = []
+    let list = discover.replay.need(row.get("steps"))?
+    let it = list.elems()
+    while it.next(list) is .Some(step) {
+        let wire = step.get("wire").and_then { move x => x.as_str() } ?? ""
+        let status: u64 = if step.get("status").is_some() { discover.replay.number(step, "status")? } else { 200 }
+        steps.push(Step {
+            url: discover.replay.read(step, "url")?, wire,
+            reply: polymarket.Response { status, body: discover.replay.raw(step, "response")? },
+        })
+    }
+    steps
+}
+priv fn expect(steps: Vec<Step>, i: u64, url: str, wire: str) -> polymarket.Response fails { polymarket.Error } {
+    if i >= steps.len() || steps[i].url != url { fail .Transport("unexpected relay step $i") }
+    if wire != steps[i].wire { fail .Transport("relay body mismatch $i") }
+    steps[i].reply.clone()
+}
+priv fn record(state: view std.sync.Mutex<Vec<str>>, item: str) {
+    std.sync.Mutex.with<Vec<str>, ()>(state, |mut entries: Vec<str>| { entries.push(item.clone()) })
+}
+priv fn cleanup(move state: std.sync.Mutex<Vec<str>>) {
+    let _ = std.sync.Mutex.into_inner<Vec<str>>(move state)
+}
+priv service Audit { fn finish() -> str fails { polymarket.Error } }
+priv layer Simulated(w: polymarket.Wallet, steps: Vec<Step>, batches: Vec<str>): polymarket.RelayReads, polymarket.RelayCommands, polymarket.RpcTransport, polymarket.PersonalSigner, polymarket.TypedSigner, Audit needs { polymarket.EthereumHash } {
+    let sent: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    let signed: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    let state: std.sync.Mutex<Vec<str>> = std.sync.Mutex.new<Vec<str>>([])
+    defer cleanup(move state)
+    fn get(path: str) -> polymarket.Response fails { polymarket.Error } {
+        expect(steps, sent.fetch_add(1, .SeqCst), "$RELAY$path", "")?
+    }
+    fn send(target: polymarket.RelayTarget, path: str, payload: std.Redacted<str>) -> polymarket.Response fails { polymarket.Error } {
+        if target != .Relayer { fail .Transport("relay target") }
+        expect(steps, sent.fetch_add(1, .SeqCst), "$RELAY$path", payload.expose())?
+    }
+    fn read(chain_id: u64, query: polymarket.RpcRead) -> polymarket.Response fails { polymarket.Error } {
+        if chain_id != 137 { fail .Invalid("chain") }
+        expect(steps, sent.fetch_add(1, .SeqCst), RPC, query.body())?
+    }
+    fn sign_bytes(signer: polymarket.Address, hex: str) -> std.Redacted<str> fails { polymarket.Error } {
+        if signer != w.signer || !batches.is_empty() || hex.len() != 66 { fail .Signing }
+        record(state, hex)
+        std.Redacted.new(SIGNATURE.clone())
+    }
+    fn sign_typed_data(signer: polymarket.Address, typed_data: str) -> std.Redacted<str> fails { polymarket.Error } {
+        let i = signed.fetch_add(1, .SeqCst)
+        if signer != w.signer || i >= batches.len() || typed_data != batches[i] { fail .Signing }
+        record(state, discover.gateway_replay.batch_digest(w, typed_data)?)
+        std.Redacted.new(SIGNATURE.clone())
+    }
+    fn finish() -> str fails { polymarket.Error } {
+        if sent.load(.SeqCst) != steps.len() || signed.load(.SeqCst) != batches.len() { fail .Signing }
+        std.sync.Mutex.with<Vec<str>, str>(state, |mut items: Vec<str>| -> str { std.text.join(items, ",") })
+    }
+}
+
+priv fn act(c: polymarket.Contracts, w: polymarket.Wallet, p: std.json.DocNode) -> str needs { polymarket.WalletExecution, polymarket.EthereumHash } fails { polymarket.Error } {
+    let input = polymarket.Transfer {
+        token: discover.execution.address(p, "tokenAddress")?, recipient: discover.execution.address(p, "recipientAddress")?,
+        amount: discover.execution.units(p, "amount")?, metadata: .Some(discover.replay.read(p, "metadata")?),
+    }
+    let h = polymarket.transfer_erc20(c, w, input)?
+    let .Relayed(id) = h.id else { fail .Signing }
+    "$id ${h.wait()?.hash}"
+}
+priv fn run_case(row: std.json.DocNode, op: str) -> str needs { std.sys.Clock, std.tasks.Tasks } fails { polymarket.Error } {
+    if op != "transferErc20" { fail .Invalid("relay action") }
+    let batches: Vec<str> = []
+    if row.get("batches") is .Some(list) {
+        let it = list.elems()
+        while it.next(list) is .Some(t) { batches.push(discover.replay.need(t.as_str())?) }
+    }
+    let steps = parse(row)?
+    let c = polymarket.Contracts.polygon()?
+    let conf = c.clone()
+    provide { polymarket.BloodKeccak } {
+        let w = discover.gateway_replay.wallet(row)?
+        provide {
+            Simulated(w, steps, batches), polymarket.RpcReads,
+            polymarket.Relayed(move conf, polymarket.RelayPolicy { poll_ms: 1 }),
+        } {
+            let p = discover.replay.need(row.get("params"))?
+            let result = match try act(c, w, p) {
+                .Ok(v) => v.clone(), .Err(.AccountStatus(400)) => "rejected", .Err(.Schema(_)) => "schema",
+                .Err(.TransactionFailed(_)) => "failed", .Err(e) => fail e.clone(),
+            }
+            return "${Audit.finish()?} $result"
+        }
+    }
+}
+
+pub fn cases() -> str needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/wallet_relay.json")?)?
+    let rows = doc.root()
+    let it = rows.elems()
+    let lines = ""
+    while it.next(rows) is .Some(row) {
+        let op = discover.replay.read(row, "operation")?
+        let result = run_case(row, op)?
+        if result != discover.replay.read(row, "expected")? { fail .Schema("wallet_relay replay $op $result") }
+        lines.push("$op $result\n")
+    }
+    lines
+}
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } {
+        provide { std.sys.Clock.Test, std.tasks.Tasks.Deterministic } {
+            std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+            std.sys.Stdio.write_out(cases()?)?
+        }
+    }
+}
+test "relay flows match proxy, Safe, deposit, nonce correction and confirmation semantics" {
+    provide { std.sys.Host } {
+        provide { std.sys.Clock.Test, std.tasks.Tasks.Deterministic } {
+            std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+            assert !cases()?.is_empty()
+        }
+    }
+}

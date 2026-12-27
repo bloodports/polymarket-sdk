@@ -66,6 +66,9 @@ pub fn typed(row: std.json.DocNode) -> str fails { polymarket.Error } {
 pub fn digest(w: polymarket.Wallet, typed: str) -> str needs { Signatures, polymarket.EthereumHash } fails { polymarket.Error } {
     if typed.is_empty() && Signatures.count() == 0 { return "-" }
     if Signatures.count() != 1 { fail .Signing }
+    batch_digest(w, typed)?
+}
+pub fn batch_digest(w: polymarket.Wallet, typed: str) -> str needs { polymarket.EthereumHash } fails { polymarket.Error } {
     let doc = discover.replay.parse(typed)?
     let msg = discover.replay.need(doc.root().get("message"))?
     let nonce = polymarket.Units.parse(discover.replay.read(msg, "nonce")?)?

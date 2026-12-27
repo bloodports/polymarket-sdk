@@ -10,7 +10,7 @@ from eth_utils import keccak
 import httpx
 from polymarket.auth import RelayerApiKey
 from polymarket.clients.async_secure import AsyncSecureClient
-from polymarket.errors import TransactionFailedError, UnexpectedResponseError, UserInputError
+from polymarket.errors import RequestRejectedError, TransactionFailedError, UnexpectedResponseError, UserInputError
 from polymarket.models.clob.api_key import ApiKeyCreds
 from perps_oracle import snake
 
@@ -56,6 +56,11 @@ async def dispatch(s, row):
     if op == "is_gasless_ready":
         assert await s.is_gasless_ready() is True
         return s.wallet.lower()
+    if op == "transferErc20":
+        p["amount"] = int(p["amount"])
+        h = await s.transfer_erc20(**p)
+        done = await h.wait()
+        return f"{h.transaction_id} {done.transaction_hash}"
     if op in ("planCollateralReturn", "planDirectionalSplit", "executePlan", "executeCollateralReturnPlan"):
         return await plan(s, op, p)
     if op == "fetchSessionKeys":
@@ -85,21 +90,36 @@ async def run(row):
         row = dict(row, failure=row["pythonFailure"], steps=row["steps"][:-1])
     steps, signatures = row["steps"].copy(), []
 
+    def expected():
+        value = row["batches"][len(signatures)] if "batches" in row else row["typed"]
+        return digest(json.loads(value))
+
     def sign(*, full_message):
         signed = digest(full_message)
-        assert signed == digest(json.loads(row["typed"]))
+        assert signed == expected()
         signatures.append(signed)
         return SimpleNamespace(signature=SIG)
 
     def sign_message(msg):
-        signed = "0x" + keccak(b"\x19" + msg.version + msg.header + msg.body).hex()
-        assert signed == digest(json.loads(row["typed"]))
+        if msg.version == b"E":
+            assert msg.header == b"thereum Signed Message:\n32" and len(msg.body) == 32
+            signed = "0x" + msg.body.hex()
+        else:
+            signed = "0x" + keccak(b"\x19" + msg.version + msg.header + msg.body).hex()
+            assert signed == expected()
         signatures.append(signed)
         return SimpleNamespace(signature=SIG)
 
     def send(request):
         url = str(request.url)
         h = request.headers
+        if url.rstrip("/") == "https://polygon.drpc.org":
+            step = steps.pop(0)
+            assert url.rstrip("/") == step["url"].rstrip("/")
+            assert "RELAYER_API_KEY" not in h and "POLY_API_KEY" not in h
+            call = json.loads(request.content)
+            assert addresses(dict(call, id=1)) == addresses(json.loads(step["wire"])), call
+            return httpx.Response(200, json=dict(step["response"], id=call["id"]))
         if url.startswith(CLOB + "/"):
             assert h["POLY_API_KEY"] == CREDS.key and h["POLY_SIGNATURE"]
             assert "RELAYER_API_KEY" not in h
@@ -120,7 +140,7 @@ async def run(row):
         assert h.get("Idempotency-Key") == step.get("idempotency")
         if "wire" in step:
             assert addresses(json.loads(request.content)) == addresses(json.loads(step["wire"])), request.content
-        return httpx.Response(200, json=step["response"])
+        return httpx.Response(step.get("status", 200), json=step["response"])
 
     init = httpx.AsyncClient.__init__
 
@@ -137,12 +157,13 @@ async def run(row):
             async with s:
                 result = await dispatch(s, row)
                 assert not row.get("failure")
-        except (TransactionFailedError, UnexpectedResponseError, UserInputError) as e:
-            result = {TransactionFailedError: "failed", UnexpectedResponseError: "schema", UserInputError: "input"}[type(e)]
+        except (TransactionFailedError, UnexpectedResponseError, UserInputError, RequestRejectedError) as e:
+            result = {TransactionFailedError: "failed", UnexpectedResponseError: "schema",
+                      RequestRejectedError: "rejected", UserInputError: "input"}[type(e)]
             assert result == row["failure"]
         assert not steps
-        assert len(signatures) <= 1
-        return signatures[0] if signatures else "-", result
+        assert len(signatures) <= len(row.get("batches", [None]))
+        return ",".join(signatures) or "-", result
 
 
 async def main(suite):
