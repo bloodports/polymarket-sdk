@@ -1,0 +1,8 @@
+namespace discover.owner_transfer
+
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } { std.sys.Stdio.write_out(discover.owner_keys.cases("fixtures/owner_transfer.json")?)? }
+}
+test "perps internal transfers bind recipient, token, amount and optional unsigned metadata" {
+    provide { std.sys.Host } { assert !discover.owner_keys.cases("fixtures/owner_transfer.json")?.is_empty() }
+}
