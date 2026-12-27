@@ -61,7 +61,7 @@ test "sports server pings and perps sequence gaps use independent connection sta
     }
 }
 test "price socket waits for authorization and paces subscription frames until confirmed" {
-    let q = PriceSubscription { query: .Equity { symbol: "aapl", events: .All } }
+    let q = PriceSubscription { provider: .Pyth, query: .Equity { symbol: "aapl", events: .All } }
     let feeds = plan_feeds(feed_client()?, [.Prices(q)])?
     provide { std.sys.Clock.Test } {
         let prices = FeedDriver.start(feeds[0])
@@ -123,7 +123,7 @@ test "feed retries only on transport loss and stops on exhaustion" {
 }
 
 test "a malformed frame neither resets liveness nor consumes an outstanding authorization" {
-    let q = PriceSubscription { query: .Equity { symbol: "aapl", events: .All } }
+    let q = PriceSubscription { provider: .Pyth, query: .Equity { symbol: "aapl", events: .All } }
     let feeds = plan_feeds(feed_client()?, [.Sports, .Perps(.Trades(1)), .Prices(q)])?
     provide { std.sys.Clock.Test } {
         let sports = FeedDriver.start(feeds[0])
