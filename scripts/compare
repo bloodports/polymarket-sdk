@@ -264,4 +264,11 @@ node scripts/session_consent.mjs "$ts" > build/ts-session_consent.txt
 blood --frozen run discover.session_consent.main > build/blood-session_consent.txt
 diff -u build/ts-session_consent.txt build/py-session_consent.txt
 diff -u build/ts-session_consent.txt build/blood-session_consent.txt
+
+(cd "$ts" && node_modules/.bin/tsup packages/client/src/{clients,actions/auth,workflow}.ts --format esm --out-dir .compare/client_auth --no-dts)
+node scripts/client_auth.mjs "$ts" > build/ts-client_auth.txt
+"$py/.venv/bin/python" scripts/client_auth.py > build/py-client_auth.txt
+blood --frozen run discover.client_auth.main > build/blood-client_auth.txt
+diff -u build/ts-client_auth.txt build/py-client_auth.txt
+diff -u build/ts-client_auth.txt build/blood-client_auth.txt
 scripts/evidence --record

@@ -1,0 +1,20 @@
+namespace discover.replay
+
+pub fn need<T: std.Clone>(value: Option<T>) -> T fails { polymarket.Error } {
+    let .Some(v) = value else { fail .Schema("absent projection") }
+    v.clone()
+}
+pub fn parse(body: str) -> std.json.Doc fails { polymarket.Error } {
+    std.json.Doc.parse(body) catch { _ => fail .Schema("invalid replay JSON") }
+}
+pub fn read(n: std.json.DocNode, key: str) -> str fails { polymarket.Error } {
+    let item = need(n.get(key))?
+    need(item.as_str())?
+}
+pub fn raw(n: std.json.DocNode, key: str) -> str fails { polymarket.Error } {
+    let item = need(n.get(key))?
+    std.bytes.to_str(item.raw_bytes()) catch { _ => fail .Schema("fixture field") }
+}
+pub fn number(n: std.json.DocNode, key: str) -> u64 fails { polymarket.Error } {
+    std.num.parse_u64(raw(n, key)?) catch { _ => fail .Schema("fixture integer") }
+}

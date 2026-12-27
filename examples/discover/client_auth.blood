@@ -1,0 +1,160 @@
+namespace discover.client_auth
+
+priv const ADDRESS: str = "0x0000000000000000000000000000000000000001"
+priv const SIGNATURE: str = "0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab1b"
+priv fn keys(key: str) -> polymarket.Credentials {
+    polymarket.Credentials {
+        key: std.Redacted.new(key.clone()), secret: std.Redacted.new("dGVzdC1zZWNyZXQ="), passphrase: std.Redacted.new("mock"),
+    }
+}
+
+priv service Counter { fn total() -> u64 }
+priv layer Attestations(nonce: u64): Counter, polymarket.TypedSigner {
+    let count: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn total() -> u64 { count.load(.SeqCst) }
+    fn sign_typed_data(signer: polymarket.Address, typed_data: str) -> std.Redacted<str> fails { polymarket.Error } {
+        if count.fetch_add(1, .SeqCst) != 0 || signer.text() != ADDRESS { fail .Signing }
+        let doc = discover.replay.parse(typed_data)?
+        let n = doc.root()
+        let msg = discover.replay.need(n.get("message"))?
+        let domain = discover.replay.need(n.get("domain"))?
+        if discover.replay.read(n, "primaryType")? != "ClobAuth" || discover.replay.read(domain, "name")? != "ClobAuthDomain" || discover.replay.number(domain, "chainId")? != 137 { fail .Signing }
+        if discover.replay.read(msg, "address")? != ADDRESS || discover.replay.number(msg, "nonce")? != nonce || discover.replay.read(msg, "timestamp")? != "1700000000" { fail .Signing }
+        std.Redacted.new(SIGNATURE.clone())
+    }
+}
+priv struct Request {
+    method: http.Method, url: str, status: u16, body: str, mac: Option<str>,
+}
+priv fn requests(row: std.json.DocNode) -> Vec<Request> fails { polymarket.Error } {
+    let list = discover.replay.need(row.get("requests"))?
+    let it = list.elems()
+    let items: Vec<Request> = []
+    while it.next(list) is .Some(q) {
+        let path = discover.replay.read(q, "path")?
+        let method: http.Method = match discover.replay.read(q, "method")? {
+            "POST" => .Post, "GET" => .Get, "DELETE" => .Delete, _ => fail .Invalid("verb"),
+        }
+        let status = discover.replay.number(q, "status")?
+        let mac: Option<str> = if q.get("hmac").is_some() { .Some(discover.replay.read(q, "hmac")?) } else { .None }
+        items.push(Request {
+            method, url: "https://clob.polymarket.com$path", status: status.to_u16(), body: discover.replay.raw(q, "body")?, mac,
+        })
+    }
+    items
+}
+priv fn verify(expected: Vec<Request>, nonce: u64) needs { http.ClientStubCtrl } fails { polymarket.Error } {
+    let sent = http.ClientStubCtrl.requests()
+    if sent.len() != expected.len() { fail .Transport("unexpected call count") }
+    for i in 0..sent.len() {
+        let q = expected[i]
+        if sent[i].method != q.method || sent[i].url != q.url { fail .Transport("unexpected request") }
+        let h = sent[i].headers
+        if h.contains("POLY_BUILDER_API_KEY") {
+            if h.get("POLY_BUILDER_SIGNATURE") != q.mac || h.get("POLY_BUILDER_TIMESTAMP") != .Some("1700000000") { fail .Signing }
+            if h.get("POLY_BUILDER_API_KEY") != .Some("builder") || h.contains("POLY_API_KEY") { fail .Signing }
+        } else {
+            if h.get("POLY_ADDRESS") != .Some(ADDRESS) || h.get("POLY_TIMESTAMP") != .Some("1700000000") { fail .Signing }
+            if q.mac.is_some() {
+                if h.get("POLY_API_KEY") != .Some("fixture") || h.get("POLY_PASSPHRASE") != .Some("mock") || h.get("POLY_SIGNATURE") != q.mac { fail .Signing }
+            } else if h.get("POLY_NONCE") != .Some("$nonce") || h.get("POLY_SIGNATURE") != .Some(SIGNATURE) { fail .Signing }
+        }
+    }
+}
+
+priv fn action(op: str, nonce: u64) -> str needs { Counter, polymarket.AccountContext, polymarket.CredentialStore, polymarket.WalletSigner, polymarket.KeyExchange, polymarket.AccountSigner, polymarket.AccountHttp, polymarket.AccountCommands, polymarket.BuilderAuthority, std.sys.Clock } fails { polymarket.Error } {
+    let public = polymarket.Client.production()?
+    let auth = public.authenticate(nonce) catch {
+        polymarket.Error.AccountStatus(403) => return "denied", _ => ?,
+    }
+    let s = auth.client
+    let a = discover.replay.need(s.account())?
+    if !a.credentials().key.eq_str("fixture") { fail .Signing }
+    match op {
+        "beginAuthentication" => {
+            if auth.status == .Reused && Counter.total() == 0 { return "reused" }
+            if auth.status != .Activated || Counter.total() != 1 { fail .Signing }
+            "activated"
+        },
+        "endAuthentication" => {
+            polymarket.end_authentication()?
+            if polymarket.AccountContext.current().is_some() || !s.public_only().is_public() { fail .Signing }
+            "public"
+        },
+        "closeSubscriptions" => {
+            let group = s.subscribe([.Sports])?
+            group.close()
+            "closed"
+        },
+        "isPublicClient" => "${public.is_public()} ${s.is_public()}",
+        "isSecureClient" => "${public.is_secure()} ${s.is_secure()}",
+        "credentials" => "fixture",
+        "environment" => s.environment().name,
+        "signer" => a.signer().text(),
+        "wallet" => a.wallet().text(),
+        "wallet_type" => if a.wallet_type() == .Eoa { "EOA" } else { fail .Schema("wallet type") },
+        "fetch_api_keys" => {
+            if !polymarket.api_keys()?[0].eq_str("fixture") { fail .Signing }
+            "fixture"
+        },
+        "delete_api_key" => {
+            polymarket.delete_api_key()?
+            "ok"
+        },
+        "create_builder_api_key" => {
+            if !polymarket.create_builder_key()?.key.eq_str("builder") { fail .Signing }
+            "builder"
+        },
+        "fetch_builder_api_keys" => {
+            let list = polymarket.builder_keys()?
+            if !list[0].key.eq_str("first") || !list[1].key.eq_str("second") { fail .Signing }
+            "first second ${discover.replay.need(list[1].created_at)?}"
+        },
+        "revoke_builder_api_key" => {
+            polymarket.revoke_builder_key()?
+            "ok"
+        },
+        _ => fail .Invalid("unknown authentication action"),
+    }
+}
+priv fn run_case(row: std.json.DocNode, op: str) -> str fails { polymarket.Error } {
+    let fresh = discover.replay.read(row, "mode")? == "fresh"
+    let nonce: u64 = if fresh { 9 } else { 0 }
+    let signer = polymarket.Address.parse(ADDRESS)?
+    let wallet = polymarket.Wallet { signer: signer.clone(), funder: signer.clone(), kind: .Eoa }
+    let initial: Option<polymarket.Credentials> = if fresh { .None } else { .Some(keys("fixture")) }
+    let list = requests(row)?
+    let conf = http.ClientStubConfig.empty()
+    provide {
+        std.sys.Clock.Test, http.Client.Stub(move conf), polymarket_native.SignedReads, polymarket_native.SignedCommands,
+        polymarket_native.KeyExchange, polymarket_native.BuilderKeys(keys("builder")),
+        polymarket.BloodHmac(wallet, initial), Attestations(nonce), polymarket.TypedAttestations,
+    } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        for q in list { http.ClientStubCtrl.on(q.method, .Url(q.url.clone()), q.status, q.body) }
+        let result = action(op, nonce)?
+        verify(list, nonce)?
+        return result
+    }
+}
+
+pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let body = std.sys.Fs.read_text("fixtures/client_auth.json")?
+    let doc = discover.replay.parse(body)?
+    let rows = doc.root()
+    let it = rows.elems()
+    let lines = ""
+    while it.next(rows) is .Some(row) {
+        let op = discover.replay.read(row, "operation")?
+        let result = run_case(row, op)?
+        if result != discover.replay.read(row, "expected")? { fail .Schema("auth result $op") }
+        lines.push("$op $result\n")
+    }
+    lines
+}
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } { std.sys.Stdio.write_out(cases()?)? }
+}
+test "client lifecycle, L1 exchange, L2 HMAC and builder credentials through native adapters" {
+    provide { std.sys.Host } { assert !cases()?.is_empty() }
+}

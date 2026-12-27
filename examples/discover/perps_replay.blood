@@ -2,21 +2,7 @@ namespace discover.perps_replay
 
 pub const PROXY: str = "0x0000000000000000000000000000000000000003"
 pub const SIGNATURE: str = "0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab1b"
-pub fn need<T: std.Clone>(value: Option<T>) -> T fails { polymarket.Error } {
-    let .Some(v) = value else { fail .Schema("absent projection") }
-    v.clone()
-}
-pub fn parse(body: str) -> std.json.Doc fails { polymarket.Error } {
-    std.json.Doc.parse(body) catch { _ => fail .Schema("invalid replay JSON") }
-}
-pub fn read(n: std.json.DocNode, key: str) -> str fails { polymarket.Error } {
-    let item = need(n.get(key))?
-    need(item.as_str())?
-}
-pub fn raw(n: std.json.DocNode, key: str) -> str fails { polymarket.Error } {
-    let item = need(n.get(key))?
-    std.bytes.to_str(item.raw_bytes()) catch { _ => fail .Schema("fixture field") }
-}
+
 pub fn credentials() -> polymarket.PerpsCredentials fails { polymarket.Error } {
     polymarket.PerpsCredentials {
         proxy: polymarket.Address.parse(PROXY)?, secret: std.Redacted.new("stub only"), expires_at_ms: 4102444800000,
@@ -28,22 +14,22 @@ pub layer Signer(hash: str, owner: str): polymarket.TypedSigner, Signature {
     fn salt() -> u64 { salt_sent.load(.SeqCst) }
     fn sign_typed_data(signer: polymarket.Address, typed_data: str) -> std.Redacted<str> fails { polymarket.Error } {
         if signer.text() != owner { fail .Signing }
-        let doc = parse(typed_data)?
+        let doc = discover.replay.parse(typed_data)?
         let n = doc.root()
-        let msg = need(n.get("message"))?
-        let domain = need(n.get("domain"))?
-        if read(n, "primaryType")? != "Op" || read(domain, "name")? != "Polymarket" || read(domain, "version")? != "1" || raw(domain, "chainId")? != "137" { fail .Signing }
-        if read(msg, "ts")? != "1700000000000" || read(msg, "data")? != hash { fail .Signing }
-        let s = std.num.parse_u64(read(msg, "salt")?) catch { _ => fail .Signing }
+        let msg = discover.replay.need(n.get("message"))?
+        let domain = discover.replay.need(n.get("domain"))?
+        if discover.replay.read(n, "primaryType")? != "Op" || discover.replay.read(domain, "name")? != "Polymarket" || discover.replay.read(domain, "version")? != "1" || discover.replay.raw(domain, "chainId")? != "137" { fail .Signing }
+        if discover.replay.read(msg, "ts")? != "1700000000000" || discover.replay.read(msg, "data")? != hash { fail .Signing }
+        let s = std.num.parse_u64(discover.replay.read(msg, "salt")?) catch { _ => fail .Signing }
         if s > 4294967295 { fail .Signing }
         salt_sent.store(s, .SeqCst)
         std.Redacted.new(SIGNATURE.clone())
     }
 }
 pub fn check(frame: std.json.DocNode, wire: str, expiry: Option<u64>) needs { Signature } fails { polymarket.Error } {
-    if read(frame, "sig")? != SIGNATURE || raw(frame, "op")? != wire || raw(frame, "ts")? != "1700000000000" { fail .Signing }
-    if raw(frame, "salt")? != "${Signature.salt()}" { fail .Signing }
+    if discover.replay.read(frame, "sig")? != SIGNATURE || discover.replay.raw(frame, "op")? != wire || discover.replay.raw(frame, "ts")? != "1700000000000" { fail .Signing }
+    if discover.replay.raw(frame, "salt")? != "${Signature.salt()}" { fail .Signing }
     if expiry is .Some(exp) {
-        if raw(frame, "exp")? != "$exp" { fail .Signing }
+        if discover.replay.raw(frame, "exp")? != "$exp" { fail .Signing }
     } else if frame.get("exp").is_some() { fail .Signing }
 }

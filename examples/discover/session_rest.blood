@@ -12,7 +12,7 @@ priv layer Replay(row: Fixture, malformed: bool): polymarket.PerpsWrites, Counte
         let verb = match method { .Delete => "DELETE", .Patch => "PATCH", .Post => "POST", _ => "" }
         if path != row.path || row.method != verb { fail .Transport("method or path") }
         if auth.proxy.text() != discover.perps_replay.PROXY || auth.secret.expose() != "stub only" { fail .Signing }
-        let doc = discover.perps_replay.parse(body.expose())?
+        let doc = discover.replay.parse(body.expose())?
         discover.perps_replay.check(doc.root(), row.wire, row.expiry)?
         polymarket.Response { status: 200, body: if malformed { "{}" } else { row.response.clone() } }
     }
@@ -57,21 +57,21 @@ priv fn run_case(row: Fixture, malformed: bool) -> str fails { polymarket.Error 
 
 pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
     let body = std.sys.Fs.read_text("fixtures/session_rest.json")?
-    let doc = discover.perps_replay.parse(body)?
+    let doc = discover.replay.parse(body)?
     let rows = doc.root()
     let it = rows.elems()
     let lines = ""
     while it.next(rows) is .Some(row) {
-        let op = discover.perps_replay.read(row, "operation")?
-        let p = discover.perps_replay.need(row.get("params"))?
+        let op = discover.replay.read(row, "operation")?
+        let p = discover.replay.need(row.get("params"))?
         let expires: Option<u64> = if p.get("expiresAt").is_some() { .Some(1700000030000) } else { .None }
         let item = Fixture {
-            op: op.clone(), expiry: expires, hash: discover.perps_replay.read(row, "hash")?,
-            method: discover.perps_replay.read(row, "method")?, path: discover.perps_replay.read(row, "path")?,
-            wire: discover.perps_replay.read(row, "wire")?, response: discover.perps_replay.raw(row, "response")?,
+            op: op.clone(), expiry: expires, hash: discover.replay.read(row, "hash")?,
+            method: discover.replay.read(row, "method")?, path: discover.replay.read(row, "path")?,
+            wire: discover.replay.read(row, "wire")?, response: discover.replay.raw(row, "response")?,
         }
         let result = run_case(item, false)?
-        if result != discover.perps_replay.read(row, "expected")? { fail .Schema("receipt $op") }
+        if result != discover.replay.read(row, "expected")? { fail .Schema("receipt $op") }
         if !((try run_case(item, true)) is .Err(.Schema(_))) { fail .Schema("accepted malformed receipt $op") }
         lines.push("$op ${item.hash} $result\n")
     }
