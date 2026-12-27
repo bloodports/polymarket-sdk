@@ -1,0 +1,287 @@
+namespace polymarket
+
+priv fn perps_tx_hash(n: std.json.DocNode, key: str) -> Option<str> fails { Error } {
+    let .Some(s) = optional(n, key)? else { return .None }
+    if s == "0x" || s.is_empty() { return .None }
+    if !valid_hex(s) || s.len() != 66 { fail .Schema("perps transaction hash") }
+    .Some(s.clone())
+}
+
+pub struct PerpsBalance {
+    pub asset: str,
+    pub balance: SignedAmount,
+    pub value: SignedAmount,
+}
+priv fn perps_balance(n: std.json.DocNode) -> PerpsBalance fails { Error } {
+    PerpsBalance {
+        asset: required(n, "asset")?,
+        balance: signed(required(n, "balance")?)?,
+        value: signed(required(n, "value")?)?,
+    }
+}
+
+pub struct AccountStats {
+    pub volume_7d: Decimal,
+    pub taker_volume_7d: Decimal,
+    pub maker_volume_7d: Decimal,
+    pub account_maker_share_7d: Decimal,
+    pub entity_maker_share_7d: Option<Decimal>,
+    pub entity_id: Option<u64>,
+    pub entity_name: Option<str>,
+}
+priv fn account_stats(n: std.json.DocNode) -> AccountStats fails { Error } {
+    AccountStats {
+        volume_7d: amount(required(n, "volume_7d")?)?,
+        taker_volume_7d: amount(required(n, "taker_volume_7d")?)?,
+        maker_volume_7d: amount(required(n, "maker_volume_7d")?)?,
+        account_maker_share_7d: amount(required(n, "account_maker_share_7d")?)?,
+        entity_maker_share_7d: perps_optional_decimal(n, "entity_maker_share_7d")?,
+        entity_id: optional_uint(n, "entity_id")?,
+        entity_name: optional(n, "entity_name")?,
+    }
+}
+
+pub struct PerpsPosition {
+    pub instrument_id: u64,
+    pub symbol: str,
+    pub size: SignedAmount,
+    pub entry_price: Decimal,
+    pub leverage: u64,
+    pub cross: bool,
+    pub initial_margin: Decimal,
+    pub maintenance_margin: Decimal,
+    pub position_value: SignedAmount,
+    pub liquidation_price: SignedAmount,
+    pub unrealized_pnl: SignedAmount,
+    pub return_on_equity: SignedAmount,
+    pub cumulative_funding: SignedAmount,
+    pub adl_index: u64,
+}
+priv fn perps_position(n: std.json.DocNode) -> PerpsPosition fails { Error } {
+    let row = PerpsPosition {
+        instrument_id: integer(n, "instrument_id")?,
+        symbol: required(n, "symbol")?,
+        size: signed(required(n, "size")?)?,
+        entry_price: amount(required(n, "entry_price")?)?,
+        leverage: integer(n, "leverage")?,
+        cross: boolean(n, "cross")?,
+        initial_margin: amount(required(n, "initial_margin")?)?,
+        maintenance_margin: amount(required(n, "maintenance_margin")?)?,
+        position_value: signed(required(n, "position_value")?)?,
+        liquidation_price: signed(required(n, "liquidation_price")?)?,
+        unrealized_pnl: signed(required(n, "unrealized_pnl")?)?,
+        return_on_equity: signed(required(n, "return_on_equity")?)?,
+        cumulative_funding: signed(required(n, "cumulative_funding")?)?,
+        adl_index: integer(n, "adl_index")?,
+    }
+    if row.leverage == 0 || row.adl_index > 3 { fail .Schema("position leverage or ADL") }
+    row
+}
+
+pub struct MarginSummary {
+    pub total_account_value: SignedAmount,
+    pub available_order_margin: SignedAmount,
+    pub total_initial_margin: Decimal,
+    pub total_maintenance_margin: Decimal,
+    pub total_position_value: SignedAmount,
+}
+priv fn margin_summary(n: std.json.DocNode) -> MarginSummary fails { Error } {
+    MarginSummary {
+        total_account_value: signed(required(n, "total_account_value")?)?,
+        available_order_margin: signed(required(n, "available_order_margin")?)?,
+        total_initial_margin: amount(required(n, "total_initial_margin")?)?,
+        total_maintenance_margin: amount(required(n, "total_maintenance_margin")?)?,
+        total_position_value: signed(required(n, "total_position_value")?)?,
+    }
+}
+
+pub struct PerpsPortfolio {
+    pub positions: Vec<PerpsPosition>, pub margin: MarginSummary, pub withdrawable: SignedAmount,
+    pub in_liquidation: bool, pub fee_tier: u64, pub timestamp_ms: u64,
+}
+priv fn perps_portfolio(n: std.json.DocNode) -> PerpsPortfolio fails { Error } {
+    PerpsPortfolio {
+        positions: collect(field(n, "positions")?, { p => try perps_position(p) })?,
+        margin: margin_summary(field(n, "margin")?)?, withdrawable: signed(required(n, "withdrawable")?)?,
+        in_liquidation: boolean(n, "in_liquidation")?, fee_tier: integer(n, "fee_tier")?, timestamp_ms: integer(n, "timestamp")?,
+    }
+}
+pub struct FundingPayment {
+    pub id: u64,
+    pub instrument_id: u64,
+    pub size: SignedAmount,
+    pub funding_rate: SignedAmount,
+    pub funding_asset: str,
+    pub funding: SignedAmount,
+    pub timestamp_ms: u64,
+}
+priv fn funding_payment(n: std.json.DocNode, stream: bool) -> FundingPayment fails { Error } {
+    FundingPayment {
+        id: integer(n, "id")?,
+        instrument_id: integer(n, if stream { "iid" } else { "instrument_id" })?,
+        size: signed(required(n, if stream { "sz" } else { "size" })?)?,
+        funding_rate: signed(required(n, if stream { "fr" } else { "funding_rate" })?)?,
+        funding_asset: required(n, if stream { "fua" } else { "funding_asset" })?,
+        funding: signed(required(n, if stream { "fund" } else { "funding" })?)?,
+        timestamp_ms: integer(n, if stream { "ts" } else { "timestamp" })?,
+    }
+}
+
+@derive(Copy)
+pub struct PerpsAccountConfig {
+    pub instrument_id: u64,
+    pub leverage: u64,
+    pub cross: bool,
+}
+priv fn perps_config(n: std.json.DocNode) -> PerpsAccountConfig fails { Error } {
+    let row = PerpsAccountConfig {
+        instrument_id: integer(n, "instrument_id")?,
+        leverage: integer(n, "leverage")?,
+        cross: boolean(n, "cross")?,
+    }
+    if row.leverage == 0 { fail .Schema("leverage") }
+    row
+}
+
+pub struct InternalTransfer {
+    pub id: u64,
+    pub kind: str,
+    pub asset: str,
+    pub amount: Decimal,
+    pub direction: str,
+    pub counterparty: Address,
+    pub label: Option<str>,
+    pub created_ms: u64,
+}
+priv fn internal_transfer(n: std.json.DocNode) -> InternalTransfer fails { Error } {
+    InternalTransfer {
+        id: integer(n, "transfer_id")?,
+        kind: required(n, "type")?,
+        asset: required(n, "asset")?,
+        amount: amount(required(n, "amount")?)?,
+        direction: required(n, "direction")?,
+        counterparty: address_field(n, "counterparty")?,
+        label: optional(n, "label")?,
+        created_ms: integer(n, "created_timestamp")?,
+    }
+}
+
+pub struct BuilderApproval {
+    pub trader: Address,
+    pub builder: Address,
+    pub max_fee_rate: Decimal,
+    pub version: u64,
+    pub timestamp_ms: u64,
+    pub sequence: u64,
+}
+priv fn builder_approval(n: std.json.DocNode) -> BuilderApproval fails { Error } {
+    let row = BuilderApproval {
+        trader: address_field(n, "trader")?,
+        builder: address_field(n, "builder")?,
+        max_fee_rate: amount(required(n, "max_fee_rate")?)?,
+        version: integer(n, "approval_version")?,
+        timestamp_ms: integer(n, "timestamp")?,
+        sequence: integer(n, "sequence")?,
+    }
+    if row.version == 0 { fail .Schema("approval version") }
+    row
+}
+
+pub struct BuilderEarning {
+    pub id: str,
+    pub trade_id: u64,
+    pub order_id: u64,
+    pub instrument_id: u64,
+    pub trader: Address,
+    pub side: Side,
+    pub price: Decimal,
+    pub quantity: Decimal,
+    pub client_id: Option<ClientOrderId>,
+    pub role: str,
+    pub timestamp_ms: u64,
+    pub sequence: u64,
+    pub notional: Decimal,
+    pub fee_asset: str,
+    pub fee: SignedAmount,
+    pub builder_fee: SignedAmount,
+    pub total_fee: SignedAmount,
+    pub fee_rate: Decimal,
+}
+priv fn builder_earning(n: std.json.DocNode) -> BuilderEarning fails { Error } {
+    BuilderEarning {
+        id: required(n, "earning_id")?,
+        trade_id: integer(n, "trade_id")?,
+        order_id: integer(n, "order_id")?,
+        instrument_id: integer(n, "instrument_id")?,
+        trader: address_field(n, "trader")?,
+        side: if boolean(n, "buy")? { .Buy } else { .Sell },
+        price: amount(required(n, "price")?)?,
+        quantity: amount(required(n, "quantity")?)?,
+        client_id: perps_client_id(n, "client_order_id")?,
+        role: required(n, "side")?,
+        timestamp_ms: integer(n, "timestamp")?,
+        sequence: integer(n, "sequence")?,
+        notional: amount(required(n, "notional")?)?,
+        fee_asset: required(n, "fee_asset")?,
+        fee: signed(required(n, "fee")?)?,
+        builder_fee: signed(required(n, "builder_fee")?)?,
+        total_fee: signed(required(n, "total_fee")?)?,
+        fee_rate: amount(required(n, "fee_rate")?)?,
+    }
+}
+
+pub struct BuilderAsset {
+    pub fee_asset: str,
+    pub fill_count: u64,
+    pub notional: Decimal,
+    pub builder_fee: SignedAmount,
+}
+priv fn builder_asset(n: std.json.DocNode) -> BuilderAsset fails { Error } {
+    BuilderAsset {
+        fee_asset: required(n, "fee_asset")?,
+        fill_count: integer(n, "fill_count")?,
+        notional: amount(required(n, "notional")?)?,
+        builder_fee: signed(required(n, "builder_fee")?)?,
+    }
+}
+
+@derive(Copy)
+pub struct FundingProgress {
+    pub confirmations: u64,
+    pub required_confirmations: u64,
+    pub created_ms: u64,
+    pub confirmed_ms: Option<u64>,
+}
+priv fn funding_progress(n: std.json.DocNode) -> FundingProgress fails { Error } {
+    FundingProgress {
+        confirmations: integer(n, "confirmations")?,
+        required_confirmations: integer(n, "required_confirmations")?,
+        created_ms: integer(n, "created_timestamp")?,
+        confirmed_ms: optional_uint(n, "confirmed_timestamp")?,
+    }
+}
+
+pub struct PerpsDeposit {
+    pub hash: Option<str>, pub asset: str, pub amount: Units, pub status: str,
+    pub from_address: Option<Address>, pub destination: Option<Address>, pub progress: Option<FundingProgress>,
+}
+priv fn perps_deposit(n: std.json.DocNode, stream: bool) -> PerpsDeposit fails { Error } {
+    if !stream && perps_tx_hash(n, "hash")?.is_none() { fail .Schema("deposit hash") }
+    PerpsDeposit {
+        hash: perps_tx_hash(n, "hash")?, asset: required(n, "asset")?, amount: wire_units(n, "amount")?,
+        status: required(n, "status")?, from_address: if stream { .None } else { .Some(address_field(n, "from")?) },
+        destination: if stream { .None } else { .Some(address_field(n, "to")?) },
+        progress: if stream { .None } else { .Some(funding_progress(n)?) },
+    }
+}
+pub struct PerpsWithdrawal {
+    pub id: u64, pub hash: Option<str>, pub asset: str, pub amount: Units, pub status: str,
+    pub fee: Decimal, pub destination: Address, pub progress: Option<FundingProgress>,
+}
+priv fn perps_withdrawal(n: std.json.DocNode, stream: bool) -> PerpsWithdrawal fails { Error } {
+    PerpsWithdrawal {
+        id: integer(n, "withdraw_id")?, hash: perps_tx_hash(n, "hash")?, asset: required(n, "asset")?,
+        amount: wire_units(n, "amount")?, status: required(n, "status")?, fee: amount(required(n, "fee")?)?,
+        destination: address_field(n, "to")?, progress: if stream { .None } else { .Some(funding_progress(n)?) },
+    }
+}

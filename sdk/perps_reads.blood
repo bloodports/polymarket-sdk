@@ -1,0 +1,116 @@
+namespace polymarket
+
+priv fn perps_get(s: PerpsSession, target: str) -> str needs { PerpsReads } fails { Error } {
+    ensure_perps(s)?
+    account_body(PerpsReads.get(target, s.auth)?)?
+}
+priv fn account_endpoint(s: PerpsSession, name: str, q: Query = Query {}) -> str needs { PerpsReads } fails { Error } {
+    perps_get(s, "/v1/account/$name${q.suffix()}")?
+}
+pub fn PerpsSession.fetch_balances(s: PerpsSession) -> Vec<PerpsBalance> needs { PerpsReads } fails { Error } {
+    let doc = document(account_endpoint(s, "balances")?)?
+    collect(doc.root(), { n => try perps_balance(n) })?
+}
+pub fn PerpsSession.fetch_portfolio(s: PerpsSession) -> PerpsPortfolio needs { PerpsReads } fails { Error } {
+    let doc = document(account_endpoint(s, "portfolio")?)?
+    perps_portfolio(doc.root())?
+}
+pub fn PerpsSession.fetch_stats(s: PerpsSession) -> AccountStats needs { PerpsReads } fails { Error } {
+    let doc = document(account_endpoint(s, "stats")?)?
+    account_stats(doc.root())?
+}
+pub fn PerpsSession.fetch_account_config(s: PerpsSession, instrument_id: Option<u64> = .None) -> Vec<PerpsAccountConfig> needs { PerpsReads } fails { Error } {
+    let q = Query {}
+    q.number("instrument_id", instrument_id)
+    let doc = document(account_endpoint(s, "config", q)?)?
+    collect(doc.root(), { n => try perps_config(n) })?
+}
+pub fn PerpsSession.fetch_open_orders(s: PerpsSession, instrument_id: Option<u64> = .None) -> Vec<PerpsOrder> needs { PerpsReads } fails { Error } {
+    let q = Query {}
+    q.number("instrument_id", instrument_id)
+    let doc = document(account_endpoint(s, "open-orders", q)?)?
+    collect(doc.root(), { n => try perps_order(n, false) })?
+}
+pub struct PerpsOrdersQuery {
+    pub order_id: Option<u64> = .None, pub client_id: Option<ClientOrderId> = .None,
+    pub instrument_id: Option<u64> = .None, pub start_ms: Option<u64> = .None, pub end_ms: Option<u64> = .None,
+}
+pub fn PerpsSession.fetch_orders(s: PerpsSession, filter: PerpsOrdersQuery = PerpsOrdersQuery {}) -> Vec<PerpsOrder> needs { PerpsReads } fails { Error } {
+    validate_range(filter.start_ms, filter.end_ms)?
+    let q = Query {}
+    q.number("order_id", filter.order_id)
+    if filter.client_id is .Some(id) { q.add("client_order_id", id.text()) }
+    q.number("instrument_id", filter.instrument_id)
+    q.number("end_timestamp", filter.end_ms)
+    q.number("start_timestamp", filter.start_ms)
+    let doc = document(account_endpoint(s, "orders", q)?)?
+    collect(doc.root(), { n => try perps_order(n, false) })?
+}
+@derive(Copy)
+pub struct AutoCancelStatus { pub deadline_ms: Option<u64>, pub triggered: u64, pub daily_limit: u64, pub next_reset_ms: u64 }
+pub fn PerpsSession.fetch_auto_cancel_status(s: PerpsSession) -> AutoCancelStatus needs { PerpsReads } fails { Error } {
+    let doc = document(account_endpoint(s, "auto-cancel")?)?
+    let n = doc.root()
+    let deadline = integer(n, "deadline")?
+    AutoCancelStatus {
+        deadline_ms: if deadline == 0 { .None } else { .Some(deadline) },
+        triggered: integer(n, "triggered")?, daily_limit: integer(n, "daily_limit")?, next_reset_ms: integer(n, "next_reset")?,
+    }
+}
+pub fn PerpsSession.fetch_twaps(s: PerpsSession) -> Vec<PerpsTwap> needs { PerpsReads } fails { Error } {
+    let doc = document(account_endpoint(s, "twaps")?)?
+    collect(doc.root(), { n => try perps_twap(n) })?
+}
+pub fn PerpsSession.fetch_chases(s: PerpsSession) -> Vec<PerpsChase> needs { PerpsReads } fails { Error } {
+    let doc = document(account_endpoint(s, "chases")?)?
+    collect(doc.root(), { n => try perps_chase(n) })?
+}
+pub fn PerpsSession.fetch_position_snapshots(s: PerpsSession, selection: Selection) -> PositionSnapshots needs { PerpsReads, BatchHttp } fails { Error } {
+    let _ = selection.body(s.auth.proxy)?
+    let doc = document(account_endpoint(s, "credentials")?)?
+    let owner = address_field(doc.root(), "address")?
+    perps_snapshots(owner, selection)?
+}
+
+pub struct PerpsFillsQuery {
+    pub instrument_id: Option<u32> = .None, pub start_ms: Option<u64> = .None, pub end_ms: Option<u64> = .None,
+    pub sort: Option<Direction> = .None, pub cursor: Option<str> = .None,
+}
+pub fn PerpsSession.list_fills(s: PerpsSession, filter: PerpsFillsQuery = PerpsFillsQuery {}) -> Page<PerpsFill> needs { PerpsReads } fails { Error } {
+    validate_range(filter.start_ms, filter.end_ms)?
+    check_cursor(filter.cursor)?
+    let q = Query {}
+    q.number("start_timestamp", filter.start_ms)
+    q.number("end_timestamp", filter.end_ms)
+    if filter.instrument_id is .Some(id) { q.add("instrument_id", "$id") }
+    if filter.sort is .Some(direction) { q.add("sort", std.text.lower(direction.wire())) }
+    q.maybe("cursor", filter.cursor)
+    let doc = document(account_endpoint(s, "fills", q)?)?
+    let n = doc.root()
+    let items = collect(field(n, "data")?, { v => try perps_fill(v, false) })?
+    let next: Option<str> = .None
+    if boolean(n, "more")? && !items.is_empty() {
+        next = .Some("${items[items.len() - 1].trade_id}")
+        if next == filter.cursor { fail .Pagination("repeated trade id") }
+    }
+    Page { items, next }
+}
+pub fn PerpsSession.list_notifications(s: PerpsSession, filter: NoticeQuery = NoticeQuery {}) -> NoticePage needs { PerpsReads } fails { Error } {
+    if filter.limit == .Some(0) { fail .Invalid("notification limit") }
+    check_cursor(filter.cursor)?
+    let q = Query {}
+    q.maybe("cursor", filter.cursor)
+    q.number("limit", filter.limit)
+    q.number("since_seq", filter.since_seq)
+    NoticePage.decode(perps_get(s, "/v1/account/notifications${q.suffix()}")?, filter)?
+}
+pub fn PerpsSession.fetch_unread_notifications_count(s: PerpsSession) -> u64 needs { PerpsReads } fails { Error } {
+    let doc = document(perps_get(s, "/v1/account/notifications?limit=1")?)?
+    integer(doc.root(), "unread")?
+}
+pub fn PerpsSession.mark_notifications_read(s: PerpsSession, notices: ReadNotices) needs { PerpsWrites } fails { Error } {
+    ensure_perps(s)?
+    let payload = std.Redacted.new(notices.payload()?)
+    let r = PerpsWrites.send(.Post, "/v1/account/notifications/read", payload, s.auth)?
+    perps_ok(account_body(move r)?)?
+}

@@ -1,0 +1,160 @@
+namespace polymarket
+
+pub struct TriggerInfo {
+    pub kind: str,
+    pub scope: str,
+    pub trigger_price: Decimal,
+    pub parent_id: Option<u64>,
+    pub armed_quantity: Option<Decimal>,
+    pub slip_bps: Option<u64>,
+    pub trail_bps: Option<u64>,
+    pub activation: Option<Decimal>,
+    pub trail_anchor: Option<Decimal>,
+    pub trail_active: Option<bool>,
+}
+priv fn decode_trigger(n: std.json.DocNode) -> TriggerInfo fails { Error } {
+    TriggerInfo {
+        kind: required(n, "kind")?,
+        scope: required(n, "scope")?,
+        trigger_price: amount(required(n, "trp")?)?,
+        parent_id: optional_uint(n, "parent_oid")?,
+        armed_quantity: perps_optional_decimal(n, "armed_qty")?,
+        slip_bps: optional_uint(n, "slip_bps")?,
+        trail_bps: optional_uint(n, "trail_bps")?,
+        activation: perps_optional_decimal(n, "act")?,
+        trail_anchor: perps_optional_decimal(n, "trail_anchor")?,
+        trail_active: flag(n, "trail_active")?,
+    }
+}
+
+priv fn trigger_info(n: std.json.DocNode) -> Option<TriggerInfo> fails { Error } {
+    let .Some(v) = n.get("tpsl") else { return .None }
+    if v.is_null() { return .None }
+    .Some(decode_trigger(v)?)
+}
+priv fn parse_perps_builder(n: std.json.DocNode) -> Option<PerpsBuilderTerms> fails { Error } {
+    let .Some(v) = n.get("builder") else { return .None }
+    .Some(PerpsBuilderTerms { address: address_field(v, "address")?, fee_rate: amount(required(v, "fee_rate")?)? })
+}
+pub struct PerpsOrder {
+    pub id: u64,
+    pub instrument_id: u64,
+    pub side: Side,
+    pub price: Decimal,
+    pub quantity: Decimal,
+    pub tif: str,
+    pub post_only: bool,
+    pub reduce_only: bool,
+    pub status: str,
+    pub resting: Decimal,
+    pub filled: Decimal,
+    pub created_ms: u64,
+    pub updated_ms: u64,
+    pub client_id: Option<str>,
+    pub chase_id: Option<u64>,
+    pub trigger: Option<TriggerInfo>,
+    pub builder: Option<PerpsBuilderTerms>,
+}
+priv fn perps_order(n: std.json.DocNode, stream: bool) -> PerpsOrder fails { Error } {
+    PerpsOrder {
+        id: integer(n, if stream { "oid" } else { "order_id" })?,
+        instrument_id: integer(n, if stream { "iid" } else { "instrument_id" })?,
+        side: if boolean(n, "buy")? { .Buy } else { .Sell },
+        price: amount(required(n, if stream { "p" } else { "price" })?)?,
+        quantity: amount(required(n, if stream { "qty" } else { "quantity" })?)?,
+        tif: required(n, "tif")?,
+        post_only: boolean(n, if stream { "po" } else { "post_only" })?,
+        reduce_only: boolean(n, "ro")?,
+        status: required(n, "status")?,
+        resting: amount(required(n, if stream { "rest" } else { "resting_quantity" })?)?,
+        filled: amount(required(n, if stream { "fill" } else { "filled_quantity" })?)?,
+        created_ms: integer(n, if stream { "cts" } else { "created_timestamp" })?,
+        updated_ms: integer(n, if stream { "uts" } else { "updated_timestamp" })?,
+        client_id: optional(n, if stream { "coid" } else { "client_order_id" })?,
+        chase_id: optional_uint(n, "chid")?,
+        trigger: trigger_info(n)?,
+        builder: parse_perps_builder(n)?,
+    }
+}
+
+pub struct LiquidationDetails {
+    pub liquidated_user: Option<str>,
+    pub mark: SignedAmount,
+    pub method: str,
+}
+priv fn decode_liquidation(n: std.json.DocNode) -> LiquidationDetails fails { Error } {
+    LiquidationDetails {
+        liquidated_user: optional(n, "liquidated_user")?,
+        mark: signed(required(n, "mark")?)?,
+        method: required(n, "method")?,
+    }
+}
+
+priv fn liquidation_details(n: std.json.DocNode) -> Option<LiquidationDetails> fails { Error } {
+    let .Some(v) = n.get("liquidation_details") else { return .None }
+    .Some(decode_liquidation(v)?)
+}
+
+/// Exact addition for maker rebates and positive fees. Reject any scale or
+/// coefficient that cannot be represented in the uint256 intermediate.
+pub fn SignedAmount.plus(a: SignedAmount, b: SignedAmount) -> SignedAmount fails { Error } {
+    let scale = std.num.max(a.magnitude.scale(), b.magnitude.scale())
+    let x = scaled(a.magnitude, scale, false)?
+    let y = scaled(b.magnitude, scale, false)?
+    let negative = if x >= y { a.negative } else { b.negative }
+    let raw = if a.negative == b.negative { add(x, y)? }
+        else if x >= y { x.checked_sub(y) catch { _ => fail .Precision } }
+        else { y.checked_sub(x) catch { _ => fail .Precision } }
+    let value = Units { value: raw }
+    SignedAmount { negative: negative && !value.is_zero(), magnitude: Decimal.parse(value.decimal(scale)?.normalized())? }
+}
+
+pub struct PerpsFill {
+    pub trade_id: u64, pub order_id: u64, pub instrument_id: u64, pub side: PerpsSide,
+    pub settlement: bool, pub price: Decimal, pub quantity: Decimal, pub taker: bool,
+    pub fee: SignedAmount, pub builder_fee: SignedAmount, pub total_fee: SignedAmount,
+    pub builder: Option<PerpsBuilderTerms>, pub fee_asset: str, pub previous_size: SignedAmount,
+    pub previous_entry_price: Decimal, pub pnl: SignedAmount, pub liquidation: bool, pub adl: bool,
+    pub details: Option<LiquidationDetails>, pub timestamp_ms: u64, pub hash: Option<str>, pub client_id: Option<str>,
+}
+priv fn perps_fill(n: std.json.DocNode, stream: bool) -> PerpsFill fails { Error } {
+    let fee = signed(required(n, "fee")?)?
+    let builder_fee = signed(optional(n, "builder_fee")? ?? "0")?
+    let total_fee = match optional_signed(n, "total_fee")? {
+        .Some(total) => total.clone(),
+        .None => fee.plus(builder_fee)?,
+    }
+    PerpsFill {
+        trade_id: integer(n, if stream { "tid" } else { "trade_id" })?,
+        order_id: integer(n, if stream { "oid" } else { "order_id" })?,
+        instrument_id: integer(n, if stream { "iid" } else { "instrument_id" })?, side: perps_side(required(n, "side")?),
+        settlement: flag(n, "settlement")? ?? false, price: amount(required(n, if stream { "p" } else { "price" })?)?,
+        quantity: amount(required(n, if stream { "qty" } else { "quantity" })?)?, taker: boolean(n, "taker")?,
+        fee, builder_fee, total_fee, builder: parse_perps_builder(n)?,
+        fee_asset: required(n, if stream { "fea" } else { "fee_asset" })?,
+        previous_size: signed(required(n, if stream { "psz" } else { "previous_size" })?)?,
+        previous_entry_price: amount(required(n, if stream { "pep" } else { "previous_entry_price" })?)?,
+        pnl: signed(required(n, "pnl")?)?, liquidation: boolean(n, if stream { "liq" } else { "liquidation" })?,
+        adl: boolean(n, "adl")?, details: liquidation_details(n)?,
+        timestamp_ms: integer(n, if stream { "ts" } else { "timestamp" })?,
+        hash: perps_tx_hash(n, "hash")?, client_id: optional(n, "coid")?,
+    }
+}
+pub struct OrderAck {
+    pub order_id: Option<u64>, pub client_id: Option<ClientOrderId>, pub builder: Option<PerpsBuilderTerms>,
+    pub error: Option<str>,
+}
+priv fn ack_error(n: std.json.DocNode) -> Option<str> fails { Error } {
+    match wire_string(n, "status")? {
+        "ok" => .None,
+        "err" => .Some(optional(n, "error")? ?? "Perps command was rejected."),
+        _ => fail .Schema("unknown command acknowledgement"),
+    }
+}
+priv fn order_ack(n: std.json.DocNode, cancellation: bool) -> OrderAck fails { Error } {
+    let error = ack_error(n)?
+    let order_id = optional_uint(n, "oid")?
+    if !cancellation && error.is_none() && order_id.is_none() { fail .Schema("order ack without id") }
+    if cancellation && error.is_some() && optional(n, "error")?.is_none() { fail .Schema("cancellation error") }
+    OrderAck { order_id, error, client_id: perps_client_id(n, "coid")?, builder: parse_perps_builder(n)? }
+}

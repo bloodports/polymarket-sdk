@@ -1,0 +1,102 @@
+namespace polymarket
+
+// Public synthetic identities only. Scripted messages exercise the real
+// session loop, including data arriving between a send and its response.
+priv fn synthetic_perps() -> PerpsCredentials fails { Error } {
+    PerpsCredentials { proxy: demo_account(1)?, secret: std.Redacted.new("stub only"), expires_at: 1700100000 }
+}
+priv const FAKE_BALANCE: str = r#"{"asset":"USDC","balance":"100.00000000000000001","value":"98.700"}"#
+priv const AUTH_OK: str = r#"{"id":1,"data":{"status":"ok"}}"#
+priv const SUB_OK: str = r#"{"id":2,"data":[{"status":"ok"}]}"#
+priv const AUTH_SENT: str = r#""secret":"stub only""#
+priv const SUB_SENT: str = r#""chs":["balances","portfolio","orders","fills","funding","deposits","withdrawals","notifications","tpsl"]"#
+priv fn event_frame(channel: str, sequence: u64, data: str) -> str {
+    "{\"ch\":\"$channel\",\"sq\":$sequence,\"ets\":0,\"ts\":7,\"data\":$data}"
+}
+priv layer PerpsScript(incoming: Vec<str>, expected: Vec<str>): SessionSocket, SocketStats {
+    let count: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    let reads: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    let closed: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn sends() -> u64 { count.load(.SeqCst) }
+    fn closes() -> u64 { closed.load(.SeqCst) }
+    fn open(channel: Channel) -> u64 fails { Error } {
+        if channel != .Perps { fail .Transport("unexpected channel") }
+        1 + closed.load(.SeqCst)
+    }
+    fn close(id: u64) { let _ = closed.fetch_add(1, .SeqCst) }
+    fn send(id: u64, payload: std.Redacted<str>) fails { Error } {
+        let i = count.fetch_add(1, .SeqCst)
+        let doc = document(payload.expose())?
+        if integer(doc.root(), "id")? != i + 1 && integer(doc.root(), "id")? != 0 { fail .Schema("request id") }
+        if i >= expected.len() || !payload.expose().contains(expected[i]) { fail .Schema("unexpected request") }
+    }
+    fn receive(id: u64, timeout_ms: u64) -> Option<str> fails { Error } {
+        let i = reads.fetch_add(1, .SeqCst)
+        if i >= incoming.len() || incoming[i] == "timeout" { return .None }
+        if incoming[i] == "eof" { fail .Transport("disconnected") }
+        .Some(incoming[i].clone())
+    }
+}
+test "perps session authenticates once and surfaces sequence gaps and resync" {
+    let frames: Vec<str> = [
+        AUTH_OK.clone(), event_frame("balances", 1, FAKE_BALANCE), SUB_OK.clone(),
+        r#"{"id":3,"data":{"status":"err","error":"not_enabled"}}"#,
+        event_frame("balances", 4, FAKE_BALANCE), event_frame("builderFills", 3, "[]"),
+        event_frame("builderFills", 33, "[]"), r#"{"ch":"notifications","ts":22,"ets":18,"sq":33,"type":"resync"}"#,
+        event_frame("tpsl::14", 12, r#"{"oid":5,"st":"armed"}"#),
+    ]
+    let sent: Vec<str> = [AUTH_SENT.clone(), SUB_SENT.clone(), r#""chs":["builderFills"]"#, r#""type":"ping""#]
+    provide { PerpsScript(frames, sent), PerpsAccountStub, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.Tasks.Deterministic } {
+        let s = open_perps_session(137, synthetic_perps()?, builder_fills: true)?
+        s.connect()?
+        assert !s.closed() && s.credentials().proxy == demo_account(1)?
+        let .Some(.Update(meta, .Balance(b))) = s.next()? else { fail Error.Schema("balance") }
+        assert meta.event_ms.is_none() && b.balance.text() == "100.00000000000000001"
+        assert s.next()? is .Some(.BuilderFillsUnavailable)
+        assert s.next()? is .Some(.SequenceGap { channel: "balances", previous: 1, current: 4 })
+        assert s.next()? is .Some(.Update(_, .Balance(_)))
+        assert s.next()? is .Some(.Update(_, .BuilderFills(_)))
+        assert s.next()? is .Some(.Update(_, .BuilderFills(_)))
+        let .Some(.ServerResync(resync)) = s.next()? else { fail Error.Schema("resync") }
+        assert resync.sequence == 33 && resync.event_ms == .Some(18)
+        assert s.next()? is .Some(.Update(_, .Trigger { order_id: 5, status: "armed", .. }))
+        std.sys.Clock.TestControl.advance(std.time.seconds(25))
+        assert s.next(100)?.is_none()
+        assert SocketStats.sends() == 4 && s.dropped_events() == 0
+        s.close()
+        s.close()
+        assert s.closed() && SocketStats.closes() == 1
+        assert (try s.next()) is .Err(.Transport(_))
+        assert (try s.fetch_portfolio()) is .Err(.Transport(_))
+    }
+}
+test "perps session bounds its queue and authenticates a fresh socket after EOF" {
+    let frames: Vec<str> = [
+        AUTH_OK.clone(), event_frame("balances", 1, FAKE_BALANCE), event_frame("balances", 2, FAKE_BALANCE), SUB_OK.clone(),
+        "eof", r#"{"id":3,"data":{"status":"ok"}}"#, r#"{"id":4,"data":{"status":"ok"}}"#,
+        event_frame("balances", 70, FAKE_BALANCE),
+    ]
+    let sent: Vec<str> = [AUTH_SENT.clone(), SUB_SENT.clone(), AUTH_SENT.clone(), SUB_SENT.clone()]
+    provide { PerpsScript(frames, sent), PerpsAccountStub, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.Tasks.Deterministic } {
+        let s = open_perps_session(137, synthetic_perps()?, capacity: 1)?
+        defer s.close()
+        assert s.dropped_events() == 1
+        let .Some(.Update(info, _)) = s.next()? else { fail Error.Schema("queue") }
+        assert info.sequence == 2
+        assert s.next()? is .Some(.Reconnect)
+        assert SocketStats.sends() == 4 && SocketStats.closes() == 1
+        assert s.next()? is .Some(.Update(_, .Balance(_)))
+    }
+}
+test "perps session rejects malformed or refused authentication and cleans up" {
+    for msg in [r#"{"id":1,"data":{"status":"err","error":"redact me"}}"#, "timeout", "malformed"] {
+        provide { PerpsScript([msg.clone()], [AUTH_SENT.clone()]), PerpsAccountStub, std.sys.Clock.Test } {
+            let opened = try open_perps_session(137, synthetic_perps()?)
+            if msg == "timeout" { assert opened is .Err(.Timeout(_)) }
+            else if msg == "malformed" { assert opened is .Err(.Schema(_)) }
+            else { assert opened is .Err(.PerpsRejected(.Other)) }
+            assert SocketStats.closes() == 1
+        }
+    }
+    assert (try PerpsSession.new(137, synthetic_perps()?, capacity: 0)) is .Err(.Invalid(_))
+}

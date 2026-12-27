@@ -1,0 +1,132 @@
+namespace polymarket
+
+priv layer PerpsAccountStub: PerpsReads, PerpsWrites {
+    fn get(target: str, auth: PerpsCredentials) -> Response fails { Error } {
+        if auth.secret.expose() != "stub only" { fail .Signing }
+        let body = match target {
+            "/v1/account/balances" => r#"[{"asset":"USDC","balance":"100.00000000000000001","value":"98.700"}]"#,
+            "/v1/account/portfolio" => r#"{"positions":[{"instrument_id":7,"symbol":"BTC","size":"-3.0","entry_price":"90","leverage":4,"cross":false,"initial_margin":"80","maintenance_margin":"30","position_value":"-270","liquidation_price":"110","unrealized_pnl":"-0.1234","return_on_equity":"-0.01","cumulative_funding":"-5","adl_index":3}],"margin":{"total_account_value":"120","available_order_margin":"40","total_initial_margin":"80","total_maintenance_margin":"30","total_position_value":"270"},"withdrawable":"35","in_liquidation":false,"fee_tier":2,"timestamp":800}"#,
+            "/v1/account/stats" => r#"{"volume_7d":"10000","taker_volume_7d":"8000","maker_volume_7d":"2000","account_maker_share_7d":"0.005","entity_id":21}"#,
+            "/v1/account/config?instrument_id=7" => r#"[{"instrument_id":7,"leverage":2,"cross":true}]"#,
+            "/v1/account/open-orders?instrument_id=7" => r#"[{"order_id":21,"instrument_id":7,"buy":true,"price":"70.1","quantity":"2.30","tif":"gtc","post_only":false,"ro":true,"status":"future","resting_quantity":"1.0","filled_quantity":"1.30","created_timestamp":9,"updated_timestamp":10,"tpsl":{"kind":"sl","scope":"position","trp":"70","trail_active":false},"builder":{"address":"0x0000000000000000000000000000000000000002","fee_rate":"0.001"}}]"#,
+            "/v1/account/orders?order_id=21&end_timestamp=22&start_timestamp=8" => r#"[{"order_id":21,"instrument_id":7,"buy":true,"price":"70.1","quantity":"2.30","tif":"gtc","post_only":false,"ro":true,"status":"future","resting_quantity":"1.0","filled_quantity":"1.30","created_timestamp":9,"updated_timestamp":10,"tpsl":{"kind":"sl","scope":"position","trp":"70","trail_active":false},"builder":{"address":"0x0000000000000000000000000000000000000002","fee_rate":"0.001"}}]"#,
+            "/v1/account/auto-cancel" => r#"{"deadline":0,"triggered":3,"daily_limit":10,"next_reset":800}"#,
+            "/v1/account/twaps" => r#"[{"twid":20,"iid":7,"buy":false,"qty":"30","fill":"3","dur":300000,"ivl":30000,"rnd":true,"slip_bps":200,"min_px":"10","max_px":"20","ro":false,"st":"active","slices":1,"slice_count":10,"sts":1,"ets":300001,"cts":1}]"#,
+            "/v1/account/chases" => r#"[{"chid":50,"iid":7,"buy":false,"qty":"20","fill":"0","lim":"9","max_dist":"1","max_dist_bps":50,"po":true,"ro":false,"reference_price":"14","reprices":2,"post_only_rejections":0,"cts":2}]"#,
+            "/v1/account/credentials" => r#"{"address":"0x0000000000000000000000000000000000000001"}"#,
+            "/v1/account/fills?start_timestamp=2&end_timestamp=22&instrument_id=7&sort=desc" => r#"{"data":[{"trade_id":"18446744073709551615","order_id":21,"instrument_id":7,"side":"long","price":"65","quantity":"1","taker":false,"fee":"-0.000000000000000029","builder_fee":"0.000000000000000001","fee_asset":"USDC","previous_size":"-4","previous_entry_price":"90","pnl":"25","liquidation":true,"adl":false,"liquidation_details":{"mark":"65.0001","method":"market"},"timestamp":16,"hash":"0x"}],"more":true}"#,
+            "/v1/account/notifications?limit=2&since_seq=80" => r#"{"items":[{"ts":42,"read_at":null,"notification":{"type":"liquidation_warning","id":"01950000-1234-7123-8123-000000000001","margin_type":"cross","mark_price":"80000.123","affected_instruments":[1,3],"instrument_id":null}},{"notification":{"type":"future"}}],"unread":2,"durable_source_seq":87,"has_more":true,"next_cursor":"nxt"}"#,
+            "/v1/account/notifications?limit=1" => r#"{"unread":2}"#,
+            "/v1/account/builder-approvals?builder=0x0000000000000000000000000000000000000002" => r#"{"data":[{"trader":"0x0000000000000000000000000000000000000001","builder":"0x0000000000000000000000000000000000000002","max_fee_rate":"0.001","approval_version":4,"timestamp":8,"sequence":9}]}"#,
+            "/v1/info/builder?address=0x0000000000000000000000000000000000000002" => r#"{"address":"0x0000000000000000000000000000000000000002","registered":true,"enabled":true,"admission_enabled":true,"max_fee_rate":"0.0008"}"#,
+            "/v1/account/builder-earnings?start_timestamp=0&end_timestamp=500&as_of_sequence=99" => r#"{"start_timestamp":0,"end_timestamp":500,"as_of_sequence":99,"data":[{"earning_id":"earn-1","trade_id":2,"order_id":5,"instrument_id":7,"trader":"0x0000000000000000000000000000000000000001","buy":false,"price":"80000","quantity":"0.01","side":"maker","timestamp":50,"sequence":97,"notional":"800","fee_asset":"USDC","fee":"-0.01","builder_fee":"0.02","total_fee":"0.01","fee_rate":"0.000025"}],"more":true,"cursor":"A/B="}"#,
+            "/v1/account/builder-earnings?cursor=A%2FB%3D" => r#"{"start_timestamp":0,"end_timestamp":500,"as_of_sequence":99,"data":[],"more":false}"#,
+            "/v1/account/builder-earnings-summary" => r#"{"start_timestamp":0,"end_timestamp":500,"as_of_sequence":99,"data":[{"fee_asset":"USDC","fill_count":1,"notional":"800","builder_fee":"0.02"}],"trader_count":1,"active_approval_count":4}"#,
+            _ => fail .Transport(target.clone()),
+        }
+        Response { status: 200, body }
+    }
+    fn send(method: Method, path: str, body: std.Redacted<str>, auth: PerpsCredentials) -> Response fails { Error } {
+        if method != .Post || auth.proxy != demo_account(1)? { fail .Signing }
+        if path == "/v1/account/notifications/read" {
+            if body.expose() != r#"{"ids":["abc","def"]}"# { fail .Schema("receipt payload") }
+            return Response { status: 200, body: r#"{"status":"ok"}"# }
+        }
+        if path != "/v1/account/builder-approvals" { fail .Transport("path") }
+        let doc = document(body.expose())?
+        let op = field(doc.root(), "op")?
+        let args = field(op, "args")?
+        if required(op, "type")? != "approveBuilder" || integer(args, "approval_version")? != 5 { fail .Signing }
+        if required(args, "builder")? != demo_account(2)?.text() { fail .Signing }
+        let reply = match required(args, "max_fee_rate")? {
+            "0" => r#"{"trader":"0x0000000000000000000000000000000000000001","builder":"0x0000000000000000000000000000000000000002","max_fee_rate":"0","approval_version":5,"timestamp":8,"sequence":9}"#,
+            "0.0003" => r#"{"trader":"0x0000000000000000000000000000000000000001","builder":"0x0000000000000000000000000000000000000002","max_fee_rate":"0.0003","approval_version":5,"timestamp":8,"sequence":9}"#,
+            _ => fail .Signing,
+        }
+        Response { status: 200, body: reply }
+    }
+}
+
+test "perps private account reads preserve position risk and schedule metadata" {
+    provide { PerpsAccountStub, SnapshotsStub } {
+        let s = PerpsSession.new(137, synthetic_perps()?)?
+        assert s.fetch_balances()?[0].value.text() == "98.700"
+        let portfolio = s.fetch_portfolio()?
+        assert portfolio.margin.available_order_margin.text() == "40"
+        assert portfolio.positions[0].size.text() == "-3.0" && portfolio.positions[0].adl_index == 3
+        assert s.fetch_stats()?.entity_id == .Some(21)
+        assert s.fetch_account_config(.Some(7))?[0].leverage == 2
+        let status = s.fetch_auto_cancel_status()?
+        assert status.deadline_ms.is_none() && status.triggered == 3 && status.daily_limit == 10
+        assert s.fetch_twaps()?[0].interval_ms == 30000
+        assert s.fetch_chases()?[0].reprices == 2
+        let item = SnapshotFill { instrument_id: 7, trade_id: std.u64.MAX, timestamp_ms: 1234 }
+        let snapshots = s.fetch_position_snapshots(active: [0, 1], history: [item])?
+        assert snapshots.history[0].trade_id == .Some(std.u64.MAX)
+    }
+}
+test "perps private orders and fills preserve unknown status, triggers, large cursors and exact rebates" {
+    provide { PerpsAccountStub } {
+        let s = PerpsSession.new(137, synthetic_perps()?)?
+        let open = s.fetch_open_orders(.Some(7))?
+        assert open[0].id == 21 && open[0].status == "future"
+        let orders = s.fetch_orders(order_id: .Some(21), start_ms: .Some(8), end_ms: .Some(22))?
+        let .Some(trigger) = orders[0].trigger else { fail Error.Schema("trigger") }
+        assert trigger.trigger_price.text() == "70" && trigger.trail_active == .Some(false)
+        let page = s.list_fills(instrument_id: .Some(7), start_ms: .Some(2), end_ms: .Some(22), sort: .Some(.Descending))?
+        assert page.next == .Some("18446744073709551615") && page.items[0].trade_id == std.u64.MAX
+        assert page.items[0].total_fee.text() == "-0.000000000000000028"
+        assert page.items[0].details.is_some() && page.items[0].hash.is_none()
+        assert signed("-1.20")?.plus(signed("1.2")?)?.text() == "0"
+        assert signed("1.05")?.plus(signed("-1.1")?)?.text() == "-0.05"
+        assert signed("-0.4")?.plus(signed("-0.20")?)?.text() == "-0.6"
+        assert (try s.list_fills(cursor: .Some(""))) is .Err(.Invalid(_))
+    }
+}
+test "perps notifications backfill from the durable sequence and mark receipts" {
+    provide { PerpsAccountStub } {
+        let s = PerpsSession.new(137, synthetic_perps()?)?
+        let page = s.list_notifications(limit: .Some(2), since_seq: .Some(80))?
+        assert page.skipped_unknown == 1 && page.items.len() == 1 && page.durable_source_seq == 87
+        assert page.items[0].read_ms.is_none() && page.items[0].notification.notice is .CrossWarning { .. }
+        let .Some(q) = page.next else { fail Error.Schema("resume") }
+        assert q.cursor == .Some("nxt") && q.limit == .Some(2) && q.since_seq == .Some(80)
+        assert s.fetch_unread_notifications_count()? == 2
+        s.mark_notifications_read(.Ids(["abc", "def"]))?
+        let through = ReadNotices.Through { id: "abc", timestamp_ms: 42 }
+        assert through.payload()? == r#"{"before":"eyJ0cyI6NDIsImlkIjoiYWJjIn0"}"#
+        assert (try s.mark_notifications_read(.Ids([]))) is .Err(.Invalid(_))
+    }
+}
+test "perps builder receipts pin the report window and use only the continuation cursor" {
+    provide { PerpsAccountStub } {
+        let s = PerpsSession.new(137, synthetic_perps()?)?
+        let summary = s.fetch_builder_earnings_summary()?
+        assert summary.assets[0].builder_fee.text() == "0.02"
+        let filter = PerpsEarningsFilter { start_ms: .Some(0), end_ms: .Some(500), as_of_sequence: .Some(99) }
+        let p = s.list_builder_earnings(filter)?
+        assert p.snapshot.as_of_sequence == summary.snapshot.as_of_sequence
+        assert p.items[0].trade_id == 2 && p.items[0].side == .Sell
+        let last = s.list_builder_earnings(filter, p.next)?
+        assert last.items.is_empty() && last.next.is_none()
+        let wide = PerpsEarningsFilter { start_ms: .Some(0), end_ms: .Some(7776000001) }
+        assert (try s.list_builder_earnings(wide)) is .Err(.Invalid(_))
+    }
+}
+test "perps builder attribution takes the lower cap then updates approval version and revokes" {
+    provide { PerpsScript([AUTH_OK.clone(), SUB_OK.clone()], [AUTH_SENT.clone(), SUB_SENT.clone()]), PerpsAccountStub, std.sys.Clock.Test, std.sys.Random.Fixed, BloodKeccak, ProxySigner } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        let s = open_perps_session(137, synthetic_perps()?, builder: .Resolve(demo_account(2)?))?
+        defer s.close()
+        let .Some(terms) = s.builder_attribution() else { fail Error.Schema("terms") }
+        assert terms.fee_rate.text() == "0.0008"
+        assert s.fetch_builder_approvals(.Some(terms.address.clone()))?[0].version == 4
+        let owner = demo_account(1)?
+        let approval = s.approve_builder_fee(owner, amount("0.0003")?)?
+        let .Some(updated) = s.builder_attribution() else { fail Error.Schema("updated") }
+        assert approval.version == 5 && updated.fee_rate.text() == "0.0003"
+        assert s.revoke_builder_fee(owner)?.max_fee_rate.text() == "0"
+        assert s.builder_attribution().is_none()
+        assert (try s.revoke_builder_fee(owner)) is .Err(.Invalid(_))
+    }
+}

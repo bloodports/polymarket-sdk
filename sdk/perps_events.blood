@@ -1,0 +1,71 @@
+namespace polymarket
+
+pub struct PerpsEventInfo {
+    pub channel: str, pub sequence: u64, pub timestamp_ms: u64, pub event_ms: Option<u64>,
+}
+pub enum PerpsUpdate {
+    Balance(PerpsBalance), Portfolio(PerpsPortfolio), Order(PerpsOrder), Fills(Vec<PerpsFill>),
+    BuilderFills(Vec<BuilderEarning>), Funding(FundingPayment), Deposit(PerpsDeposit),
+    Withdrawal(PerpsWithdrawal), Notification(PerpsNotification),
+    Trigger { order_id: u64, status: str, reason: Option<str> },
+}
+pub enum PerpsEvent {
+    Update(PerpsEventInfo, PerpsUpdate), Reconnect, BuilderFillsUnavailable,
+    SequenceGap { channel: str, previous: u64, current: u64 },
+    ServerResync(PerpsEventInfo),
+}
+priv fn event_info(n: std.json.DocNode) -> PerpsEventInfo fails { Error } {
+    let horizon = integer(n, "ets")?
+    PerpsEventInfo {
+        channel: wire_string(n, "ch")?, sequence: integer(n, "sq")?, timestamp_ms: integer(n, "ts")?,
+        event_ms: if horizon == 0 { .None } else { .Some(horizon) },
+    }
+}
+priv fn private_update(n: std.json.DocNode, ch: str) -> Option<PerpsUpdate> fails { Error } {
+    let .Some(v) = n.get("data") else { return .None }
+    let u: PerpsUpdate = match ch {
+        "balances" => .Balance(perps_balance(v)?),
+        "portfolio" => .Portfolio(perps_portfolio(v)?),
+        "orders" => .Order(perps_order(v, true)?),
+        "fills" => .Fills(collect(v, { f => try perps_fill(f, true) })?),
+        "builderFills" => .BuilderFills(collect(v, { f => try builder_earning(f) })?),
+        "funding" => .Funding(funding_payment(v, true)?),
+        "deposits" => .Deposit(perps_deposit(v, true)?),
+        "withdrawals" => .Withdrawal(perps_withdrawal(v, true)?),
+        "notifications" => {
+            let .Some(parsed) = perps_notice(v)? else { return .None }
+            .Notification(parsed.clone())
+        },
+        _ => {
+            if !ch.starts_with("tpsl::") || !digits(ch[6..ch.len()]) { return .None }
+            .Trigger { order_id: integer(v, "oid")?, status: required(v, "st")?, reason: optional(v, "reason")? }
+        },
+    }
+    .Some(u)
+}
+pub fn PerpsEvent.decode(text: str) -> Option<PerpsEvent> fails { Error } {
+    let doc = document(text)?
+    let n = doc.root()
+    let .Some(ch) = optional(n, "ch")? else { return .None }
+    if ch == "notifications" && optional(n, "type")? == .Some("resync") {
+        return .Some(.ServerResync(event_info(n)?))
+    }
+    let .Some(u) = private_update(n, ch)? else { return .None }
+    .Some(.Update(event_info(n)?, u.clone()))
+}
+priv struct ChannelSequence { name: str, last: u64 }
+/// Sequence indices are per channel. Notifications and builder fills share
+/// sparse engine sequences, so only explicit server resync applies there.
+priv fn sequence_gap(mut states: Vec<ChannelSequence>, ch: str, seq: u64) -> Option<u64> {
+    if ch == "notifications" || ch == "builderFills" { return .None }
+    for i in 0..states.len() {
+        if states[i].name == ch {
+            let previous = states[i].last
+            states[i].last = seq
+            if seq <= previous || seq - previous != 1 { return .Some(previous) }
+            return .None
+        }
+    }
+    states.push(ChannelSequence { name: ch.clone(), last: seq })
+    .None
+}
