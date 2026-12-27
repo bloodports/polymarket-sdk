@@ -11,6 +11,7 @@ pub struct Book {
     pub tick_size: Price,
     pub neg_risk: bool,
     pub last_trade: Option<Price>,
+    pub hash: Option<str> = .None,
 }
 
 priv fn levels(n: std.json.DocNode, key: str) -> Vec<Level> fails { Error } {
@@ -42,6 +43,7 @@ priv fn book_node(n: std.json.DocNode) -> Book fails { Error } {
         tick_size: price(required(n, "tick_size")?)?,
         neg_risk,
         last_trade: last,
+        hash: legacy_book_hash(n),
     }
 }
 pub fn parse_book(body: str) -> Book fails { Error } {
@@ -62,4 +64,12 @@ pub fn Book.best_bid(b: Book) -> Option<Level> {
 pub fn Book.best_ask(b: Book) -> Option<Level> {
     if b.asks.is_empty() { return .None }
     b.asks.get_cloned(b.asks.len() - 1)
+}
+
+/// Optional legacy SHA-1 identifier. It is not a sequence or a freshness check.
+priv fn legacy_book_hash(n: std.json.DocNode) -> Option<str> {
+    let .Some(value) = n.get("hash") else { return .None }
+    let .Some(s) = value.as_str() else { return .None }
+    if s.len() != 40 || s != std.text.lower(s) || !valid_hex("0x$s") { return .None }
+    .Some(s.clone())
 }

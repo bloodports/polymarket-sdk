@@ -177,3 +177,10 @@ blood --frozen run discover.perps_vectors.main >build/blood-perps.txt
 for lang in ts py blood; do diff -u fixtures/perps.txt "build/$lang-perps.txt"; done
 
 scripts/compare-streams "$ts" "$py"
+
+(cd "$ts" && node_modules/.bin/tsup packages/client/src/actions/clob.ts --format esm --out-dir .compare --no-dts)
+node scripts/wire.mjs "$ts" > build/ts-wire.txt
+"$py/.venv/bin/python" scripts/wire.py > build/py-wire.txt
+blood --frozen run discover.wire.main > build/blood-wire.txt
+diff -u build/ts-wire.txt build/py-wire.txt
+diff -u build/ts-wire.txt build/blood-wire.txt
