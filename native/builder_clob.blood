@@ -23,7 +23,10 @@ pub layer BuilderDataTransport(env: polymarket.Environment): polymarket.ReadTran
         let raw = read_attempt(env, request)?
         let target = match request {
             .Get { api, path } => if api == .Clob { path.clone() } else { "" },
-            .BatchPost { route, .. } => if route.api() == .Clob { route.path() } else { "" },
+            .BatchPost { route, .. } => {
+                let wire = route.path()
+                if route.api() == .Clob { wire[1..wire.len()].clone() } else { "" }
+            },
         }
         if target.is_empty() { return read_reply(move raw, timeout_ms)? }
         if !https_endpoint(env.clob) || env.clob.contains("?") { fail .Invalid("builder CLOB endpoint") }

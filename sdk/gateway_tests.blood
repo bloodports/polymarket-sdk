@@ -28,3 +28,25 @@ test "malformed remote builder signatures are never usable headers" {
     let invalid = r#"{"POLY_BUILDER_TIMESTAMP":"1","POLY_BUILDER_API_KEY":"a\nb","POLY_BUILDER_PASSPHRASE":"p","POLY_BUILDER_SIGNATURE":"s"}"#
     assert (try BuilderProof.decode(std.Redacted.new(invalid))) is .Err(.Signing)
 }
+test "builder relative paths are limited to the five public CLOB POST batches" {
+    let payload = std.Redacted.new("[]")
+    let keys = Credentials {
+        key: std.Redacted.new("k"), passphrase: std.Redacted.new("p"), secret: std.Redacted.new("YnVpbGRlcg=="),
+    }
+    provide { LocalBuilder(keys), std.sys.Clock.Test } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        for route in [Batch.Books, .Midpoints, .Prices, .Spreads, .LastTrades] {
+            let path = route.path()
+            let bare = path[1..path.len()].clone()
+            let p = BuilderSigner.sign(.Post, bare, payload)?
+            assert p.signature.eq_str(keys.hmac("1700000000POST${bare}[]")?.expose())
+            assert builder_signing_request(.Post, bare, payload)?.eq_str("{\"body\":\"[]\",\"method\":\"POST\",\"path\":\"$bare\"}")
+            assert (try signing_input(1, .Post, bare, "[]")) is .Err(.Invalid(_))
+            assert (try builder_signing_request(.Get, bare, payload)) is .Err(.Invalid(_))
+        }
+        for path in ["submit", "orders", "midpoints?x", "v1/builder/rfq/requests"] {
+            assert (try BuilderSigner.sign(.Post, path, payload)) is .Err(.Invalid(_))
+            assert (try builder_signing_request(.Post, path, payload)) is .Err(.Invalid(_))
+        }
+    }
+}

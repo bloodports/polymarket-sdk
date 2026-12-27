@@ -44,6 +44,7 @@ Each comparison checks selected behavior. A row may exercise a binding, a public
 | Missing `fenced` in a revocation response | Python rejects the incomplete response. TypeScript and Blood follow the SDK section of the [session key guide](https://docs.polymarket.com/trading/session-keys.md) and wait for the signer to leave the active registry. For the raw API’s additional chain confirmation, pass the handle from `revoke_session_key_tracked` to `wait_for_relay`. |
 | Deployment parameters | `/deployed` defaults to `SAFE`. TypeScript and Blood supply `type=WALLET` for deposit wallets only. Python also sends `SAFE` or `PROXY`. The relayer spec lists `SAFE` and `WALLET`. Offline checks cover all three wallet types, and live proxy support is unverified. |
 | Proxy relay parameters | Blood follows Python and the relayer OpenAPI for the proxy nonce and relay address at `/relay-payload`. TypeScript obtains the same fields through `/v1/account/transactions/params`. Deposit wallets and Safe use the latter route in both SDKs. |
+| Builder signing for CLOB reads | Python applies builder keys to gasless and RFQ requests. TypeScript also signs CLOB calls. Opt in with `BuilderDataTransport` and `BuilderSignedReads`. The five public CLOB POST batches pass bare names (for example `midpoints`) to the builder signer in TypeScript. The wire URL still uses `/midpoints`. Blood follows that convention only there. Account, RFQ and relayer signatures use paths starting with `/`. |
 | Data v2 conditions | The API accepts `condition`, `condition_id` and `conditionId`. Blood emits `condition`. Comparison normalizes the documented aliases and query order while retaining every value. |
 | Resolution state | A proposal or reproposal of `69` means unset. The decoder preserves absence and converts actual payouts into six-decimal units. |
 
@@ -67,6 +68,7 @@ The following mutable pages were read on 2026-12-27. SHA-256 identifies the exac
 | [Migration](https://docs.polymarket.com/migrate/clob-sdk-to-unified-sdk.md) | `06e4524b3f513d72d5114663ca9be790671fc35fa6f1dd259a82db570d6626de` |
 | [Market stream](https://docs.polymarket.com/api-reference/wss/market.md) | `42082cc882c3a5882510a0c58bf594df56222330e9751386677eec97cb92fe8f` |
 | [Session keys](https://docs.polymarket.com/trading/session-keys.md) | `9662d9893b40f3c16eb6740ebd7ae72fce6d61595658e88bba2b24c753049d6a` |
+| [Combos for builders](https://docs.polymarket.com/trading/combos/builders.md) | `6650646bbf644a24307c508f81457b9d9c8fef742c8ad328c75efe536c15cb70` |
 | [Relayer OpenAPI](https://docs.polymarket.com/api-spec/relayer-openapi.yaml) | `bc166abe718228203d6d479af36eae5901d77f807a1e73444fc380ee5ae385a8` |
 | [Matching engine](https://docs.polymarket.com/trading/matching-engine.md) | `72f5449339d078e30199caa91808ccc89b87a0be96e876f0357d36174133b0c2` |
 | [Order book](https://docs.polymarket.com/api-reference/market-data/get-order-book.md) | `32b3ed6299f4147178367fb687e83d0d34a54248b19662e6310a3201f91897fa` |

@@ -12,10 +12,23 @@ pub shareable service BuilderSigner {
     fn sign(method: Method, path: str, body: std.Redacted<str>) -> BuilderProof fails { Error }
 }
 
+// The unified TypeScript client supplies bare endpoint names to builder
+// signers for five public read-only CLOB batches. This exception never
+// applies to authenticated operations, gasless requests or RFQ signatures.
+priv fn bare_builder_batch(method: Method, path: str) -> bool {
+    if method != .Post { return false }
+    match path {
+        "books" | "prices" | "midpoints" | "spreads" | "last-trades-prices" => true,
+        _ => false,
+    }
+}
+
 pub layer LocalBuilder(keys: Credentials): BuilderSigner needs { std.sys.Clock } {
     fn sign(method: Method, path: str, body: std.Redacted<str>) -> BuilderProof fails { Error } {
         let now = seconds_now()?
-        let data = signing_input(now, method, path, body.expose())?
+        let data = if bare_builder_batch(method, path) {
+            "${now}POST$path${body.expose()}"
+        } else { signing_input(now, method, path, body.expose())? }
         defer std.text.zeroize(mut data)
         BuilderProof {
             key: keys.key.clone(), passphrase: keys.passphrase.clone(),
@@ -27,7 +40,9 @@ pub layer LocalBuilder(keys: Credentials): BuilderSigner needs { std.sys.Clock }
 /// Encodes the unified remote-builder request. Query parameters are excluded
 /// from the signature. An absent HTTP body is omitted from this JSON object.
 pub fn builder_signing_request(method: Method, path: str, body: std.Redacted<str>) -> std.Redacted<str> fails { Error } {
-    if !path.starts_with("/") || path.contains("?") || path.contains("#") { fail .Invalid("signing path") }
+    if !bare_builder_batch(method, path) && (!path.starts_with("/") || path.contains("?") || path.contains("#")) {
+        fail .Invalid("signing path")
+    }
     let verb = match method { .Get => "GET", .Post => "POST", .Delete => "DELETE", .Patch => "PATCH" }
     let prefix = if body.eq_str("") { "" } else { "\"body\":${std.json.encode<str>(body.expose())}," }
     defer std.text.zeroize(mut prefix)

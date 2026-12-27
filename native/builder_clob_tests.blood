@@ -77,7 +77,7 @@ test "local builder headers are scoped to CLOB reads and allowlisted CLOB batche
         assert sent.len() == 4 && sent[0].timeout.total_ms == 200
         let .Some(a) = sent[0].headers.get("POLY_BUILDER_SIGNATURE") else { fail polymarket.Error.Signing }
         let .Some(b) = sent[1].headers.get("POLY_BUILDER_SIGNATURE") else { fail polymarket.Error.Signing }
-        assert keys.hmac("1700000000GET/book")?.eq_str(a) && keys.hmac("1700000000POST/books[]")?.eq_str(b)
+        assert keys.hmac("1700000000GET/book")?.eq_str(a) && keys.hmac("1700000000POSTbooks[]")?.eq_str(b)
         for i in 2..4 { assert !sent[i].headers.contains("POLY_BUILDER_API_KEY") }
     }
     let bad = http.ClientStubConfig.empty()
