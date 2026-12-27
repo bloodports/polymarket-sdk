@@ -1,0 +1,81 @@
+namespace polymarket
+
+priv struct TransferBatch { rows: Vec<InternalTransfer>, more: bool }
+priv fn transfer_batch(s: PerpsSession, w: LedgerBounds) -> TransferBatch needs { PerpsReads } fails { Error } {
+    let doc = document(account_endpoint(s, "internal-transfers", ledger_query(w))?)?
+    TransferBatch {
+        rows: collect(field(doc.root(), "data")?, { n => try internal_transfer(n) })?,
+        more: boolean(doc.root(), "more")?,
+    }
+}
+priv fn unseen_transfers(rows: Vec<InternalTransfer>, seen: Vec<str>) -> Vec<InternalTransfer> {
+    let items: Vec<InternalTransfer> = []
+    for row in rows {
+        if !seen.contains("${row.id}") { items.push(row.clone()) }
+    }
+    items
+}
+/// Internal transfers use an exclusive upper time bound. Re-read the
+/// boundary millisecond if all records overlap. Never skip a full bucket.
+pub fn PerpsSession.list_internal_transfers(s: PerpsSession, window: LedgerWindow = LedgerWindow {}) -> HistoryPage<InternalTransfer, LedgerWindow> needs { PerpsReads, std.sys.Clock } fails { Error } {
+    let w = ledger_bounds(window, 7776000000)?
+    let batch = transfer_batch(s, w)?
+    let items = unseen_transfers(batch.rows, w.seen)
+    if !batch.more { return HistoryPage { items, next: .None } }
+    if batch.rows.is_empty() { fail .Pagination("internal transfers missing continuation") }
+    let timestamp = batch.rows[batch.rows.len() - 1].created_ms
+    let end = if timestamp >= w.end { w.end } else { timestamp + 1 }
+    if end == w.end && items.is_empty() {
+        let start = if w.end > w.start { w.end - 1 } else { w.start }
+        batch = transfer_batch(s, LedgerBounds { start, end, seen: [] })?
+        if batch.more { fail .Pagination("full internal-transfer millisecond") }
+        items = unseen_transfers(batch.rows, w.seen)
+        if end <= w.start { return HistoryPage { items, next: .None } }
+        end -= 1
+    }
+    if end < w.start { return HistoryPage { items, next: .None } }
+    let seen: Vec<str> = if end == w.end { w.seen.clone() } else { [] }
+    for row in batch.rows {
+        if end == 0 || row.created_ms >= end - 1 {
+            let key = "${row.id}"
+            if !seen.contains(key) { seen.push(key) }
+        }
+    }
+    let next = LedgerWindow { start_ms: .Some(w.start), end_ms: .Some(end), seen }
+    HistoryPage { items, next: .Some(next) }
+}
+
+@derive(Copy)
+pub struct PerformanceQuery { pub start_ms: u64, pub end_ms: Option<u64> = .None, pub interval: CandleInterval }
+pub struct PerformancePoint { pub timestamp_ms: u64, pub value: SignedAmount }
+priv fn performance_point(n: std.json.DocNode) -> PerformancePoint fails { Error } {
+    if !n.is_array() || n.at(2).is_some() { fail .Schema("account history tuple") }
+    PerformancePoint { timestamp_ms: unsigned_node(at(n, 0)?)?, value: signed(scalar(at(n, 1)?)?)? }
+}
+priv fn performance_page(s: PerpsSession, query: PerformanceQuery, endpoint: str) -> HistoryPage<PerformancePoint, PerformanceQuery> needs { PerpsReads, std.sys.Clock } fails { Error } {
+    let step = query.interval.step_ms()
+    if step < 3600000 { fail .Invalid("unsupported account interval") }
+    let end = query.end_ms ?? now_ms()?
+    if query.start_ms > end { fail .Invalid("inverted performance window") }
+    let q = Query {}
+    q.add("start_timestamp", "${query.start_ms}")
+    q.add("end_timestamp", "$end")
+    q.add("interval", query.interval.wire())
+    let doc = document(account_endpoint(s, endpoint, q)?)?
+    let items = collect(field(doc.root(), "data")?, { n => try performance_point(n) })?
+    let next: Option<PerformanceQuery> = .None
+    if boolean(doc.root(), "more")? && !items.is_empty() {
+        let last = items[items.len() - 1].timestamp_ms
+        if last < end && end - last >= step {
+            if last + step <= query.start_ms { fail .Pagination("stalled performance interval") }
+            next = .Some(PerformanceQuery { start_ms: last + step, end_ms: .Some(end), interval: query.interval })
+        }
+    }
+    HistoryPage { items, next }
+}
+pub fn PerpsSession.list_equity_history(s: PerpsSession, query: PerformanceQuery) -> HistoryPage<PerformancePoint, PerformanceQuery> needs { PerpsReads, std.sys.Clock } fails { Error } {
+    performance_page(s, query, "equity")?
+}
+pub fn PerpsSession.list_pnl_history(s: PerpsSession, query: PerformanceQuery) -> HistoryPage<PerformancePoint, PerformanceQuery> needs { PerpsReads, std.sys.Clock } fails { Error } {
+    performance_page(s, query, "pnl")?
+}

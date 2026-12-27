@@ -1,0 +1,99 @@
+namespace polymarket
+
+// Inclusive account timestamps and the exclusive internal-transfer boundary
+// follow the unified perps account and internal-transfer-history test cases.
+priv layer LedgerStub(full: bool): PerpsReads {
+    fn get(target: str, auth: PerpsCredentials) -> Response fails { Error } {
+        if auth.secret.expose() != "stub only" { fail .Signing }
+        let body = match target {
+            "/v1/account/funding?start_timestamp=10&end_timestamp=100&instrument_id=7" => r#"{"data":[{"id":81,"instrument_id":7,"size":"-0.5000","funding_rate":"0.00025","funding_asset":"USDC","funding":"-1.00009","timestamp":90}],"more":true}"#,
+            "/v1/account/funding?start_timestamp=10&end_timestamp=90&instrument_id=7" => r#"{"data":[{"id":81,"instrument_id":7,"size":"-0.5000","funding_rate":"0.00025","funding_asset":"USDC","funding":"-1.00009","timestamp":90}],"more":true}"#,
+            "/v1/account/funding?start_timestamp=10&end_timestamp=89&instrument_id=7" => r#"{"data":[{"id":80,"instrument_id":7,"size":"-0.5000","funding_rate":"0.00025","funding_asset":"USDC","funding":"-1.00009","timestamp":10}],"more":true}"#,
+            "/v1/account/funding?start_timestamp=1699913600000&end_timestamp=1700000000000" => r#"{"data":[],"more":false}"#,
+            "/v1/account/deposits?start_timestamp=10&end_timestamp=100&deposit_status=confirmed&hash=0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" => r#"{"data":[{"hash":"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","asset":"USDC","amount":"9900000000000000000001","status":"confirmed","from":"0x0000000000000000000000000000000000000001","to":"0x0000000000000000000000000000000000000002","confirmations":9,"required_confirmations":5,"created_timestamp":20,"confirmed_timestamp":35}],"more":true}"#,
+            "/v1/account/withdrawals?start_timestamp=10&end_timestamp=100&withdrawal_status=future" => r#"{"data":[{"withdraw_id":2,"hash":"0x","asset":"USDC","amount":"129","fee":"0.2","status":"future","to":"0x0000000000000000000000000000000000000001","confirmations":3,"required_confirmations":8,"created_timestamp":41}],"more":true}"#,
+            "/v1/account/withdrawals?start_timestamp=1692224000000&end_timestamp=1700000000000" => r#"{"data":[],"more":false}"#,
+            "/v1/account/internal-transfers?start_timestamp=10&end_timestamp=100" => r#"{"data":[{"transfer_id":1,"type":"collateral","asset":"USDC","amount":"2.510","direction":"out","counterparty":"0x0000000000000000000000000000000000000002","created_timestamp":90}],"more":true}"#,
+            "/v1/account/internal-transfers?start_timestamp=10&end_timestamp=91" => r#"{"data":[{"transfer_id":1,"type":"collateral","asset":"USDC","amount":"2.510","direction":"out","counterparty":"0x0000000000000000000000000000000000000002","created_timestamp":90}],"more":true}"#,
+            "/v1/account/internal-transfers?start_timestamp=90&end_timestamp=91" => {
+                if full { r#"{"data":[{"transfer_id":1,"type":"collateral","asset":"USDC","amount":"2.510","direction":"out","counterparty":"0x0000000000000000000000000000000000000002","created_timestamp":90}],"more":true}"# } else { r#"{"data":[{"transfer_id":1,"type":"collateral","asset":"USDC","amount":"2.510","direction":"out","counterparty":"0x0000000000000000000000000000000000000002","created_timestamp":90},{"transfer_id":2,"type":"collateral","asset":"USDC","amount":"2.510","direction":"out","counterparty":"0x0000000000000000000000000000000000000002","created_timestamp":90}],"more":false}"# }
+            },
+            "/v1/account/internal-transfers?start_timestamp=10&end_timestamp=90" => r#"{"data":[{"transfer_id":3,"type":"collateral","asset":"USDC","amount":"2.510","direction":"out","counterparty":"0x0000000000000000000000000000000000000002","created_timestamp":89}],"more":false}"#,
+            "/v1/account/internal-transfers?start_timestamp=0&end_timestamp=10" => r#"{"data":[],"more":true}"#,
+            "/v1/account/equity?start_timestamp=0&end_timestamp=7200000&interval=1h" => r#"{"data":[[0,"10000"],[3600000,"9999.00001"]],"more":true}"#,
+            "/v1/account/equity?start_timestamp=7200000&end_timestamp=7200000&interval=1h" => r#"{"data":[[7200000,"10001"]],"more":true}"#,
+            "/v1/account/pnl?start_timestamp=0&end_timestamp=1700000000000&interval=4h" => r#"{"data":[[0,"-9.00000000000000001"]],"more":true}"#,
+            _ => fail .Transport(target.clone()),
+        }
+        Response { status: 200, body }
+    }
+}
+priv fn history_window() -> LedgerWindow { LedgerWindow { start_ms: .Some(10), end_ms: .Some(100) } }
+test "funding, deposits and withdrawals retain filters across overlapping boundaries" {
+    provide { LedgerStub(false), std.sys.Clock.Test } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        let s = PerpsSession.new(137, synthetic_perps()?)?
+        assert s.list_funding_payments()?.items.is_empty() && s.list_withdrawals()?.items.is_empty()
+        let p = s.list_funding_payments(window: history_window(), instrument_id: .Some(7))?
+        assert p.items[0].funding.text() == "-1.00009"
+        let .Some(q) = p.next else { fail Error.Schema("payment cursor") }
+        let overlap = s.list_funding_payments(q)?
+        assert overlap.items.is_empty()
+        let .Some(retry) = overlap.next else { fail Error.Schema("overlap") }
+        let last = s.list_funding_payments(retry)?
+        assert last.items[0].id == 80 && last.next.is_none()
+        let d = s.list_deposits(window: history_window(), status: .Some(.Confirmed), hash: .Some(BUILDER_A.clone()))?
+        assert d.items[0].hash == .Some(BUILDER_A.clone()) && d.items[0].destination == .Some(demo_account(2)?)
+        let .Some(deposit) = d.next else { fail Error.Schema("deposit cursor") }
+        assert deposit.window.end_ms == .Some(35) && deposit.status == .Some(.Confirmed)
+        assert (try s.list_deposits(hash: .Some("invalid"))) is .Err(.Invalid(_))
+        let w = s.list_withdrawals(window: history_window(), status: .Some("future"))?
+        assert w.items[0].hash.is_none() && w.items[0].status == "future"
+        let .Some(withdrawal) = w.next else { fail Error.Schema("withdrawal cursor") }
+        assert withdrawal.window.end_ms == .Some(41)
+    }
+}
+test "internal transfers recheck a single millisecond before advancing and refuse a full bucket" {
+    for full in [false, true] {
+        provide { LedgerStub(full), std.sys.Clock.Test } {
+            let s = PerpsSession.new(137, synthetic_perps()?)?
+            let a = s.list_internal_transfers(history_window())?
+            assert a.items[0].amount.text() == "2.510"
+            let .Some(q) = a.next else { fail Error.Schema("overlap cursor") }
+            assert q.end_ms == .Some(91)
+            if full { assert (try s.list_internal_transfers(q)) is .Err(.Pagination(_)) }
+            else {
+                let b = s.list_internal_transfers(q)?
+                assert b.items.len() == 1 && b.items[0].id == 2
+                let .Some(next) = b.next else { fail Error.Schema("boundary cursor") }
+                let c = s.list_internal_transfers(next)?
+                assert c.items[0].id == 3 && c.next.is_none()
+            }
+            assert (try s.list_internal_transfers(start_ms: .Some(0), end_ms: .Some(10))) is .Err(.Pagination(_))
+        }
+    }
+}
+test "perps equity and pnl advance whole intervals with exact signed changes" {
+    provide { LedgerStub(false), std.sys.Clock.Test } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        let s = PerpsSession.new(137, synthetic_perps()?)?
+        let p = s.list_equity_history(start_ms: 0, end_ms: .Some(7200000), interval: .Hour)?
+        assert p.items[1].value.text() == "9999.00001"
+        let .Some(next) = p.next else { fail Error.Schema("equity cursor") }
+        assert next.start_ms == 7200000 && s.list_equity_history(next)?.next.is_none()
+        let pnl = s.list_pnl_history(start_ms: 0, interval: .FourHours)?
+        assert pnl.items[0].value.text() == "-9.00000000000000001"
+        assert (try s.list_pnl_history(start_ms: 0, interval: .Second)) is .Err(.Invalid(_))
+    }
+}
+test "replaying a funding boundary cannot duplicate retained rows" (seed: u64) {
+    let ms = 1 + seed % 1000000000
+    let body = "{\"more\":true,\"data\":[{\"id\":1,\"timestamp\":$ms,\"instrument_id\":5,\"funding\":\"1\",\"funding_rate\":\"0.001\",\"size\":\"1000\",\"funding_asset\":\"USDC\"}]}"
+    let initial = LedgerBounds { start: 0, end: ms, seen: [] }
+    let first = descending_page(body, initial, { n => try funding_payment(n, false) }, { p => .Ok(payment_key(p)) })?
+    let .Some(q) = first.next else { fail Error.Schema("first") }
+    let retry = LedgerBounds { start: 0, end: ms, seen: q.seen.clone() }
+    let duplicate = descending_page(body, retry, { n => try funding_payment(n, false) }, { p => .Ok(payment_key(p)) })?
+    let .Some(next) = duplicate.next else { fail Error.Schema("second") }
+    assert duplicate.items.is_empty() && next.end_ms == .Some(ms - 1)
+}
