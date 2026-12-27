@@ -27,3 +27,30 @@ test "perps native owner commands cannot receive or forward proxy secrets" {
         assert sent[2].body is .Json { data: raw } && raw == body.expose()
     }
 }
+
+test "owner snapshots use the account address and keep delegated headers on both requests" {
+    let conf = http.ClientStubConfig.empty()
+    let auth = polymarket.PerpsCredentials {
+        proxy: fake_authorization()?.address, secret: std.Redacted.new("stub proxy"), expires_at_ms: 99,
+    }
+    provide { http.Client.Stub(move conf), ProxyReads } {
+        let owner = r#"{"address":"0x0000000000000000000000000000000000000055"}"#
+        let ok = r#"{"history_as_of_at":99,"history":[],"active":[{"instrument_id":0,"status":"history_pending"}]}"#
+        http.ClientStubCtrl.on_get("/v1/account/credentials", 200, owner)
+        http.ClientStubCtrl.on_post("/v1/info/position-snapshots", 200, ok)
+        let s = polymarket.PerpsSession.new(137, auth)?
+        let q = polymarket.Selection { active: [0] }
+        assert s.fetch_position_snapshots(q)?.history_as_of_ms == 99
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 2
+        for req in sent {
+            assert req.headers.get("POLYMARKET-PROXY") == .Some(auth.proxy.text())
+            assert req.headers.get("POLYMARKET-SECRET") == .Some("stub proxy")
+        }
+        let expected = r#"{"address":"0x0000000000000000000000000000000000000055","active_instrument_ids":[0]}"#
+        assert sent[1].body is .Json { data: raw } && raw == expected
+        let empty = polymarket.Selection {}
+        assert (try s.fetch_position_snapshots(empty)) is .Err(.Invalid(_))
+        assert http.ClientStubCtrl.request_count() == 2
+    }
+}

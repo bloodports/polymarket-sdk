@@ -65,11 +65,18 @@ pub fn PerpsSession.fetch_chases(s: PerpsSession) -> Vec<PerpsChase> needs { Per
     let doc = document(account_endpoint(s, "chases")?)?
     collect(doc.root(), { n => try perps_chase(n) })?
 }
-pub fn PerpsSession.fetch_position_snapshots(s: PerpsSession, selection: Selection) -> PositionSnapshots needs { PerpsReads, BatchHttp } fails { Error } {
+/// Owner snapshots require proxy headers on the POST as well as the
+/// preceding identity lookup. Keep them out of the public batch transport.
+pub service PerpsSnapshotReads {
+    fn snapshot(body: std.Redacted<str>, auth: PerpsCredentials) -> Response fails { Error }
+}
+pub fn PerpsSession.fetch_position_snapshots(s: PerpsSession, selection: Selection) -> PositionSnapshots needs { PerpsReads, PerpsSnapshotReads } fails { Error } {
     let _ = selection.body(s.auth.proxy)?
     let doc = document(account_endpoint(s, "credentials")?)?
     let owner = address_field(doc.root(), "address")?
-    perps_snapshots(owner, selection)?
+    let body = std.Redacted.new(selection.body(owner)?)
+    let reply = PerpsSnapshotReads.snapshot(body, s.auth)?
+    parse_snapshot_results(account_body(move reply)?)?
 }
 
 pub struct PerpsFillsQuery {

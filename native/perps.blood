@@ -35,7 +35,11 @@ priv fn perps_read_allowed(target: str) -> bool {
         _ => false,
     }
 }
-pub layer ProxyReads: polymarket.PerpsReads needs { http.Client } {
+pub layer ProxyReads: polymarket.PerpsReads, polymarket.PerpsSnapshotReads needs { http.Client } {
+    fn snapshot(body: std.Redacted<str>, auth: polymarket.PerpsCredentials) -> polymarket.Response fails { polymarket.Error } {
+        let req = perps_request(.Post, "/v1/info/position-snapshots")?
+        private_json(proxy_headers(move req, auth)?, body)?
+    }
     fn get(target: str, auth: polymarket.PerpsCredentials) -> polymarket.Response fails { polymarket.Error } {
         if !perps_read_allowed(target) { fail .Invalid("perps read route") }
         let req = perps_request(.Get, target)?

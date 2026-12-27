@@ -92,7 +92,10 @@ priv fn snapshot_result(n: std.json.DocNode, historical: bool) -> SnapshotResult
 }
 pub fn perps_snapshots(address: Address, selection: Selection) -> PositionSnapshots needs { BatchHttp } fails { Error } {
     let response = BatchHttp.read(.Snapshots, selection.body(address)?)?
-    let doc = document(check_status(move response)?)?
+    parse_snapshot_results(check_status(move response)?)?
+}
+priv fn parse_snapshot_results(body: str) -> PositionSnapshots fails { Error } {
+    let doc = document(body)?
     let n = doc.root()
     PositionSnapshots {
         history_as_of_ms: integer(n, "history_as_of_at")?,

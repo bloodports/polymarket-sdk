@@ -47,8 +47,17 @@ priv layer PerpsAccountStub: PerpsReads, PerpsWrites {
     }
 }
 
+priv layer SignedSnapshots: PerpsSnapshotReads needs { BatchHttp } {
+    fn snapshot(body: std.Redacted<str>, auth: PerpsCredentials) -> Response fails { Error } {
+        if auth.secret.expose() != "stub only" { fail .Signing }
+        let copy = body.clone()
+        let payload = copy.into_inner()
+        BatchHttp.read(.Snapshots, payload)?
+    }
+}
+
 test "perps private account reads preserve position risk and schedule metadata" {
-    provide { PerpsAccountStub, SnapshotsStub } {
+    provide { PerpsAccountStub, SnapshotsStub, SignedSnapshots } {
         let s = PerpsSession.new(137, synthetic_perps()?)?
         assert s.fetch_balances()?[0].value.text() == "98.700"
         let portfolio = s.fetch_portfolio()?
