@@ -104,7 +104,11 @@ pub fn parse_events(body: str) -> Page<Event> fails { Error } {
     Page { items, next: optional(n, "next_cursor")? }
 }
 
+@derive(Copy, Eq)
+pub enum Protocol { Default, V1, V2, Both }
+
 pub struct Discovery {
+    pub protocol: Protocol = .Default,
     pub limit: PageSize = 20,
     pub cursor: Option<str> = .None,
     pub closed: Option<bool> = .Some(false),
@@ -117,6 +121,12 @@ priv fn query(q: Discovery) -> str fails { Error } {
     let limit: u64 = q.limit
     let s = "?limit=$limit"
     if q.closed is .Some(b) { s.push("&closed=$b") }
+    match q.protocol {
+        .Default => (),
+        .V1 => s.push("&version=v1"),
+        .V2 => s.push("&version=v2"),
+        .Both => s.push("&version=v1&version=v2"),
+    }
     if q.slug is .Some(slug) { s.push("&slug=${component(slug)}") }
     if q.tag_id is .Some(id) { s.push("&tag_id=$id") }
     if q.order is .Some(order) { s.push("&order=${component(order)}") }
@@ -162,4 +172,23 @@ pub fn Market.book_asset(m: Market, yes: bool) -> Option<AssetId> {
         .None => if o.token.is_some() { o.token } else { o.position },
         .Some(_) => .None,
     }
+}
+
+/// Holds the original filters across requests. Callers control demand and may
+/// stop after any page. A failed fetch leaves the current cursor retryable.
+pub struct MarketPages {
+    priv request: Discovery,
+    priv walk: Walk,
+}
+pub fn MarketPages.new(move request: Discovery) -> MarketPages fails { Error } {
+    let walk = Walk.new()
+    if request.cursor.is_some() { let _ = walk.advance(request.cursor)? }
+    MarketPages { request, walk }
+}
+pub fn MarketPages.next(mut pages: MarketPages) -> Option<Page<Market>> needs { Http } fails { Error } {
+    if pages.walk.done { return .None }
+    let page = list_markets(pages.request)?
+    let _ = pages.walk.advance(page.next)?
+    pages.request.cursor = page.next.clone()
+    .Some(page)
 }

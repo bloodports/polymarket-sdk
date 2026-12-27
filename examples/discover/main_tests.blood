@@ -18,3 +18,14 @@ test "live snapshot fixture keeps the per-asset cursor" {
         } else { assert false }
     }
 }
+
+test "batch adapter uses the read-only books route" {
+    let config = http.ClientStubConfig.empty()
+    provide { std.sys.Host, http.Client.Stub(move config), polymarket_native.Batches } {
+        let body = std.sys.Fs.read_text("fixtures/book.json")?
+        http.ClientStubCtrl.on(.Post, .Url("https://clob.polymarket.com/books"), 200, "[$body]")
+        let book = polymarket.parse_book(body)?
+        let books = polymarket.fetch_books([book.asset_id.clone()])?
+        assert books[0].asset_id == book.asset_id
+    }
+}

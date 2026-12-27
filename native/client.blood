@@ -10,3 +10,14 @@ pub layer Public: polymarket.Http needs { http.Client } {
         polymarket.Response { status: r.status.to_u64(), body }
     }
 }
+
+pub layer Batches: polymarket.BatchHttp needs { http.Client } {
+    fn read(route: polymarket.Batch, body: str) -> polymarket.Response fails { polymarket.Error } {
+        let url = "${polymarket.origin(.Clob)}${route.path()}"
+        let r = http.Client.post(url, .Json(body.clone()), max_response_bytes: .Some(16777216)) catch {
+            e => fail .Transport("$e")
+        }
+        let data = r.body.to_str() catch { std.Malformed {} => fail .Schema("response encoding") }
+        polymarket.Response { status: r.status.to_u64(), body: data }
+    }
+}

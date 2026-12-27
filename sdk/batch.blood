@@ -1,0 +1,88 @@
+namespace polymarket
+
+/// The complete allowlist for read-only CLOB requests that use JSON POST.
+@derive(Copy, Eq)
+pub enum Batch { Books, Midpoints, Spreads, Prices, LastTrades }
+pub fn Batch.path(b: Batch) -> str {
+    match b {
+        .Books => "/books", .Midpoints => "/midpoints", .Spreads => "/spreads",
+        .Prices => "/prices", .LastTrades => "/last-trades-prices",
+    }
+}
+pub service BatchHttp {
+    fn read(route: Batch, body: str) -> Response fails { Error }
+}
+
+priv fn batch_request(route: Batch, rows: Vec<str>) -> str needs { BatchHttp } fails { Error } {
+    if rows.is_empty() { fail .Invalid("empty batch") }
+    let payload = std.text.join(rows, ",")
+    let response = BatchHttp.read(route, "[$payload]")?
+    check_status(move response)?
+}
+priv fn token_rows(ids: Vec<AssetId>) -> Vec<str> {
+    ids.map { id => "{\"token_id\":\"${id.text()}\"}" }
+}
+pub fn fetch_books(ids: Vec<AssetId>) -> Vec<Book> needs { BatchHttp } fails { Error } {
+    let doc = document(batch_request(.Books, token_rows(ids))?)?
+    let books = collect(doc.root(), { n => try book_node(n) })?
+    for b in books {
+        if !ids.contains(b.asset_id) { fail .Schema("unexpected book asset") }
+    }
+    books
+}
+
+pub struct Quote { pub asset_id: AssetId, pub price: Price }
+priv fn quotes(route: Batch, ids: Vec<AssetId>) -> Vec<Quote> needs { BatchHttp } fails { Error } {
+    let doc = document(batch_request(route, token_rows(ids))?)?
+    let n = doc.root()
+    if !n.is_object() { fail .Schema("quotes") }
+    let it = n.fields()
+    let result: Vec<Quote> = []
+    while it.next(n) is .Some(pair) {
+        let id = asset(pair.key_str())?
+        if !ids.contains(id) { fail .Schema("unexpected quote asset") }
+        result.push(Quote { asset_id: id, price: price(scalar(pair.value)?)? })
+    }
+    result
+}
+pub fn fetch_midpoints(ids: Vec<AssetId>) -> Vec<Quote> needs { BatchHttp } fails { Error } {
+    quotes(.Midpoints, ids)?
+}
+pub fn fetch_spreads(ids: Vec<AssetId>) -> Vec<Quote> needs { BatchHttp } fails { Error } {
+    quotes(.Spreads, ids)?
+}
+
+pub struct PriceRequest { pub asset_id: AssetId, pub side: Side }
+pub struct Prices { pub asset_id: AssetId, pub buy: Option<Price>, pub sell: Option<Price> }
+pub fn fetch_prices(requests: Vec<PriceRequest>) -> Vec<Prices> needs { BatchHttp } fails { Error } {
+    let rows = requests.map { r => "{\"token_id\":\"${r.asset_id.text()}\",\"side\":\"${r.side.wire()}\"}" }
+    let doc = document(batch_request(.Prices, rows)?)?
+    let n = doc.root()
+    if !n.is_object() { fail .Schema("prices") }
+    let it = n.fields()
+    let result: Vec<Prices> = []
+    while it.next(n) is .Some(pair) {
+        if !pair.value.is_object() { fail .Schema("price sides") }
+        let id = asset(pair.key_str())?
+        let found = false
+        for request in requests { if request.asset_id == id { found = true } }
+        if !found { fail .Schema("unexpected price asset") }
+        result.push(Prices { asset_id: id, buy: maybe_price(pair.value, "BUY")?, sell: maybe_price(pair.value, "SELL")? })
+    }
+    result
+}
+pub struct AssetTrade { pub asset_id: AssetId, pub trade: LastTrade }
+pub fn fetch_last_trades(ids: Vec<AssetId>) -> Vec<AssetTrade> needs { BatchHttp } fails { Error } {
+    let doc = document(batch_request(.LastTrades, token_rows(ids))?)?
+    let n = doc.root()
+    let it = array(n)?
+    let result: Vec<AssetTrade> = []
+    while it.next(n) is .Some(row) {
+        let id = asset(required(row, "token_id")?)?
+        if !ids.contains(id) { fail .Schema("unexpected trade asset") }
+        result.push(AssetTrade { asset_id: id, trade: LastTrade {
+            price: price(required(row, "price")?)?, side: trade_side(required(row, "side")?),
+        } })
+    }
+    result
+}

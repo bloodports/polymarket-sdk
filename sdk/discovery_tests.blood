@@ -22,3 +22,27 @@ test "page size limits" {
     assert PageSize.check(100).is_some()
     assert PageSize.check(101).is_none()
 }
+
+priv layer MarketPagesFixture: Http {
+    fn get(api: Api, path: str) -> Response fails { Error } {
+        let body = match path {
+            "/markets/keyset?limit=1&closed=false&version=v2" => r#"{"markets":[],"next_cursor":"x/y"}"#,
+            "/markets/keyset?limit=1&closed=false&version=v2&after_cursor=x%2Fy" => r#"{"markets":[{"id":"7","version":"v2","positionIds":["11","12"],"clobTokenIds":["1","2"],"outcomes":["Y","N"]}]}"#,
+            "/markets/keyset?limit=20&closed=false&after_cursor=repeat" => r#"{"markets":[],"next_cursor":"repeat"}"#,
+            _ => fail .Transport("unexpected filters"),
+        }
+        Response { status: 200, body }
+    }
+}
+test "market walker holds filters across empty pages and seeded cursors" {
+    provide { MarketPagesFixture } {
+        let pages = MarketPages.new(limit: 1, protocol: .V2)?
+        assert pages.next()?.is_some()
+        if pages.next()? is .Some(page) {
+            assert page.items[0].book_asset(true) == .Some(AssetId.parse("11")?)
+        } else { assert false }
+        assert pages.next()?.is_none()
+        let cycle = MarketPages.new(cursor: .Some("repeat"))?
+        assert (try cycle.next()).is_err()
+    }
+}

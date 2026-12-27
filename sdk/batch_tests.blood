@@ -1,0 +1,28 @@
+namespace polymarket
+
+priv layer BatchFixture: BatchHttp {
+    fn read(route: Batch, body: str) -> Response fails { Error } {
+        let expected = if route == .Prices { r#"[{"token_id":"7","side":"SELL"}]"# } else { r#"[{"token_id":"7"}]"# }
+        if body != expected { fail .Transport("unexpected JSON") }
+        let data = match route {
+            .Books => r#"[{"asset_id":"7","market":"0xa467b14d51f01b957109d9cbb1d6c124fab2a089d52ed8f471d23c2812e743b7","bids":null,"asks":[],"min_order_size":"5","tick_size":"0.001","neg_risk":false}]"#,
+            .Prices => r#"{"7":{"SELL":"0.5000"}}"#,
+            .LastTrades => r#"[{"token_id":"7","side":"BUY","price":"0.4"}]"#,
+            .Midpoints => r#"{"7":"0.45"}"#,
+            .Spreads => r#"{"7":"0.1"}"#,
+        }
+        Response { status: 200, body: data }
+    }
+}
+test "read-only batch requests retain side, scale and asset identity" {
+    provide { BatchFixture } {
+        let ids: Vec<AssetId> = [AssetId.parse("7")?]
+        let q = fetch_prices([PriceRequest { asset_id: ids[0].clone(), side: .Sell }])?
+        assert q[0].buy.is_none() && q[0].sell == .Some(Price.parse("0.5000")?)
+        assert fetch_books(ids)?[0].best_bid().is_none()
+        assert fetch_midpoints(ids)?[0].price.text() == "0.45"
+        assert fetch_spreads(ids)?[0].price.text() == "0.1"
+        assert fetch_last_trades(ids)?[0].trade.side == .Buy
+        assert (try fetch_prices([])).is_err()
+    }
+}
