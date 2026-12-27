@@ -1,0 +1,56 @@
+namespace polymarket_native
+
+/// Real-time transport for mixed subscriptions. Each worker owns a connection
+/// until close. No raw socket errors, credentials or frames enter diagnostics.
+pub layer Feeds: polymarket.RealtimeConnection needs {
+    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots,
+    http.HostLookup, polymarket.RealtimeObserver, std.tasks.Tasks,
+} {
+    fn listen(feed: polymarket.Feed, stop: std.tasks.CancelSource) fails { polymarket.Error } {
+        if !feed.url().starts_with("wss://") { fail .Invalid("expected a secure WebSocket origin") }
+        drive_feed(feed, feed.url(), stop, http.WsDialConfig {})?
+    }
+}
+priv fn send_frame(mut socket: http.WsConn, frame: Option<std.Redacted<str>>) needs { std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random } fails { polymarket.Error } {
+    if frame is .Some(payload) {
+        socket.send_text(payload.expose(), std.sys.Clock.now() + 5000000000) catch {
+            http.WsConnError.Transport(http.FetchError.Cancelled {}) => fail .Cancelled,
+            _ => fail .Transport("WebSocket send failed"),
+        }
+    }
+}
+priv fn drive_feed(feed: polymarket.Feed, url: str, stop: std.tasks.CancelSource, config: http.WsDialConfig) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, polymarket.RealtimeObserver, std.tasks.Tasks } fails { polymarket.Error } {
+    scope {
+        if stop.is_cancelled() || std.tasks.scope_token().is_cancelled() { fail .Cancelled }
+        let socket = http.WsConn.connect(url, [], .None, config) catch { _ => fail .Transport("WebSocket handshake failed") }
+        defer socket.close(http.WsClose.normal(), 1000)
+        let driver = polymarket.FeedDriver.start(feed)
+        send_frame(mut socket, driver.initial()?)?
+        loop {
+            if stop.is_cancelled() { return }
+            if std.tasks.scope_token().is_cancelled() { fail .Cancelled }
+            send_frame(mut socket, driver.poll()?)?
+            let frame = socket.next_event(std.sys.Clock.now() + 100000000) catch {
+                http.WsConnError.Transport(http.FetchError.Timeout {}) => continue,
+                http.WsConnError.Transport(http.FetchError.Cancelled {}) => fail .Cancelled,
+                _ => fail .Transport("WebSocket receive failed"),
+            }
+            match frame {
+                .Some(.Message(.Text(text))) => {
+                    let step = driver.receive(text)?
+                    send_frame(mut socket, step.send)?
+                    for event in step.events {
+                        if stop.is_cancelled() { return }
+                        if !polymarket.RealtimeObserver.on_event(event) {
+                            stop.cancel()
+                            return
+                        }
+                    }
+                },
+                .Some(.Message(.Binary(_))) => fail .Schema("binary feed frame"),
+                .Some(.Closed(_)) | .None => fail .Transport("WebSocket disconnected"),
+                _ => (),
+            }
+        }
+    }
+}

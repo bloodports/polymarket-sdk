@@ -18,7 +18,7 @@ analytics,listBuilderLeaderboard,list_builder_leaderboard,builders,partial,ranki
 analytics,listBuilderTrades,list_builder_trades,builder_trades,tested,"builder trade cursor, exact basis points and legacy trade time"
 analytics,listTraderLeaderboard,list_trader_leaderboard,traders,partial,rankings keep trader and builder values distinct
 base,beginAuthentication,create,begin_authentication,tested,"key management reuses credentials, checks builder keys and releases the host scope"
-base,closeSubscriptions,close,stream,partial,every session exit invalidates downstream state before retry or return
+base,closeSubscriptions,close,Subscriptions.close,tested,structured subscription scopes close every connection and cannot restart after cancellation
 base,endAuthentication,end_authentication,end_authentication,tested,"key management reuses credentials, checks builder keys and releases the host scope"
 base,extend,,Client.extend,tested,client forks isolate endpoint choices and extensions compose without losing the account
 base,isPublicClient,,Client.is_public,tested,client forks isolate endpoint choices and extensions compose without losing the account
@@ -142,7 +142,7 @@ rfq-session,respondToConfirmation,respond_to_confirmation,RfqSession.respond_to_
 session-keys,authorizeSessionKey,authorize_session_key,authorize_session_key,tested,session authorization checks transaction then reordered scopes expiry and registry disappearance
 session-keys,fetchSessionKeys,fetch_session_keys,fetch_session_keys,tested,session owner wallet and venue restrictions reject mismatches while reading new scopes
 session-keys,revokeSessionKey,revoke_session_key,revoke_session_key,tested,session authorization checks transaction then reordered scopes expiry and registry disappearance
-subscriptions,subscribe,subscribe,stream,partial,disconnect retries once and respects budget
+subscriptions,subscribe,subscribe,Client.subscribe,tested,"mixed feeds share connections, merge user scopes and preserve per-market custom filters"
 trading,cancelAll,cancel_all,cancel_all,tested,cancel single batch market and all orders keep distinct request scopes
 trading,cancelAllWalletOrders,cancel_all_wallet_orders,cancel_all_wallet_orders,tested,deposit wallet cancellation requires owner and 32 byte hashes
 trading,cancelMarketOrders,cancel_market_orders,cancel_market_orders,tested,cancel single batch market and all orders keep distinct request scopes

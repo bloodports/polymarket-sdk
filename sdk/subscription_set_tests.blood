@@ -1,0 +1,123 @@
+namespace polymarket
+
+priv fn feed_client() -> Client fails { Error } {
+    Client.production()?.with_account(perps_owner()?, rfq_creds())?
+}
+test "mixed feeds share connections, merge user scopes and preserve per-market custom filters" {
+    let a = Subscription.new([AssetId.parse("1")?], false)?
+    let b = Subscription.new([AssetId.parse("2")?], true)?
+    let one = UserSubscription.new([ConditionId.parse(BUILDER_A)?])
+    let topics: Vec<Topic> = [
+        .Market(a), .Market(b), .User(one), .User(UserSubscription.new()), .Sports, .Sports,
+        .Perps(.Trades(7)), .Perps(.Tickers(.None)), .Perps(.Tickers(.Some(4))),
+    ]
+    assert (try plan_feeds(Client.production()?, topics)) is .Err(.Invalid(_))
+    let handles = feed_client()?.subscribe(topics)?
+    defer handles.close()
+    assert handles.connections() == 4 && !handles.cancelled()
+    provide { std.sys.Clock.Test } {
+        let market = FeedDriver.start(handles.feeds[0])
+        let .Some(msg) = market.initial()? else { fail Error.Schema("market subscription") }
+        assert msg.expose().contains(r#""assets_ids":["1","2"]"#)
+        let best = r#"[{"event_type":"best_bid_ask","market":"book-market","asset_id":"1","best_bid":"0.11"},{"event_type":"best_bid_ask","market":"book-market","asset_id":"2","best_bid":"0.21"}]"#
+        assert market.receive(best)?.events.len() == 1
+        let resolved = r#"{"event_type":"market_resolved","market":"book-market","id":"7","assets_ids":["2","3"]}"#
+        assert market.receive(resolved)?.events.len() == 1
+        let user = FeedDriver.start(handles.feeds[3])
+        let .Some(auth) = user.initial()? else { fail Error.Schema("user subscription") }
+        assert !auth.expose().contains("markets") && auth.expose().contains("local-key")
+        assert user.receive(r#"{"event_type":"future"}"#)?.events.is_empty()
+        std.sys.Clock.TestControl.advance(std.time.seconds(10))
+        let .Some(ping) = user.poll()? else { fail Error.Schema("heartbeat") }
+        assert ping.eq_str("PING")
+        let _ = user.receive("PONG")?
+        std.sys.Clock.TestControl.advance(std.time.seconds(21))
+        let _ = user.poll()?
+        assert (try market.poll()) is .Err(.Transport(_))
+    }
+    handles.cancel()
+    assert handles.cancelled()
+}
+test "sports server pings and perps sequence gaps use independent connection state" {
+    provide { std.sys.Clock.Test } {
+        let feeds = plan_feeds(Client.production()?, [.Sports, .Perps(.Book(1))])?
+        let sports = FeedDriver.start(feeds[0])
+        assert sports.initial()?.is_none()
+        let .Some(reply) = sports.receive("ping")?.send else { fail Error.Schema("sports pong") }
+        assert reply.eq_str("pong")
+        let data = r#"{"gameId":2,"leagueAbbreviation":"NHL","status":"LIVE","live":true,"ended":false,"score":"2-0"}"#
+        assert sports.receive(data)?.events[0] is .Sports(_)
+        let perps = FeedDriver.start(feeds[1])
+        let .Some(frame) = perps.initial()? else { fail Error.Schema("perps") }
+        assert frame.expose().contains("book::1")
+        let book = r#"{"b":[],"a":[]}"#
+        assert perps.receive(event_frame("book::1", 1, book))?.events.len() == 1
+        let bumped = perps.receive(event_frame("book::1", 3, book))?
+        assert bumped.events[0] is .SequenceGap { previous: 1, current: 3, .. }
+        assert bumped.events[1] is .Perps(_)
+        std.sys.Clock.TestControl.advance(std.time.seconds(31))
+        assert (try sports.poll()) is .Err(.Transport(_))
+        assert perps.poll()?.is_some()
+    }
+}
+test "price socket waits for authorization and paces subscription frames until confirmed" {
+    let q = PriceSubscription { query: .Equity { symbol: "aapl", events: .All } }
+    let feeds = plan_feeds(feed_client()?, [.Prices(q)])?
+    provide { std.sys.Clock.Test } {
+        let prices = FeedDriver.start(feeds[0])
+        let .Some(auth) = prices.initial()? else { fail Error.Schema("price auth") }
+        assert auth.expose().contains(r#""op":"auth""#)
+        let _ = prices.receive(r#"{"op":"authed","rid":"1"}"#)?
+        std.sys.Clock.TestControl.advance(std.time.millis(109))
+        assert prices.poll()?.is_none()
+        std.sys.Clock.TestControl.advance(std.time.millis(1))
+        let .Some(request) = prices.poll()? else { fail Error.Schema("price subscription") }
+        assert request.expose().contains(r#""op":"subscribe""#)
+        let step = prices.receive(r#"{"op":"subscribed","rid":"2","channel":"price.equity","provider":"massive"}"#)?
+        assert step.events[0] is .PriceSubscribed(_)
+        let raw = r#"{"v":1,"seq":1,"ts":80,"channel":"price.equity","snapshot":true,"payload":{"symbol":"AAPL","source":"massive","data":[]}}"#
+        assert prices.receive(raw)?.events[0] is .Price(_)
+        std.sys.Clock.TestControl.advance(std.time.seconds(30))
+        assert prices.poll()?.is_some()
+        let blocked = FeedDriver.start(feeds[0])
+        let _ = blocked.initial()?
+        assert (try blocked.receive(r#"{"op":"error","rid":"1","code":"auth_invalid"}"#)) is .Err(.RealtimeRejected)
+        let silent = FeedDriver.start(feeds[0])
+        let _ = silent.initial()?
+        std.sys.Clock.TestControl.advance(std.time.seconds(10))
+        assert (try silent.poll()) is .Err(.Transport(_))
+    }
+}
+priv shareable service FeedMetrics { fn exits() -> u64 }
+priv layer FeedFixture(flake: bool): RealtimeConnection, RealtimeObserver, FeedMetrics {
+    let exits_count: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn exits() -> u64 { exits_count.load(.SeqCst) }
+    fn on_event(event: RealtimeEvent) -> bool { true }
+    fn disconnected(channel: Channel, attempt: u64) { let _ = exits_count.fetch_add(1, .SeqCst) }
+    fn listen(feed: Feed, stop: std.tasks.CancelSource) fails { Error } {
+        if stop.is_cancelled() { fail .Cancelled }
+        if !feed.url().starts_with("wss://") { fail .Invalid("endpoint") }
+        if flake && exits_count.load(.SeqCst) == 0 { fail .Transport("offline disconnect") }
+    }
+}
+test "structured subscription scopes close every connection and cannot restart after cancellation" {
+    provide { FeedFixture(false), std.tasks.Tasks.Deterministic, std.sys.Random.Fixed } {
+        let handle = Client.production()?.subscribe([.Sports, .Perps(.Book(7))])?
+        defer handle.close()
+        handle.run()?
+        assert FeedMetrics.exits() == 2 && handle.cancelled()
+        assert (try handle.run()) is .Err(.Cancelled)
+    }
+}
+test "feed retries only on transport loss and stops on exhaustion" {
+    for budget in 0..2 {
+        provide { FeedFixture(true), std.tasks.Tasks.Deterministic, std.sys.Random.Fixed } {
+            let handle = Client.production()?.subscribe([.Sports])?
+            defer handle.close()
+            let result = try handle.run(budget)
+            if budget == 0 { assert result is .Err(.Transport(_)) }
+            else { assert result is .Ok(_) }
+            assert FeedMetrics.exits() == 1 + budget
+        }
+    }
+}

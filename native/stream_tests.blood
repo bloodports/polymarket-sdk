@@ -16,7 +16,7 @@ test "dial failure becomes a typed transport failure without external DNS" {
 }
 
 // One ephemeral loopback socket. Use first-party framing and handshake helpers.
-priv fn serve(listener: std.os.Fd, expected: str) -> bool needs { std.sys.Net } fails { std.sys.IoError, std.Malformed } {
+priv fn serve(listener: std.os.Fd, expected: str, payload: str) -> bool needs { std.sys.Net } fails { std.sys.IoError, std.Malformed } {
     let fd = std.sys.Net.accept(listener)?
     defer std.sys.Net.close_quiet(move fd)
     let bytes = std.bytes.Bytes.new()
@@ -38,7 +38,7 @@ priv fn serve(listener: std.os.Fd, expected: str) -> bool needs { std.sys.Net } 
             break
         }
     }
-    let greeting = http.ws_encode_frame(true, 1, r#"{"event_type":"fixture"}"#, .None)
+    let greeting = http.ws_encode_frame(true, 1, payload, .None)
     std.sys.Net.send(fd, greeting.view_of())?
     bytes.clear()
     loop {
@@ -61,11 +61,62 @@ test "native WebSocket sends masked subscription and closes after observer stops
         let sub = polymarket.Subscription.new([polymarket.AssetId.parse("1")?], false)?
         let expected = sub.initial()
         let results = scope {
-            let task = fork { serve(listener, expected) ?? false }
+            let task = fork { serve(listener, expected, r#"{"event_type":"fixture"}"#) ?? false }
             let result = try drive(sub, "ws://127.0.0.1:$port/ws/market", allow_private_ips: true, allow_insecure: true)
             (result, std.tasks.Task.join_ok(move task))
         }
         assert results.0.is_ok()
         assert results.1
+    }
+}
+
+priv layer FirstQuote: polymarket.RealtimeObserver {
+    fn disconnected(channel: polymarket.Channel, attempt: u64) {}
+    fn on_event(event: polymarket.RealtimeEvent) -> bool {
+        if event is .Market(m) && m.update is .Best { asset_id, .. } {
+            return asset_id.text() != "1"
+        }
+        true
+    }
+}
+
+priv layer LoopbackFeed(address: str): polymarket.RealtimeConnection needs {
+    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots,
+    http.HostLookup, polymarket.RealtimeObserver, std.tasks.Tasks,
+} {
+    fn listen(feed: polymarket.Feed, stop: std.tasks.CancelSource) fails { polymarket.Error } {
+        drive_feed(feed, address, stop, allow_private_ips: true, allow_insecure: true)?
+    }
+}
+
+@timeout(ms: 15000)
+test "structured native feeds send one subscription and end the socket on cancellation" {
+    provide { std.sys.Host, http.LiteralLookup, std.tasks.PoolTasks, FirstQuote } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let sub = polymarket.Subscription.new([polymarket.AssetId.parse("1")?], true)?
+        let expected = sub.initial()
+        let payload = r#"{"event_type":"best_bid_ask","market":"test","asset_id":"1","best_bid":"0.13","best_ask":"0.15"}"#
+        let handles = polymarket.Client.production()?.subscribe([.Market(sub)])?
+        defer handles.close()
+        provide { LoopbackFeed("ws://127.0.0.1:$port/ws/market") } {
+            let results = scope {
+                let task = fork { serve(listener, expected, payload) ?? false }
+                let result = try handles.run(0)
+                (result, std.tasks.Task.join_ok(move task))
+            }
+            assert results.0.is_ok()
+            assert results.1 && handles.cancelled()
+        }
+    }
+}
+
+test "real time dial failure without external DNS closes the subscription set" {
+    provide { std.sys.Host, http.LiteralLookup, std.tasks.PoolTasks, FirstQuote, Feeds } {
+        let handles = polymarket.Client.production()?.subscribe([.Sports])?
+        defer handles.close()
+        assert (try handles.run(0)) is .Err(.Transport(_))
+        assert handles.cancelled()
     }
 }

@@ -1,0 +1,137 @@
+namespace polymarket
+
+/// The subscription handle owns its lifetime. Event handlers may run
+/// concurrently across connections, and are serialized within a connection.
+pub enum Topic {
+    Market(Subscription), User(UserSubscription), Sports, Perps(PerpsTopic), Prices(PriceSubscription),
+}
+pub enum RealtimeEvent {
+    Market(MarketEvent), User(UserEvent), Sports(SportsResult), Perps(PerpsMarketEvent),
+    Price(PriceEvent), PriceSubscribed(PriceConfirmation),
+    SequenceGap { channel: str, previous: u64, current: u64 },
+}
+priv enum Route {
+    Market(Subscription, Vec<Subscription>), User(UserSubscription, Credentials), Sports,
+    Perps(PerpsSubscription), Prices(PriceGroup, Credentials),
+}
+pub struct Feed { priv route: Route, priv endpoint: str }
+pub fn Feed.url(feed: Feed) -> str { feed.endpoint.clone() }
+pub fn Feed.channel(feed: Feed) -> Channel {
+    match feed.route {
+        .Market(_, _) => .Market, .User(_, _) => .User, .Sports => .Sports,
+        .Perps(_) => .Perps, .Prices(_, _) => .Realtime,
+    }
+}
+pub linear struct Subscriptions {
+    priv feeds: Vec<Feed>, priv stop: std.tasks.CancelSource,
+}
+pub fn Subscriptions.connections(s: Subscriptions) -> u64 { s.feeds.len() }
+pub fn Subscriptions.cancel(s: Subscriptions) { s.stop.cancel() }
+pub fn Subscriptions.cancelled(s: Subscriptions) -> bool { s.stop.is_cancelled() }
+pub fn Subscriptions.close(move s: Subscriptions) {
+    s.stop.cancel()
+    let Subscriptions { stop, .. } = move s
+    stop.close()
+}
+
+priv fn credentials_for_stream(client: Client) -> Credentials fails { Error } {
+    let .Some(account) = client.account else { fail .Invalid("user and price streams require an authenticated client") }
+    account.credentials()
+}
+priv fn plan_feeds(client: Client, topics: Vec<Topic>) -> Vec<Feed> fails { Error } {
+    if topics.is_empty() { fail .Invalid("empty subscriptions") }
+    let markets: Vec<Subscription> = []
+    let ids: Vec<str> = []
+    let custom = false
+    let sports = false
+    let user = false
+    let all_user = false
+    let conditions: Vec<str> = []
+    let perps: Vec<PerpsTopic> = []
+    let prices: Vec<PriceSubscription> = []
+    for topic in topics {
+        match topic {
+            .Market(q) => {
+                markets.push(q.clone())
+                custom = custom || q.custom
+                for id in q.ids { if !ids.contains(id) { ids.push(id.clone()) } }
+            },
+            .User(q) => {
+                user = true
+                all_user = all_user || q.markets.is_empty()
+                for id in q.markets { if !conditions.contains(id) { conditions.push(id.clone()) } }
+            },
+            .Sports => { sports = true },
+            .Perps(q) => perps.push(q),
+            .Prices(q) => prices.push(q.clone()),
+        }
+    }
+    let feeds: Vec<Feed> = []
+    if !markets.is_empty() {
+        let q = Subscription { ids, custom }
+        feeds.push(Feed { route: .Market(q, markets), endpoint: client.env.socket(.Market) })
+    }
+    if sports { feeds.push(Feed { route: .Sports, endpoint: client.env.socket(.Sports) }) }
+    if !perps.is_empty() {
+        feeds.push(Feed { route: .Perps(PerpsSubscription.new(perps)?), endpoint: client.env.socket(.Perps) })
+    }
+    if user {
+        if all_user { conditions = [] }
+        let q = UserSubscription { markets: conditions }
+        feeds.push(Feed { route: .User(q, credentials_for_stream(client)?), endpoint: client.env.socket(.User) })
+    }
+    if !prices.is_empty() {
+        let keys = credentials_for_stream(client)?
+        for group in price_groups(prices)? {
+            feeds.push(Feed { route: .Prices(group.clone(), keys.clone()), endpoint: client.env.socket(.Realtime) })
+        }
+    }
+    // Blood 0.0.25 all_n dispatches at most 64 workers. A connection is a
+    // long-lived worker, so queuing additional feeds would starve them.
+    if feeds.len() > 64 { fail .Invalid("more than 64 simultaneous sockets per subscription set") }
+    feeds
+}
+pub fn Client.subscribe(client: Client, topics: Vec<Topic>) -> Subscriptions fails { Error } {
+    let feeds = plan_feeds(client, topics)?
+    Subscriptions { feeds, stop: std.tasks.CancelSource.new() }
+}
+
+/// Returning false from on_event cancels all sibling feeds. disconnected
+/// is called before each resubscribe and on every terminal connection exit.
+pub shareable service RealtimeObserver {
+    fn on_event(event: RealtimeEvent) -> bool
+    fn disconnected(channel: Channel, attempt: u64)
+}
+pub shareable service RealtimeConnection {
+    fn listen(feed: Feed, stop: std.tasks.CancelSource) fails { Error }
+}
+priv fn run_feed(feed: Feed, stop: std.tasks.CancelSource, retries: u64) -> u64 needs { RealtimeObserver, RealtimeConnection, std.tasks.Tasks, std.sys.Random } fails { Error } {
+    let attempt: u64 = 0
+    scope {
+        loop {
+            if stop.is_cancelled() { return attempt }
+            if std.tasks.scope_token().is_cancelled() { fail .Cancelled }
+            let result = try RealtimeConnection.listen(feed, stop)
+            RealtimeObserver.disconnected(feed.channel(), attempt)
+            if stop.is_cancelled() { return attempt }
+            match result {
+                .Ok(_) => return attempt,
+                .Err(err) => {
+                    if !(err is .Transport(_)) || attempt >= retries { fail err.clone() }
+                },
+            }
+            let delay = reconnect_ms(attempt)?
+            attempt += 1
+            if stop.token().wait_timeout(delay * 1000000) { return attempt }
+        }
+    }
+}
+/// All sockets run in this scope. The first terminal error cancels sibling
+/// connections and the caller regains control after cleanup has completed.
+pub fn Subscriptions.run(s: Subscriptions, retries: u64 = 5) needs { RealtimeObserver, RealtimeConnection, std.tasks.Tasks, std.sys.Random } fails { Error } {
+    if s.cancelled() { fail .Cancelled }
+    defer s.cancel()
+    scope {
+        let _ = std.tasks.all_n(s.feeds.len(), 64, { i => try run_feed(s.feeds[i], s.stop, retries) })?
+    }
+}

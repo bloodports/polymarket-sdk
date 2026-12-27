@@ -1,0 +1,150 @@
+namespace polymarket
+
+/// A deterministic protocol driver for one physical WebSocket. A new
+/// connection must use a fresh driver, including after a reconnect.
+pub struct FeedDriver {
+    priv feed: Feed, priv ping: u64, priv alive: u64,
+    priv pending: Option<PricePending> = .None, priv subscribe_due: bool = false,
+    priv last_request: u64, priv sequences: Vec<ChannelSequence> = [],
+}
+pub struct FeedStep {
+    pub send: Option<std.Redacted<str>> = .None, pub events: Vec<RealtimeEvent> = [],
+}
+pub fn FeedDriver.start(feed: Feed) -> FeedDriver needs { std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    FeedDriver { feed: feed.clone(), ping: now, alive: now, last_request: now }
+}
+pub fn FeedDriver.initial(mut d: FeedDriver) -> Option<std.Redacted<str>> fails { Error } {
+    match d.feed.route {
+        .Market(q, _) => .Some(std.Redacted.new(q.initial())),
+        .Sports => .None,
+        .User(q, keys) => .Some(q.initial(keys)?),
+        .Perps(q) => .Some(std.Redacted.new(q.frame(1, true)?)),
+        .Prices(group, keys) => {
+            d.pending = .Some(PricePending.auth(1))
+            .Some(group.authenticate(keys, 1)?)
+        },
+    }
+}
+pub fn FeedDriver.poll(mut d: FeedDriver) -> Option<std.Redacted<str>> needs { std.sys.Clock } fails { Error } {
+    let now = std.sys.Clock.now()
+    if now < d.alive || now < d.ping || now < d.last_request { fail .Transport("monotonic clock moved backwards") }
+    let elapsed = now - d.alive
+    let since_ping = now - d.ping
+    let message = match d.feed.route {
+        .Sports => {
+            if elapsed > 30000000000 { fail .Transport("sports ping timeout") }
+            return .None
+        },
+        .Prices(group, _) => {
+            if elapsed >= 90000000000 { fail .Transport("price stream stale") }
+            if d.pending.is_some() && now - d.last_request >= 10000000000 { fail .Transport("price acknowledgement timeout") }
+            if d.subscribe_due && now - d.last_request >= 110000000 {
+                d.subscribe_due = false
+                d.pending = .Some(group.pending(2, true))
+                d.last_request = now
+                return .Some(std.Redacted.new(group.frame(2, true)))
+            }
+            if since_ping < 30000000000 { return .None }
+            r#"{"op":"ping"}"#
+        },
+        .Perps(_) => {
+            if elapsed > 65000000000 { fail .Transport("public perps stream stale") }
+            if since_ping < 25000000000 { return .None }
+            r#"{"id":0,"req":"post","op":{"type":"ping"}}"#
+        },
+        .Market(_, _) | .User(_, _) => {
+            if elapsed > 30000000000 { fail .Transport("CLOB pong timeout") }
+            if since_ping < 10000000000 { return .None }
+            "PING"
+        },
+    }
+    d.ping = now
+    .Some(std.Redacted.new(move message))
+}
+pub fn Subscription.matches(q: Subscription, event: MarketEvent) -> bool {
+    match event.update {
+        .Snapshot { asset_id, .. } => q.ids.contains(asset_id.text()),
+        .Trade { asset_id, .. } => q.ids.contains(asset_id.text()),
+        .Tick { asset_id, .. } => q.ids.contains(asset_id.text()),
+        .Best { asset_id, .. } => q.custom && q.ids.contains(asset_id.text()),
+        .Changes(changes) => {
+            for change in changes { if q.ids.contains(change.asset_id.text()) { return true } }
+            false
+        },
+        .Listed { .. } => q.custom,
+        .Resolved { asset_ids, .. } => {
+            if !q.custom { return false }
+            for id in asset_ids { if q.ids.contains(id.text()) { return true } }
+            false
+        },
+        .Unknown { .. } => false,
+    }
+}
+priv fn process_price(mut pending: Option<PricePending>, mut due: bool, group: PriceGroup, raw: str) -> FeedStep fails { Error } {
+    if pending is .Some(before) {
+        let p = before.clone()
+        if p.accept(raw)? is .Some(ack) {
+            pending = if p.complete() { .None } else { .Some(p) }
+            match ack {
+                .Authorized => { due = true },
+                .Subscribed(key) => return FeedStep { events: [.PriceSubscribed(key.clone())] },
+                .Rejected(code) => {
+                    if code == "auth_unavailable" || code == "rate_limited" { fail .Transport("price service unavailable") }
+                    fail .RealtimeRejected
+                },
+                _ => return FeedStep {},
+            }
+            return FeedStep {}
+        }
+    }
+    if PriceEvent.decode(raw)? is .Some(event) && group.matches(event) {
+        return FeedStep { events: [.Price(event.clone())] }
+    }
+    FeedStep {}
+}
+pub fn FeedDriver.receive(mut d: FeedDriver, raw: str) -> FeedStep needs { std.sys.Clock } fails { Error } {
+    let now = std.sys.Clock.now()
+    let channel = d.feed.channel()
+    if (channel == .Market || channel == .User) && raw == "PONG" {
+        d.alive = now
+        return FeedStep {}
+    }
+    let step = FeedStep {}
+    match d.feed.route {
+        .Sports => {
+            if raw == "ping" {
+                d.alive = now
+                step.send = .Some(std.Redacted.new("pong"))
+            } else { step.events.push(.Sports(SportsResult.decode(raw)?)) }
+        },
+        .Perps(q) => {
+            d.alive = now
+            if q.decode(raw)? is .Some(event) {
+                let info = event.info
+                if sequence_gap(mut d.sequences, info.channel, info.sequence) is .Some(prev) {
+                    step.events.push(.SequenceGap { channel: info.channel.clone(), previous: prev, current: info.sequence })
+                }
+                step.events.push(.Perps(event.clone()))
+            }
+        },
+        .User(q, _) => {
+            for event in q.decode(raw)? { step.events.push(.User(event.clone())) }
+        },
+        .Market(_, queries) => {
+            for event in parse_frame(raw)? {
+                for q in queries {
+                    if q.matches(event) {
+                        step.events.push(.Market(event.clone()))
+                        break
+                    }
+                }
+            }
+        },
+        .Prices(group, _) => {
+            d.alive = now
+            return process_price(mut d.pending, mut d.subscribe_due, group, raw)?
+        },
+    }
+    step
+}

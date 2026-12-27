@@ -65,7 +65,7 @@ pub enum Update {
     Tick { asset_id: AssetId, old: Option<Price>, current: Price },
     Best { asset_id: AssetId, bid: Option<Price>, ask: Option<Price>, spread: Option<Price> },
     Listed { id: str, question: Option<str> },
-    Resolved { id: str, winner: Option<str>, outcome: Option<str> },
+    Resolved { id: str, asset_ids: Vec<AssetId>, winner: Option<str>, outcome: Option<str> },
     Unknown { name: str, raw: str },
 }
 pub struct MarketEvent {
@@ -95,7 +95,7 @@ priv fn market_event(n: std.json.DocNode) -> MarketEvent fails { Error } {
             asset_id: stream_asset(n)?, bid: maybe_price(n, "best_bid")?, ask: maybe_price(n, "best_ask")?, spread: maybe_price(n, "spread")?,
         },
         "new_market" => .Listed { id: required(n, "id")?, question: optional(n, "question")? },
-        "market_resolved" => .Resolved { id: required(n, "id")?, winner: optional(n, "winning_asset_id")?, outcome: optional(n, "winning_outcome")? },
+        "market_resolved" => .Resolved { id: required(n, "id")?, asset_ids: children(n, "assets_ids", { v => try stream_id(v) })?, winner: optional(n, "winning_asset_id")?, outcome: optional(n, "winning_outcome")? },
         _ => .Unknown { name: name.clone(), raw: std.bytes.to_str(n.raw_bytes()) catch { _ => fail .Schema("frame") } },
     }
     if !(update is .Unknown { .. }) && market.is_none() { fail .Schema("market") }
@@ -107,3 +107,5 @@ pub fn parse_frame(text: str) -> Vec<MarketEvent> fails { Error } {
     if root.is_array() { return collect(root, { row => try market_event(row) })? }
     [market_event(root)?]
 }
+
+priv fn stream_id(n: std.json.DocNode) -> AssetId fails { Error } { asset(scalar(n)?)? }
