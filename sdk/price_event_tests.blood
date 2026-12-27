@@ -1,0 +1,72 @@
+namespace polymarket
+
+test "Polybolt validates canonical symbols and isolates provider API keys" {
+    let a = PriceSubscription { query: .Crypto(["ethusd", "btcusd", "ethusd"]), provider: .Some(.Chainlink), provider_api_key: .Some(std.Redacted.new("fake")) }
+    let b = PriceSubscription { query: .Equity { symbol: " AAPL ", events: .Updates }, provider: .Some(.Pyth), provider_api_key: .Some(std.Redacted.new("not-forwarded")) }
+    let groups = price_groups([a.clone(), b.clone(), PriceSubscription { query: .EquityTwap("SPY") }])?
+    assert groups.len() == 3 && groups[0].len() == 2
+    assert groups[0].authenticate(rfq_creds(), 1)?.expose().contains(r#""chainlink_api_key":"fake""#)
+    assert !groups[1].authenticate(rfq_creds(), 1)?.expose().contains("not-forwarded")
+    assert groups[1].frame(2, true).contains(r#"{"symbol":"aapl","provider":"pyth"}"#)
+    assert groups[2].frame(3, false).contains(r#""window_seconds":60"#)
+    assert !groups[0].frame(2, true).contains("fake")
+    assert price_groups([a.clone()], 1)?.len() == 2
+    for invalid in ["", "BTCUSD", "btc/usd", "btcusdt", "usd"] {
+        let q = PriceSubscription { query: .CryptoTwap([invalid.clone()]) }
+        assert (try price_groups([q])) is .Err(.Invalid(_))
+    }
+}
+test "Polybolt correlates repeated channel acknowledgements by request and symbol order" {
+    let groups = price_groups([PriceSubscription { query: .Crypto(["btcusd", "ethusd"]) }])?
+    let auth = PricePending.auth(1)
+    assert auth.accept(r#"{"op":"authed","rid":"2"}"#)?.is_none()
+    assert auth.accept(r#"{"op":"authed","rid":"1"}"#)? is .Some(.Authorized)
+    assert auth.complete()
+    let p = groups[0].pending(2, true)
+    assert p.accept(r#"{"op":"subscribed","rid":"2","channel":"price.equity"}"#)?.is_none()
+    let msg = r#"{"op":"subscribed","rid":"2","channel":"price.crypto","provider":"future"}"#
+    let .Some(.Subscribed(first)) = p.accept(msg)? else { fail Error.Schema("ack 1") }
+    assert first.symbol == "btcusd" && first.provider == .Some("future") && !p.complete()
+    let .Some(.Subscribed(second)) = p.accept(msg)? else { fail Error.Schema("ack 2") }
+    assert second.symbol == "ethusd" && p.complete()
+    let end = groups[0].pending(3, false)
+    assert end.accept(r#"{"op":"error","rid":"3","code":"bad_filter"}"#)? is .Some(.Rejected("bad_filter"))
+}
+priv fn price_update(timestamp: u64, source: str, status: str) -> PriceEvent fails { Error } {
+    let raw = "{\"channel\":\"price.equity\",\"v\":1,\"ts\":$timestamp,\"seq\":5,\"dropped\":1,\"payload\":{\"symbol\":\"AAPL\",\"timestamp\":$timestamp,\"source\":\"$source\",\"market_status\":\"$status\",\"value\":1.1,\"full_accuracy_value\":\"1.1000000000000000123\",\"is_carried_forward\":true}}"
+    let .Some(event) = PriceEvent.decode(raw)? else { fail Error.Schema("price") }
+    event.clone()
+}
+test "Polybolt price history carries source accuracy, late equity status and the two minute boundary" {
+    let group = price_groups([PriceSubscription { query: .Equity { symbol: "aapl", events: .Updates } }])?
+    let history = PriceHistory {}
+    let first = price_update(1000, "massive", "open")?
+    assert group[0].matches(first) && first.dropped == .Some(1)
+    let .Update { point, carried, .. } = first.data else { fail Error.Schema("equity update") }
+    assert point.value.text() == "1.1000000000000000123" && carried == .Some(true)
+    history.apply(first)?
+    history.apply(price_update(900, "massive", "closed")?)?
+    let .Some(now) = history.current() else { fail Error.Schema("cached") }
+    assert now.timestamp_ms == 1000 && now.market_status is .Some(.Closed) && !group[0].matches(now)
+    history.apply(price_update(1100, "massive", "open")?)?
+    history.apply(price_update(121000, "massive", "open")?)?
+    let .Some(after) = history.current() else { fail Error.Schema("after") }
+    let .Snapshot(points) = after.data else { fail Error.Schema("history") }
+    assert points.len() == 2 && points[0].timestamp_ms == 1100
+    history.apply(price_update(10, "future", "auction")?)?
+    let .Some(other) = history.current() else { fail Error.Schema("new source") }
+    let .Snapshot(restarted) = other.data else { fail Error.Schema("new history") }
+    assert restarted.len() == 1 && other.source == "future" && other.market_status is .Some(.Other("auction"))
+    history.reset()
+    assert history.current().is_none()
+}
+test "Polybolt TWAP snapshots preserve even empty history and reject the wrong window" {
+    let data = r#"{"v":1,"seq":1,"ts":20,"channel":"price.crypto.twap","snapshot":true,"payload":{"symbol":"btcusd","source":"binance","data":[],"window_seconds":60}}"#
+    let .Some(event) = PriceEvent.decode(data)? else { fail Error.Schema("twap") }
+    assert event.source == "binance" && event.window_seconds == .Some(60)
+    let .Snapshot(rows) = event.data else { fail Error.Schema("snapshot") }
+    assert rows.is_empty()
+    let invalid = r#"{"v":1,"seq":1,"ts":20,"channel":"price.equity.twap","snapshot":true,"payload":{"symbol":"AAPL","source":"pyth","data":[],"window_seconds":5}}"#
+    assert (try PriceEvent.decode(invalid)) is .Err(.Schema(_))
+    assert PriceEvent.decode(r#"{"v":2,"channel":"future"}"#)?.is_none()
+}

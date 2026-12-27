@@ -1,0 +1,131 @@
+namespace polymarket
+
+/// Keep source strings open. A configured provider and the source that
+/// produced a live price can differ, particularly for fallback prices.
+pub enum EquityStatus { Open, Closed, Unknown, Other(str) }
+pub struct PricePoint { pub timestamp_ms: u64, pub value: SignedAmount }
+pub enum PriceData {
+    Snapshot(Vec<PricePoint>),
+    Update { point: PricePoint, received_ms: Option<u64>, carried: Option<bool> },
+}
+pub struct PriceEvent {
+    pub channel: PriceChannel, pub sequence: u64, pub timestamp_ms: u64, pub dropped: Option<u64>,
+    pub symbol: str, pub source: str, pub market_status: Option<EquityStatus>,
+    pub window_seconds: Option<u64>, pub data: PriceData,
+}
+priv fn price_point(n: std.json.DocNode) -> PricePoint fails { Error } {
+    let _ = required(n, "value")?
+    PricePoint { timestamp_ms: integer(n, "timestamp")?, value: signed(wire_string(n, "full_accuracy_value")?)? }
+}
+priv fn equity_status(n: std.json.DocNode) -> Option<EquityStatus> fails { Error } {
+    let .Some(s) = optional(n, "market_status")? else { return .None }
+    .Some(match s {
+        "open" => .Open, "closed" => .Closed, "unknown" => .Unknown, _ => .Other(s.clone()),
+    })
+}
+pub fn PriceEvent.decode(text: str) -> Option<PriceEvent> fails { Error } {
+    let doc = document(text)?
+    let n = doc.root()
+    if optional_uint(n, "v")? != .Some(1) { return .None }
+    let channel: PriceChannel = match required(n, "channel")? {
+        "price.crypto" => .Crypto, "price.crypto.twap" => .CryptoTwap, "price.equity" => .Equity,
+        "price.equity.twap" => .EquityTwap, _ => return .None,
+    }
+    let payload = field(n, "payload")?
+    let window: Option<u64> = .None
+    if is_twap(channel) {
+        if integer(payload, "window_seconds")? != 60 { fail .Schema("price TWAP window") }
+        window = .Some(60)
+    }
+    let status: Option<EquityStatus> = if channel == .Equity || channel == .EquityTwap { equity_status(payload)? } else { .None }
+    let data: PriceData = if flag(n, "snapshot")? ?? false {
+        .Snapshot(collect(field(payload, "data")?, { p => try price_point(p) })?)
+    } else {
+        .Update {
+            point: price_point(payload)?, received_ms: optional_uint(payload, "received_at")?,
+            carried: flag(payload, "is_carried_forward")?,
+        }
+    }
+    .Some(PriceEvent {
+        channel, sequence: integer(n, "seq")?, timestamp_ms: integer(n, "ts")?, dropped: optional_uint(n, "dropped")?,
+        symbol: wire_string(payload, "symbol")?, source: wire_string(payload, "source")?, market_status: status,
+        window_seconds: window, data,
+    })
+}
+pub fn PriceGroup.matches(g: PriceGroup, event: PriceEvent) -> bool {
+    for k in g.keys {
+        if k.channel != event.channel || k.symbol != std.text.lower(event.symbol) { continue }
+        return match k.events {
+            .All => true, .None => false,
+            .Snapshots => event.data is .Snapshot(_), .Updates => event.data is .Update { .. },
+        }
+    }
+    false
+}
+/// Cache the most recent 120 seconds for listeners that join an existing
+/// subscription. Discard history on source change. An out-of-order equity
+/// market status may be newer than the accompanying closing price.
+pub struct PriceHistory { priv snapshot: Option<PriceEvent> = .None }
+pub fn PriceHistory.current(h: PriceHistory) -> Option<PriceEvent> { h.snapshot.clone() }
+pub fn PriceHistory.reset(mut h: PriceHistory) { h.snapshot = .None }
+pub fn PriceHistory.apply(mut h: PriceHistory, event: PriceEvent) fails { Error } {
+    if h.snapshot is .Some(previous) {
+        if event.channel != previous.channel || std.text.lower(event.symbol) != std.text.lower(previous.symbol) { fail .Invalid("price history key") }
+    }
+    let .Update { point, .. } = event.data else {
+        h.snapshot = .Some(event.clone())
+        return
+    }
+    let points: Vec<PricePoint> = []
+    if h.snapshot is .Some(previous) {
+        if previous.source == event.source && previous.data is .Snapshot(data) {
+            if !data.is_empty() && data[data.len() - 1].timestamp_ms > point.timestamp_ms {
+                if event.channel == .Equity && event.market_status.is_some() {
+                    let updated = previous.clone()
+                    updated.market_status = event.market_status.clone()
+                    h.snapshot = .Some(updated)
+                }
+                return
+            }
+            for p in data {
+                if p.timestamp_ms < point.timestamp_ms && point.timestamp_ms - p.timestamp_ms < 120000 { points.push(p.clone()) }
+            }
+        }
+    }
+    points.push(point.clone())
+    let snapshot = event.clone()
+    snapshot.data = .Snapshot(points)
+    h.snapshot = .Some(snapshot)
+}
+
+pub struct PriceConfirmation { pub channel: PriceChannel, pub symbol: str, pub provider: Option<str> }
+pub enum PriceAck { Authorized, Subscribed(PriceConfirmation), Unsubscribed, Pong, Rejected(str) }
+/// A batch can contain several keys on the same channel. Each subscription
+/// acknowledgement consumes only the next matching entry in request order.
+pub struct PricePending { priv rid: u64, priv keys: Vec<PriceKey>, priv operation: str }
+pub fn PricePending.auth(rid: u64) -> PricePending { PricePending { rid, keys: [], operation: "authed" } }
+pub fn PriceGroup.pending(g: PriceGroup, rid: u64, subscribe: bool) -> PricePending {
+    PricePending { rid, keys: g.keys.clone(), operation: if subscribe { "subscribed" } else { "unsubscribed" } }
+}
+pub fn PricePending.complete(p: PricePending) -> bool { p.operation.is_empty() }
+pub fn PricePending.accept(mut p: PricePending, text: str) -> Option<PriceAck> fails { Error } {
+    let doc = document(text)?
+    let n = doc.root()
+    let .Some(op) = optional(n, "op")? else { return .None }
+    if op == "pong" { return .Some(.Pong) }
+    if p.complete() || optional(n, "rid")? != .Some("${p.rid}") { return .None }
+    if op == "error" {
+        p.operation = ""
+        return .Some(.Rejected(optional(n, "code")? ?? "unknown"))
+    }
+    if op != p.operation { return .None }
+    if op == "authed" {
+        p.operation = ""
+        return .Some(.Authorized)
+    }
+    if p.keys.is_empty() || optional(n, "channel")? != .Some(p.keys[0].channel.wire()) { return .None }
+    let key = p.keys.remove(0) catch { _ => fail .Schema("price acknowledgement") }
+    if p.keys.is_empty() { p.operation = "" }
+    if op == "unsubscribed" { return .Some(.Unsubscribed) }
+    .Some(.Subscribed(PriceConfirmation { channel: key.channel, symbol: key.symbol, provider: optional(n, "provider")? }))
+}

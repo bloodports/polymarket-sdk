@@ -1,0 +1,111 @@
+namespace polymarket
+
+/// Polybolt v1 uses a symbol filter on each channel. Crypto symbols are
+/// already canonical lowercase USD pairs. Equities are trimmed and folded.
+@derive(Copy, Eq)
+pub enum PriceChannel { Crypto, CryptoTwap, Equity, EquityTwap }
+pub fn PriceChannel.wire(channel: PriceChannel) -> str {
+    match channel {
+        .Crypto => "price.crypto", .CryptoTwap => "price.crypto.twap",
+        .Equity => "price.equity", .EquityTwap => "price.equity.twap",
+    }
+}
+priv fn is_twap(channel: PriceChannel) -> bool { channel == .CryptoTwap || channel == .EquityTwap }
+@derive(Copy, Eq)
+pub enum PriceProvider { Binance, Chainlink, Pyth }
+pub fn PriceProvider.wire(provider: PriceProvider) -> str {
+    match provider { .Binance => "binance", .Chainlink => "chainlink", .Pyth => "pyth" }
+}
+@derive(Copy, Eq)
+pub enum EquityEvents { All, Snapshots, Updates, None }
+pub enum PriceQuery {
+    Crypto(Vec<str>), CryptoTwap(Vec<str>),
+    Equity { symbol: str, events: EquityEvents }, EquityTwap(str),
+}
+pub struct PriceSubscription {
+    pub query: PriceQuery, pub provider: Option<PriceProvider> = .None,
+    pub provider_api_key: Option<std.Redacted<str>> = .None,
+}
+pub struct PriceKey { pub channel: PriceChannel, pub symbol: str, pub events: EquityEvents }
+/// A socket has one requested provider and at most one optional Chainlink
+/// key. Other providers never receive a provider API key.
+pub struct PriceGroup {
+    priv keys: Vec<PriceKey> = [], priv provider: Option<PriceProvider>, priv api_key: Option<std.Redacted<str>>,
+}
+priv fn price_key(channel: PriceChannel, raw: str, events: EquityEvents) -> PriceKey fails { Error } {
+    let crypto = channel == .Crypto || channel == .CryptoTwap
+    let symbol = if crypto { raw.clone() } else { std.text.lower(std.text.trim(raw)) }
+    if symbol.is_empty() || symbol.len() > 64 { fail .Invalid("price symbol length") }
+    if crypto && (!symbol.ends_with("usd") || symbol.len() < 4) { fail .Invalid("expected a lowercase USD pair") }
+    for i in 0..symbol.len() {
+        let c = symbol.byte(i)
+        if c >= 97 && c <= 122 || c >= 48 && c <= 57 { continue }
+        if !crypto && (c == 46 || c == 95 || c == 58 || c == 47 || c == 45) { continue }
+        fail .Invalid("invalid price symbol")
+    }
+    PriceKey { channel, symbol, events }
+}
+priv fn price_keys(query: PriceQuery) -> Vec<PriceKey> fails { Error } {
+    let keys: Vec<PriceKey> = []
+    match query {
+        .Crypto(symbols) => { for s in symbols { keys.push(price_key(.Crypto, s, .All)?) } },
+        .CryptoTwap(symbols) => { for s in symbols { keys.push(price_key(.CryptoTwap, s, .All)?) } },
+        .Equity { symbol, events } => keys.push(price_key(.Equity, symbol, events)?),
+        .EquityTwap(symbol) => keys.push(price_key(.EquityTwap, symbol, .All)?),
+    }
+    if keys.is_empty() { fail .Invalid("missing price filters") }
+    keys
+}
+priv fn same_provider_key(a: Option<std.Redacted<str>>, b: Option<std.Redacted<str>>) -> bool {
+    if a is .Some(x) && b is .Some(y) { return x.eq_str(y.expose()) }
+    a.is_none() && b.is_none()
+}
+priv fn merge_events(a: EquityEvents, b: EquityEvents) -> EquityEvents {
+    if a == .None { return b }
+    if b == .None || a == b { return a }
+    .All
+}
+priv fn add_price_key(mut groups: Vec<PriceGroup>, provider: Option<PriceProvider>, secret: Option<std.Redacted<str>>, key: PriceKey, limit: u64) {
+    let free: Option<u64> = .None
+    for i in 0..groups.len() {
+        if groups[i].provider != provider || !same_provider_key(groups[i].api_key, secret) { continue }
+        for j in 0..groups[i].keys.len() {
+            if groups[i].keys[j].symbol == key.symbol && groups[i].keys[j].channel == key.channel {
+                let merged = merge_events(groups[i].keys[j].events, key.events)
+                groups[i].keys[j].events = merged
+                return
+            }
+        }
+        if groups[i].keys.len() < limit && free.is_none() { free = .Some(i) }
+    }
+    if free is .Some(i) { groups[i].keys.push(key.clone()) }
+    else { groups.push(PriceGroup { keys: [key.clone()], provider, api_key: secret.clone() }) }
+}
+pub fn price_groups(specs: Vec<PriceSubscription>, limit: u64 = 64) -> Vec<PriceGroup> fails { Error } {
+    if specs.is_empty() || limit == 0 || limit > 64 { fail .Invalid("price group limits") }
+    let groups: Vec<PriceGroup> = []
+    for spec in specs {
+        let secret: Option<std.Redacted<str>> = if spec.provider == .Some(.Chainlink) { spec.provider_api_key.clone() } else { .None }
+        for key in price_keys(spec.query)? { add_price_key(mut groups, spec.provider, secret, key, limit) }
+    }
+    groups
+}
+pub fn PriceGroup.len(g: PriceGroup) -> u64 { g.keys.len() }
+pub fn PriceGroup.authenticate(g: PriceGroup, keys: Credentials, rid: u64) -> std.Redacted<str> fails { Error } {
+    let body = "{\"op\":\"auth\",\"auth\":${socket_auth(keys)?}"
+    if g.api_key is .Some(key) { body.push(",\"chainlink_api_key\":${std.json.encode<str>(key.expose())}") }
+    body.push(",\"rid\":\"$rid\"}")
+    std.Redacted.new(move body)
+}
+pub fn PriceGroup.frame(g: PriceGroup, rid: u64, subscribe: bool) -> str {
+    let op = if subscribe { "subscribe" } else { "unsubscribe" }
+    let keys: Vec<str> = []
+    for k in g.keys {
+        let filter = "{\"symbol\":\"${k.symbol}\""
+        if is_twap(k.channel) { filter.push(",\"window_seconds\":60") }
+        if g.provider is .Some(p) { filter.push(",\"provider\":\"${p.wire()}\"") }
+        filter.push("}")
+        keys.push("{\"channel\":\"${k.channel.wire()}\",\"filter\":$filter}")
+    }
+    "{\"op\":\"$op\",\"subscriptions\":[${std.text.join(keys, ",")}],\"rid\":\"$rid\"}"
+}
