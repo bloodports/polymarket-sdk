@@ -49,6 +49,7 @@ test "relayer API key carries idempotency headers only for session changes" {
         let _ = polymarket.RelayReads.get("/v1/account/transactions/r%2F1")?
         let sent = http.ClientStubCtrl.requests()
         assert sent.len() == 4 && sent[0].timeout.total_ms == 300000
+        assert sent[1].timeout.total_ms == 30000 && sent[2].timeout.total_ms == 120000
         for i in 0..sent.len() {
             let h = sent[i].headers
             assert h.get("RELAYER_API_KEY") == .Some("local-only") && h.get("RELAYER_API_KEY_ADDRESS") == .Some(addr.text())

@@ -72,7 +72,8 @@ pub layer RelaySubmissions: polymarket.RelayCommands needs { polymarket.GatewayA
                 env.collateral_return.clone()
             },
         }
-        gateway_post(host, path, payload, true, .None, 30000)?
+        let timeout: u64 = match target { .Relayer => 30000, .Plans => 120000 }
+        gateway_post(host, path, payload, true, .None, timeout)?
     }
 }
 pub layer SessionUpdates: polymarket.SessionKeyCommands needs { polymarket.GatewayAuthorizer, http.Client } {
