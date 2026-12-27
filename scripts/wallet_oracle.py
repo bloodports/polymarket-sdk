@@ -8,7 +8,7 @@ from unittest.mock import patch
 import httpx
 from polymarket._internal.actions.relayer.calls import TransactionCall
 from polymarket.clients.async_secure import AsyncSecureClient
-from polymarket.errors import UserInputError
+from polymarket.errors import UserInputError, UnexpectedResponseError
 from polymarket.models.clob.api_key import ApiKeyCreds
 from perps_oracle import snake
 
@@ -18,7 +18,7 @@ HASH = "0x" + "aa" * 32
 
 
 async def run(row):
-    traces = []
+    traces, http, rpc = [], row.get("http", []).copy(), row.get("rpc", []).copy()
 
     async def wait():
         traces.append("wait")
@@ -30,8 +30,24 @@ async def run(row):
         return SimpleNamespace(transaction_hash=HASH, wait=wait)
 
     def send(request):
-        assert str(request.url) == "https://clob.polymarket.com/auth/api-keys"
-        return httpx.Response(200, json={"apiKeys": [CREDS.key]})
+        if str(request.url) == "https://clob.polymarket.com/auth/api-keys":
+            return httpx.Response(200, json={"apiKeys": [CREDS.key]})
+        if str(request.url).rstrip("/") == "https://polygon.drpc.org":
+            body = json.loads(request.content)
+
+            def answer(msg):
+                expected = rpc.pop(0).copy()
+                result = expected.pop("result")
+                assert msg["method"] == "eth_call" and msg["params"][1] == "latest"
+                call = msg["params"][0]
+                assert dict(call, to=call["to"].lower()) == expected
+                return {"jsonrpc": "2.0", "id": msg["id"], "result": result}
+
+            result = [answer(m) for m in body][::-1] if isinstance(body, list) else answer(body)
+            return httpx.Response(200, json=result)
+        step = http.pop(0)
+        assert request.method == "GET" and str(request.url) == step["url"], request.url
+        return httpx.Response(200, json=json.loads(step["body"]))
 
     init = httpx.AsyncClient.__init__
 
@@ -54,11 +70,25 @@ async def run(row):
             try:
                 method = {"approveErc20": "approve_erc20", "approveErc1155ForAll": "approve_erc1155_for_all",
                           "transferErc20": "transfer_erc20"}.get(op, snake(op))
-                tx = await getattr(s, method)(**p)
-                assert tx.transaction_hash == HASH and not row.get("failure")
+                if op == "fetchTradingApprovalsState":
+                    v = await s.get_trading_approvals_state(wallet=p["user"])
+                    traces.append("complete" if v.is_fully_approved else "missing")
+                    traces.extend(f"{a.token_address}/{a.spender}".lower() for a in v.missing.erc20)
+                    traces.extend(f"{a.token_address}/{a.operator}".lower() for a in v.missing.erc1155)
+                elif op == "setupTradingApprovals":
+                    await s.setup_trading_approvals()
+                    traces.append("done")
+                else:
+                    tx = await getattr(s, method)(**p)
+                    assert tx.transaction_hash == HASH
+                assert not row.get("failure")
+            except UnexpectedResponseError:
+                assert row["failure"] == "schema"
+                traces.append("schema")
             except UserInputError:
                 assert row["failure"] == "input"
                 traces.append("input")
+    assert not http and not rpc
     return " ".join(traces)
 
 

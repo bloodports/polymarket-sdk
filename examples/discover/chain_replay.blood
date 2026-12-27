@@ -1,0 +1,64 @@
+namespace discover.chain_replay
+
+pub struct Lookup { to: str, data: str, value: str }
+pub fn lookups(row: std.json.DocNode) -> Vec<Lookup> fails { polymarket.Error } {
+    let calls: Vec<Lookup> = []
+    let .Some(items) = row.get("rpc") else { return calls }
+    let it = items.elems()
+    while it.next(items) is .Some(x) {
+        calls.push(Lookup {
+            to: discover.replay.read(x, "to")?, data: discover.replay.read(x, "data")?,
+            value: discover.replay.read(x, "result")?,
+        })
+    }
+    calls
+}
+pub service Reads { fn count() -> u64 }
+pub layer Polygon(calls: Vec<Lookup>): polymarket.RpcTransport, Reads {
+    let offset: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn count() -> u64 { offset.load(.SeqCst) }
+    fn read(chain_id: u64, query: polymarket.RpcRead) -> polymarket.Response fails { polymarket.Error } {
+        if chain_id != 137 { fail .Transport("unexpected chain") }
+        let doc = discover.replay.parse(query.body())?
+        let root = doc.root()
+        if !root.is_array() {
+            let i = offset.fetch_add(1, .SeqCst)
+            return polymarket.Response { status: 200, body: answer(calls, i, root)? }
+        }
+        let values: Vec<str> = []
+        let it = root.elems()
+        while it.next(root) is .Some(q) {
+            let i = offset.fetch_add(1, .SeqCst)
+            values.push(answer(calls, i, q)?)
+        }
+        values.reverse()
+        polymarket.Response { status: 200, body: "[${std.text.join(values, ",")}]" }
+    }
+}
+priv fn answer(calls: Vec<Lookup>, i: u64, n: std.json.DocNode) -> str fails { polymarket.Error } {
+    if i >= calls.len() || discover.replay.read(n, "method")? != "eth_call" { fail .Transport("unexpected chain call") }
+    let p = discover.replay.need(n.get("params"))?
+    let call = discover.replay.need(p.at(0))?
+    let block = discover.replay.need(p.at(1))?
+    if discover.replay.need(block.as_str())? != "latest" || call.get("value").is_some() { fail .Transport("unexpected eth_call params") }
+    if std.text.lower(discover.replay.read(call, "to")?) != calls[i].to || discover.replay.read(call, "data")? != calls[i].data {
+        fail .Transport("unexpected eth_call target or data $i")
+    }
+    let id = discover.replay.number(n, "id")?
+    "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":\"${calls[i].value}\"}"
+}
+pub fn routes(row: std.json.DocNode) -> u64 needs { http.ClientStubCtrl } fails { polymarket.Error } {
+    let .Some(items) = row.get("http") else { return 0 }
+    let it = items.elems()
+    let count: u64 = 0
+    while it.next(items) is .Some(x) {
+        http.ClientStubCtrl.on(.Get, .Url(discover.replay.read(x, "url")?), 200, discover.replay.read(x, "body")?)
+        count += 1
+    }
+    count
+}
+pub fn check(reads: u64, requests: u64) needs { Reads, http.ClientStubCtrl } fails { polymarket.Error } {
+    if Reads.count() != reads || http.ClientStubCtrl.request_count() != requests || http.ClientStubCtrl.open_body_count() != 0 {
+        fail .Transport("missing or repeated lookup")
+    }
+}

@@ -12,7 +12,7 @@ const txHash = "0x" + "aa".repeat(32)
 globalThis.fetch = () => { throw new Error("external fetch forbidden") }
 
 async function run(row) {
-  const traces = []
+  const traces = [], http = (row.http ?? []).slice(), rpc = (row.rpc ?? []).slice()
   const capture = (kind, req) => {
     assert.equal(req.chainId, 137)
     traces.push([kind, req.to.toLowerCase(), req.data.toLowerCase(), String(req.value ?? 0n)].join("/"))
@@ -30,8 +30,22 @@ async function run(row) {
   }
   const fetch = async (input, init) => {
     const req = new Request(input, init)
-    assert.equal(req.url, "https://clob.polymarket.com/auth/api-keys")
-    return Response.json({ apiKeys: [creds.key] })
+    if (req.url === "https://clob.polymarket.com/auth/api-keys") return Response.json({ apiKeys: [creds.key] })
+    if (req.url === "https://polygon.drpc.org/") {
+      const body = await req.json()
+      const answer = r => {
+        const { result, ...expected } = rpc.shift()
+        assert.equal(r.method, "eth_call")
+        assert.equal(r.params[1], "latest")
+        assert.deepEqual({ ...r.params[0], to: r.params[0].to.toLowerCase() }, expected)
+        return { jsonrpc: "2.0", id: r.id, result }
+      }
+      return Response.json(Array.isArray(body) ? body.map(answer).reverse() : answer(body))
+    }
+    const step = http.shift()
+    assert.equal(req.method, "GET")
+    assert.equal(req.url, step.url)
+    return Response.json(JSON.parse(step.body))
   }
   const c = createPublicClient({ fetch })
   const s = await c.beginAuthentication({ wallet: address, credentials: creds }, signer).then(authenticateWith(signer))
@@ -39,7 +53,15 @@ async function run(row) {
   if (p.amount !== undefined && p.amount !== "max") p.amount = BigInt(p.amount)
   try {
     const op = row.operation
-    if (op.startsWith("prepare")) {
+    if (op === "fetchTradingApprovalsState") {
+      const v = await s.fetchTradingApprovalsState(p)
+      traces.push(v.isFullyApproved ? "complete" : "missing")
+      for (const a of v.missing.erc20) traces.push([a.tokenAddress, a.spenderAddress].join("/").toLowerCase())
+      for (const a of v.missing.erc1155) traces.push([a.tokenAddress, a.operatorAddress].join("/").toLowerCase())
+    } else if (op === "setupTradingApprovals") {
+      await s.setupTradingApprovals()
+      traces.push("done")
+    } else if (op.startsWith("prepare")) {
       const flow = await s[op](p)
       const first = await flow.next()
       assert.equal(first.done, false)
@@ -53,10 +75,12 @@ async function run(row) {
     assert.ok(!row.failure)
   } catch (e) {
     if (row.failure === "input" && e.name === "UserInputError") traces.push("input")
+    else if (row.failure === "schema" && e.name === "UnexpectedResponseError") traces.push("schema")
     else throw e
   } finally {
     await s.closeSubscriptions()
   }
+  assert.deepEqual([http.length, rpc.length], [0, 0])
   return traces.join(" ")
 }
 

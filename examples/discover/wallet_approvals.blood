@@ -1,0 +1,51 @@
+namespace discover.wallet_approvals
+
+priv fn state(c: polymarket.Contracts, owner: polymarket.Address) -> str needs { polymarket.Http } fails { polymarket.Error } {
+    let v = polymarket.fetch_trading_approvals_state(c, owner)?
+    let result = if v.complete() { "complete" } else { "missing" }
+    for a in v.missing { result.push(" ${std.text.lower(a.token.text())}/${std.text.lower(a.spender.text())}") }
+    result
+}
+priv fn run_case(row: std.json.DocNode, op: str) -> str fails { polymarket.Error } {
+    let w = discover.execution.account()?
+    let c = polymarket.Contracts.polygon()?
+    let calls = discover.chain_replay.lookups(row)?
+    let conf = http.ClientStubConfig.empty()
+    provide {
+        discover.execution.Inspect, polymarket.BloodKeccak, discover.chain_replay.Polygon(calls),
+        polymarket.RpcReads, http.Client.Stub(move conf), polymarket_native.Public,
+    } {
+        let requests = discover.chain_replay.routes(row)?
+        let result = match op {
+            "fetchTradingApprovalsState" => state(c, w.funder) catch { polymarket.Error.Schema(_) => "schema", _ => ? },
+            "setupTradingApprovals" => {
+                polymarket.setup_trading_approvals(c, w)?
+                let trace = discover.execution.Trace.result()
+                if trace.is_empty() { "done" } else { "$trace done" }
+            },
+            _ => fail .Invalid("fixture operation"),
+        }
+        discover.chain_replay.check(calls.len(), requests)?
+        return result
+    }
+}
+
+pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/wallet_approvals.json")?)?
+    let rows = doc.root()
+    let it = rows.elems()
+    let lines = ""
+    while it.next(rows) is .Some(row) {
+        let op = discover.replay.read(row, "operation")?
+        let result = run_case(row, op)?
+        if result != discover.replay.read(row, "expected")? { fail .Schema("wallet_approvals replay $op $result") }
+        lines.push("$op $result\n")
+    }
+    lines
+}
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } { std.sys.Stdio.write_out(cases()?)? }
+}
+test "approval catalog identity, missing pairs, on-chain checks and EOA confirmation order" {
+    provide { std.sys.Host } { assert !cases()?.is_empty() }
+}
