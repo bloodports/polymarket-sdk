@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""Check the tracked client API inventory and its links to Blood declarations."""
+import argparse
+import ast
+from collections import Counter
+import csv
+from pathlib import Path
+import re
+import subprocess
+
+ROOT = Path(__file__).resolve().parents[1]
+TABLE = ROOT / "docs" / "methods.csv"
+TS = '4e6c363532876956054865efe5648f4b5e4e2f93'
+PYTHON = '8d7f6a75524375a5fcbf08cea9d137c0d262021a'
+COLUMNS = ["group", "typescript", "python", "blood", "status", "evidence"]
+METHOD = re.compile(r'^  (?:async )?([a-z][A-Za-z0-9]+)[<(]', re.M)
+
+def typescript(root):
+    src = root / 'packages/client/src'
+    groups = {}
+    for path in sorted((src / 'decorators').glob('*.ts')):
+        if 'test' not in path.name and path.stem != 'index':
+            groups[path.stem] = set(METHOD.findall(path.read_text()))
+    groups['base'] = set(METHOD.findall((src / 'clients.ts').read_text())) - {'constructor'}
+    for group, path, start in [
+        ('perps-session', 'perps/session.ts', 'export class PerpsSession '),
+        ('rfq-session', 'rfq/quoter.ts', 'class RfqWebSocketSession '),
+    ]:
+        body = (src / 'websockets' / path).read_text().split(start)[1].split('\n}')[0]
+        groups[group] = set(METHOD.findall(body)) - {'constructor'}
+    return {(group, name) for group, names in groups.items() for name in names}
+
+def python(root):
+    src = root / 'src/polymarket'
+    methods = set()
+    for path in sorted([*(src / 'clients').glob('*.py'), src/'rfq.py', src/'_internal/perps_session.py']):
+        for obj in ast.parse(path.read_text()).body:
+            if not isinstance(obj, ast.ClassDef) or obj.name not in {
+                'PublicClient','SecureClient','AsyncPublicClient','AsyncSecureClient','RfqSession','PerpsSession'
+            }:
+                continue
+            group = {'RfqSession':'rfq-session','PerpsSession':'perps-session'}.get(obj.name, 'client')
+            for node in obj.body:
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and not node.name.startswith('_'):
+                    methods.add((group, node.name))
+    return methods
+
+def group_key(group):
+    return group if group.endswith('-session') else 'client'
+
+def inventory(ts, py):
+    for path, ref in [(ts, TS), (py, PYTHON)]:
+        actual = subprocess.check_output(['git', '-C', path, 'rev-parse', 'HEAD'], text=True).strip()
+        if ref != actual:
+            raise SystemExit(f'{path} must be at {ref}')
+    return typescript(ts), python(py)
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--upstreams', type=Path, nargs=2, metavar=('TS', 'PYTHON'))
+    parser.add_argument('--require-complete', action='store_true', help='fail on every unverified operation')
+    args = parser.parse_args()
+    with TABLE.open() as stream:
+        rows = list(csv.DictReader(stream))
+    symbols = set()
+    tests = set()
+    for path in [*(ROOT/'sdk').glob('*.blood'), *(ROOT/'native').glob('*.blood'), *(ROOT/'examples').rglob('*.blood')]:
+        src = path.read_text()
+        if not path.name.endswith('_tests.blood'):
+            symbols.update(re.findall(r'^pub (?:shareable )?(?:fn|service|struct|enum|layer) ([\w.]+)', src, re.M))
+        tests.update(re.findall(r'^test "([^"]+)"', src, re.M))
+    errors = []
+    ts, py = set(), set()
+    states = Counter()
+    for row in rows:
+        group, name, alt, symbol, state, evidence = [row[column] for column in COLUMNS]
+        key = f'{group}/{name or alt}'
+        if not (name or alt) or not group or None in row:
+            errors.append(f'malformed row {row}')
+        for names, item in [(ts, (group, name)), (py, (group_key(group), alt))]:
+            if item[1]:
+                if item in names:
+                    errors.append(f'duplicate {item}')
+                names.add(item)
+        states[state] += 1
+        if state not in ('open', 'partial', 'tested', 'verified'):
+            errors.append(f'{key} unknown state {state}')
+        if state == 'open':
+            if evidence or symbol:
+                errors.append(f'{key} open operation has a mapping')
+            continue
+        if symbol not in symbols:
+            errors.append(f'{key} missing public symbol {symbol}')
+        if evidence not in tests:
+            errors.append(f'{key} no such Blood test {evidence}')
+    if args.upstreams:
+        expected_ts, expected_py = inventory(*args.upstreams)
+        for label, expected, actual in [('TS', expected_ts, ts), ('Python', expected_py, py)]:
+            if expected != actual:
+                errors.append(f'{label} missing {sorted(expected - actual)} extra {sorted(actual - expected)}')
+    print(f'{len(rows)} operations | TS {len(ts)} | Python {len(py)} | {dict(sorted(states.items()))}')
+    if errors:
+        raise SystemExit('\n'.join(errors))
+    if args.require_complete and states['verified'] != len(rows):
+        raise SystemExit('Parity unproven. See docs/methods.csv and docs/parity.md.')
+
+if __name__ == '__main__':
+    main()

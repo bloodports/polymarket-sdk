@@ -1,0 +1,207 @@
+group,typescript,python,blood,status,evidence
+account,dropNotifications,drop_notifications,,open,
+account,fetchClosedOnlyMode,get_closed_only_mode,closed_only,partial,read-only account boundary uses injected time and keeps error bodies private
+account,fetchNotifications,get_notifications,,open,
+account,fetchPortfolioValue,get_portfolio_value,portfolio_value,partial,public user reads distinguish zero from missing data
+account,fetchTraderLeaderboardStanding,get_trader_leaderboard_standing,standing,partial,public user reads distinguish zero from missing data
+account,fetchUserPnl,get_user_pnl,user_pnl,partial,public user reads distinguish zero from missing data
+account,fetchUserStats,get_user_stats,user_stats,partial,public user reads distinguish zero from missing data
+account,fetchUserVolume,get_user_volume,user_volume,partial,public user reads distinguish zero from missing data
+account,listAccountTrades,list_account_trades,,open,
+account,listActivity,list_activity,list_activity,partial,public user reads distinguish zero from missing data
+account,listComboActivity,list_combo_activity,,open,
+account,listComboPositions,list_combo_positions,,open,
+account,listPositions,list_positions,list_positions,partial,data pages retain filters and exact signed quantities
+analytics,fetchBuilderVolume,get_builder_volumes,builder_volume,partial,builder history and oracle price codes retain wire meaning
+analytics,listBiggestWinners,list_biggest_winners,winners,partial,rankings keep trader and builder values distinct
+analytics,listBuilderLeaderboard,list_builder_leaderboard,builders,partial,rankings keep trader and builder values distinct
+analytics,listBuilderTrades,list_builder_trades,,open,
+analytics,listTraderLeaderboard,list_trader_leaderboard,traders,partial,rankings keep trader and builder values distinct
+base,beginAuthentication,create,,open,
+base,closeSubscriptions,close,stream,partial,every session exit invalidates downstream state before retry or return
+base,endAuthentication,end_authentication,,open,
+base,extend,,,open,
+base,isPublicClient,,,open,
+base,isSecureClient,,,open,
+data,estimateMarketPrice,estimate_market_price,Book.estimate,partial,depth walks best first and distinguishes USD from shares
+data,fetchEventLiveVolume,get_event_live_volume,event_volume,partial,data pages retain filters and exact signed quantities
+data,fetchLastTradePrice,get_last_trade_price,fetch_last_trade,partial,"single quotes, tick and absent trade"
+data,fetchLastTradePrices,get_last_trade_prices,fetch_last_trades,partial,"read-only batch requests retain side, scale and asset identity"
+data,fetchMidpoint,get_midpoint,fetch_midpoint,partial,"single quotes, tick and absent trade"
+data,fetchMidpoints,get_midpoints,fetch_midpoints,partial,"read-only batch requests retain side, scale and asset identity"
+data,fetchOpenInterest,get_open_interests,open_interest,partial,market metadata and exact global interest
+data,fetchOrderBook,get_order_book,fetch_book,partial,consumer traverses keyset to order book through native transport
+data,fetchOrderBooks,get_order_books,fetch_books,partial,"read-only batch requests retain side, scale and asset identity"
+data,fetchPrice,get_price,fetch_price,partial,"single quotes, tick and absent trade"
+data,fetchPrices,get_prices,fetch_prices,partial,"read-only batch requests retain side, scale and asset identity"
+data,fetchResolutions,get_resolutions,resolutions,partial,builder history and oracle price codes retain wire meaning
+data,fetchSpread,get_spread,fetch_spread,partial,"single quotes, tick and absent trade"
+data,fetchSpreads,get_spreads,fetch_spreads,partial,"read-only batch requests retain side, scale and asset identity"
+data,fetchTokenReferences,get_token_references,token_references,partial,data pages retain filters and exact signed quantities
+data,listMarketHolders,list_market_holders,list_holders,partial,data pages retain filters and exact signed quantities
+data,listPriceHistory,list_price_history,list_history,partial,shared differential projection
+data,listTrades,list_trades,list_trades,partial,data pages retain filters and exact signed quantities
+discovery,fetchCommentsById,get_comment_thread,comments_by_id,partial,comments and related resources use distinct pagination policies
+discovery,fetchEvent,get_event,fetch_event,partial,single lookups reject categorical markets and preserve observation time
+discovery,fetchEventTags,get_event_tags,tags_for,partial,Gamma offsets and path components
+discovery,fetchMarket,get_market,fetch_market,partial,single lookups reject categorical markets and preserve observation time
+discovery,fetchMarketTags,get_market_tags,tags_for,partial,Gamma offsets and path components
+discovery,fetchPublicProfile,get_public_profile,public_profile,partial,search cap retains has_more and profile is nullable
+discovery,fetchRelatedTagResources,get_related_tag_resources,tags_for,partial,Gamma offsets and path components
+discovery,fetchRelatedTags,get_related_tags,related_tags,partial,comments and related resources use distinct pagination policies
+discovery,fetchSeries,get_series,fetch_series,partial,Gamma offsets and path components
+discovery,fetchSportsMarketTypes,get_sports_market_types,sports_market_types,partial,Gamma offsets and path components
+discovery,fetchTag,get_tag,fetch_tag,partial,Gamma offsets and path components
+discovery,listComboMarkets,list_combo_markets,,open,
+discovery,listComments,list_comments,list_comments,partial,comments and related resources use distinct pagination policies
+discovery,listCommentsByUserAddress,list_comments_by_user_address,comments_by_user,partial,comments and related resources use distinct pagination policies
+discovery,listEvents,list_events,list_events,partial,Gamma offsets and path components
+discovery,listMarketClarifications,list_market_clarifications,clarifications,partial,comments and related resources use distinct pagination policies
+discovery,listMarkets,list_markets,list_markets,partial,market walker holds filters across empty pages and seeded cursors
+discovery,listSeries,list_series,list_series,partial,Gamma offsets and path components
+discovery,listSports,get_sports,list_sports,partial,Gamma offsets and path components
+discovery,listTags,list_tags,list_tags,partial,Gamma offsets and path components
+discovery,listTeams,list_teams,list_teams,partial,Gamma offsets and path components
+discovery,search,search,search,partial,search cap retains has_more and profile is nullable
+perps,depositToPerps,deposit_to_perps,,open,
+perps,fetchPerpsBook,fetch_perps_book,perps_book,tested,perpetual books have constrained depth and prices above one
+perps,fetchPerpsBuilderStatus,fetch_perps_builder_status,,open,
+perps,fetchPerpsFees,fetch_perps_fees,perps_fees,tested,perpetual instruments and rates preserve decimals and new categories
+perps,fetchPerpsInstruments,fetch_perps_instruments,perps_instruments,tested,perpetual instruments and rates preserve decimals and new categories
+perps,fetchPerpsPositionSnapshots,fetch_perps_position_snapshots,,open,
+perps,fetchPerpsRegistration,fetch_perps_registration,,open,
+perps,fetchPerpsTicker,fetch_perps_ticker,perps_ticker,tested,ticker joins statistics by instrument and detects an empty result
+perps,fetchPerpsTickers,fetch_perps_tickers,perps_tickers,tested,ticker joins statistics by instrument and detects an empty result
+perps,listPerpsCandles,list_perps_candles,perps_candles,tested,perps cursors advance by candle width and retreat for funding rates
+perps,listPerpsFundingHistory,list_perps_funding_history,perps_funding,tested,perps cursors advance by candle width and retreat for funding rates
+perps,listPerpsTrades,list_perps_trades,perps_trades,tested,perps trade cursor overlaps a millisecond and escapes an all-duplicate page
+perps,openPerpsSession,open_perps_session,,open,
+perps,revokePerpsCredentials,revoke_perps_credentials,,open,
+perps,transferPerpsCollateral,,,open,
+perps,withdrawFromPerps,withdraw_from_perps,,open,
+perps-session,approveBuilderFee,approve_builder_fee,,open,
+perps-session,armAutoCancel,arm_auto_cancel,,open,
+perps-session,cancelAllOrders,cancel_all_orders,,open,
+perps-session,cancelChase,cancel_chase,,open,
+perps-session,cancelOrder,cancel_order,,open,
+perps-session,cancelOrders,cancel_orders,,open,
+perps-session,cancelTwap,cancel_twap,,open,
+perps-session,close,close,,open,
+perps-session,connect,open,,open,
+perps-session,createChase,create_chase,,open,
+perps-session,createTwap,create_twap,,open,
+perps-session,disarmAutoCancel,disarm_auto_cancel,,open,
+perps-session,executeCommand,,,open,
+perps-session,executeCommandWithEvent,,,open,
+perps-session,executeDeleteCommand,,,open,
+perps-session,fetchAccountConfig,fetch_account_config,,open,
+perps-session,fetchAutoCancelStatus,fetch_auto_cancel_status,,open,
+perps-session,fetchBalances,fetch_balances,,open,
+perps-session,fetchBuilderApprovals,fetch_builder_approvals,,open,
+perps-session,fetchBuilderEarningsSummary,fetch_builder_earnings_summary,,open,
+perps-session,fetchChases,fetch_chases,,open,
+perps-session,fetchOpenOrders,fetch_open_orders,,open,
+perps-session,fetchOrders,fetch_orders,,open,
+perps-session,fetchPortfolio,fetch_portfolio,,open,
+perps-session,fetchPositionSnapshots,fetch_position_snapshots,,open,
+perps-session,fetchStats,fetch_stats,,open,
+perps-session,fetchTwaps,fetch_twaps,,open,
+perps-session,fetchUnreadNotificationsCount,,,open,
+perps-session,listBuilderEarnings,list_builder_earnings,,open,
+perps-session,listDeposits,list_deposits,,open,
+perps-session,listEquityHistory,list_equity_history,,open,
+perps-session,listFills,list_fills,,open,
+perps-session,listFundingPayments,list_funding_payments,,open,
+perps-session,listInternalTransfers,list_internal_transfers,,open,
+perps-session,listNotifications,list_notifications,,open,
+perps-session,listPnlHistory,list_pnl_history,,open,
+perps-session,listWithdrawals,list_withdrawals,,open,
+perps-session,markNotificationsRead,mark_notifications_read,,open,
+perps-session,pauseTwap,pause_twap,,open,
+perps-session,placeOrder,place_order,,open,
+perps-session,placePositionTpSl,place_position_tp_sl,,open,
+perps-session,postOrders,post_orders,,open,
+perps-session,resumeTwap,resume_twap,,open,
+perps-session,revokeBuilderFee,revoke_builder_fee,,open,
+perps-session,updateLeverage,update_leverage,,open,
+perps-session,updateLeverages,update_leverages,,open,
+perps-session,updateMargin,update_margin,,open,
+rewards,fetchCurrentRebates,get_current_rebates,rebates,partial,reward pagination and daily rebates
+rewards,listCurrentRewards,list_current_rewards,rewards,partial,reward pagination and daily rebates
+rewards,listMarketRewards,list_market_rewards,rewards,partial,reward pagination and daily rebates
+rewards,listRewardMarkets,list_reward_markets,rewards,partial,reward pagination and daily rebates
+rfq,acceptComboQuote,accept_combo_quote,,open,
+rfq,openRfqSession,open_rfq_session,,open,
+rfq,requestComboQuote,request_combo_quote,,open,
+rfq,waitForComboFill,wait_for_combo_fill,,open,
+rfq-session,cancelQuote,cancel_quote,,open,
+rfq-session,close,close,,open,
+rfq-session,connect,,,open,
+rfq-session,quote,quote,,open,
+rfq-session,respondToConfirmation,respond_to_confirmation,,open,
+session-keys,authorizeSessionKey,authorize_session_key,,open,
+session-keys,fetchSessionKeys,fetch_session_keys,,open,
+session-keys,revokeSessionKey,revoke_session_key,,open,
+subscriptions,subscribe,subscribe,stream,partial,disconnect retries once and respects budget
+trading,cancelAll,cancel_all,,open,
+trading,cancelAllWalletOrders,cancel_all_wallet_orders,,open,
+trading,cancelMarketOrders,cancel_market_orders,,open,
+trading,cancelOrder,cancel_order,,open,
+trading,cancelOrders,cancel_orders,,open,
+trading,cancelWalletOrders,cancel_wallet_orders,,open,
+trading,createLimitOrder,create_limit_order,,open,
+trading,createMarketOrder,create_market_order,,open,
+trading,fetchOrder,get_order,fetch_order,partial,read-only account boundary uses injected time and keeps error bodies private
+trading,listOpenOrders,list_open_orders,list_open_orders,partial,read-only account boundary uses injected time and keeps error bodies private
+trading,listWalletOpenOrders,list_wallet_open_orders,,open,
+trading,placeLimitOrder,place_limit_order,,open,
+trading,placeMarketOrder,place_market_order,,open,
+trading,postOrder,post_order,,open,
+trading,postOrders,post_orders,,open,
+trading,sendOrderHeartbeat,send_order_heartbeat,,open,
+trading,waitForOrderFillSettlement,wait_for_order_fill_settlement,,open,
+wallet,approveErc1155ForAll,approve_erc1155_for_all,,open,
+wallet,approveErc20,approve_erc20,,open,
+wallet,convert,,,open,
+wallet,executeCollateralReturnPlan,execute_collateral_return_plan,,open,
+wallet,executePlan,execute_plan,,open,
+wallet,fetchTradingApprovalsState,get_trading_approvals_state,,open,
+wallet,horizontalMerge,,,open,
+wallet,horizontalSplit,,,open,
+wallet,mergePositions,merge_positions,,open,
+wallet,planCollateralReturn,plan_collateral_return,,open,
+wallet,planDirectionalSplit,plan_directional_split,,open,
+wallet,prepareConvert,,,open,
+wallet,prepareHorizontalMerge,,,open,
+wallet,prepareHorizontalSplit,,,open,
+wallet,redeemPositions,redeem_positions,,open,
+wallet,setupTradingApprovals,setup_trading_approvals,,open,
+wallet,splitPosition,split_position,,open,
+wallet,transferErc20,transfer_erc20,,open,
+python,,create_builder_api_key,,open,
+python,,credentials,,open,
+python,,delete_api_key,,open,
+python,,environment,,open,
+python,,execute_transaction,,open,
+python,,fetch_api_keys,,open,
+python,,fetch_builder_api_keys,,open,
+python,,fetch_rfq_status,,open,
+python,,get_balance_allowance,balance,partial,read-only account boundary uses injected time and keeps error bodies private
+python,,get_builder_fee_rates,,open,
+python,,get_order_scoring,,open,
+python,,get_orders_scoring,,open,
+python,,get_reward_percentages,,open,
+python,,get_total_earnings_for_user_for_day,,open,
+python,,is_gasless_ready,,open,
+python,,list_user_earnings_and_markets_config,,open,
+python,,list_user_earnings_for_day,,open,
+python,,merge_multiple_positions,,open,
+python,,revoke_builder_api_key,,open,
+python,,setup_gasless_wallet,,open,
+python,,signer,,open,
+python,,wallet,,open,
+python,,wallet_type,,open,
+perps-session,,builder_attribution,,open,
+perps-session,,closed,,open,
+perps-session,,credentials,,open,
+perps-session,,dropped_events,,open,
