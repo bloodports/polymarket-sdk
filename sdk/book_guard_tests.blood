@@ -1,0 +1,35 @@
+namespace polymarket
+
+test "same epoch snapshots cannot rewind observed liquidity or its freshness clock" {
+    let b = local_book()?
+    let _ = b.apply(snapshot()?)?
+    let _ = b.apply(delta(8, "0.3", "17", "BUY")?)?
+    let _ = b.apply(snapshot()?)?
+    assert b.best_bid() is .Some(level) && level.size.text() == "17"
+    assert b.timestamp_ms() == .Some(108)
+    let equal = feed_event(r#""event_type":"book","asset_id":"1","epoch":"a","seq":8,"asks":[],"bids":[]"#, 999)?
+    assert b.apply(equal)? == .Tracking
+    assert b.timestamp_ms() == .Some(108) && !b.fresh(999, 300)
+    let replacement = feed_event(r#""event_type":"book","asset_id":"1","epoch":"b","seq":0,"bids":[],"asks":[]"#, 1001)?
+    assert b.apply(replacement)? == .Tracking
+    assert b.best_bid().is_none() && b.fresh(1001, 0)
+}
+test "unsequenced snapshot cannot erase a tracked book until reset or disconnect" {
+    let b = local_book()?
+    let untracked = feed_event(r#""event_type":"book","asset_id":"1","bids":[],"asks":[]"#, 400)?
+    let _ = b.apply(snapshot()?)?
+    assert b.apply(untracked)? == .Tracking && b.timestamp_ms() == .Some(100)
+    b.reset()
+    assert b.apply(untracked)? == .Unsequenced && !b.fresh(400, 10)
+}
+test "queued absolute updates never rewind the cursor" (seed: u64) {
+    let b = local_book()?
+    let _ = b.apply(snapshot()?)?
+    let n = 8 + seed % 20
+    for i in 8..=n {
+        let _ = b.apply(delta(i, "0.3", "$i", "BUY")?)?
+        let _ = b.apply(delta(i - 1, "0.3", "0", "BUY")?)?
+    }
+    assert b.best_bid() is .Some(level) && level.size.text() == "$n"
+    assert b.sequence() is .Some(seq) && seq.value == n
+}

@@ -95,6 +95,13 @@ pub fn LiveBook.apply(mut b: LiveBook, event: MarketEvent) -> BookState fails { 
     errdefer invalidate(mut b, .Gap)
     match event.update {
         .Snapshot { asset_id, bids, asks, sequence, .. } if asset_id == b.id => {
+            // Duplicate or late snapshots from the current stream cannot
+            // roll back a newer delta or refresh its age. reset() clears
+            // the cursor explicitly when the transport reconnects.
+            if b.cursor is .Some(previous) {
+                let .Some(next) = sequence else { return b.state }
+                if previous.compare(next) == .Stale { return b.state }
+            }
             b.bids = ranked(bids, true)?
             b.asks = ranked(asks, false)?
             b.cursor = sequence.clone()
