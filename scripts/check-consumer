@@ -23,7 +23,24 @@ def snippet(source, prefix):
     return blocks[0] + "\n"
 
 
-def populate(root, docs, manifest):
+def package(docs, frames):
+    manifest = snippet(docs, "Package {")
+    pins = PIN.findall(manifest)
+    if len(pins) != 2 or pins[0] != pins[1] or manifest.count(f'url: "{UPSTREAM}"') != 2:
+        raise SystemExit("Pin both SDK packages to an identical full revision")
+    if frames:
+        guide = (ROOT / "docs/frames.md").read_text()
+        extra = snippet(guide, 'Dep { name: "polymarket_frames"')
+        if extra.count("CORE_REVISION") != 1 or extra.count(f'url: "{UPSTREAM}"') != 1:
+            raise SystemExit("Expected the optional frames dependency from this repository")
+        additions = "".join("        " + row + "\n" for row in extra.splitlines())
+        if manifest.count("    deps: [\n") != 1:
+            raise SystemExit("Expected one dependency list in the README")
+        manifest = manifest.replace("    deps: [\n", "    deps: [\n" + additions.replace("CORE_REVISION", pins[0]))
+    return manifest, pins[0]
+
+
+def populate(root, docs, manifest, frames):
     (root / "package.blood").write_text(manifest)
     src = root / "src"
     src.mkdir()
@@ -34,6 +51,13 @@ def populate(root, docs, manifest):
     files.mkdir()
     for name in ("markets.json", "book.json", "snapshot.json"):
         shutil.copyfile(ROOT / "fixtures" / name, files / name)
+    if frames:
+        guide = (ROOT / "docs/frames.md").read_text()
+        history = snippet(guide, "pub fn recent(")
+        (src / "history.blood").write_text("namespace quotes\n\n" + history)
+        for name in ("wide_tables.blood", "custom_frame_tests.blood"):
+            code = (ROOT / "examples/discover" / name).read_text()
+            (src / name).write_text(code.replace("namespace discover.frames\n", "namespace quotes\n", 1))
     helper = snippet(docs, "pub fn first_book(")
     test = """
 test "README first book reads the expected asset" {
@@ -55,16 +79,19 @@ def main():
     parser.add_argument("--remote", action="store_true", help="fetch the README revision using GitHub read access")
     parser.add_argument("--offline", action="store_true", help="require the selected revision and dependencies in Blood's cache")
     parser.add_argument("--public", action="store_true", help="also read public markets and a CLOB book")
+    parser.add_argument("--frames", action="store_true", help="include optional analytics and standalone frame tests")
+    parser.add_argument("--print-manifest", action="store_true", help="print the README manifest and exit without building or fetching")
     args = parser.parse_args()
+    if args.print_manifest and (args.public or args.remote):
+        parser.error("--print-manifest does not run remote or public checks")
     if args.offline and args.public:
         parser.error("--public requires network access")
     docs = (ROOT / "README.md").read_text()
-    manifest = snippet(docs, "Package {")
-    pins = PIN.findall(manifest)
-    if len(pins) != 2 or pins[0] != pins[1] or manifest.count(f'url: "{UPSTREAM}"') != 2:
-        raise SystemExit("Pin both SDK packages to an identical full revision")
+    manifest, commit = package(docs, args.frames)
+    if args.print_manifest:
+        print(manifest, end="")
+        return
     env = dict(os.environ, BLOOD_NO_VERDICT_CACHE="1", GIT_TERMINAL_PROMPT="0")
-    commit = pins[0]
     if not args.remote:
         # Blood sanitizes Git's environment. Use the supported file URL in
         # the disposable manifest, without relying on a host URL rewrite.
@@ -75,7 +102,7 @@ def main():
     manifest = PIN.sub(f'rev: "{commit}"', manifest)
     with tempfile.TemporaryDirectory(prefix="blood-consumer-") as name:
         root = Path(name)
-        populate(root, docs, manifest)
+        populate(root, docs, manifest, args.frames)
 
         def run(*cmd):
             subprocess.run(cmd, check=True, cwd=root, env=env)
@@ -84,8 +111,9 @@ def main():
         run("blood", "pkg", "lock", *flags)
         run("blood", "pkg", "fetch", *flags)
         lock = (root / "package.lock").read_text()
-        if lock.count(f'commit: "{commit}"') != 2:
-            raise SystemExit(f"Consumer did not resolve both packages to {commit}")
+        count = 3 if args.frames else 2
+        if lock.count(f'commit: "{commit}"') != count:
+            raise SystemExit(f"Consumer did not resolve all {count} packages to {commit}")
         for command in ("check", "lint", "test"):
             run("blood", "--frozen", command)
         executable = root / "read-book"

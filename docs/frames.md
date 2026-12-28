@@ -2,7 +2,14 @@
 
 `polymarket_frames` is an optional Blood library for offline analysis. It builds Apache Arrow record batches from already collected data. It requires no network service, signing provider or Python process. The package declaration grants the same capabilities as the core dependency. Its projection functions have no `needs` clause.
 
-Use the same pinned revision as the core SDK with package path `frames` and name `polymarket_frames`. Add a direct dependency on the first-party `arrow` package when calling its IPC, array or compute functions.
+Use the same pinned revision as the core SDK with package path `frames` and name `polymarket_frames`. Add a direct dependency on the first-party `arrow` package when calling its IPC, array or compute functions. In the [README manifest](../README.md#add-the-package) add these entries to `deps` and replace `CORE_REVISION` with the core package's 40-character commit.
+
+```blood
+Dep { name: "polymarket_frames", source: .Git { url: "https://github.com/tholu/polymarket-blood-sdk.git", rev: "CORE_REVISION", path: "frames" }, caps: [.Clock, .Random, .Scheduler] }
+Dep { name: "arrow", source: .Blood, caps: [] }
+```
+
+From a repository checkout, `scripts/check-consumer --frames --print-manifest` prints the complete manifest with the README pin. `scripts/check-consumer --frames` tests the local commit in a temporary project. Add `--remote` to verify the README revision using GitHub read access.
 
 ## Select the projection by type
 
