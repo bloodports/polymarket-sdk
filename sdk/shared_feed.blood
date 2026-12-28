@@ -31,11 +31,26 @@ priv fn fail_watch(mut state: StreamState, watch: u64, reason: Error) {
         }
     }
 }
-priv fn announce(mut state: StreamState, socket: u64, message: StreamMessage) {
+// The PolyBolt sequence and server drop counter cover one channel across
+// all its symbols. Other channels can share the same physical connection.
+priv fn follows_price_channel(owner: Audience, channel: str) -> bool {
+    for listener in owner.listeners {
+        if listener.interest is .Prices(keys) {
+            for key in keys { if key.channel.wire() == channel { return true } }
+        }
+    }
+    false
+}
+
+priv fn announce(mut state: StreamState, socket: u64, message: StreamMessage, price_channel: Option<str> = .None) {
     let .Some(index) = route_index(state, socket) else { return }
     // A queue can overflow and remove a watch during delivery.
     let watches: Vec<u64> = []
-    for owner in state.list.routes[index].owners { watches.push(owner.watch) }
+    let prices = state.list.routes[index].feed.channel() == .Realtime
+    for owner in state.list.routes[index].owners {
+        if prices && price_channel is .Some(name) && !follows_price_channel(owner, name) { continue }
+        watches.push(owner.watch)
+    }
     for id in watches { send_watch(mut state, id, message.clone()) }
 }
 
@@ -46,7 +61,7 @@ priv struct WatchTarget { id: u64, index: u64 }
 priv fn route_event(mut state: StreamState, socket: u64, through: u64, move event: RealtimeEvent) -> Option<PriceKey> {
     if event is .SequenceGap { channel, previous, current } {
         clear_price_history(mut state, socket, .Some(channel.clone()))
-        announce(mut state, socket, .Gap { channel: channel.clone(), previous, current })
+        announce(mut state, socket, .Gap { channel: channel.clone(), previous, current }, .Some(channel.clone()))
         return .None
     }
     let .Some(index) = route_index(state, socket) else { return .None }
@@ -188,16 +203,18 @@ pub fn SharedFeed.poll(mut stream: SharedFeed) -> Option<Vec<std.Redacted<str>>>
 pub fn SharedFeed.dropped(stream: SharedFeed, count: u64) {
     report_loss(stream, count, .None)
 }
-priv fn report_loss(stream: SharedFeed, count: u64, when: Option<u64>) {
+priv fn report_loss(stream: SharedFeed, count: u64, report: Option<(u64, PriceChannel)>) {
     if count == 0 { return }
     let id = stream.socket
     let channel = stream.channel()
     std.sync.Shared.with_mutex<StreamState, ()>(stream.state, |mut s: StreamState| {
-        if when is .Some(now) && route_index(s, id) is .Some(i) {
+        let scope_name: Option<str> = .None
+        if report is .Some((now, name)) && route_index(s, id) is .Some(i) {
             record_price_loss(mut s.list.routes[i].pressure, now)
+            scope_name = .Some(name.wire())
         }
-        clear_price_history(mut s, id, .None)
-        announce(mut s, id, .Dropped { channel, count })
+        clear_price_history(mut s, id, scope_name)
+        announce(mut s, id, .Dropped { channel, count }, scope_name)
     })
 }
 /// Decode one message and deliver every valid sibling. The optional return
@@ -217,8 +234,10 @@ pub fn SharedFeed.receive_reusing(mut stream: SharedFeed, raw: str, mut decoder:
     let id = stream.socket
     // Only an explicit Polybolt loss report is a load signal. Malformed
     // frames invalidate local history but do not penalize the server.
-    let when: Option<u64> = if stream.driver.prices.reported_loss { .Some(std.sys.Clock.now()) } else { .None }
-    report_loss(stream, step.loss_before(0), when)
+    let report: Option<(u64, PriceChannel)> = if stream.driver.prices.reported_loss is .Some(name) {
+        .Some((std.sys.Clock.now(), name))
+    } else { .None }
+    report_loss(stream, step.loss_before(0), report)
     let through = stream.through
     let FeedStep { events, send, dropped, loss_positions, .. } = move step
     let next = 0u64

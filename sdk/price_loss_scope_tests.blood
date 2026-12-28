@@ -1,0 +1,57 @@
+namespace polymarket
+
+priv const WINDOW_EQUITY_ACK: str = r#"{"op":"subscribed","rid":"2","channel":"price.equity","provider":"pyth"}"#
+priv const WINDOW_EQUITY: str = r#"{"v":1,"seq":1,"ts":80,"channel":"price.equity","payload":{"symbol":"AAPL","source":"massive","timestamp":80,"value":6,"full_accuracy_value":"6.00"}}"#
+
+// A full equity reader on the same socket is a useful canary. Sending
+// even a single crypto loss notification to that reader would close it.
+test "channel-local price loss preserves equity history and dormant readers on a shared connection" {
+    for reported in [true, false] {
+        provide { std.sys.Clock.Test } {
+            let pool = feed_client()?.stream_pool()?
+            defer pool.close()
+            let crypto = pool.subscribe([one_symbol("btcusd")])?
+            defer crypto.close()
+            let equity = pool.subscribe([equity_interest(.All)], 2)?
+            defer equity.close()
+            assert pool.connections() == 1
+            let peer = open_shared_feed(pool, 1)?
+            defer release_shared_feed(move peer)
+            start_prices(mut peer)?
+            let _ = peer.receive(CRYPTO_ACK)?
+            let _ = peer.receive(WINDOW_EQUITY_ACK)?
+            let _ = peer.receive(WINDOW_EQUITY)?
+            let _ = peer.receive(crypto_message(1, 100))?
+            assert crypto.ready()? && equity.ready()?
+            assert crypto.poll()? is .Some(.Event { event: .PriceSubscribed(_), .. })
+            assert crypto.poll()? is .Some(.Event { event: .Price(_), .. })
+            if reported {
+                // The dropped count applies even if the new tick belongs to
+                // another symbol on the same channel.
+                let _ = peer.receive(r#"{"v":1,"seq":2,"ts":140,"dropped":3,"channel":"price.crypto","payload":{"symbol":"ethusd","timestamp":140,"source":"pyth","value":5,"full_accuracy_value":"5.00"}}"#)?
+                assert crypto.poll()? is .Some(.Dropped { channel: .Realtime, count: 3 })
+            } else {
+                let _ = peer.receive(crypto_message(4, 150))?
+                assert crypto.poll()? is .Some(.Gap { channel, previous: 1, current: 4 }) && channel == "price.crypto"
+            }
+            assert !equity.closed() && equity.ready()?
+            let later = pool.subscribe([equity_interest(.All)])?
+            defer later.close()
+            let third = pool.subscribe([one_symbol("btcusd")])?
+            defer third.close()
+            join_prices(mut peer)?
+            let saved = replayed_prices(later)?
+            assert saved.data is .Snapshot(items) && items.len() == 1 && items[0].value.text() == "6.00"
+            if reported {
+                assert third.poll()? is .Some(.Event { event: .PriceSubscribed(_), .. })
+                assert third.poll()?.is_none()
+            } else {
+                assert replayed_prices(third)?.data is .Snapshot(items) && items.len() == 1 && items[0].timestamp_ms == 150
+            }
+            // Unattributed transport loss must still cover the entire socket.
+            peer.dropped(1)
+            assert later.poll()? is .Some(.Dropped { count: 1, .. })
+            assert (try equity.poll()) is .Err(.StreamOverflow(2))
+        }
+    }
+}
