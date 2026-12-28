@@ -49,20 +49,33 @@ priv fn positive_depth(depth: Depth) -> DepthValue fails { Error } {
     if target.raw == uint.U512.ZERO { fail .Invalid("zero depth") }
     target
 }
-priv fn depth_price(rows: Vec<Level>, target: DepthValue, buy: bool, fill: Fill) -> Price fails { Error } {
+// Borrow the same levels from a REST book or a ranked live book. Both
+// sources take the identical exact arithmetic and fill-policy path.
+priv trait DepthLevel {
+    fn depth_level(row: Self) -> view Level from { row }
+}
+impl DepthLevel for Level {
+    fn depth_level(row: Level) -> view Level { row }
+}
+impl DepthLevel for RankedLevel {
+    fn depth_level(row: RankedLevel) -> view Level { row.level }
+}
+priv fn depth_price<T: DepthLevel>(rows: Vec<T>, target: DepthValue, buy: bool, fill: Fill) -> Price fails { Error } {
     if rows.is_empty() { fail .InsufficientLiquidity }
     let remaining = target.clone()
     for i in 0..rows.len() {
-        let row = rows[rows.len() - 1 - i]
+        let row = T.depth_level(rows[rows.len() - 1 - i])
         if consume(mut remaining, row_depth(row, buy)?)? { return row.price.clone() }
     }
     if fill == .Full { fail .InsufficientLiquidity }
-    rows[0].price.clone()
+    T.depth_level(rows[0]).price.clone()
 }
 priv fn estimate_at(book: Book, target: DepthValue, buy: bool, fill: Fill) -> Price fails { Error } {
     let result = if buy { depth_price(book.asks, target, true, fill)? }
         else { depth_price(book.bids, target, false, fill)? }
-    let tick = magnitude(book.tick_size.amount)?
+    check_depth_price(result, magnitude(book.tick_size.amount)?)?
+}
+priv fn check_depth_price(result: Price, tick: DepthValue) -> Price fails { Error } {
     let p = magnitude(result.amount)?
     let places = std.num.max(tick.places, p.places)
     let lower = at_scale(tick, places)?
@@ -72,7 +85,7 @@ priv fn estimate_at(book: Book, target: DepthValue, buy: bool, fill: Fill) -> Pr
     if lower == uint.U512.ZERO || value < lower || value > upper {
         fail .Schema("price outside tick bounds")
     }
-    result
+    result.clone()
 }
 
 /// Marginal price at the requested depth, not a volume-weighted average.
@@ -84,4 +97,23 @@ pub fn Book.estimate(book: Book, depth: Depth, fill: Fill = .Full) -> Price fail
 pub fn estimate_market_price(id: AssetId, depth: Depth, fill: Fill = .Full) -> Price needs { Http } fails { Error } {
     let target = positive_depth(depth)?
     estimate_at(fetch_book(id)?, target, depth is .Buy(_), fill)?
+}
+
+/// Estimate a marginal price from the current depth. Supply a known tick
+/// when absent on the feed. A conflicting tick is an error. Check fresh()
+/// first if your use requires a timestamped, sequenced book of bounded age.
+pub fn LiveBook.estimate(book: LiveBook, depth: Depth, fill: Fill = .Full, tick: Option<Tick> = .None) -> Price fails { Error } {
+    let target = positive_depth(depth)?
+    if !(book.state() is .Tracking | .Unsequenced) { fail .Invalid("live depth unavailable") }
+    let step = if book.details.tick is .Some(value) {
+        let current = Tick.from_price(value) catch { _ => fail .Schema("tick_size") }
+        if tick is .Some(expected) && expected != current { fail .Invalid("live tick changed") }
+        current
+    } else {
+        let .Some(supplied) = tick else { fail .Invalid("live tick missing") }
+        supplied
+    }
+    let result = if depth is .Buy(_) { depth_price(book.asks, target, true, fill)? }
+        else { depth_price(book.bids, target, false, fill)? }
+    check_depth_price(result, DepthValue { raw: uint.U512.from_u64(step.micros()), places: 6 })?
 }

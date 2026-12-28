@@ -80,9 +80,18 @@ priv fn estimate(row: std.json.DocNode, book: str) -> str fails { polymarket.Err
     let body = if (try read(row, "variant")) == .Ok("empty") {
         r#"{"asset_id":"7","market":"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","tick_size":"0.01","neg_risk":false,"bids":[],"asks":[],"min_order_size":"5"}"#
     } else { book.clone() }
+    // Give the same ordered levels and tick to both public entry points.
+    let wire = "{\"event_type\":\"book\",\"epoch\":\"fixture\",\"seq\":1,"
+    wire.push(body[1..body.len()])
+    let frames = polymarket.parse_frame(wire)?
+    let market = polymarket.ConditionId.parse(need(frames[0].market)?)?
+    let live = polymarket.LiveBook.new(market, id)
+    if live.apply(frames[0])? != .Tracking { fail .Schema("live fixture not sequenced") }
     provide { BookHttp(target, body) } {
         let v = if row.get("defaultOrderType").is_some() { try polymarket.estimate_market_price(id, depth) }
             else { try polymarket.estimate_market_price(id, depth, fill) }
+        let local = if row.get("defaultOrderType").is_some() { try live.estimate(depth) } else { try live.estimate(depth, fill) }
+        if local != v { fail .Schema("live and HTTP estimates differ") }
         let result = match v {
             .Ok(p) => p.text(),
             .Err(.InsufficientLiquidity) => "illiquid",

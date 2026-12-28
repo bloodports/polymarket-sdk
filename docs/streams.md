@@ -62,6 +62,8 @@ Use `book.info()` for snapshot metadata. Tick and last-trade changes update it w
 
 `book.materialize()?` returns an independent `Book` in HTTP wire order if the stream supplied a minimum size, a supported tick and the negative-risk flag. Missing fields yield `.None` and an unsupported tick produces a schema error. The exported value can be used with `Book.estimate` or the [Arrow projections](frames.md). Keep the live sequence and freshness checks separate.
 
+Use `book.estimate(.Buy(collateral))?` or `book.estimate(.Sell(shares), .Partial)?` to price directly against the live depth. The exact marginal-price calculation and fill policies are shared with `Book.estimate`. A missing tick requires the caller to provide one, for example `book.estimate(depth, .Full, .Some(.Cent))?`. A supplied tick conflicting with a feed update fails. Both sequenced and unsequenced snapshots support estimation. Run your own freshness check before using an estimate.
+
 ### Choose a reconnect budget
 
 `pool.run(5)` allows five retries over the lifetime of each physical route. For a service that stays up across separate outages, use `pool.run(5, false, .PerOutage)`. In that mode each successful connection resets the retry budget. A connection counts after its initial write succeeds. Polybolt must also finish accepting a price filter. Authentication alone cannot renew the budget.

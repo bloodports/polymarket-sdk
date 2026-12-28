@@ -1,0 +1,36 @@
+namespace polymarket
+
+test "live marginal pricing requires current depth and an unambiguous supported tick" {
+    let b = local_book()?
+    let depth = Depth.Sell(Decimal.parse("8.000000000000000001")?)
+    assert (try b.estimate(depth)) is .Err(.Invalid("live depth unavailable"))
+    let _ = b.apply(snapshot()?)?
+    assert (try b.estimate(depth)) is .Err(.Invalid("live tick missing"))
+    assert b.estimate(depth, .Full, .Some(.Cent))?.text() == "0.2"
+    let _ = b.apply(feed_event(r#""event_type":"tick_size_change","asset_id":"1","new_tick_size":"0.005""#, 190)?)?
+    assert (try b.estimate(depth, .Full, .Some(.Cent))) is .Err(.Invalid("live tick changed"))
+    assert b.estimate(depth)?.text() == "0.2"
+    let _ = b.apply(feed_event(r#""event_type":"tick_size_change","asset_id":"1","new_tick_size":"0.003""#, 200)?)?
+    assert (try b.estimate(depth)) is .Err(.Schema("tick_size"))
+    let _ = b.apply(delta(11, "0.1", "1", "BUY")?)?
+    assert (try b.estimate(depth, .Partial, .Some(.Cent))) is .Err(.Invalid(_))
+}
+
+test "live and materialized depth resolve both fill policies identically after every change" (seed: u64) {
+    let b = local_book()?
+    let _ = b.apply(volume_snapshot()?)?
+    let n = seed % 9 + 1
+    let size = "${n}.0000000000000001"
+    for i in 0..5 {
+        let side = if i % 2 == 0 { "BUY" } else { "SELL" }
+        let change = if i == 4 { delta(8 + i, "0.${n}", "0", side)? }
+            else { delta(8 + i, "0.${n}", size, side)? }
+        let _ = b.apply(change)?
+        let .Some(snapshot) = b.materialize()? else { fail Error.Schema("depth should be available") }
+        for d in [Depth.Sell(Decimal.parse("8.0000000000000001")?), .Buy(Decimal.parse("$n.001")?), .Buy(Decimal.parse("90")?)] {
+            for policy in [Fill.Full, .Partial] {
+                assert (try b.estimate(d, policy)) == (try snapshot.estimate(d, policy))
+            }
+        }
+    }
+}
