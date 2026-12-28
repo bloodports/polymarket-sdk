@@ -1595,9 +1595,15 @@ def verify_report(recorded, current):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--record", action="store_true", help="called after scripts/compare succeeds")
+    mode.add_argument("--fingerprint", action="store_true", help="print the comparison inputs digest and exit")
+    mode.add_argument("--record", metavar="START_DIGEST", help="called by scripts/compare with the starting input digest")
     mode.add_argument("--require-current", action="store_true", help="reject missing or stale local results")
     args = parser.parse_args()
+    if args.fingerprint:
+        print(fingerprint())
+        return
+    if args.record is not None and not args.record:
+        parser.error("--record requires the initial fingerprint")
     reviews = check_reviews()
     actions, predictions = action_cases(), prediction_cases()
     helpers = helper_cases()
@@ -1610,6 +1616,8 @@ def main():
             fail("Missing comparisons. Run scripts/ci --upstreams TS PYTHON.")
         report = comparison_report(reviews, actions, predictions, helpers, decisions)
         if args.record:
+            if report["input_sha256"] != args.record or fingerprint() != args.record:
+                fail("Comparison inputs changed during this run. Re-run in a stable checkout.")
             staged = OUT.with_suffix(".json.tmp")
             staged.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
             staged.replace(OUT)

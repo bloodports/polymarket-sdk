@@ -12,6 +12,7 @@ git -C "$ts" diff --quiet HEAD -- packages/{client,bindings,types}/src
 git -C "$py" diff --quiet HEAD -- src/polymarket
 mkdir -p build
 rm -f build/comparisons.json
+input_digest=$(scripts/evidence --fingerprint)
 (cd "$ts" && node_modules/.bin/tsup packages/client/src/{index,node,actions/index}.ts --format esm --out-dir .compare/standalone --no-dts)
 node scripts/wire_values.mjs "$ts"
 "$py/.venv/bin/python" -B scripts/wire_values.py
@@ -610,4 +611,4 @@ blood --frozen build --dev discover.frames.main -o build/frames
 "$py/.venv/bin/python" -B scripts/compare_frames.py
 blood --frozen build --dev discover.cursors.main -o build/cursors
 "$py/.venv/bin/python" -B scripts/compare_cursors.py "$ts"
-scripts/evidence --record
+scripts/evidence --record "$input_digest"

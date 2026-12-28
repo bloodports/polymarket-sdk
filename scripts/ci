@@ -8,6 +8,7 @@ if [[ $# != 0 && ( $# != 3 || $1 != --upstreams ) ]]; then
 fi
 export BLOOD_NO_VERDICT_CACHE=1
 unset PYTHONOPTIMIZE
+input_digest=$(scripts/evidence --fingerprint)
 scripts/parity "$@"
 scripts/evidence
 scripts/docs-check
@@ -34,4 +35,8 @@ if [[ $# == 3 ]]; then
     scripts/parity --require-complete
 else
     scripts/response-fields
+fi
+if [[ "$input_digest" != "$(scripts/evidence --fingerprint)" ]]; then
+    echo "SDK inputs changed during CI. Run in a stable checkout." >&2
+    exit 1
 fi
