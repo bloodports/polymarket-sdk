@@ -217,6 +217,7 @@ def compare(samples, paths):
         raise SystemExit("Unequal or missing model responses")
     checked = {lang: [] for lang in languages}
     pending = {lang: [] for lang in languages if lang != "py"}
+    covered = set()
     for group in zip(*samples.values()):
         op = group[0]["operation"]
         if any(record["operation"] != op for record in group):
@@ -224,6 +225,7 @@ def compare(samples, paths):
         items = [r for r in paths if r["operation"] == "discovery/" + op and r["slot"] == "result"]
         if not items:
             raise SystemExit("No mapped values for " + op)
+        covered.add("discovery/" + op)
         for row in items:
             source, typ = row["source"], row["type"]
             if any(p["source"].startswith(source + ".") for p in items):
@@ -244,6 +246,9 @@ def compare(samples, paths):
                     raise SystemExit(f"{lang} has no populated value for {op} {source}")
                 value = json.dumps(data, sort_keys=True, default=number, separators=(",", ":"))
                 out[lang].append(f"{op} {source} {value}")
+    expected = {p["operation"] for p in paths if p["operation"].startswith("discovery/")}
+    if covered != expected:
+        raise SystemExit(f"Discovery responses changed: {expected ^ covered}")
     for name, group in (("gamma-fields", checked), ("combo-pending", pending)):
         for lang, lines in group.items():
             for i, line in enumerate(lines):
@@ -251,7 +256,7 @@ def compare(samples, paths):
                     raise SystemExit(f"{lang}: {line}\nBlood: {group['blood'][i]}")
             if len(group) > 1:
                 (ROOT / "build" / f"{lang}-{name}.txt").write_text("\n".join(lines) + "\n")
-    print(f"{len(checked['blood'])} shared discovery results and {len(pending['blood'])} combo availability check(s) "
+    print(f"{len(checked['blood'])} shared discovery results and {len(pending['blood'])} combo availability field "
           f"across {len(samples['blood'])} responses ({', '.join(languages)})")
 
 

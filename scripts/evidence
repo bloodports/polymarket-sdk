@@ -105,6 +105,67 @@ def direct_cases():
             yield suite, i, name, keys[key]
 
 
+def discovery_review():
+    """Only credit filters on valid calls, including a real continuation for cursor."""
+    fields = json.loads((ROOT / "docs/typescript-fields.json").read_text())
+    mapped = json.loads((ROOT / "docs/field-map.json").read_text())["operations"]
+    successes = defaultdict(set)
+    requests = defaultdict(set)
+    failures = defaultdict(set)
+    for suite in ("gamma", "community", "gamma_queries"):
+        for row in read_cases(suite):
+            if row["expected"] == "invalid":
+                continue
+            op = row["operation"]
+            successes[op].add(suite)
+            requests[op].update(row["params"])
+            if row.get("resume"):
+                requests[op].add("cursor")
+    for row in read_cases("gamma_failures"):
+        if (row["body"] is None and row["expected"] == "schema") or (
+            row.get("status") == 422 and row["expected"] == "api 422"
+        ):
+            failures[row["operation"]].add(row["expected"])
+    options = read_cases("read_policy")
+    if not any(r.get("cancel") == "before" and r["expected"] == "cancelled 0 0" for r in options):
+        fail("Missing public cancellation comparison")
+    if not any(r.get("timeout") and r["expected"] == "timeout 1 0" for r in options):
+        fail("Missing public timeout comparison")
+    if not any(r.get("retries") == 1 and len(r["steps"]) == 2 for r in options):
+        fail("Missing public retry comparison")
+    complete = {}
+    for key, slots in fields.items():
+        area, name = key.split("/")
+        if area != "discovery":
+            continue
+        if key not in mapped or not successes[name].intersection(("gamma", "community")):
+            fail(f"{key} lacks a mapped response or public success case")
+        if failures[name] != {"schema", "api 422"}:
+            fail(f"{key} needs schema and HTTP rejection cases")
+        missing = set(slots.get("request", "").split()) - requests[name]
+        if missing:
+            fail(f"{key} missing valid request examples for {sorted(missing)}")
+        if set(slots.get("options", "").split()) != {"retries", "signal", "timeout"}:
+            fail(f"{key} review request options")
+        paths = slots["result"].split()
+        complete[key] = {
+            "request_fields": len(slots.get("request", "").split()),
+            "result_leaves": sum(not any(s.startswith(p + ".") for s in paths) for p in paths),
+            "rejections": sorted(failures[name]),
+        }
+    return complete
+
+
+def check_reviews():
+    reviews = discovery_review()
+    with (ROOT / "docs/methods.csv").open() as source:
+        for row in csv.DictReader(source):
+            name = row["group"] + "/" + (row["typescript"] or row["python"])
+            if row["status"] == "verified" and name not in reviews:
+                fail(f"{name} has no review checks")
+    return reviews
+
+
 def results(suite):
     suffix = "-" + suite if suite else ""
     languages = LANGUAGES_BY_SUITE.get(suite, LANGUAGES)
@@ -131,7 +192,7 @@ def results(suite):
     }, lines
 
 
-def record():
+def record(reviews):
     report = {"input_sha256": fingerprint(), "comparisons": {}, "operations": defaultdict(list)}
     cases = defaultdict(list)
     for suite, i, name, key in direct_cases():
@@ -149,6 +210,7 @@ def record():
             report["operations"][key].append(f"{suite}:{i}")
     check_inventory(report["operations"])
     report["models"] = {name: results(name)[0] for name in MODEL_SUITES}
+    report["reviews"] = reviews
     report["compiler"] = subprocess.check_output(["blood", "--version"], text=True).strip()
     OUT.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
     return report
@@ -160,14 +222,15 @@ def main():
     mode.add_argument("--record", action="store_true", help="called after scripts/compare succeeds")
     mode.add_argument("--require-current", action="store_true", help="reject missing or stale local results")
     args = parser.parse_args()
+    reviews = check_reviews()
     if args.record:
-        report = record()
+        report = record(reviews)
     elif args.require_current:
         if not OUT.exists():
             fail("Missing comparisons. Run scripts/ci --upstreams TS PYTHON.")
         report = json.loads(OUT.read_text())
         check_inventory(report["operations"])
-        if report["input_sha256"] != fingerprint():
+        if report.get("reviews") != reviews or report["input_sha256"] != fingerprint():
             fail("Comparison inputs changed. Run scripts/ci --upstreams TS PYTHON.")
         for suite in (*SUITES, *AUXILIARY):
             if results(suite)[0] != report["comparisons"][suite or "discovery"]:
@@ -179,6 +242,9 @@ def main():
         direct = Counter(item[3] for item in direct_cases())
         check_inventory(direct)
         print(f"{sum(direct.values())} named action fixtures spanning {len(direct)} operations")
+        params = sum(r["request_fields"] for r in reviews.values())
+        leaves = sum(r["result_leaves"] for r in reviews.values())
+        print(f"Discovery fixture inventory: {params} request fields, {leaves} result leaves, {len(reviews)} operations")
         return
     comparisons = report["comparisons"]
     total = sum(v["cases"] for v in comparisons.values())

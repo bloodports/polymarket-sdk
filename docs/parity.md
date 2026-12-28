@@ -29,7 +29,7 @@ Run `scripts/response-fields` to check populated discovery results through Blood
 
 | Area | Scope and remaining work |
 | --- | --- |
-| Gamma discovery | Binary market and event lists, ID and slug, keyset cursors, version selection, search, tags, teams, sports, series, profiles, comments and clarifications. The field map covers 22 discovery operations. Populated nested response checks cover all 22 operations. The two comment pagination modes have separate fixtures. Python omits the combo pending flag, so that comparison uses TypeScript. |
+| Gamma discovery | Binary market and event lists, ID and slug, keyset cursors, version selection, search, tags, teams, sports, series, profiles, comments and clarifications. The [discovery review](discovery.md) links all 22 actions to request, nested model and failure cases. The two comment pagination modes have separate fixtures. Python omits the combo pending flag, so that comparison uses TypeScript. |
 | Market data | Single and batch CLOB books, prices, spreads, midpoints, last trades, tick sizes, negative risk, condition resolution, market info, marginal prices. Depth calculations refuse unrepresentable scales. |
 | Data v2 | History and as-of lookups, open interest, live volume, traders, winners, builders, activity, positions, public trades, holders, token references, portfolio value, stats, PnL, standing and resolutions. Extra projections and filters remain. |
 | Rewards | Current, condition and market directories and daily maker rebates. Authenticated earnings and scoring are tracked separately. |
