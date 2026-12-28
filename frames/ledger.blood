@@ -29,10 +29,16 @@ impl FrameModel for polymarket.FundingPayment {
     fn arrow_batch(rows: [polymarket.FundingPayment], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
         try project_rows(rows, end, { item => try payment_row(item) })
     }
+    fn ipc_stream(rows: [polymarket.FundingPayment], end: polymarket.CollectionEnd) -> Result<std.bytes.Bytes, Error> {
+        try project_stream(rows, end, { item => try payment_row(item) })
+    }
 }
 impl FrameModel for polymarket.InternalTransfer {
     fn arrow_batch(rows: [polymarket.InternalTransfer], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
         try project_rows(rows, end, { item => try transfer_row(item) })
+    }
+    fn ipc_stream(rows: [polymarket.InternalTransfer], end: polymarket.CollectionEnd) -> Result<std.bytes.Bytes, Error> {
+        try project_stream(rows, end, { item => try transfer_row(item) })
     }
 }
 
@@ -41,7 +47,7 @@ impl FrameModel for polymarket.InternalTransfer {
 @derive(Copy, Eq)
 pub enum SeriesKind { Equity, Pnl }
 
-pub fn performance(rows: [polymarket.PerformancePoint], kind: SeriesKind, end: polymarket.CollectionEnd = .Complete) -> arrow.RecordBatch fails { Error } {
+priv fn performance_rows(rows: [polymarket.PerformancePoint], kind: SeriesKind) -> Vec<Row> fails { Error } {
     let name = match kind { .Equity => "equity", .Pnl => "pnl" }
     let result = Vec.with_capacity<Row>(rows.len())
     for item in rows {
@@ -50,5 +56,15 @@ pub fn performance(rows: [polymarket.PerformancePoint], kind: SeriesKind, end: p
         r.add(name, .Signed(item.value.clone()))?
         result.push(move r)
     }
-    records(result, end)?
+    result
+}
+
+pub fn performance(rows: [polymarket.PerformancePoint], kind: SeriesKind, end: polymarket.CollectionEnd = .Complete) -> arrow.RecordBatch fails { Error } {
+    let series = performance_rows(rows, kind)?
+    records(series, end)?
+}
+/// Explicit series label and wide decimal support for collected account history.
+pub fn performance_ipc(rows: [polymarket.PerformancePoint], kind: SeriesKind, end: polymarket.CollectionEnd = .Complete) -> std.bytes.Bytes fails { Error } {
+    let series = performance_rows(rows, kind)?
+    records_ipc(series, end)?
 }

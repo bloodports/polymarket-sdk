@@ -105,24 +105,39 @@ impl FrameModel for polymarket.OpenOrder {
     fn arrow_batch(rows: [polymarket.OpenOrder], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
         try project_rows(rows, end, { item => try open_order_row(item) })
     }
+    fn ipc_stream(rows: [polymarket.OpenOrder], end: polymarket.CollectionEnd) -> Result<std.bytes.Bytes, Error> {
+        try project_stream(rows, end, { item => try open_order_row(item) })
+    }
 }
 impl FrameModel for polymarket.WalletOrder {
     fn arrow_batch(rows: [polymarket.WalletOrder], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
         try project_rows(rows, end, { item => try wallet_order_row(item) })
+    }
+    fn ipc_stream(rows: [polymarket.WalletOrder], end: polymarket.CollectionEnd) -> Result<std.bytes.Bytes, Error> {
+        try project_stream(rows, end, { item => try wallet_order_row(item) })
     }
 }
 impl FrameModel for polymarket.AccountTrade {
     fn arrow_batch(rows: [polymarket.AccountTrade], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
         try project_rows(rows, end, { item => try account_trade_row(item) })
     }
+    fn ipc_stream(rows: [polymarket.AccountTrade], end: polymarket.CollectionEnd) -> Result<std.bytes.Bytes, Error> {
+        try project_stream(rows, end, { item => try account_trade_row(item) })
+    }
 }
 impl FrameModel for polymarket.MakerOrder {
     fn arrow_batch(rows: [polymarket.MakerOrder], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
         try project_rows(rows, end, { item => try maker_row(item) })
     }
+    fn ipc_stream(rows: [polymarket.MakerOrder], end: polymarket.CollectionEnd) -> Result<std.bytes.Bytes, Error> {
+        try project_stream(rows, end, { item => try maker_row(item) })
+    }
 }
 impl FrameModel for polymarket.DailyEarning {
     fn arrow_batch(rows: [polymarket.DailyEarning], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
         try project_rows(rows, end, { item => try daily_earning_row(item) })
+    }
+    fn ipc_stream(rows: [polymarket.DailyEarning], end: polymarket.CollectionEnd) -> Result<std.bytes.Bytes, Error> {
+        try project_stream(rows, end, { item => try daily_earning_row(item) })
     }
 }

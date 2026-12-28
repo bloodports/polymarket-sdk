@@ -54,9 +54,15 @@ impl FrameModel for polymarket.PerpsDeposit {
     fn arrow_batch(rows: [polymarket.PerpsDeposit], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
         try project_rows(rows, end, { item => try deposit_row(item) })
     }
+    fn ipc_stream(rows: [polymarket.PerpsDeposit], end: polymarket.CollectionEnd) -> Result<std.bytes.Bytes, Error> {
+        try project_stream(rows, end, { item => try deposit_row(item) })
+    }
 }
 impl FrameModel for polymarket.PerpsWithdrawal {
     fn arrow_batch(rows: [polymarket.PerpsWithdrawal], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
         try project_rows(rows, end, { item => try withdrawal_row(item) })
+    }
+    fn ipc_stream(rows: [polymarket.PerpsWithdrawal], end: polymarket.CollectionEnd) -> Result<std.bytes.Bytes, Error> {
+        try project_stream(rows, end, { item => try withdrawal_row(item) })
     }
 }

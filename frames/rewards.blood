@@ -88,6 +88,11 @@ pub fn rewards(rows: [polymarket.Reward], source: RewardSchema, end: polymarket.
     project_rows(rows, end, { item => try reward_row(item, source) })?
 }
 
+/// Choose the route's column layout and preserve exact high-precision rewards.
+pub fn rewards_ipc(rows: [polymarket.Reward], source: RewardSchema, end: polymarket.CollectionEnd = .Complete) -> std.bytes.Bytes fails { Error } {
+    project_stream(rows, end, { item => try reward_row(item, source) })?
+}
+
 priv fn payout_row(v: polymarket.MarketEarnings) -> Row fails { Error } {
     let r = Row.new()
     let items = Vec.with_capacity<Cell>(v.earnings.len())
@@ -115,5 +120,8 @@ priv fn payout_row(v: polymarket.MarketEarnings) -> Row fails { Error } {
 impl FrameModel for polymarket.MarketEarnings {
     fn arrow_batch(rows: [polymarket.MarketEarnings], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
         try project_rows(rows, end, { item => try payout_row(item) })
+    }
+    fn ipc_stream(rows: [polymarket.MarketEarnings], end: polymarket.CollectionEnd) -> Result<std.bytes.Bytes, Error> {
+        try project_stream(rows, end, { item => try payout_row(item) })
     }
 }

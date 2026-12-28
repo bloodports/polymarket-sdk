@@ -20,31 +20,37 @@ priv fn depth(op: str) -> discover.depth.Sample needs { std.sys.Fs } fails { std
 }
 pub fn project(mode: str) -> arrow.RecordBatch needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error, polymarket_frames.Error } {
     if mode == "account-orders" && sample("listOpenOrders")? is .OpenOrder(v) {
-        return polymarket_frames.to_arrow<polymarket.OpenOrder>([v])?
+        return discover.ipc.checked<polymarket.OpenOrder>([v])?
     }
     if mode == "account-wallet" && sample("listWalletOpenOrders")? is .WalletOrder(v) {
-        return polymarket_frames.to_arrow<polymarket.WalletOrder>([v])?
+        return discover.ipc.checked<polymarket.WalletOrder>([v])?
     }
     if mode == "account-trades" && sample("listAccountTrades")? is .AccountTrade(v) {
-        return polymarket_frames.to_arrow<polymarket.AccountTrade>([v])?
+        return discover.ipc.checked<polymarket.AccountTrade>([v])?
     }
     if mode == "account-makers" && sample("listAccountTrades")? is .AccountTrade(v) {
-        return polymarket_frames.to_arrow<polymarket.MakerOrder>(v.maker_orders)?
+        return discover.ipc.checked<polymarket.MakerOrder>(v.maker_orders)?
     }
     if mode == "account-daily" && sample("listUserEarningsForDay")? is .DailyEarning(v) {
-        return polymarket_frames.to_arrow<polymarket.DailyEarning>([v])?
+        return discover.ipc.checked<polymarket.DailyEarning>([v])?
     }
     if mode == "account-payout" && sample("listUserEarningsAndMarketsConfig")? is .MarketEarnings(v) {
-        return polymarket_frames.to_arrow<polymarket.MarketEarnings>([v])?
+        return discover.ipc.checked<polymarket.MarketEarnings>([v])?
     }
     if mode == "account-current" && depth("listCurrentRewards")? is .Current(v) {
-        return polymarket_frames.rewards([v], .Current)?
+        let batch = polymarket_frames.rewards([v.clone()], .Current)?
+        discover.ipc.same(batch, polymarket_frames.rewards_ipc([v], .Current)?)?
+        return batch
     }
     if mode == "account-market" && depth("listMarketRewards")? is .Market(v) {
-        return polymarket_frames.rewards([v], .Market)?
+        let batch = polymarket_frames.rewards([v.clone()], .Market)?
+        discover.ipc.same(batch, polymarket_frames.rewards_ipc([v], .Market)?)?
+        return batch
     }
     if mode == "account-directory" && depth("listRewardMarkets")? is .Listing(v) {
-        return polymarket_frames.rewards([v], .Directory)?
+        let batch = polymarket_frames.rewards([v.clone()], .Directory)?
+        discover.ipc.same(batch, polymarket_frames.rewards_ipc([v], .Directory)?)?
+        return batch
     }
     fail polymarket.Error.Invalid("account table")
 }

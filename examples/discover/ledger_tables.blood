@@ -12,18 +12,23 @@ priv fn all_notices() -> Vec<polymarket.NoticeEntry> needs { std.sys.Fs } fails 
     fail .Schema("no notifications")
 }
 
+priv fn series(rows: [polymarket.PerformancePoint], kind: polymarket_frames.SeriesKind) -> arrow.RecordBatch fails { polymarket_frames.Error } {
+    let batch = polymarket_frames.performance(rows, kind)?
+    discover.ipc.same(batch, polymarket_frames.performance_ipc(rows, kind)?)?
+    batch
+}
 pub fn project(mode: str) -> arrow.RecordBatch needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error, polymarket_frames.Error } {
     match mode {
-        "ledger-payments" => polymarket_frames.to_arrow<polymarket.FundingPayment>(discover.session_pages.sample("listFundingPayments")?.payments)?,
-        "ledger-transfers" => polymarket_frames.to_arrow<polymarket.InternalTransfer>(discover.session_pages.sample("listInternalTransfers")?.transfers)?,
-        "ledger-pnl" => polymarket_frames.performance(discover.session_pages.sample("listPnlHistory")?.history, .Pnl)?,
-        "ledger-equity" => polymarket_frames.performance(discover.session_pages.sample("listEquityHistory")?.history, .Equity)?,
-        "ledger-deposits" => polymarket_frames.to_arrow<polymarket.PerpsDeposit>(discover.session_pages.sample("listDeposits")?.deposits)?,
-        "ledger-withdrawals" => polymarket_frames.to_arrow<polymarket.PerpsWithdrawal>(discover.session_pages.sample("listWithdrawals")?.withdrawals)?,
-        "ledger-fills" => polymarket_frames.to_arrow<polymarket.PerpsFill>(discover.session_pages.sample("listFills")?.fills)?,
-        "ledger-earnings" => polymarket_frames.to_arrow<polymarket.BuilderEarning>(discover.session_pages.sample("listBuilderEarnings")?.earnings)?,
-        "ledger-notices" => polymarket_frames.to_arrow<polymarket.NoticeEntry>(discover.session_pages.sample("listNotifications")?.notices)?,
-        "ledger-all-notices" => polymarket_frames.to_arrow<polymarket.NoticeEntry>(all_notices()?)?,
+        "ledger-payments" => discover.ipc.checked<polymarket.FundingPayment>(discover.session_pages.sample("listFundingPayments")?.payments)?,
+        "ledger-transfers" => discover.ipc.checked<polymarket.InternalTransfer>(discover.session_pages.sample("listInternalTransfers")?.transfers)?,
+        "ledger-pnl" => series(discover.session_pages.sample("listPnlHistory")?.history, .Pnl)?,
+        "ledger-equity" => series(discover.session_pages.sample("listEquityHistory")?.history, .Equity)?,
+        "ledger-deposits" => discover.ipc.checked<polymarket.PerpsDeposit>(discover.session_pages.sample("listDeposits")?.deposits)?,
+        "ledger-withdrawals" => discover.ipc.checked<polymarket.PerpsWithdrawal>(discover.session_pages.sample("listWithdrawals")?.withdrawals)?,
+        "ledger-fills" => discover.ipc.checked<polymarket.PerpsFill>(discover.session_pages.sample("listFills")?.fills)?,
+        "ledger-earnings" => discover.ipc.checked<polymarket.BuilderEarning>(discover.session_pages.sample("listBuilderEarnings")?.earnings)?,
+        "ledger-notices" => discover.ipc.checked<polymarket.NoticeEntry>(discover.session_pages.sample("listNotifications")?.notices)?,
+        "ledger-all-notices" => discover.ipc.checked<polymarket.NoticeEntry>(all_notices()?)?,
         _ => fail polymarket.Error.Invalid("ledger table"),
     }
 }
@@ -56,7 +61,12 @@ test "transfer ledger frames preserve raw base units and fail closed beyond Deci
         live.hash = .None
         let single = polymarket_frames.to_arrow<polymarket.PerpsDeposit>([live.clone()])?
         assert single.num_columns() == 10 && single.column_by_name("confirmations").is_some()
+        live.amount = polymarket.Units.parse("9999999999999999999999999999999999999999999999999999999999999999999999999999")?
+        let data = polymarket_frames.to_ipc<polymarket.PerpsDeposit>([live.clone()])?
+        assert data.len() > 0
+        assert (try polymarket_frames.to_arrow<polymarket.PerpsDeposit>([live.clone()])) is .Err(.DecimalPrecision)
         live.amount = polymarket.Units.maximum()
+        assert (try polymarket_frames.to_ipc<polymarket.PerpsDeposit>([live.clone()])) is .Err(.DecimalPrecision)
         assert (try polymarket_frames.to_arrow<polymarket.PerpsDeposit>([live])) is .Err(.DecimalPrecision)
     }
 }
