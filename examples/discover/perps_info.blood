@@ -29,53 +29,36 @@ priv layer Replay(rows: Vec<Exchange>, malformed: bool): polymarket.Http, polyma
     }
 }
 
-priv fn ticker(t: polymarket.PerpsTicker) -> str fails { polymarket.Error } {
-    "${t.symbol} ${t.mark_price.text()} ${t.funding_rate.text()} ${need(t.open_price)?.text()} ${need(t.volume_24h)?.text()}"
+pub enum Sample {
+    Instrument(polymarket.Instrument), PerpsFees(polymarket.PerpsFees),
+    PerpsBook(polymarket.PerpsBook), PerpsTicker(polymarket.PerpsTicker),
+    PerpsBuilder(polymarket.PerpsBuilder), Registered(bool), PositionSnapshots(polymarket.PositionSnapshots),
+    Candle(polymarket.Candle), Rates(Vec<polymarket.FundingRate>), Trades(Vec<polymarket.PerpsTrade>),
 }
-priv fn call(op: str) -> str needs { polymarket.Http, polymarket.BatchHttp, std.tasks.Tasks } fails { polymarket.Error } {
-    let address = polymarket.Address.parse("0x0000000000000000000000000000000000000001")?
-    let window = polymarket.PerpsRange { instrument_id: 1, start_ms: 0, end_ms: 2000 }
+
+priv fn optional_id(p: std.json.DocNode) -> Option<u64> fails { polymarket.Error } {
+    if p.get("instrumentId").is_none() { return .None }
+    .Some(discover.replay.number(p, "instrumentId")?)
+}
+
+priv fn history(op: str, p: std.json.DocNode) -> Sample needs { polymarket.Http } fails { polymarket.Error } {
+    let window = polymarket.PerpsRange {
+        instrument_id: need(optional_id(p)?)?, start_ms: discover.replay.number(p, "start")?,
+        end_ms: discover.replay.number(p, "end")?,
+    }
     match op {
-        "fetchPerpsInstruments" => {
-            let i = polymarket.perps_instruments(.Some(1), .Some("next/index"))?[0]
-            "${i.category} ${i.symbol} ${i.risk_tiers[0].max_leverage} ${need(i.live_ms)?}"
-        },
-        "fetchPerpsFees" => {
-            let f = polymarket.perps_fees()?[0]
-            "${f.category} ${f.rates.taker.text()} ${f.tiers[0].rates.maker.text()}"
-        },
-        "fetchPerpsBook" => {
-            let b = polymarket.perps_book(1, polymarket.PerpsDepth(100))?
-            "${b.sequence} ${b.bids[0].price.text()} ${b.asks[0].quantity.text()}"
-        },
-        "fetchPerpsTicker" => ticker(polymarket.perps_ticker(1)?)?,
-        "fetchPerpsTickers" => ticker(polymarket.perps_tickers(.Some(1))?[0])?,
-        "fetchPerpsBuilderStatus" => {
-            let b = polymarket.perps_builder(address)?
-            "${b.registered} ${b.enabled} ${b.admission_enabled} ${b.max_fee_rate.text()}"
-        },
-        "fetchPerpsRegistration" => "${polymarket.perps_registered(address)?}",
-        "fetchPerpsPositionSnapshots" => {
-            let fill = polymarket.SnapshotFill { instrument_id: 7, trade_id: std.u64.MAX, timestamp_ms: 1234 }
-            let r = polymarket.perps_snapshots(address, polymarket.Selection { active: [0, 1], history: [fill] })?
-            let f = r.history[0]
-            let .Available(v) = f.status else { fail .Schema("missing fill") }
-            "${need(f.trade_id)?} ${v.entry_price.text()} ${v.pnl.text()}"
-        },
         "listPerpsCandles" => {
+            if read(p, "interval")? != "1s" { fail .Schema("candle interval fixture") }
             let page = polymarket.perps_candles(polymarket.CandleCursor { window, interval: .Second })?
             let end = polymarket.perps_candles(need(page.next)?)?
             if end.next.is_some() || !end.items.is_empty() { fail .Pagination("end of candles") }
-            let c = page.items[0]
-            "${c.timestamp_ms} ${c.open.text()} ${c.close.text()} ${c.volume.text()} ${c.trades}"
+            .Candle(page.items[0].clone())
         },
         "listPerpsFundingHistory" => {
             let first = polymarket.perps_funding(window)?
             let last = polymarket.perps_funding(need(first.next)?)?
             if last.next.is_some() { fail .Pagination("end of funding") }
-            let a = first.items[0]
-            let b = last.items[0]
-            "${a.timestamp_ms} ${a.rate.text()} ${b.timestamp_ms} ${b.rate.text()}"
+            .Rates([first.items[0].clone(), last.items[0].clone()])
         },
         "listPerpsTrades" => {
             let first = polymarket.perps_trades(polymarket.PerpsTradeCursor { window })?
@@ -83,17 +66,67 @@ priv fn call(op: str) -> str needs { polymarket.Http, polymarket.BatchHttp, std.
             let third = polymarket.perps_trades(need(second.next)?)?
             let end = polymarket.perps_trades(need(third.next)?)?
             if second.items.len() != 1 || !third.items.is_empty() || end.next.is_some() { fail .Pagination("perps overlap") }
-            let a = first.items[0]
-            let b = second.items[0]
-            "${a.id} ${a.price.text()} ${a.quantity.text()} ${b.id} ${b.timestamp_ms}"
+            .Trades([first.items[0].clone(), second.items[0].clone()])
         },
         _ => fail .Invalid("unknown perps read"),
     }
 }
 
-priv fn run_case(op: str, entries: Vec<Exchange>, malformed: bool) -> str fails { polymarket.Error } {
+priv fn call(op: str, p: std.json.DocNode) -> Sample needs { polymarket.Http, polymarket.BatchHttp, std.tasks.Tasks } fails { polymarket.Error } {
+    let id = optional_id(p)?
+    match op {
+        "fetchPerpsInstruments" => {
+            let category: Option<str> = if p.get("category").is_some() { .Some(read(p, "category")?) } else { .None }
+            .Instrument(polymarket.perps_instruments(id, category)?[0].clone())
+        },
+        "fetchPerpsFees" => .PerpsFees(polymarket.perps_fees()?[0].clone()),
+        "fetchPerpsBook" => {
+            let .Some(depth) = polymarket.PerpsDepth.check(discover.replay.number(p, "depth")?) else { fail .Invalid("depth") }
+            .PerpsBook(polymarket.perps_book(need(id)?, depth)?)
+        },
+        "fetchPerpsTicker" => .PerpsTicker(polymarket.perps_ticker(need(id)?)?),
+        "fetchPerpsTickers" => .PerpsTicker(polymarket.perps_tickers(id)?[0].clone()),
+        "fetchPerpsBuilderStatus" => .PerpsBuilder(polymarket.perps_builder(polymarket.Address.parse(read(p, "address")?)?)?),
+        "fetchPerpsRegistration" => .Registered(polymarket.perps_registered(polymarket.Address.parse(read(p, "address")?)?)?),
+        "fetchPerpsPositionSnapshots" => {
+            let a = polymarket.Address.parse(read(p, "address")?)?
+            .PositionSnapshots(polymarket.perps_snapshots(a, discover.perps_replay.selection(p)?)?)
+        },
+        _ => history(op, p)?,
+    }
+}
+
+priv fn project(result: Sample) -> str fails { polymarket.Error } {
+    match result {
+        .Instrument(i) => "${i.category} ${i.symbol} ${i.risk_tiers[0].max_leverage} ${need(i.live_ms)?}",
+        .PerpsFees(f) => "${f.category} ${f.rates.taker.text()} ${f.tiers[0].rates.maker.text()}",
+        .PerpsBook(b) => "${b.sequence} ${b.bids[0].price.text()} ${b.asks[0].quantity.text()}",
+        .PerpsTicker(t) => "${t.symbol} ${t.mark_price.text()} ${t.funding_rate.text()} ${need(t.open_price)?.text()} ${need(t.volume_24h)?.text()}",
+        .PerpsBuilder(b) => "${b.registered} ${b.enabled} ${b.admission_enabled} ${b.max_fee_rate.text()}",
+        .Registered(yes) => "$yes",
+        .PositionSnapshots(r) => {
+            let f = r.history[0]
+            let .Available(v) = f.status else { fail .Schema("missing fill") }
+            "${need(f.trade_id)?} ${v.entry_price.text()} ${v.pnl.text()}"
+        },
+        .Candle(c) => "${c.timestamp_ms} ${c.open.text()} ${c.close.text()} ${c.volume.text()} ${c.trades}",
+        .Rates(r) => "${r[0].timestamp_ms} ${r[0].rate.text()} ${r[1].timestamp_ms} ${r[1].rate.text()}",
+        .Trades(t) => "${t[0].id} ${t[0].price.text()} ${t[0].quantity.text()} ${t[1].id} ${t[1].timestamp_ms}",
+    }
+}
+
+pub fn sample(row: std.json.DocNode, malformed: bool = false) -> Sample fails { polymarket.Error } {
+    let op = read(row, "operation")?
+    let entries: Vec<Exchange> = []
+    let requests = need(row.get("requests"))?
+    let items = requests.elems()
+    while items.next(requests) is .Some(q) {
+        let response = discover.replay.raw(q, "response")?
+        let request = if q.get("body").is_some() { read(q, "body")? } else { "" }
+        entries.push(Exchange { target: read(q, "target")?, request, response })
+    }
     provide { Replay(entries.clone(), malformed), std.tasks.Tasks.Deterministic } {
-        let result = call(op)?
+        let result = call(op, need(row.get("params"))?)?
         if Counter.total() != entries.len() { fail .Transport("unconsumed exchanges") }
         return result
     }
@@ -106,18 +139,9 @@ pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malforme
     let lines = ""
     while it.next(rows) is .Some(row) {
         let op = read(row, "operation")?
-        let entries: Vec<Exchange> = []
-        let requests = need(row.get("requests"))?
-        let items = requests.elems()
-        while items.next(requests) is .Some(q) {
-            let r = need(q.get("response"))?
-            let response = std.bytes.to_str(r.raw_bytes()) catch { _ => fail .Schema("response") }
-            let request = if q.get("body") is .Some(b) { need(b.as_str())? } else { "" }
-            entries.push(Exchange { target: read(q, "target")?, request, response })
-        }
-        let result = run_case(op, entries, false)?
+        let result = project(sample(row)?)?
         if result != read(row, "expected")? { fail .Schema("mismatched $op $result") }
-        if !((try run_case(op, entries, true)) is .Err(.Schema(_))) { fail .Schema("missing schema error $op") }
+        if !((try sample(row, true)) is .Err(.Schema(_))) { fail .Schema("missing schema error $op") }
         lines.push("$op $result\n")
     }
     lines

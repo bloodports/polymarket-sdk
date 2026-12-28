@@ -6,6 +6,7 @@ import json
 from json import loads as parse_body
 from pathlib import Path
 import re
+import sys
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
@@ -90,6 +91,11 @@ async def main():
     for row in json.loads(Path("fixtures/perps_info.json").read_text()):
         op = row["operation"]
         value = await run(row, False)
+        if "--fields" in sys.argv:
+            if op not in ["fetchPerpsRegistration"]:
+                model = value[0] if isinstance(value, (tuple, list)) else value
+                print(json.dumps({"operation": op, "value": model.model_dump(mode="json")}))
+            continue
         text = " ".join(map(fmt, PROJECT[op](value)))
         assert text == row["expected"], (op, text)
         try:

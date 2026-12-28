@@ -55,6 +55,12 @@ for (const { operation: op, module, requests, params, expected } of fixtures) {
     return output
   }
   const value = await invoke(false)
+  if (process.argv.includes("--fields")) {
+    if (!["fetchPerpsRegistration"].includes(op)) {
+      console.log(JSON.stringify({ operation: op, value: Array.isArray(value) ? value[0] : value }))
+    }
+    continue
+  }
   const fields = project[op](value)
   assert.equal(fields.join(" "), expected, op)
   await assert.rejects(() => invoke(true), error => error.name === "ZodError")

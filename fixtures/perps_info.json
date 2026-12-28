@@ -38,11 +38,30 @@
               }
             ],
             "ui_live_time": 1785542400000,
-            "fee_override": null,
-            "funding_multiplier": null,
+            "fee_override": {
+              "start_time": 201,
+              "end_time": 499,
+              "tiers": [
+                {
+                  "taker_fee_rate": "0.002",
+                  "maker_fee_rate": "-0.001"
+                }
+              ]
+            },
+            "funding_multiplier": {
+              "start_time": 300,
+              "end_time": 400,
+              "multiplier": "1.2"
+            },
             "logo": {
               "light": "light.svg",
               "dark": "dark.svg"
+            },
+            "settlement": {
+              "sequence": 42,
+              "timestamp": 654321,
+              "price": "7.50001",
+              "insurance_debit": "0.007"
             }
           }
         ]
@@ -290,7 +309,8 @@
               "price": "7407.3",
               "quantity": "0.0324",
               "timestamp": 1000,
-              "hash": "0x"
+              "hash": "0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+              "settlement": true
             }
           ],
           "more": true
@@ -307,7 +327,8 @@
               "price": "7407.3",
               "quantity": "0.0324",
               "timestamp": 1000,
-              "hash": "0x"
+              "hash": "0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+              "settlement": true
             },
             {
               "trade_id": 9,
@@ -333,7 +354,8 @@
               "price": "7407.3",
               "quantity": "0.0324",
               "timestamp": 1000,
-              "hash": "0x"
+              "hash": "0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+              "settlement": true
             },
             {
               "trade_id": 9,
@@ -420,7 +442,38 @@
           "active": [
             {
               "instrument_id": 0,
-              "status": "history_pending"
+              "status": "ok",
+              "trade_id": "2",
+              "snapshot": {
+                "position_cycle_id": "active:cycle",
+                "side": "short",
+                "started_at": 1,
+                "as_of_at": 1234,
+                "is_closed": false,
+                "size_after": "-2.002",
+                "entry_price": "10.01",
+                "as_of_price": "11.07",
+                "pnl": "-2.12",
+                "pnl_percent": "-0.01",
+                "leverage": 4,
+                "chart": {
+                  "candles": [
+                    {
+                      "position": 1,
+                      "open": 11,
+                      "high": 12.5,
+                      "low": 9.5,
+                      "close": 10.1
+                    }
+                  ],
+                  "markers": [
+                    {
+                      "position": 0.25,
+                      "kind": "increase"
+                    }
+                  ]
+                }
+              }
             },
             {
               "instrument_id": 1,
@@ -442,8 +495,8 @@
                 "entry_price": "100.000000000000000001",
                 "as_of_price": "120",
                 "pnl": "20.000000000000000001",
-                "pnl_percent": null,
-                "leverage": null,
+                "pnl_percent": "0.20000000000000002",
+                "leverage": 3,
                 "chart": {
                   "candles": [
                     {

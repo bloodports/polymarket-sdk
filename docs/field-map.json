@@ -236,6 +236,49 @@
       "request": "@deposit_to_perps",
       "result": "TransactionHandle"
     },
+    "perps/fetchPerpsBook": {
+      "request": "@perps_book",
+      "result": "PerpsBook"
+    },
+    "perps/fetchPerpsBuilderStatus": {
+      "request": "@perps_builder",
+      "result": "PerpsBuilder"
+    },
+    "perps/fetchPerpsFees": {
+      "result": "PerpsFees"
+    },
+    "perps/fetchPerpsInstruments": {
+      "request": "@perps_instruments",
+      "result": "Instrument"
+    },
+    "perps/fetchPerpsPositionSnapshots": {
+      "request": "@perps_snapshots",
+      "result": "PositionSnapshots"
+    },
+    "perps/fetchPerpsRegistration": {
+      "request": "@perps_registered",
+      "result": "@perps_registered"
+    },
+    "perps/fetchPerpsTicker": {
+      "request": "@perps_ticker",
+      "result": "PerpsTicker"
+    },
+    "perps/fetchPerpsTickers": {
+      "request": "@perps_tickers",
+      "result": "PerpsTicker"
+    },
+    "perps/listPerpsCandles": {
+      "request": "CandleCursor",
+      "result": "Candle"
+    },
+    "perps/listPerpsFundingHistory": {
+      "request": "PerpsRange",
+      "result": "FundingRate"
+    },
+    "perps/listPerpsTrades": {
+      "request": "PerpsTradeCursor",
+      "result": "PerpsTrade"
+    },
     "rewards/fetchCurrentRebates": {
       "request": "@rebates",
       "result": "Rebate"
@@ -599,6 +642,22 @@
     "@orders_scoring": {
       "orderIds": "ids"
     },
+    "@perps_book": {
+      "instrumentId": "id"
+    },
+    "@perps_instruments": {
+      "instrumentId": "id"
+    },
+    "@perps_snapshots": {
+      "activeInstrumentIds": "selection.active",
+      "historyFills": "selection.history"
+    },
+    "@perps_ticker": {
+      "instrumentId": "id"
+    },
+    "@perps_tickers": {
+      "instrumentId": "id"
+    },
     "@plan_collateral_return": {
       "scope": "directional"
     },
@@ -773,6 +832,15 @@
       "assetId": "Both.asset_id",
       "market": "Market",
       "tokenId": "Asset"
+    },
+    "Candle": {
+      "timestamp": "timestamp_ms"
+    },
+    "CandleCursor": {
+      "cursor": "~",
+      "end": "window.end_ms",
+      "instrumentId": "window.instrument_id",
+      "start": "window.start_ms"
     },
     "Clarification": {
       "adapterAddress": "adapter",
@@ -1022,6 +1090,18 @@
     "EventState": {
       "new": "is_new"
     },
+    "FeeOverride": {
+      "endTime": "end_ms",
+      "startTime": "start_ms"
+    },
+    "FundingMultiplier": {
+      "endTime": "end_ms",
+      "startTime": "start_ms"
+    },
+    "FundingRate": {
+      "fundingRate": "rate",
+      "timestamp": "timestamp_ms"
+    },
     "Holder": {
       "avgPrice": "average_price",
       "tokenId": "asset_id"
@@ -1048,6 +1128,16 @@
     "Incentive": {
       "rewardsAmount": "amount",
       "rewardsDailyRate": "daily_rate"
+    },
+    "Instrument": {
+      "baseAsset": "base",
+      "feeOverride": "override_rates",
+      "fundingMultiplier": "multiplier",
+      "logo": "~",
+      "logo.dark": "logo_dark",
+      "logo.light": "logo_light",
+      "quoteAsset": "quote",
+      "uiLiveTime": "live_ms"
     },
     "LegEvent": {
       "eventId": "id",
@@ -1284,6 +1374,45 @@
       "positionId": "position",
       "tokenId": "token"
     },
+    "PerpsBook": {
+      "timestamp": "timestamp_ms"
+    },
+    "PerpsFeeTier": {
+      "makerFeeRate": "rates.maker",
+      "minVolume30d": "min_volume_30d",
+      "takerFeeRate": "rates.taker"
+    },
+    "PerpsFees": {
+      "makerFeeRate": "rates.maker",
+      "takerFeeRate": "rates.taker"
+    },
+    "PerpsRange": {
+      "cursor": "~",
+      "end": "end_ms",
+      "start": "start_ms"
+    },
+    "PerpsRates": {
+      "makerFeeRate": "maker",
+      "takerFeeRate": "taker"
+    },
+    "PerpsSettlement": {
+      "timestamp": "timestamp_ms"
+    },
+    "PerpsTicker": {
+      "nextFunding": "next_funding_ms",
+      "timestamp": "timestamp_ms",
+      "volume24h": "volume_24h"
+    },
+    "PerpsTrade": {
+      "timestamp": "timestamp_ms",
+      "tradeId": "id"
+    },
+    "PerpsTradeCursor": {
+      "cursor": "~",
+      "end": "window.end_ms",
+      "instrumentId": "window.instrument_id",
+      "start": "window.start_ms"
+    },
     "Placement": {
       "code": "Rejected.code",
       "makingAmount": "Accepted.making",
@@ -1366,6 +1495,16 @@
       "sortBy": "sort",
       "sortDirection": "direction",
       "window": "filter.window"
+    },
+    "PositionSnapshot": {
+      "asOfAt": "as_of_ms",
+      "chart": "~",
+      "isClosed": "closed",
+      "positionCycleId": "cycle_id",
+      "startedAt": "started_ms"
+    },
+    "PositionSnapshots": {
+      "historyAsOfAt": "history_as_of_ms"
     },
     "PriceRequest": {
       "tokenId": "asset_id"
@@ -1486,6 +1625,12 @@
     },
     "SessionKey": {
       "validUntil": "valid_until_s"
+    },
+    "SnapshotFill": {
+      "timestamp": "timestamp_ms"
+    },
+    "SnapshotResult": {
+      "snapshot": "status.Available"
     },
     "Standing": {
       "pnlRank": "rank_pnl",

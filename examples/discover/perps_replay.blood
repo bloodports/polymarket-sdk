@@ -33,3 +33,25 @@ pub fn check(frame: std.json.DocNode, wire: str, expiry: Option<u64>) needs { Si
         if discover.replay.raw(frame, "exp")? != "$exp" { fail .Signing }
     } else if frame.get("exp").is_some() { fail .Signing }
 }
+
+pub fn selection(p: std.json.DocNode) -> polymarket.Selection fails { polymarket.Error } {
+    let q = polymarket.Selection {}
+    if p.get("activeInstrumentIds") is .Some(ids) {
+        let it = ids.elems()
+        while it.next(ids) is .Some(v) {
+            let id = discover.replay.need(v.as_u64())?
+            if id > 4294967295 { fail .Invalid("snapshot instrument") }
+            q.active.push(id.to_u32())
+        }
+    }
+    if p.get("historyFills") is .Some(fills) {
+        let it = fills.elems()
+        while it.next(fills) is .Some(f) {
+            let id = discover.replay.number(f, "instrumentId")?
+            if id > 4294967295 { fail .Invalid("snapshot instrument") }
+            let trade_id = std.num.parse_u64(discover.replay.read(f, "tradeId")?) catch { _ => fail .Invalid("trade id") }
+            q.history.push(polymarket.SnapshotFill { instrument_id: id.to_u32(), trade_id, timestamp_ms: discover.replay.number(f, "timestamp")? })
+        }
+    }
+    q
+}

@@ -15,6 +15,7 @@ import tempfile
 sys.dont_write_bytecode = True
 import account_fields
 import data_fields
+import perps_fields
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS = runpy.run_path(str(ROOT / "scripts/fields"))
@@ -29,6 +30,10 @@ def render(typ, var, queue):
     if typ == "std.Redacted<str>":
         # Owner is the synthetic API key in the offline notification fixture.
         return f'std.json.encode({var}.eq_str("sample"))'
+    if typ == "SnapshotStatus":
+        return f"snapshot_status({var})"
+    if typ == "PerpsSide":
+        return f"std.json.encode({var}.wire())"
     if typ == "Notice":
         return f"notice({var})"
     if typ == "std.time.Date":
@@ -57,7 +62,7 @@ def render(typ, var, queue):
 def program():
     # Build projections from declared public fields only, independently of
     # the path aliases being checked. No source modifications in the SDK.
-    queue = [*SAMPLES, *account_fields.TYPES, *data_fields.SAMPLES, *data_fields.EXTRA, 'Comment', 'ComboMarket',
+    queue = [*perps_fields.PUBLIC, *SAMPLES, *account_fields.TYPES, *data_fields.SAMPLES, *data_fields.EXTRA, 'Comment', 'ComboMarket',
              'BuilderTrade', 'ComboPosition', 'ComboActivity']
     functions = {}
     while queue:
@@ -71,7 +76,7 @@ def program():
         lines.extend(['    "{${std.text.join(pairs, ",")}}"', "}"])
         functions[name] = "\n".join(lines)
     arms = "\n".join(f"        .{n}(x) => encode_{n}(x)," for n in SAMPLES)
-    return "namespace discover.inspect\n" + "\n".join(functions.values()) + data_fields.program() + account_fields.program() + """
+    return "namespace discover.inspect\n" + "\n".join(functions.values()) + data_fields.program() + account_fields.program() + perps_fields.program() + """
 priv fn value(item: discover.gamma.Sample) -> str {
     match item {
 """ + arms + r'''
@@ -113,6 +118,7 @@ pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
         data_samples()?
         reward_samples()?
         account_samples()?
+        perps_samples()?
     }
 }
 '''
@@ -154,6 +160,8 @@ def canonical(value, typ, source, who):
 
 
 def python_key(field):
+    if field == "minVolume30d":
+        return "min_volume_30d"
     if field.startswith("volume") and field[6:7].isdigit():
         return "volume_" + field[6:]
     return TOOLS["snake"](field)
@@ -338,6 +346,8 @@ def compare_data(samples, paths, suite="data-fields"):
             fields = field.split(".")
             dest = row["blood"].split(".")[1:]
             model = group[0]["value"]
+            if row["type"] == "SnapshotStatus":
+                dest.append("label")
             if op == "fetchNotifications":
                 dest = account_fields.notice_path(model["detail"]["kind"], field, dest)
                 if dest is None:
@@ -372,6 +382,8 @@ def compare_data(samples, paths, suite="data-fields"):
                     raw = str(raw)
                 if op == "listAccountTrades" and field == "status" and lang == "ts":
                     raw = raw.removeprefix("TRADE_STATUS_")
+                if field in ("active.tradeId", "history.tradeId"):
+                    raw = nested(raw, str)
                 data = canonical(raw, row["type"], field, lang)
                 data = normalized_data(data, dest[-1], TOOLS["element"](row["type"]), lang)
                 if lang == "blood" and not empty(data):
@@ -446,6 +458,16 @@ def main():
             lang: load_records(subprocess.check_output(cmd, cwd=work, text=True))
             for lang, cmd in commands.items()
         }
+        operations = {row["operation"] for row in json.loads((work / "fixtures/perps_info.json").read_text())}
+        perpetuals = {"blood": [r for r in samples["blood"] if r["operation"] in operations]}
+        samples["blood"] = [r for r in samples["blood"] if r["operation"] not in operations]
+        if args.upstreams:
+            for lang, cmd in {
+                "ts": ["node", ROOT / "scripts/perps_info.mjs", ts, "--fields"],
+                "py": [py / ".venv/bin/python", "-B", ROOT / "scripts/perps_info.py", "--fields"],
+            }.items():
+                perpetuals[lang] = load_records(subprocess.check_output(cmd, cwd=work, text=True))
+        compare_data(perpetuals, paths, "perps-fields")
         if args.upstreams:
             for lang, cmd in {
                 "ts": ["node", ROOT / "scripts/community.mjs", ts, "--fields"],
