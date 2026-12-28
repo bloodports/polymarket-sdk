@@ -450,4 +450,10 @@ node scripts/reward_queries.mjs "$ts" > build/ts-reward_queries.txt
 blood --frozen run discover.reward_queries.main > build/blood-reward_queries.txt
 diff -u fixtures/reward_queries-ts.txt build/ts-reward_queries.txt
 diff -u fixtures/reward_queries-py.txt build/py-reward_queries.txt
+
+node scripts/account_queries.mjs "$ts" > build/ts-account_queries.txt
+"$py/.venv/bin/python" -B scripts/account_queries.py > build/py-account_queries.txt
+blood --frozen run discover.account_queries.main > build/blood-account_queries.txt
+diff -u fixtures/account_queries-ts.txt build/ts-account_queries.txt
+diff -u fixtures/account_queries-py.txt build/py-account_queries.txt
 scripts/evidence --record

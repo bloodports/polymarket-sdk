@@ -5,6 +5,8 @@ import { resolve } from "node:path"
 
 const { createPublicClient } = await import(resolve(process.argv[2], ".compare/trading/clients.js"))
 const { authenticateWith } = await import(resolve(process.argv[2], ".compare/trading/workflow.js"))
+const { createSecureClient } = await import(resolve(process.argv[2], ".compare/session_keys/clients.js"))
+const { relayerApiKey } = await import(resolve(process.argv[2], ".compare/session_keys/authorization.js"))
 const address = "0x" + "0".repeat(39) + "1"
 const creds = { key: "fixture", secret: "dGVzdC1zZWNyZXQ=", passphrase: "mock" }
 const signer = {
@@ -30,6 +32,12 @@ export async function replay(row, sample, secure) {
   const fetch = async (input, init) => {
     const req = new Request(input, init)
     const url = new URL(req.url)
+    if (row.wallet && url.origin === "https://relayer-v2.polymarket.com" && url.pathname === "/deployed") {
+      assert.equal(req.method, "GET")
+      assert.equal(url.searchParams.get("address").toLowerCase(), row.wallet)
+      assert.equal(req.headers.get("poly_api_key"), null)
+      return Response.json({ deployed: true })
+    }
     assert.equal(url.origin, "https://clob.polymarket.com")
     if (url.pathname === "/auth/api-keys" && secure) return Response.json({ apiKeys: [creds.key] })
     assert.equal(req.method, sample.method ?? "GET")
@@ -40,17 +48,22 @@ export async function replay(row, sample, secure) {
     assert.ok(requests.length <= (resume ? 2 : 1))
     if ("body" in row) return Response.json(row.body, { status })
     if (!resume) return Response.json(sample.response)
-    return Response.json({ ...sample.response, next_cursor: requests.length === 1 ? "new+" : "LTE=" })
+    const end = op === "listWalletOpenOrders" ? "" : "LTE="
+    return Response.json({ ...sample.response, next_cursor: requests.length === 1 ? row.marker ?? "new+" : end })
   }
   const c = createPublicClient({ fetch })
-  const client = secure
+  const client = row.wallet
+    ? await createSecureClient({ fetch, signer, wallet: row.wallet, credentials: creds,
+      apiKey: relayerApiKey({ address, key: "relay-key" }) })
+    : secure
     ? await c.beginAuthentication({ wallet: address, credentials: creds }, signer).then(authenticateWith(signer))
     : c
   try {
     const action = client[op](params)
     const page = await (op.startsWith("list") ? action.firstPage() : action)
+    if (row.size !== undefined) assert.equal(page.length, row.size)
     if (resume) {
-      assert.equal(page.nextCursor, "new+")
+      assert.equal(page.nextCursor, row.marker ?? "new+")
       const last = await action.from(page.nextCursor).firstPage()
       assert.equal(last.hasMore, false)
     }

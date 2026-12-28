@@ -1,0 +1,113 @@
+namespace discover.account_queries
+
+priv fn optional(params: std.json.DocNode, key: str) -> Option<str> fails { polymarket.Error } {
+    if params.get(key).is_none() { return .None }
+    .Some(discover.replay.read(params, key)?)
+}
+priv fn strings(params: std.json.DocNode, name: str) -> Vec<str> fails { polymarket.Error } {
+    let a = discover.replay.need(params.get(name))?
+    let it = a.elems()
+    let values: Vec<str> = []
+    while it.next(a) is .Some(v) { values.push(discover.replay.need(v.as_str())?) }
+    values
+}
+priv fn invoke(row: std.json.DocNode, op: str, reply: discover.clob_replay.Reply) needs { polymarket.AccountSigner, polymarket.AccountHttp, polymarket.AccountCommands, std.sys.Clock, http.ClientStubCtrl } fails { polymarket.Error } {
+    let p = discover.replay.need(row.get("params"))?
+    let asset: Option<polymarket.AssetId> = .None
+    for key in ["assetId", "tokenId"] {
+        if optional(p, key)? is .Some(value) { asset = .Some(polymarket.AssetId.parse(value)?) }
+    }
+    let market: Option<polymarket.ConditionId> = .None
+    if optional(p, "market")? is .Some(text) { market = .Some(polymarket.ConditionId.parse(text)?) }
+    let id = optional(p, "id")?
+    let cursor = optional(p, "cursor")?
+    let kind: polymarket.WalletKind = if row.get("wallet").is_some() { .Deposit } else { .Eoa }
+    match op {
+        "fetchClosedOnlyMode" => { let _ = polymarket.closed_only()? },
+        "fetchOrder" => { let _ = polymarket.require_order(discover.replay.read(p, "orderId")?)? },
+        "listOpenOrders" => {
+            let pages = polymarket.OrderFilter { asset_id: asset, condition_id: market, id, cursor }.pages()?
+            let _ = discover.replay.need(pages.next()?)?
+            if reply.resume() {
+                let _ = discover.replay.need(pages.next()?)?
+                if pages.next()?.is_some() { fail .Transport("past last page") }
+            }
+        },
+        "listWalletOpenOrders" => {
+            let q = polymarket.WalletOrders { asset_id: asset, condition_id: market, cursor }
+            if p.get("signerAddresses").is_some() {
+                let keys: Vec<polymarket.Address> = []
+                for key in strings(p, "signerAddresses")? { keys.push(polymarket.Address.parse(key)?) }
+                q.session_keys = .Some(keys)
+            }
+            let pages = q.pages(kind)?
+            let _ = discover.replay.need(pages.next()?)?
+            if reply.resume() {
+                let _ = discover.replay.need(pages.next()?)?
+                if pages.next()?.is_some() { fail .Transport("past last page") }
+            }
+        },
+        "listAccountTrades" => {
+            let maker: Option<polymarket.Address> = .None
+            if optional(p, "makerAddress")? is .Some(text) { maker = .Some(polymarket.Address.parse(text)?) }
+            let pages = polymarket.TradeFilter {
+                asset_id: asset, condition_id: market, id, cursor, maker,
+                before: optional(p, "before")?, after: optional(p, "after")?,
+            }.pages()?
+            let _ = discover.replay.need(pages.next()?)?
+            if reply.resume() {
+                let _ = discover.replay.need(pages.next()?)?
+                if pages.next()?.is_some() { fail .Transport("past last page") }
+            }
+        },
+        "fetchNotifications" => {
+            let list = polymarket.notifications(kind)?
+            if row.get("size").is_some() && list.len() != discover.replay.number(row, "size")? {
+                fail .Transport("notification count")
+            }
+        },
+        "dropNotifications" => polymarket.drop_notification_keys(kind, strings(p, "ids")?)?,
+        _ => fail .Transport("unknown operation"),
+    }
+}
+
+priv fn run_case(row: std.json.DocNode, op: str, samples: std.json.DocNode) -> str fails { polymarket.Error } {
+    let method: http.Method = if op == "dropNotifications" { .Delete } else { .Get }
+    let reply = discover.clob_replay.reply(row, method, discover.clob_replay.find(samples, op)?)?
+    let conf = http.ClientStubConfig.empty()
+    let w = discover.clob_replay.wallet()?
+    if row.get("wallet").is_some() {
+        w.funder = polymarket.Address.parse(discover.replay.read(row, "wallet")?)?
+        w.kind = .Deposit
+    }
+    let creds = discover.clob_replay.credentials()
+    provide {
+        std.sys.Clock.Test, std.tasks.Tasks.Deterministic, http.Client.Stub(move conf),
+        polymarket_native.SignedReads, polymarket_native.SignedCommands, polymarket.BloodHmac(w, .Some(creds)),
+    } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        reply.install()
+        return reply.verify(true, try invoke(row, op, reply))?
+    }
+}
+
+pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/account_queries.json")?)?
+    let account = discover.replay.parse(std.sys.Fs.read_text("fixtures/account.json")?)?
+    let rows = doc.root()
+    let it = rows.elems()
+    let lines = ""
+    while it.next(rows) is .Some(row) {
+        let op = discover.replay.read(row, "operation")?
+        let result = run_case(row, op, account.root())?
+        if result != discover.replay.read(row, "expected")? { fail .Schema("account_queries replay $op $result") }
+        lines.push("$op $result\n")
+    }
+    lines
+}
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } { std.sys.Stdio.write_out(cases()?)? }
+}
+test "account and wallet reads exercise rejection, signatures, notification variants and cursors" {
+    provide { std.sys.Host } { assert !cases()?.is_empty() }
+}

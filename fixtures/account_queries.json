@@ -1,0 +1,1203 @@
+[
+  {
+    "operation": "fetchClosedOnlyMode",
+    "scenario": "full",
+    "params": {},
+    "expected": "/auth/ban-status/closed-only#2T2FmBxcwm1vWqDmQ90CBLDc_UOthSk5MRxGFA3oHyM="
+  },
+  {
+    "operation": "fetchClosedOnlyMode",
+    "scenario": "wrong type",
+    "params": {},
+    "body": {
+      "closed_only": "false"
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchClosedOnlyMode",
+    "scenario": "bad envelope",
+    "params": {},
+    "body": false,
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchClosedOnlyMode",
+    "scenario": "rejected",
+    "params": {},
+    "status": 422,
+    "body": {
+      "error": "request rejected"
+    },
+    "expected": "api 422"
+  },
+  {
+    "operation": "listOpenOrders",
+    "scenario": "full",
+    "params": {
+      "id": "a",
+      "assetId": "3",
+      "market": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "cursor": "YQ=="
+    },
+    "resume": true,
+    "expected": "/data/orders?asset_id=3&id=a&market=0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&next_cursor=YQ%3D%3D#4g0H9I1Lb2ITpIHUOVC-Mk1Tw9qkMdw8cFVhIYw52XE= /data/orders?asset_id=3&id=a&market=0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&next_cursor=new%2B#4g0H9I1Lb2ITpIHUOVC-Mk1Tw9qkMdw8cFVhIYw52XE="
+  },
+  {
+    "operation": "listOpenOrders",
+    "scenario": "defaults",
+    "params": {},
+    "resume": true,
+    "expected": "/data/orders#4g0H9I1Lb2ITpIHUOVC-Mk1Tw9qkMdw8cFVhIYw52XE= /data/orders?next_cursor=new%2B#4g0H9I1Lb2ITpIHUOVC-Mk1Tw9qkMdw8cFVhIYw52XE="
+  },
+  {
+    "operation": "listOpenOrders",
+    "scenario": "malformed item",
+    "params": {
+      "id": "a",
+      "assetId": "3",
+      "market": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "cursor": "YQ=="
+    },
+    "body": {
+      "data": [
+        {
+          "id": "bad"
+        }
+      ],
+      "count": 1,
+      "limit": 10,
+      "next_cursor": "LTE="
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "listOpenOrders",
+    "scenario": "token alias",
+    "params": {
+      "tokenId": "3",
+      "market": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "resume": true,
+    "expected": "/data/orders?asset_id=3&market=0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa#4g0H9I1Lb2ITpIHUOVC-Mk1Tw9qkMdw8cFVhIYw52XE= /data/orders?asset_id=3&market=0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&next_cursor=new%2B#4g0H9I1Lb2ITpIHUOVC-Mk1Tw9qkMdw8cFVhIYw52XE="
+  },
+  {
+    "operation": "listOpenOrders",
+    "scenario": "empty id",
+    "params": {
+      "id": ""
+    },
+    "expected": "invalid"
+  },
+  {
+    "operation": "listOpenOrders",
+    "scenario": "missing market",
+    "params": {
+      "assetId": "3"
+    },
+    "expected": "invalid"
+  },
+  {
+    "operation": "listOpenOrders",
+    "scenario": "asset conflict",
+    "params": {
+      "id": "a",
+      "assetId": "3",
+      "market": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "cursor": "YQ=="
+    },
+    "body": {
+      "next_cursor": "LTE=",
+      "data": [
+        {
+          "asset_id": "3",
+          "created_at": "1777996829000",
+          "expiration": "0",
+          "id": "a",
+          "maker_address": "0x1111111111111111111111111111111111111111",
+          "market": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "order_type": "GTC",
+          "original_size": "2",
+          "outcome": "Yes",
+          "owner": "fixture",
+          "price": "0.4",
+          "side": "BUY",
+          "size_matched": "1.25",
+          "status": "LIVE",
+          "associate_trades": [
+            "t"
+          ],
+          "token_id": "9"
+        }
+      ],
+      "count": 1,
+      "limit": 100
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "listOpenOrders",
+    "scenario": "numeric price",
+    "params": {
+      "id": "a",
+      "assetId": "3",
+      "market": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "cursor": "YQ=="
+    },
+    "body": {
+      "next_cursor": "LTE=",
+      "data": [
+        {
+          "asset_id": "3",
+          "created_at": "1777996829000",
+          "expiration": "0",
+          "id": "a",
+          "maker_address": "0x1111111111111111111111111111111111111111",
+          "market": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "order_type": "GTC",
+          "original_size": "2",
+          "outcome": "Yes",
+          "owner": "fixture",
+          "price": 0.4,
+          "side": "BUY",
+          "size_matched": "1.25",
+          "status": "LIVE",
+          "associate_trades": [
+            "t"
+          ]
+        }
+      ],
+      "count": 1,
+      "limit": 100
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "listOpenOrders",
+    "scenario": "legacy asset",
+    "params": {
+      "id": "a",
+      "assetId": "3",
+      "market": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "cursor": "YQ=="
+    },
+    "body": {
+      "next_cursor": "LTE=",
+      "data": [
+        {
+          "created_at": "1777996829000",
+          "expiration": "0",
+          "id": "a",
+          "maker_address": "0x1111111111111111111111111111111111111111",
+          "market": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "order_type": "GTC",
+          "original_size": "2",
+          "outcome": "Yes",
+          "owner": "fixture",
+          "price": "0.4",
+          "side": "BUY",
+          "size_matched": "1.25",
+          "status": "LIVE",
+          "associate_trades": [
+            "t"
+          ],
+          "token_id": "3"
+        }
+      ],
+      "count": 1,
+      "limit": 100
+    },
+    "expected": "/data/orders?asset_id=3&id=a&market=0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&next_cursor=YQ%3D%3D#4g0H9I1Lb2ITpIHUOVC-Mk1Tw9qkMdw8cFVhIYw52XE="
+  },
+  {
+    "operation": "listOpenOrders",
+    "scenario": "unknown status",
+    "params": {
+      "id": "a",
+      "assetId": "3",
+      "market": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "cursor": "YQ=="
+    },
+    "body": {
+      "next_cursor": "LTE=",
+      "data": [
+        {
+          "asset_id": "3",
+          "created_at": "1777996829000",
+          "expiration": "0",
+          "id": "a",
+          "maker_address": "0x1111111111111111111111111111111111111111",
+          "market": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "order_type": "GTC",
+          "original_size": "2",
+          "outcome": "Yes",
+          "owner": "fixture",
+          "price": "0.4",
+          "side": "BUY",
+          "size_matched": "1.25",
+          "status": "FUTURE_STATUS",
+          "associate_trades": [
+            "t"
+          ]
+        }
+      ],
+      "count": 1,
+      "limit": 100
+    },
+    "expected": "/data/orders?asset_id=3&id=a&market=0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&next_cursor=YQ%3D%3D#4g0H9I1Lb2ITpIHUOVC-Mk1Tw9qkMdw8cFVhIYw52XE="
+  },
+  {
+    "operation": "listOpenOrders",
+    "scenario": "bad envelope",
+    "params": {
+      "id": "a",
+      "assetId": "3",
+      "market": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "cursor": "YQ=="
+    },
+    "body": false,
+    "expected": "schema"
+  },
+  {
+    "operation": "listOpenOrders",
+    "scenario": "rejected",
+    "params": {
+      "id": "a",
+      "assetId": "3",
+      "market": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "cursor": "YQ=="
+    },
+    "status": 422,
+    "body": {
+      "error": "request rejected"
+    },
+    "expected": "api 422"
+  },
+  {
+    "operation": "fetchOrder",
+    "scenario": "full",
+    "params": {
+      "orderId": "a"
+    },
+    "expected": "/data/order/a#BTKOQtqDtVC7IyLMnWXEJXp1A14FXJQ0kiF3RZp-vZM="
+  },
+  {
+    "operation": "fetchOrder",
+    "scenario": "null order",
+    "params": {
+      "orderId": "a"
+    },
+    "body": null,
+    "expected": "api 404"
+  },
+  {
+    "operation": "fetchOrder",
+    "scenario": "wrong id",
+    "params": {
+      "orderId": "a"
+    },
+    "body": {
+      "asset_id": "3",
+      "created_at": "1777996829000",
+      "expiration": "0",
+      "id": "b",
+      "maker_address": "0x1111111111111111111111111111111111111111",
+      "market": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "order_type": "GTC",
+      "original_size": "2",
+      "outcome": "Yes",
+      "owner": "fixture",
+      "price": "0.4",
+      "side": "BUY",
+      "size_matched": "1.25",
+      "status": "LIVE",
+      "associate_trades": [
+        "t"
+      ]
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchOrder",
+    "scenario": "numeric trade id",
+    "params": {
+      "orderId": "a"
+    },
+    "body": {
+      "asset_id": "3",
+      "created_at": "1777996829000",
+      "expiration": "0",
+      "id": "a",
+      "maker_address": "0x1111111111111111111111111111111111111111",
+      "market": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "order_type": "GTC",
+      "original_size": "2",
+      "outcome": "Yes",
+      "owner": "fixture",
+      "price": "0.4",
+      "side": "BUY",
+      "size_matched": "1.25",
+      "status": "LIVE",
+      "associate_trades": [
+        1
+      ]
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchOrder",
+    "scenario": "empty order id",
+    "params": {
+      "orderId": ""
+    },
+    "expected": "invalid"
+  },
+  {
+    "operation": "fetchOrder",
+    "scenario": "expiry absent",
+    "params": {
+      "orderId": "a"
+    },
+    "body": {
+      "asset_id": "3",
+      "created_at": "1777996829000",
+      "expiration": null,
+      "id": "a",
+      "maker_address": "0x1111111111111111111111111111111111111111",
+      "market": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "order_type": "GTC",
+      "original_size": "2",
+      "outcome": "Yes",
+      "owner": "fixture",
+      "price": "0.4",
+      "side": "BUY",
+      "size_matched": "1.25",
+      "status": "LIVE",
+      "associate_trades": [
+        "t"
+      ]
+    },
+    "expected": "/data/order/a#BTKOQtqDtVC7IyLMnWXEJXp1A14FXJQ0kiF3RZp-vZM="
+  },
+  {
+    "operation": "fetchOrder",
+    "scenario": "bad envelope",
+    "params": {
+      "orderId": "a"
+    },
+    "body": false,
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchOrder",
+    "scenario": "rejected",
+    "params": {
+      "orderId": "a"
+    },
+    "status": 422,
+    "body": {
+      "error": "request rejected"
+    },
+    "expected": "api 422"
+  },
+  {
+    "operation": "listWalletOpenOrders",
+    "scenario": "full",
+    "params": {
+      "assetId": "3",
+      "signerAddresses": [
+        "0x2222222222222222222222222222222222222222",
+        "0x3333333333333333333333333333333333333333"
+      ],
+      "cursor": "YQ==",
+      "market": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "resume": true,
+    "expected": "/data/wallet-open-orders?asset_id=3&cursor=YQ%3D%3D&market=0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&session_keys=0x2222222222222222222222222222222222222222%2C0x3333333333333333333333333333333333333333#ZY3qy60fgGTRHbRDD7troYL4iZwT54BcnLnKOz8lVSE= /data/wallet-open-orders?asset_id=3&cursor=new%2B&market=0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&session_keys=0x2222222222222222222222222222222222222222%2C0x3333333333333333333333333333333333333333#ZY3qy60fgGTRHbRDD7troYL4iZwT54BcnLnKOz8lVSE="
+  },
+  {
+    "operation": "listWalletOpenOrders",
+    "scenario": "defaults",
+    "params": {},
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "resume": true,
+    "expected": "/data/wallet-open-orders#ZY3qy60fgGTRHbRDD7troYL4iZwT54BcnLnKOz8lVSE= /data/wallet-open-orders?cursor=new%2B#ZY3qy60fgGTRHbRDD7troYL4iZwT54BcnLnKOz8lVSE="
+  },
+  {
+    "operation": "listWalletOpenOrders",
+    "scenario": "malformed item",
+    "params": {
+      "assetId": "3",
+      "signerAddresses": [
+        "0x2222222222222222222222222222222222222222"
+      ],
+      "cursor": "YQ=="
+    },
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "body": {
+      "data": [
+        {
+          "id": "bad"
+        }
+      ],
+      "count": 1,
+      "limit": 10,
+      "next_cursor": "LTE="
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "listWalletOpenOrders",
+    "scenario": "empty signer list",
+    "params": {
+      "signerAddresses": []
+    },
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "expected": "invalid"
+  },
+  {
+    "operation": "listWalletOpenOrders",
+    "scenario": "wrong wallet",
+    "params": {},
+    "expected": "invalid"
+  },
+  {
+    "operation": "listWalletOpenOrders",
+    "scenario": "wallet marker",
+    "params": {},
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "resume": true,
+    "marker": "LTE=",
+    "expected": "/data/wallet-open-orders#ZY3qy60fgGTRHbRDD7troYL4iZwT54BcnLnKOz8lVSE= /data/wallet-open-orders?cursor=LTE%3D#ZY3qy60fgGTRHbRDD7troYL4iZwT54BcnLnKOz8lVSE="
+  },
+  {
+    "operation": "listWalletOpenOrders",
+    "scenario": "bad envelope",
+    "params": {
+      "assetId": "3",
+      "signerAddresses": [
+        "0x2222222222222222222222222222222222222222"
+      ],
+      "cursor": "YQ=="
+    },
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "body": false,
+    "expected": "schema"
+  },
+  {
+    "operation": "listWalletOpenOrders",
+    "scenario": "rejected",
+    "params": {
+      "assetId": "3",
+      "signerAddresses": [
+        "0x2222222222222222222222222222222222222222"
+      ],
+      "cursor": "YQ=="
+    },
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "status": 422,
+    "body": {
+      "error": "request rejected"
+    },
+    "expected": "api 422"
+  },
+  {
+    "operation": "listAccountTrades",
+    "scenario": "full",
+    "params": {
+      "after": "10",
+      "assetId": "3",
+      "before": "50",
+      "id": "t",
+      "makerAddress": "0x1111111111111111111111111111111111111111",
+      "market": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "cursor": "YQ=="
+    },
+    "resume": true,
+    "expected": "/data/trades?after=10&asset_id=3&before=50&id=t&maker_address=0x1111111111111111111111111111111111111111&market=0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&next_cursor=YQ%3D%3D#utaB-vcfb6cEpm95p1Zno8lVWrFDk-xdpayGx1g2Ydg= /data/trades?after=10&asset_id=3&before=50&id=t&maker_address=0x1111111111111111111111111111111111111111&market=0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&next_cursor=new%2B#utaB-vcfb6cEpm95p1Zno8lVWrFDk-xdpayGx1g2Ydg="
+  },
+  {
+    "operation": "listAccountTrades",
+    "scenario": "defaults",
+    "params": {},
+    "resume": true,
+    "expected": "/data/trades#utaB-vcfb6cEpm95p1Zno8lVWrFDk-xdpayGx1g2Ydg= /data/trades?next_cursor=new%2B#utaB-vcfb6cEpm95p1Zno8lVWrFDk-xdpayGx1g2Ydg="
+  },
+  {
+    "operation": "listAccountTrades",
+    "scenario": "malformed item",
+    "params": {
+      "after": "10",
+      "assetId": "3",
+      "before": "50",
+      "id": "t",
+      "makerAddress": "0x1111111111111111111111111111111111111111",
+      "market": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "cursor": "YQ=="
+    },
+    "body": {
+      "data": [
+        {
+          "id": "bad"
+        }
+      ],
+      "count": 1,
+      "limit": 10,
+      "next_cursor": "LTE="
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "listAccountTrades",
+    "scenario": "token alias",
+    "params": {
+      "tokenId": "3",
+      "market": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "resume": true,
+    "expected": "/data/trades?asset_id=3&market=0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa#utaB-vcfb6cEpm95p1Zno8lVWrFDk-xdpayGx1g2Ydg= /data/trades?asset_id=3&market=0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&next_cursor=new%2B#utaB-vcfb6cEpm95p1Zno8lVWrFDk-xdpayGx1g2Ydg="
+  },
+  {
+    "operation": "listAccountTrades",
+    "scenario": "empty id",
+    "params": {
+      "id": ""
+    },
+    "expected": "invalid"
+  },
+  {
+    "operation": "listAccountTrades",
+    "scenario": "missing market",
+    "params": {
+      "assetId": "3"
+    },
+    "expected": "/data/trades?asset_id=3#utaB-vcfb6cEpm95p1Zno8lVWrFDk-xdpayGx1g2Ydg="
+  },
+  {
+    "operation": "listAccountTrades",
+    "scenario": "asset conflict",
+    "params": {
+      "after": "10",
+      "assetId": "3",
+      "before": "50",
+      "id": "t",
+      "makerAddress": "0x1111111111111111111111111111111111111111",
+      "market": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "cursor": "YQ=="
+    },
+    "body": {
+      "next_cursor": "LTE=",
+      "data": [
+        {
+          "asset_id": "3",
+          "bucket_index": 0,
+          "fee_rate_bps": "0",
+          "id": "t",
+          "last_update": "1777996831",
+          "maker_address": "0x1111111111111111111111111111111111111111",
+          "maker_orders": [
+            {
+              "asset_id": "3",
+              "fee_rate_bps": "",
+              "maker_address": "0x1111111111111111111111111111111111111111",
+              "matched_amount": "1.0",
+              "order_id": "a",
+              "outcome": "Yes",
+              "owner": "other",
+              "price": "0.4",
+              "side": "BUY"
+            }
+          ],
+          "market": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "match_time": "1777996829",
+          "match_time_micro": "1777996829000042",
+          "outcome": "Yes",
+          "owner": "sample",
+          "price": "0.4",
+          "side": "SELL",
+          "size": "1",
+          "status": "MATCHED",
+          "taker_order_id": "b",
+          "trader_side": "TAKER",
+          "transaction_hash": "",
+          "token_id": "9"
+        }
+      ],
+      "count": 1,
+      "limit": 100
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "listAccountTrades",
+    "scenario": "numeric price",
+    "params": {
+      "after": "10",
+      "assetId": "3",
+      "before": "50",
+      "id": "t",
+      "makerAddress": "0x1111111111111111111111111111111111111111",
+      "market": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "cursor": "YQ=="
+    },
+    "body": {
+      "next_cursor": "LTE=",
+      "data": [
+        {
+          "asset_id": "3",
+          "bucket_index": 0,
+          "fee_rate_bps": "0",
+          "id": "t",
+          "last_update": "1777996831",
+          "maker_address": "0x1111111111111111111111111111111111111111",
+          "maker_orders": [
+            {
+              "asset_id": "3",
+              "fee_rate_bps": "",
+              "maker_address": "0x1111111111111111111111111111111111111111",
+              "matched_amount": "1.0",
+              "order_id": "a",
+              "outcome": "Yes",
+              "owner": "other",
+              "price": "0.4",
+              "side": "BUY"
+            }
+          ],
+          "market": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "match_time": "1777996829",
+          "match_time_micro": "1777996829000042",
+          "outcome": "Yes",
+          "owner": "sample",
+          "price": 0.4,
+          "side": "SELL",
+          "size": "1",
+          "status": "MATCHED",
+          "taker_order_id": "b",
+          "trader_side": "TAKER",
+          "transaction_hash": ""
+        }
+      ],
+      "count": 1,
+      "limit": 100
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "listAccountTrades",
+    "scenario": "legacy asset",
+    "params": {
+      "after": "10",
+      "assetId": "3",
+      "before": "50",
+      "id": "t",
+      "makerAddress": "0x1111111111111111111111111111111111111111",
+      "market": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "cursor": "YQ=="
+    },
+    "body": {
+      "next_cursor": "LTE=",
+      "data": [
+        {
+          "bucket_index": 0,
+          "fee_rate_bps": "0",
+          "id": "t",
+          "last_update": "1777996831",
+          "maker_address": "0x1111111111111111111111111111111111111111",
+          "maker_orders": [
+            {
+              "asset_id": "3",
+              "fee_rate_bps": "",
+              "maker_address": "0x1111111111111111111111111111111111111111",
+              "matched_amount": "1.0",
+              "order_id": "a",
+              "outcome": "Yes",
+              "owner": "other",
+              "price": "0.4",
+              "side": "BUY"
+            }
+          ],
+          "market": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "match_time": "1777996829",
+          "match_time_micro": "1777996829000042",
+          "outcome": "Yes",
+          "owner": "sample",
+          "price": "0.4",
+          "side": "SELL",
+          "size": "1",
+          "status": "MATCHED",
+          "taker_order_id": "b",
+          "trader_side": "TAKER",
+          "transaction_hash": "",
+          "token_id": "3"
+        }
+      ],
+      "count": 1,
+      "limit": 100
+    },
+    "expected": "/data/trades?after=10&asset_id=3&before=50&id=t&maker_address=0x1111111111111111111111111111111111111111&market=0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&next_cursor=YQ%3D%3D#utaB-vcfb6cEpm95p1Zno8lVWrFDk-xdpayGx1g2Ydg="
+  },
+  {
+    "operation": "listAccountTrades",
+    "scenario": "unknown status",
+    "params": {
+      "after": "10",
+      "assetId": "3",
+      "before": "50",
+      "id": "t",
+      "makerAddress": "0x1111111111111111111111111111111111111111",
+      "market": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "cursor": "YQ=="
+    },
+    "body": {
+      "next_cursor": "LTE=",
+      "data": [
+        {
+          "asset_id": "3",
+          "bucket_index": 0,
+          "fee_rate_bps": "0",
+          "id": "t",
+          "last_update": "1777996831",
+          "maker_address": "0x1111111111111111111111111111111111111111",
+          "maker_orders": [
+            {
+              "asset_id": "3",
+              "fee_rate_bps": "",
+              "maker_address": "0x1111111111111111111111111111111111111111",
+              "matched_amount": "1.0",
+              "order_id": "a",
+              "outcome": "Yes",
+              "owner": "other",
+              "price": "0.4",
+              "side": "BUY"
+            }
+          ],
+          "market": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "match_time": "1777996829",
+          "match_time_micro": "1777996829000042",
+          "outcome": "Yes",
+          "owner": "sample",
+          "price": "0.4",
+          "side": "SELL",
+          "size": "1",
+          "status": "FUTURE_STATUS",
+          "taker_order_id": "b",
+          "trader_side": "TAKER",
+          "transaction_hash": ""
+        }
+      ],
+      "count": 1,
+      "limit": 100
+    },
+    "expected": "/data/trades?after=10&asset_id=3&before=50&id=t&maker_address=0x1111111111111111111111111111111111111111&market=0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&next_cursor=YQ%3D%3D#utaB-vcfb6cEpm95p1Zno8lVWrFDk-xdpayGx1g2Ydg="
+  },
+  {
+    "operation": "listAccountTrades",
+    "scenario": "bad envelope",
+    "params": {
+      "after": "10",
+      "assetId": "3",
+      "before": "50",
+      "id": "t",
+      "makerAddress": "0x1111111111111111111111111111111111111111",
+      "market": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "cursor": "YQ=="
+    },
+    "body": false,
+    "expected": "schema"
+  },
+  {
+    "operation": "listAccountTrades",
+    "scenario": "rejected",
+    "params": {
+      "after": "10",
+      "assetId": "3",
+      "before": "50",
+      "id": "t",
+      "makerAddress": "0x1111111111111111111111111111111111111111",
+      "market": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "cursor": "YQ=="
+    },
+    "status": 422,
+    "body": {
+      "error": "request rejected"
+    },
+    "expected": "api 422"
+  },
+  {
+    "operation": "fetchNotifications",
+    "scenario": "full",
+    "params": {},
+    "expected": "/notifications?signature_type=0#jX81tmYqC9HPTB6kzAg98ao0-fxgQEW_UCFYCVkcUPI="
+  },
+  {
+    "operation": "fetchNotifications",
+    "scenario": "missing fields 1",
+    "params": {},
+    "body": [
+      {
+        "id": 42,
+        "owner": "sample",
+        "type": 1,
+        "timestamp": 1777996829123,
+        "payload": {}
+      }
+    ],
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchNotifications",
+    "scenario": "missing fields 2",
+    "params": {},
+    "body": [
+      {
+        "id": 42,
+        "owner": "sample",
+        "type": 2,
+        "timestamp": 1777996829123,
+        "payload": {}
+      }
+    ],
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchNotifications",
+    "scenario": "missing fields 3",
+    "params": {},
+    "body": [
+      {
+        "id": 42,
+        "owner": "sample",
+        "type": 3,
+        "timestamp": 1777996829123,
+        "payload": {}
+      }
+    ],
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchNotifications",
+    "scenario": "missing fields 4",
+    "params": {},
+    "body": [
+      {
+        "id": 42,
+        "owner": "sample",
+        "type": 4,
+        "timestamp": 1777996829123,
+        "payload": {}
+      }
+    ],
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchNotifications",
+    "scenario": "missing fields 5",
+    "params": {},
+    "body": [
+      {
+        "id": 42,
+        "owner": "sample",
+        "type": 5,
+        "timestamp": 1777996829123,
+        "payload": {}
+      }
+    ],
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchNotifications",
+    "scenario": "missing fields 6",
+    "params": {},
+    "body": [
+      {
+        "id": 42,
+        "owner": "sample",
+        "type": 6,
+        "timestamp": 1777996829123,
+        "payload": {}
+      }
+    ],
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchNotifications",
+    "scenario": "missing fields 7",
+    "params": {},
+    "body": [
+      {
+        "id": 42,
+        "owner": "sample",
+        "type": 7,
+        "timestamp": 1777996829123,
+        "payload": {}
+      }
+    ],
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchNotifications",
+    "scenario": "missing fields 8",
+    "params": {},
+    "body": [
+      {
+        "id": 42,
+        "owner": "sample",
+        "type": 8,
+        "timestamp": 1777996829123,
+        "payload": {}
+      }
+    ],
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchNotifications",
+    "scenario": "missing fields 9",
+    "params": {},
+    "body": [
+      {
+        "id": 42,
+        "owner": "sample",
+        "type": 9,
+        "timestamp": 1777996829123,
+        "payload": {}
+      }
+    ],
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchNotifications",
+    "scenario": "missing fields 10",
+    "params": {},
+    "body": [
+      {
+        "id": 42,
+        "owner": "sample",
+        "type": 10,
+        "timestamp": 1777996829123,
+        "payload": {}
+      }
+    ],
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchNotifications",
+    "scenario": "missing fields 11",
+    "params": {},
+    "body": [
+      {
+        "id": 42,
+        "owner": "sample",
+        "type": 11,
+        "timestamp": 1777996829123,
+        "payload": {}
+      }
+    ],
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchNotifications",
+    "scenario": "future types",
+    "params": {},
+    "body": [
+      {
+        "type": 124
+      },
+      {
+        "type": -1
+      }
+    ],
+    "size": 0,
+    "expected": "/notifications?signature_type=0#jX81tmYqC9HPTB6kzAg98ao0-fxgQEW_UCFYCVkcUPI="
+  },
+  {
+    "operation": "fetchNotifications",
+    "scenario": "mixed",
+    "params": {},
+    "body": [
+      {
+        "type": 1,
+        "id": 42,
+        "timestamp": "1777996829123",
+        "owner": "sample",
+        "payload": {
+          "asset_id": "1343197538147866997676250008839231694243646439454152539053",
+          "market": "0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "matched_size": "10",
+          "order_id": "sample",
+          "original_size": "100",
+          "outcome": "YES",
+          "outcome_index": 0,
+          "price": "0.6",
+          "remaining_size": "90",
+          "side": "SELL",
+          "transaction_hash": "",
+          "type": "GTC"
+        }
+      },
+      {
+        "type": 512
+      },
+      {
+        "type": 1,
+        "id": 42,
+        "timestamp": "1777996829123",
+        "owner": "sample",
+        "payload": {
+          "asset_id": "1343197538147866997676250008839231694243646439454152539053",
+          "market": "0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "matched_size": "10",
+          "order_id": "sample",
+          "original_size": "100",
+          "outcome": "YES",
+          "outcome_index": 0,
+          "price": "0.6",
+          "remaining_size": "90",
+          "side": "SELL",
+          "transaction_hash": "",
+          "type": "GTC"
+        }
+      }
+    ],
+    "size": 2,
+    "expected": "/notifications?signature_type=0#jX81tmYqC9HPTB6kzAg98ao0-fxgQEW_UCFYCVkcUPI="
+  },
+  {
+    "operation": "fetchNotifications",
+    "scenario": "bad timestamp",
+    "params": {},
+    "body": [
+      {
+        "type": 1,
+        "id": 42,
+        "timestamp": "bad",
+        "owner": "sample",
+        "payload": {
+          "asset_id": "1343197538147866997676250008839231694243646439454152539053",
+          "market": "0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "matched_size": "10",
+          "order_id": "sample",
+          "original_size": "100",
+          "outcome": "YES",
+          "outcome_index": 0,
+          "price": "0.6",
+          "remaining_size": "90",
+          "side": "SELL",
+          "transaction_hash": "",
+          "type": "GTC"
+        }
+      }
+    ],
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchNotifications",
+    "scenario": "string id",
+    "params": {},
+    "body": [
+      {
+        "type": 1,
+        "id": "42",
+        "timestamp": "1777996829123",
+        "owner": "sample",
+        "payload": {
+          "asset_id": "1343197538147866997676250008839231694243646439454152539053",
+          "market": "0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "matched_size": "10",
+          "order_id": "sample",
+          "original_size": "100",
+          "outcome": "YES",
+          "outcome_index": 0,
+          "price": "0.6",
+          "remaining_size": "90",
+          "side": "SELL",
+          "transaction_hash": "",
+          "type": "GTC"
+        }
+      }
+    ],
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchNotifications",
+    "scenario": "bad envelope",
+    "params": {},
+    "body": false,
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchNotifications",
+    "scenario": "rejected",
+    "params": {},
+    "status": 422,
+    "body": {
+      "error": "request rejected"
+    },
+    "expected": "api 422"
+  },
+  {
+    "operation": "dropNotifications",
+    "scenario": "full",
+    "params": {
+      "ids": [
+        "42",
+        "43"
+      ]
+    },
+    "expected": "/notifications?ids=42%2C43&signature_type=0#BjuqvBTSuYx-stPNXen3iRS3RrDskDtzQP9Yyzr6aJ4="
+  },
+  {
+    "operation": "dropNotifications",
+    "scenario": "text ids",
+    "params": {
+      "ids": [
+        "001",
+        "a+b"
+      ]
+    },
+    "expected": "/notifications?ids=001%2Ca%2Bb&signature_type=0#BjuqvBTSuYx-stPNXen3iRS3RrDskDtzQP9Yyzr6aJ4="
+  },
+  {
+    "operation": "dropNotifications",
+    "scenario": "empty ids",
+    "params": {
+      "ids": []
+    },
+    "expected": "invalid"
+  },
+  {
+    "operation": "dropNotifications",
+    "scenario": "empty key",
+    "params": {
+      "ids": [
+        ""
+      ]
+    },
+    "expected": "invalid"
+  },
+  {
+    "operation": "dropNotifications",
+    "scenario": "comma key",
+    "params": {
+      "ids": [
+        "1,2"
+      ]
+    },
+    "expected": "invalid"
+  },
+  {
+    "operation": "dropNotifications",
+    "scenario": "rejected",
+    "params": {
+      "ids": [
+        "42",
+        "43"
+      ]
+    },
+    "status": 422,
+    "body": {
+      "error": "request rejected"
+    },
+    "expected": "api 422"
+  }
+]

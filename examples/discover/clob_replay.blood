@@ -26,6 +26,9 @@ pub struct Reply {
 }
 priv fn page(n: std.json.DocNode, cursor: str) -> str fails { polymarket.Error } {
     let data = discover.replay.raw(n, "data")?
+    if n.get("count").is_none() {
+        return "{\"data\":$data,\"next_cursor\":\"$cursor\"}"
+    }
     let count = discover.replay.number(n, "count")?
     let limit = discover.replay.number(n, "limit")?
     "{\"count\":$count,\"limit\":$limit,\"data\":$data,\"next_cursor\":\"$cursor\"}"
@@ -35,7 +38,9 @@ pub fn reply(row: std.json.DocNode, method: http.Method, sample: str) -> Reply f
     if status < 100 || status > 599 { fail .Schema("invalid status") }
     if row.get("resume").is_some() {
         let doc = discover.replay.parse(sample)?
-        return Reply { method, status: 200, body: page(doc.root(), "new+")?, last: .Some(page(doc.root(), "LTE=")?) }
+        let marker = if row.get("marker").is_some() { discover.replay.read(row, "marker")? } else { "new+" }
+        let end = if discover.replay.read(row, "operation")? == "listWalletOpenOrders" { "" } else { "LTE=" }
+        return Reply { method, status: 200, body: page(doc.root(), marker)?, last: .Some(page(doc.root(), end)?) }
     }
     let body = if row.get("body").is_some() { discover.replay.raw(row, "body")? } else { sample.clone() }
     Reply { method, status: status.to_u16(), body }

@@ -5,6 +5,7 @@ from unittest.mock import patch
 from urllib.parse import quote, urlencode
 
 import httpx
+from polymarket.auth import RelayerApiKey
 from polymarket.clients.async_public import AsyncPublicClient
 from polymarket.clients.async_secure import AsyncSecureClient
 from polymarket.models.clob.api_key import ApiKeyCreds
@@ -29,6 +30,10 @@ async def replay(row, sample, secure):
 
     def send(request):
         url = request.url
+        if row.get("wallet") and url.host == "relayer-v2.polymarket.com" and url.path == "/deployed":
+            assert request.method == "GET" and url.params["address"].lower() == row["wallet"]
+            assert "poly_api_key" not in request.headers
+            return httpx.Response(200, json={"deployed": True})
         assert url.host == "clob.polymarket.com" and url.scheme == "https"
         if url.path == "/auth/api-keys" and secure:
             return httpx.Response(200, json={"apiKeys": [CREDS.key]})
@@ -43,7 +48,8 @@ async def replay(row, sample, secure):
         assert len(requests) <= (2 if row.get("resume") else 1)
         body = row.get("body", sample["response"])
         if row.get("resume"):
-            body = {**body, "next_cursor": "new+" if len(requests) == 1 else "LTE="}
+            end = "" if op == "listWalletOpenOrders" else "LTE="
+            body = {**body, "next_cursor": row.get("marker", "new+") if len(requests) == 1 else end}
         if body is None:
             return httpx.Response(200, content=b"null", headers={"content-type": "application/json"})
         return httpx.Response(row.get("status", 200), json=body)
@@ -57,7 +63,9 @@ async def replay(row, sample, secure):
     signer = SimpleNamespace(address=ADDRESS)
     with patch("time.time", return_value=1700000000), patch.object(httpx.AsyncClient, "__init__", offline), \
             patch("polymarket.clients.async_secure.Account.from_key", return_value=signer):
-        client = (await AsyncSecureClient.create(private_key="unused", wallet=ADDRESS, credentials=CREDS)
+        key = RelayerApiKey(address=ADDRESS, key="relay-key") if row.get("wallet") else None
+        client = (await AsyncSecureClient.create(private_key="unused", wallet=row.get("wallet", ADDRESS),
+                                                 credentials=CREDS, api_key=key)
                   if secure else AsyncPublicClient())
         async with client:
             try:
@@ -65,8 +73,10 @@ async def replay(row, sample, secure):
                 if cursor:
                     action = action.from_cursor(cursor)
                 first = await (action.first_page() if op.startswith("list") else action)
+                if "size" in row:
+                    assert len(first) == row["size"]
                 if row.get("resume"):
-                    assert first.next_cursor == "new+"
+                    assert first.next_cursor == row.get("marker", "new+")
                     last = await action.from_cursor(first.next_cursor).first_page()
                     assert not last.has_more
                 assert len(requests) == (2 if row.get("resume") else 1)
