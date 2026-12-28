@@ -13,6 +13,7 @@ scripts/lookup --group data --needs Http
 scripts/lookup list_events --paginators --exact --json
 scripts/lookup --symbol LiveBook.apply --exact --json
 scripts/lookup --symbol TagQuery --source
+scripts/lookup --values PRICE_E6_NOT_POSITIVE --exact --json
 scripts/lookup --symbol Error --package polymarket_frames --json
 scripts/fields data/fetchOrderBook --json
 scripts/parameters get_order_book --json
@@ -23,6 +24,7 @@ scripts/differences market_failures:66 --json
 - Use the `pagination` object for the walk constructor, checkpoint format, resume method and optional collector. It is `null` on operations without a paginator. See [checkpoints](docs/checkpoints.md) before transferring state across clients.
 - Find an offline Arrow example under `pagination.projection`. Its `call` expects materialized `rows` and the collection `end`. Run `build/frames` with its `example` argument after building the [IPC example](docs/frames.md). Keep the [projection index](docs/frame-models.csv) aligned with the compiler and the reader checks.
 - Search every library declaration with `--symbol`. A symbol record has a qualified `name`, `kind`, `signature`, `needs`, `fails`, `members`, source location and a list of linked `operations`. The latter can be empty for native utilities. Pass `--source` to see the compiler's declaration, including defaults, fields or enum variants. Respect private fields. Use `--package` to resolve `Error` or another shared short name.
+- Search [wire values](docs/values.md) with `--values`. Inspect `wire`, `variants`, `note`, `encoder` and `parser`. A constant alone cannot establish that an input schema permits it. Treat `Error.CommandUncertain` as requiring reconciliation before replay.
 - Add `--exact` for automated use. It prevents partial matches from selecting the wrong method. Check the array length even on a successful exit. Chain `operations` back into ordinary lookup to see the associated test and known differences. For a service, inspect `--source` for the signatures of its operations.
 - `needs` lists only direct providers. Inspect the provider layers too. `AccountCommands`, `RelayCommands` and wallet execution are distinct capabilities. A signed GET may have side effects. Keep private workflows offline during development.
 - For Python migrations, use `scripts/parameters METHOD --json`. A parameter can select a different function, a typed service, or a variant within a query. Check time units on the target. An empty parameter map is valid for a method with no explicit input.

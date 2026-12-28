@@ -25,7 +25,7 @@ Run `scripts/exports` offline to check the table against the [pinned runtime exp
 | language | Native composition and error matching replace TypeScript action decorators and runtime type guards. Blood has no JavaScript object model. |
 | host | Vendor-specific signing packages and private key management stay in the host. The referenced tests cover the SDK boundary. They do not execute JavaScript wallet libraries. |
 
-The export check measures inventory drift. It does not certify constant-by-constant model parity, runtime equivalence of every TypeScript guard or support for platform-specific host integrations. The `@internal` group includes runtime symbols stripped from the public declarations. Group annotations for experimental and deprecated APIs may overlap other groups.
+The export check measures inventory drift. Separate [protocol value tests](values.md) exercise all 506 constants, production settings and the metadata schema. Host integrations and JavaScript-specific runtime guards remain outside that comparison. The `@internal` group includes runtime symbols stripped from the public declarations. Group annotations for experimental and deprecated APIs may overlap other groups.
 
 ### Trace a package helper
 
