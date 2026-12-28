@@ -57,6 +57,11 @@ pub struct MarketExtra {
     pub categories_json: Option<Vec<str>> = .None,
     pub image_optimized: Option<OptimizedImage> = .None,
     pub icon_optimized: Option<OptimizedImage> = .None,
+    pub lifecycle: MarketLifecycle = MarketLifecycle {},
+    pub timeline: MarketTimeline = MarketTimeline {},
+    pub economics: MarketEconomics = MarketEconomics {},
+    pub presentation: MarketPresentation = MarketPresentation {},
+    pub attribution: MarketAttribution = MarketAttribution {},
 }
 priv fn market_extra(n: std.json.DocNode) -> MarketExtra fails { Error } {
     MarketExtra {
@@ -65,5 +70,10 @@ priv fn market_extra(n: std.json.DocNode) -> MarketExtra fails { Error } {
         categories_json: references(n, "categories", { item => try gamma_category_json(item) })?,
         image_optimized: child(n, "imageOptimized", { item => try optimized_image(item) })?,
         icon_optimized: child(n, "iconOptimized", { item => try optimized_image(item) })?,
+        lifecycle: market_lifecycle(n)?,
+        timeline: market_timeline(n)?,
+        economics: market_economics(n)?,
+        presentation: market_presentation(n)?,
+        attribution: market_attribution(n)?,
     }
 }

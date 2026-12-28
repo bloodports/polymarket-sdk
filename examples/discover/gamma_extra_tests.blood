@@ -67,3 +67,28 @@ test "Gamma market extras reject invalid references and validate embedded prices
     let other = polymarket.RelatedMarket { id: "2", outcomes_json: .Some("[3]"), prices_json: .Some("[1.01]") }
     assert (try other.labels()).is_err() && (try other.prices()).is_err()
 }
+
+test "Gamma scalar extras keep monetary precision and mixed timestamp forms on nested markets" {
+    let page = polymarket.parse_events(r#"{"events":[{"id":"e","markets":[{"id":"m","outcomes":["Y","N"],"createdBy":9007199254740993,"curationOrder":-5,"rfqEnabled":false,"automaticallyActive":true,"takerBaseFee":0.0123400,"umaEndDate":"2025-07-01 22:05:08.339341+00","lowerBound":"-2.0001","competitive":0.9999999999999999999,"volume1moClob":"12345678901234567890.0100","volume1yrClob":1e-12,"fee":"10000000000000000","groupItemThreshold":"3.5","xAxisValue":"abc","teamAID":"001","makerRebatesFeeShareBps":3.50}]}]}"#)?
+    let m = page.items[0].markets[0].extra
+    assert m.lifecycle.rfq_enabled == .Some(false) && m.lifecycle.automatically_active == .Some(true)
+    assert m.timeline.uma_end_date == .Some("2025-07-01 22:05:08.339341+00")
+    assert m.attribution.created_by == .Some(9007199254740993)
+    assert m.attribution.curation_order == .Some(-5) && m.attribution.team_a_id == .Some("001")
+    assert m.presentation.x_axis_value == .Some("abc")
+    let e = m.economics
+    assert discover.replay.need(e.volume_clob_1m)?.text() == "12345678901234567890.0100"
+    assert discover.replay.need(e.volume_clob_1y)?.text() == "0.000000000001"
+    assert discover.replay.need(e.fee)?.text() == "10000000000000000"
+    assert discover.replay.need(e.lower_bound)?.text() == "-2.0001"
+    assert discover.replay.need(e.group_item_threshold)?.text() == "3.5"
+    assert discover.replay.need(e.taker_base_fee)?.text() == "0.0123400"
+    assert discover.replay.need(e.competitive)?.text() == "0.9999999999999999999"
+    assert discover.replay.need(e.maker_rebates_fee_share_bps)?.text() == "3.50"
+}
+test "Gamma scalar extras reject malformed numbers dates and flags" {
+    for invalid in [r#""score":false"#, r#""marketGroup":1.5"#, r#""createdBy":"7""#, r#""umaBond":"inf""#, r#""volume24hrClob":-1"#, r#""umaEndDate":38"#, r#""rfqEnabled":"false""#] {
+        let result = try polymarket.parse_markets("{\"markets\":[{\"id\":\"1\",\"outcomes\":[\"Y\",\"N\"],$invalid}]}")
+        assert result is .Err(.Schema(_))
+    }
+}

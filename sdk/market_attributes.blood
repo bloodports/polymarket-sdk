@@ -1,0 +1,213 @@
+namespace polymarket
+
+// Gamma uses numeric creator IDs on markets and text IDs on events.
+// Never pass a grouping key through a floating-point representation.
+priv fn gamma_signed_integer(n: std.json.DocNode, key: str) -> Option<i64> fails { Error } {
+    let .Some(v) = n.get(key) else { return .None }
+    if v.is_null() { return .None }
+    if !v.is_number() { fail .Schema(key.clone()) }
+    let value = std.num.parse_i64(scalar(v)?) catch { _ => fail .Schema(key.clone()) }
+    .Some(value)
+}
+
+@derive(Copy)
+pub struct MarketLifecycle {
+    pub is_new: Option<bool> = .None,
+    pub sent_discord: Option<bool> = .None,
+    pub featured: Option<bool> = .None,
+    pub restricted: Option<bool> = .None,
+    pub has_reviewed_dates: Option<bool> = .None,
+    pub ready_for_cron: Option<bool> = .None,
+    pub comments_enabled: Option<bool> = .None,
+    pub notifications_enabled: Option<bool> = .None,
+    pub ready: Option<bool> = .None,
+    pub funded: Option<bool> = .None,
+    pub cyom: Option<bool> = .None,
+    pub approved: Option<bool> = .None,
+    pub automatically_resolved: Option<bool> = .None,
+    pub automatically_active: Option<bool> = .None,
+    pub clear_book_on_start: Option<bool> = .None,
+    pub manual_activation: Option<bool> = .None,
+    pub neg_risk_other: Option<bool> = .None,
+    pub pending_deployment: Option<bool> = .None,
+    pub deploying: Option<bool> = .None,
+    pub rfq_enabled: Option<bool> = .None,
+}
+priv fn market_lifecycle(n: std.json.DocNode) -> MarketLifecycle fails { Error } {
+    MarketLifecycle {
+        is_new: flag(n, "new")?,
+        sent_discord: flag(n, "sentDiscord")?,
+        featured: flag(n, "featured")?,
+        restricted: flag(n, "restricted")?,
+        has_reviewed_dates: flag(n, "hasReviewedDates")?,
+        ready_for_cron: flag(n, "readyForCron")?,
+        comments_enabled: flag(n, "commentsEnabled")?,
+        notifications_enabled: flag(n, "notificationsEnabled")?,
+        ready: flag(n, "ready")?,
+        funded: flag(n, "funded")?,
+        cyom: flag(n, "cyom")?,
+        approved: flag(n, "approved")?,
+        automatically_resolved: flag(n, "automaticallyResolved")?,
+        automatically_active: flag(n, "automaticallyActive")?,
+        clear_book_on_start: flag(n, "clearBookOnStart")?,
+        manual_activation: flag(n, "manualActivation")?,
+        neg_risk_other: flag(n, "negRiskOther")?,
+        pending_deployment: flag(n, "pendingDeployment")?,
+        deploying: flag(n, "deploying")?,
+        rfq_enabled: flag(n, "rfqEnabled")?,
+    }
+}
+
+pub struct MarketTimeline {
+    pub created_at: Option<str> = .None,
+    pub updated_at: Option<str> = .None,
+    pub lower_bound_date: Option<str> = .None,
+    pub upper_bound_date: Option<str> = .None,
+    pub end_date_iso: Option<str> = .None,
+    pub start_date_iso: Option<str> = .None,
+    pub uma_end_date_iso: Option<str> = .None,
+    pub uma_end_date: Option<str> = .None,
+    pub ready_timestamp: Option<str> = .None,
+    pub funded_timestamp: Option<str> = .None,
+    pub accepting_orders_timestamp: Option<str> = .None,
+    pub deploying_timestamp: Option<str> = .None,
+    pub scheduled_deployment_timestamp: Option<str> = .None,
+    pub event_start_time: Option<str> = .None,
+    pub twitter_card_last_refreshed: Option<str> = .None,
+    pub twitter_card_last_validated: Option<str> = .None,
+}
+priv fn market_timeline(n: std.json.DocNode) -> MarketTimeline fails { Error } {
+    MarketTimeline {
+        created_at: optional_string(n, "createdAt")?,
+        updated_at: optional_string(n, "updatedAt")?,
+        lower_bound_date: optional_string(n, "lowerBoundDate")?,
+        upper_bound_date: optional_string(n, "upperBoundDate")?,
+        end_date_iso: optional_string(n, "endDateIso")?,
+        start_date_iso: optional_string(n, "startDateIso")?,
+        uma_end_date_iso: optional_string(n, "umaEndDateIso")?,
+        uma_end_date: optional_string(n, "umaEndDate")?,
+        ready_timestamp: optional_string(n, "readyTimestamp")?,
+        funded_timestamp: optional_string(n, "fundedTimestamp")?,
+        accepting_orders_timestamp: optional_string(n, "acceptingOrdersTimestamp")?,
+        deploying_timestamp: optional_string(n, "deployingTimestamp")?,
+        scheduled_deployment_timestamp: optional_string(n, "scheduledDeploymentTimestamp")?,
+        event_start_time: optional_string(n, "eventStartTime")?,
+        twitter_card_last_refreshed: optional_string(n, "twitterCardLastRefreshed")?,
+        twitter_card_last_validated: optional_string(n, "twitterCardLastValidated")?,
+    }
+}
+
+pub struct MarketEconomics {
+    pub denomination_token: Option<str> = .None,
+    pub fee: Option<Decimal> = .None,
+    pub lower_bound: Option<SignedAmount> = .None,
+    pub upper_bound: Option<SignedAmount> = .None,
+    pub group_item_threshold: Option<SignedAmount> = .None,
+    pub uma_bond: Option<Decimal> = .None,
+    pub uma_reward: Option<Decimal> = .None,
+    pub volume_clob_24h: Option<Decimal> = .None,
+    pub volume_clob_1w: Option<Decimal> = .None,
+    pub volume_clob_1m: Option<Decimal> = .None,
+    pub volume_clob_1y: Option<Decimal> = .None,
+    pub maker_base_fee: Option<SignedAmount> = .None,
+    pub taker_base_fee: Option<SignedAmount> = .None,
+    pub custom_liveness: Option<i64> = .None,
+    pub competitive: Option<Decimal> = .None,
+    pub maker_rebates_fee_share_bps: Option<SignedAmount> = .None,
+}
+priv fn market_economics(n: std.json.DocNode) -> MarketEconomics fails { Error } {
+    MarketEconomics {
+        denomination_token: optional_string(n, "denominationToken")?,
+        fee: optional_amount(n, "fee")?,
+        lower_bound: optional_signed(n, "lowerBound")?,
+        upper_bound: optional_signed(n, "upperBound")?,
+        group_item_threshold: optional_signed(n, "groupItemThreshold")?,
+        uma_bond: optional_amount(n, "umaBond")?,
+        uma_reward: optional_amount(n, "umaReward")?,
+        volume_clob_24h: optional_amount(n, "volume24hrClob")?,
+        volume_clob_1w: optional_amount(n, "volume1wkClob")?,
+        volume_clob_1m: optional_amount(n, "volume1moClob")?,
+        volume_clob_1y: optional_amount(n, "volume1yrClob")?,
+        maker_base_fee: optional_signed(n, "makerBaseFee")?,
+        taker_base_fee: optional_signed(n, "takerBaseFee")?,
+        custom_liveness: gamma_signed_integer(n, "customLiveness")?,
+        competitive: optional_amount(n, "competitive")?,
+        maker_rebates_fee_share_bps: optional_signed(n, "makerRebatesFeeShareBps")?,
+    }
+}
+
+pub struct MarketPresentation {
+    pub twitter_card_image: Option<str> = .None,
+    pub sponsor_name: Option<str> = .None,
+    pub sponsor_image: Option<str> = .None,
+    pub x_axis_value: Option<str> = .None,
+    pub y_axis_value: Option<str> = .None,
+    pub market_type: Option<str> = .None,
+    pub format_type: Option<str> = .None,
+    pub wide_format: Option<bool> = .None,
+    pub show_gmp_series: Option<bool> = .None,
+    pub show_gmp_outcome: Option<bool> = .None,
+    pub mailchimp_tag: Option<str> = .None,
+    pub subcategory: Option<str> = .None,
+    pub category_mailchimp_tag: Option<str> = .None,
+    pub twitter_card_location: Option<str> = .None,
+    pub short_outcomes: Option<str> = .None,
+    pub chart_color: Option<str> = .None,
+    pub series_color: Option<str> = .None,
+    pub group_item_range: Option<str> = .None,
+}
+priv fn market_presentation(n: std.json.DocNode) -> MarketPresentation fails { Error } {
+    MarketPresentation {
+        twitter_card_image: optional_string(n, "twitterCardImage")?,
+        sponsor_name: optional_string(n, "sponsorName")?,
+        sponsor_image: optional_string(n, "sponsorImage")?,
+        x_axis_value: optional_string(n, "xAxisValue")?,
+        y_axis_value: optional_string(n, "yAxisValue")?,
+        market_type: optional_string(n, "marketType")?,
+        format_type: optional_string(n, "formatType")?,
+        wide_format: flag(n, "wideFormat")?,
+        show_gmp_series: flag(n, "showGmpSeries")?,
+        show_gmp_outcome: flag(n, "showGmpOutcome")?,
+        mailchimp_tag: optional_string(n, "mailchimpTag")?,
+        subcategory: optional_string(n, "subcategory")?,
+        category_mailchimp_tag: optional_string(n, "categoryMailchimpTag")?,
+        twitter_card_location: optional_string(n, "twitterCardLocation")?,
+        short_outcomes: optional_string(n, "shortOutcomes")?,
+        chart_color: optional_string(n, "chartColor")?,
+        series_color: optional_string(n, "seriesColor")?,
+        group_item_range: optional_string(n, "groupItemRange")?,
+    }
+}
+
+pub struct MarketAttribution {
+    pub created_by: Option<i64> = .None,
+    pub updated_by: Option<i64> = .None,
+    pub market_group: Option<i64> = .None,
+    pub curation_order: Option<i64> = .None,
+    pub score: Option<i64> = .None,
+    pub submitted_by: Option<str> = .None,
+    pub thread: Option<str> = .None,
+    pub team_a_id: Option<str> = .None,
+    pub team_b_id: Option<str> = .None,
+    pub neg_risk_market_id: Option<str> = .None,
+    pub creator: Option<str> = .None,
+    pub past_slugs: Option<str> = .None,
+    pub uma_resolution_statuses: Option<str> = .None,
+}
+priv fn market_attribution(n: std.json.DocNode) -> MarketAttribution fails { Error } {
+    MarketAttribution {
+        created_by: gamma_signed_integer(n, "createdBy")?,
+        updated_by: gamma_signed_integer(n, "updatedBy")?,
+        market_group: gamma_signed_integer(n, "marketGroup")?,
+        curation_order: gamma_signed_integer(n, "curationOrder")?,
+        score: gamma_signed_integer(n, "score")?,
+        submitted_by: optional_string(n, "submitted_by")?,
+        thread: optional_string(n, "disqusThread")?,
+        team_a_id: optional_string(n, "teamAID")?,
+        team_b_id: optional_string(n, "teamBID")?,
+        neg_risk_market_id: optional_string(n, "negRiskMarketID")?,
+        creator: optional_string(n, "creator")?,
+        past_slugs: optional_string(n, "pastSlugs")?,
+        uma_resolution_statuses: optional_string(n, "umaResolutionStatuses")?,
+    }
+}
