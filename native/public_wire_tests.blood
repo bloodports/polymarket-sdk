@@ -1,10 +1,11 @@
 namespace polymarket_native
 
 @derive(Copy, Eq)
-priv enum Ending { Local, Refused, Peer, Interrupted, Write, Truncated }
+priv enum Ending { Rotate, Local, Refused, Peer, Interrupted, Write, Truncated }
 priv struct WirePeer {
     ending: Ending, reply: str = "", steps: u64 = 0, subscribed: bool = false,
     pong: bool = false, closed: bool = false,
+    writes: u64 = 0, delivered: bool = false,
 }
 priv fn reply_header(bytes: [u8]) -> str fails { polymarket.Error } {
     let request = std.bytes.to_str(bytes) catch { _ => fail .Schema("upgrade request") }
@@ -31,7 +32,16 @@ priv fn peer_write(mut s: WirePeer, bytes: [u8]) fails { polymarket.Error } {
         match frame.opcode {
             1 => {
                 let payload = frame.payload.to_str() catch { _ => fail .Schema("subscription") }
-                assert payload == r#"{"assets_ids":["7"],"custom_feature_enabled":false,"type":"market"}"#
+                if s.ending == .Rotate {
+                    let expected = match s.writes {
+                        0 => r#"{"assets_ids":["1"],"custom_feature_enabled":true,"type":"market"}"#,
+                        1 => r#"{"assets_ids":["2"],"custom_feature_enabled":true,"operation":"subscribe"}"#,
+                        2 => r#"{"assets_ids":["1"],"operation":"unsubscribe"}"#,
+                        _ => fail .Schema("duplicate watch update"),
+                    }
+                    assert payload == expected
+                    s.writes += 1
+                } else { assert payload == r#"{"assets_ids":["7"],"custom_feature_enabled":false,"type":"market"}"# }
                 s.subscribed = true
             },
             10 => { assert (frame.payload.to_str() ?? "") == "hello"
@@ -65,7 +75,14 @@ impl SecureFeedStream for WirePeer {
             packet(mut out, 8, [3u8, 233u8])
             return .Ok(true)
         }
-        if s.steps == 4 {
+        if s.ending == .Rotate && s.writes == 3 && !s.delivered {
+            s.delivered = true
+            packet(mut out, 1, "{")
+            packet(mut out, 2, "unknown")
+            packet(mut out, 1, r#"{"event_type":"best_bid_ask","market":"m","asset_id":"2","best_bid":"0.51"}"#)
+            return .Ok(true)
+        }
+        if s.ending == .Local && s.steps == 4 {
             packet(mut out, 2, "unknown")
             packet(mut out, 1, r#"{"event_type":"book","asset_id":"7","#, false)
             packet(mut out, 9, "hello")
@@ -85,6 +102,7 @@ priv layer TestByteStream(ending: Ending): polymarket.SharedConnection needs { s
         let result = try run_public_feed(mut peer, mut stream)
         if ending == .Local { assert peer.pong && peer.closed && peer.subscribed }
         if ending == .Peer { assert peer.closed }
+        if ending == .Rotate { assert peer.writes == 3 && peer.delivered && peer.closed }
         result?
     }
 }
@@ -160,5 +178,25 @@ test "host TLS feed fails before sending a weak mask and bounds an incomplete up
         provide { AdvanceOnSample, std.sys.Random.Fixed } {
             expect_open_failure(.Timeout("WebSocket handshake"))?
         }
+    }
+}
+
+@timeout(ms: 15000)
+test "host TLS feed changes live interests only after their previous writes and closes the last watch" {
+    provide { std.sys.Clock.Live, std.sys.Random.Fixed, std.tasks.PoolTasks, TestByteStream(.Rotate) } {
+        let a = polymarket.Subscription.new([polymarket.AssetId.parse("1")?], true)?
+        let b = polymarket.Subscription.new([polymarket.AssetId.parse("2")?], true)?
+        let pool = polymarket.Client.production()?.stream_pool()?
+        defer pool.close()
+        let first = pool.subscribe([.Market(a)])?
+        defer first.close()
+        scope {
+            let runner = fork { try pool.run(0, true) }
+            let updates = try shared_updates(pool, first, b)
+            if !(updates is .Ok(true)) { pool.cancel() }
+            let joined = std.tasks.Task.join_ok(move runner)
+            assert joined.is_ok() && updates is .Ok(true)
+        }
+        assert pool.connections() == 0 && pool.active_subscriptions() == 0
     }
 }
