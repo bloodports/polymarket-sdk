@@ -1,0 +1,55 @@
+namespace polymarket
+
+priv fn reward_fixture_page(path: str) -> Response fails { Error } {
+    let next = match path {
+        "/rewards/markets/current?sponsored=true" => "x+",
+        "/rewards/markets/current?sponsored=true&next_cursor=x%2B" => "LTE=",
+        "/rewards/markets/multi?q=one&page_size=100&next_cursor=x%2B" => "new",
+        "/rewards/markets/multi?q=one&page_size=100&next_cursor=new" => "x+",
+        "/rewards/user?date=2026-12-27&signature_type=3" => "x+",
+        "/rewards/user?date=2026-12-27&signature_type=3&next_cursor=x%2B" => "LTE=",
+        "/rewards/user/markets?date=2026-12-27&signature_type=1&page_size=1" => "x+",
+        "/rewards/user/markets?date=2026-12-27&signature_type=1&page_size=1&next_cursor=x%2B" => "LTE=",
+        _ => fail .Transport("unexpected reward page"),
+    }
+    Response { status: 200, body: "{\"data\":[],\"limit\":1,\"count\":0,\"next_cursor\":\"$next\"}" }
+}
+priv layer RewardReads: Http {
+    fn get(api: Api, path: str) -> Response fails { Error } {
+        if api != .Clob { fail .Transport("unexpected reward origin") }
+        reward_fixture_page(path)?
+    }
+}
+priv layer PaidRewardReads: AccountHttp {
+    fn get(target: str, timestamp_s: u64, auth: Authorization) -> Response fails { Error } {
+        reward_fixture_page(target)?
+    }
+}
+
+test "reward walks keep the original filter and reject nonadjacent repetitions" {
+    provide { RewardReads } {
+        let pages = Rewards.Current.pages(.None, .Some(true))?
+        assert pages.next()?.is_some()
+        assert pages.next()?.is_some()
+        assert pages.next()?.is_none()
+        let q = RewardFilter { text: .Some("one"), cursor: .Some("x+") }
+        let directory = q.pages()?
+        q.text = .Some("different")
+        assert directory.next()?.is_some()
+        assert (try directory.next()) is .Err(.Pagination(_))
+        assert (try Rewards.Directory.pages(.None, .Some(true))) is .Err(.Invalid(_))
+    }
+}
+test "earnings walks retain date and signature type and stop at terminal cursors" {
+    provide { std.sys.Clock.Test, FixtureSigner, PaidRewardReads } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        let date = std.time.date(2026, 12, 27)?
+        let daily = daily_earning_pages(.Deposit, date)?
+        let markets = EarningsFilter { limit: 1 }.pages(.Proxy, date)?
+        for _ in 0..2 {
+            assert daily.next()?.is_some()
+            assert markets.next()?.is_some()
+        }
+        assert daily.next()?.is_none() && markets.next()?.is_none()
+    }
+}

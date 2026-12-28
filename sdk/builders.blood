@@ -147,10 +147,7 @@ pub struct BuilderTradePages { priv query: BuilderTrades, priv walk: Walk }
 /// Retain the builder code and all filters on resume. Advance only after a
 /// successful response, so errors never consume the pending page.
 pub fn BuilderTrades.pages(q: BuilderTrades) -> BuilderTradePages fails { Error } {
-    clob_cursor(q.cursor)?
-    let walk = Walk.new()
-    if q.cursor.is_some() { let _ = walk.advance(q.cursor)? }
-    BuilderTradePages { query: q.clone(), walk }
+    BuilderTradePages { query: q.clone(), walk: clob_walk(q.cursor)? }
 }
 pub fn BuilderTradePages.next(mut pages: BuilderTradePages) -> Option<Page<BuilderTrade>> needs { Http } fails { Error } {
     if pages.walk.done { return .None }

@@ -1,0 +1,63 @@
+namespace polymarket
+
+/// V2 CLOB uses a terminal "LTE=" sentinel and can return an empty page
+/// before the last page. Follow the cursor instead of the item count.
+priv fn clob_walk(cursor: Option<str>) -> Walk fails { Error } {
+    clob_cursor(cursor)?
+    let walk = Walk.new()
+    if cursor.is_some() { let _ = walk.advance(cursor)? }
+    walk
+}
+
+pub struct RewardPages {
+    priv source: Rewards, priv filter: RewardFilter, priv sponsored: Option<bool>, priv walk: Walk,
+}
+pub fn Rewards.pages(source: Rewards, cursor: Option<str> = .None, sponsored: Option<bool> = .None) -> RewardPages fails { Error } {
+    if source is .Directory && sponsored.is_some() { fail .Invalid("sponsored directory filter") }
+    RewardPages {
+        source: source.clone(), filter: RewardFilter { cursor: cursor.clone() },
+        sponsored, walk: clob_walk(cursor)?,
+    }
+}
+pub fn RewardFilter.pages(q: RewardFilter) -> RewardPages fails { Error } {
+    RewardPages { source: .Directory, filter: q.clone(), sponsored: .None, walk: clob_walk(q.cursor)? }
+}
+pub fn RewardPages.next(mut pages: RewardPages) -> Option<Page<Reward>> needs { Http } fails { Error } {
+    if pages.walk.done { return .None }
+    let page = if pages.source is .Directory {
+        reward_markets(pages.filter)?
+    } else {
+        rewards(pages.source, pages.filter.cursor, pages.sponsored)?
+    }
+    let _ = pages.walk.advance(page.next)?
+    pages.filter.cursor = page.next.clone()
+    .Some(page)
+}
+
+pub struct DailyEarningPages {
+    priv kind: WalletKind, priv date: std.time.Date, priv cursor: Option<str>, priv walk: Walk,
+}
+pub fn daily_earning_pages(kind: WalletKind, date: std.time.Date, cursor: Option<str> = .None) -> DailyEarningPages fails { Error } {
+    DailyEarningPages { kind, date, cursor: cursor.clone(), walk: clob_walk(cursor)? }
+}
+pub fn DailyEarningPages.next(mut pages: DailyEarningPages) -> Option<Page<DailyEarning>> needs { AccountSigner, AccountHttp, std.sys.Clock } fails { Error } {
+    if pages.walk.done { return .None }
+    let page = earnings_for_day(pages.kind, pages.date, pages.cursor)?
+    let _ = pages.walk.advance(page.next)?
+    pages.cursor = page.next.clone()
+    .Some(page)
+}
+
+pub struct MarketEarningPages {
+    priv kind: WalletKind, priv date: std.time.Date, priv filter: EarningsFilter, priv walk: Walk,
+}
+pub fn EarningsFilter.pages(q: EarningsFilter, kind: WalletKind, date: std.time.Date) -> MarketEarningPages fails { Error } {
+    MarketEarningPages { kind, date, filter: q.clone(), walk: clob_walk(q.cursor)? }
+}
+pub fn MarketEarningPages.next(mut pages: MarketEarningPages) -> Option<Page<MarketEarnings>> needs { AccountSigner, AccountHttp, std.sys.Clock } fails { Error } {
+    if pages.walk.done { return .None }
+    let page = market_earnings(pages.kind, pages.date, pages.filter)?
+    let _ = pages.walk.advance(page.next)?
+    pages.filter.cursor = page.next.clone()
+    .Some(page)
+}
