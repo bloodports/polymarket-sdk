@@ -57,19 +57,23 @@ priv fn signed_coefficient(value: SignedAmount, scale: u64) -> std.bigint.BigInt
     if value.negative { v.neg() } else { v }
 }
 
-priv fn from_coefficient(v: std.bigint.BigInt, scale: u64) -> SignedAmount fails { Error } {
-    let digits = v.abs().to_str()
-    let point = std.num.max(digits.len(), scale) - scale
-    let raw = if scale == 0 { digits.clone() } else if point > 0 {
-        "${digits[0..point]}.${digits[point..digits.len()]}"
-    } else {
-        let s = "0."
-        for _ in digits.len()..scale { s.push("0") }
-        s.push(digits)
-        s
+// Render an integer coefficient at its given fixed-point scale. Callers
+// supply decimal digits from an unsigned or absolute integer.
+priv fn decimal_digits(raw: str, places: u64) -> Decimal fails { Error } {
+    if places == 0 { return Decimal.parse(raw)? }
+    if raw.len() > places {
+        let i = raw.len() - places
+        return Decimal.parse("${raw[0..i]}.${raw[i..raw.len()]}")?
     }
-    let magnitude = Decimal.parse(Decimal.parse(raw)?.normalized())?
-    SignedAmount { negative: v.is_neg(), magnitude }
+    let out = "0."
+    for _ in raw.len()..places { out.push("0") }
+    out.push(raw)
+    Decimal.parse(out)?
+}
+
+priv fn from_coefficient(v: std.bigint.BigInt, scale: u64) -> SignedAmount fails { Error } {
+    let magnitude = decimal_digits(v.abs().to_str(), scale)?
+    SignedAmount { negative: v.is_neg(), magnitude: Decimal.parse(magnitude.normalized())? }
 }
 
 /// Add maker rebates and fees at full wire precision. The sum is canonical.

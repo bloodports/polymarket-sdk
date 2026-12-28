@@ -35,7 +35,7 @@ priv fn fee_fraction(exp: Decimal) -> (u32, u32) fails { Error } {
 
 priv fn fee_value(d: Decimal, scale: u64) -> std.bigint.BigInt fails { Error } {
     if d.point > 78 { fail .Precision }
-    signed_coefficient(SignedAmount { negative: false, magnitude: d.clone() }, scale)?
+    decimal_coefficient(d, scale)?
 }
 
 // x cents are affordable for exponent m/n exactly when

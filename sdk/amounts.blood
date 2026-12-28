@@ -14,16 +14,7 @@ pub fn Units.text(v: Units) -> str { "${v.value}" }
 pub fn Units.is_zero(v: Units) -> bool { v.value == uint.U256.ZERO }
 pub fn Units.decimal(v: Units, places: u64 = 6) -> Decimal fails { Error } {
     if places > 77 { fail .Precision }
-    let raw = v.text()
-    if places == 0 { return Decimal.parse(raw)? }
-    if raw.len() > places {
-        let i = raw.len() - places
-        return Decimal.parse("${raw[0..i]}.${raw[i..raw.len()]}")?
-    }
-    let out = "0."
-    for _ in raw.len()..places { out.push("0") }
-    out.push(raw)
-    Decimal.parse(out)?
+    decimal_digits(v.text(), places)?
 }
 priv fn scaled(d: Decimal, places: u64, truncate: bool) -> uint.U256 fails { Error } {
     if places > 77 { fail .Precision }
