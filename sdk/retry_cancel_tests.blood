@@ -1,0 +1,92 @@
+namespace polymarket
+
+// A cancelled scope may still get a normal return from a host callback.
+// Count every crossing of a transport, observer and delay boundary.
+@derive(Copy, Eq)
+priv enum StopReadAt { Start, Failure, Reply, Observer, Delay }
+
+priv shareable service ReadInterrupt { fn stop() }
+priv layer ReadSignal: ReadInterrupt, InFlight {
+    let entered: std.sync.WaitFlag = std.sync.WaitFlag.new()
+    let hold: std.sync.WaitFlag = std.sync.WaitFlag.new()
+    defer std.sync.WaitFlag.close(move entered)
+    defer std.sync.WaitFlag.close(move hold)
+    fn started() -> bool { entered.wait_timeout(5000000000) }
+    fn stop() {
+        entered.notify_all()
+        let _ = hold.wait_cancel(.Some(5000000000))
+    }
+}
+priv layer StopReads(point: StopReadAt): ReadTransport, RateUpdates, ReadDelay, ReadCounts needs { ReadInterrupt } {
+    let traffic: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    let notices: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    let paused: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn calls() -> u64 { traffic.load(.SeqCst) }
+    fn updates() -> u64 { notices.load(.SeqCst) }
+    fn waits() -> u64 { paused.load(.SeqCst) }
+    fn attempt(request: ReadRequest, timeout_ms: Option<u64>) -> ReadReply fails { Error } {
+        let _ = traffic.fetch_add(1, .SeqCst)
+        if point == .Failure {
+            ReadInterrupt.stop()
+            fail .Transport("interrupted read")
+        }
+        if point == .Reply { ReadInterrupt.stop() }
+        let headers = RateHeaders { warning: .Some("true"), remaining: .Some("0") }
+        ReadReply { response: Response { status: 429, body: "", retry_after_s: .Some(2) }, rate: headers.parse() }
+    }
+    fn observed(limit: RateLimit) {
+        let _ = notices.fetch_add(1, .SeqCst)
+        if point == .Observer { ReadInterrupt.stop() }
+    }
+    fn wait_ms(ms: u64) fails { Error } {
+        let _ = paused.fetch_add(ms, .SeqCst)
+        if point == .Delay { ReadInterrupt.stop() }
+    }
+}
+
+// Both attempts use the same scripted boundary. Nothing leaves the process.
+priv layer StopAccountReads: AccountReadTransport needs { ReadTransport } {
+    fn attempt(read: AccountRead, timestamp_s: u64, auth: Authorization, builder: Option<BuilderProof>, timeout_ms: Option<u64>) -> ReadReply fails { Error } {
+        let .Get(path) = read else { fail .Schema("expected scoring query") }
+        ReadTransport.attempt(.Get { api: .Clob, path: path.clone() }, timeout_ms)?
+    }
+}
+
+priv fn cancelled_read(mode: u64, id: AssetId) -> bool needs { Http, BatchHttp, AccountHttp, AccountSigner, std.sys.Clock } {
+    match mode {
+        0 => (try fetch_midpoint(id)) is .Err(.Cancelled),
+        1 => (try fetch_midpoints([id.clone()])) is .Err(.Cancelled),
+        _ => (try order_scoring("test")) is .Err(.Cancelled),
+    }
+}
+test "read retries stop at each scope cancellation boundary for GET, batch and account reads" {
+    let id = AssetId.parse("7")?
+    provide { std.tasks.PoolTasks, std.sys.Clock.Test, FixtureSigner } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        for point in [StopReadAt.Start, .Failure, .Reply, .Observer, .Delay] {
+            for mode in 0..3 {
+                provide {
+                    ReadSignal, StopReads(point), StopAccountReads,
+                    RetryingReads(ReadPolicy {}), RetryingAccountReads(ReadPolicy {}),
+                } {
+                    let interrupted = scope {
+                        if point == .Start {
+                            std.tasks.scope_token().cancel()
+                            cancelled_read(mode, id)
+                        } else {
+                            let child = fork { cancelled_read(mode, id) }
+                            let pending = InFlight.started()
+                            std.tasks.scope_token().cancel()
+                            let stopped = std.tasks.Task.join_ok(move child)
+                            pending && stopped
+                        }
+                    }
+                    assert interrupted
+                    assert ReadCounts.calls() == (if point == .Start { 0 } else { 1 })
+                    assert ReadCounts.updates() == (if point == .Observer || point == .Delay { 1 } else { 0 })
+                    assert ReadCounts.waits() == (if point == .Delay { 2000 } else { 0 })
+                }
+            }
+        }
+    }
+}
