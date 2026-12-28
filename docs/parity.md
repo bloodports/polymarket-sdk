@@ -58,6 +58,10 @@ python3 -c 'import json; d=json.load(open("build/comparisons.json")); print(d["a
 
 Preparation fixtures reference the original input rows in the named source suite. The two order refusals reference [trading](../fixtures/trading.json) rows 90–91. Gasless plan rows 34 and 37 in [wallet_plans](../fixtures/wallet_plans.json) exercise the public decoder and then `prepare_plan_execution` with a stored plan. The input errors agree with TypeScript at that boundary. Fetching through the Blood planning client rejects the same wallet mismatch earlier.
 
+## Check TypeScript types
+
+The [migration guide](typescript.md) explains how to resolve 1,519 public type appearances through [1,151 migration records](type-map.csv). `scripts/exports --upstream ../ts-sdk` checks the [pinned declarations](typescript-types.json), including deprecated and experimental tags. `scripts/lookup --check` verifies that every export path resolves to public Blood declarations and that enum targets agree with the wire inventory.
+
 ## Check Python arguments
 
 See the [Python migration guide](python.md) and [root export index](python-exports.csv) for the 355 public names, including exceptions, re-exports and the four condition ID converters.
