@@ -21,6 +21,7 @@ test "perps snapshots retain u64 trade ids, chart markers and missing history" {
         assert r.active[0].status is .HistoryPending
         assert r.active[1].status is .Unknown("future")
         if r.history[0].status is .Available(s) {
+            assert r.history[0].status.wire() == "ok"
             assert s.pnl.text() == "20.000000000000000001"
             assert s.entry_price.text() == "100.000000000000000001"
             assert s.leverage.is_none() && s.pnl_percent.is_none()
@@ -43,4 +44,33 @@ test "perps snapshots reject ambiguous or contradictory results" {
         let doc = document(s)?
         assert (try snapshot_result(doc.root(), true)).is_err()
     }
+}
+
+test "perps snapshot types preserve unavailable reasons and require numeric chart points" {
+    for label in ["not_found", "history_pending", "history_limit", "resource_limit", "temporarily_unavailable", "unavailable", "future"] {
+        let doc = document("{\"instrument_id\":1,\"status\":\"$label\"}")?
+        assert snapshot_result(doc.root(), false)?.status.wire() == label
+    }
+    let quoted = document(r#"{"position":"1.0","kind":"increase"}"#)?
+    assert (try chart_marker(quoted.root())) is .Err(.Schema(_))
+    let point = document(r#"{"position":-2.5e-3,"kind":"increase"}"#)?
+    assert chart_marker(point.root())?.position.text() == "-0.0025"
+}
+
+test "perps snapshot selection accepts exact limits and refuses a single excess row" {
+    let a = Address.parse("0x0000000000000000000000000000000000000001")?
+    let q = Selection {}
+    for i in 0..20 { q.active.push(i.to_u32()) }
+    for i in 0..4 {
+        q.history.push(SnapshotFill { instrument_id: std.u32.MAX, trade_id: i, timestamp_ms: 18446744073709 })
+    }
+    assert !q.body(a)?.is_empty()
+    q.active.push(20)
+    assert (try q.body(a)) is .Err(.Invalid(_))
+    q.active = []
+    q.history[0].timestamp_ms = 18446744073710
+    assert (try q.body(a)) is .Err(.Invalid(_))
+    q.history[0].timestamp_ms = 0
+    q.history.push(SnapshotFill { instrument_id: 0, trade_id: std.u64.MAX, timestamp_ms: 0 })
+    assert (try q.body(a)) is .Err(.Invalid(_))
 }
