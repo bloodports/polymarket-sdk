@@ -54,7 +54,7 @@ The `gamma_queries` replay compares the actual HTTP targets and preserves the or
 
 ### Discovery failure policy
 
-The `gamma_failures` cases send null bodies and HTTP 422 through 18 discovery operations on each public client. Only `find_profile` turns HTTP 404 into an absent profile. `public_profile` preserves the API error if preferred. Review the additional schema cases by one-based fixture number.
+The `gamma_failures` cases send null bodies and HTTP 422 through all 22 discovery operations on each public client. Only `find_profile` turns HTTP 404 into an absent profile. `public_profile` preserves the API error if preferred. Review the additional schema cases by one-based fixture number.
 
 | Cases | Blood behavior and reference |
 | --- | --- |
@@ -63,6 +63,8 @@ The `gamma_failures` cases send null bodies and HTTP 422 through 18 discovery op
 | 60, 63, 69, 70, 99 | Follow the TypeScript checks for flags, integer delays and hex identifiers and its treatment of an encoded null array. Python coerces several fields or leaves them as strings. |
 | 76, 79, 84 | Follow the documented keyset envelope and TypeScript. Python also accepts a null cursor or an empty market object. |
 | 91, 92 | Like Python, skip a categorical market in a list without decoding its unrelated binary trading fields. TypeScript validates the entire row first. |
+| 118, 123, 134 | Reject a null comment cursor, a numeric parent comment ID and missing combo pending state as TypeScript does. Python accepts these payloads. |
+| 121, 137 | Like Python, preserve unfamiliar comment reactions and parse exact numeric combo prices. TypeScript rejects the unrecognized reaction and requires strings for prices. |
 
 ## Reading the comparison results
 

@@ -12,6 +12,9 @@ from polymarket.errors import RequestRejectedError, UnexpectedResponseError
 
 CASES = json.loads(Path("fixtures/gamma.json").read_text())["cases"]
 
+for fixture in json.loads(Path("fixtures/community.json").read_text()):
+    CASES.append({**fixture, "paging": fixture["page"] != "single"})
+
 
 def snake(key):
     return re.sub(r"(?<!^)(?=[A-Z])", "_", key).lower()
@@ -21,6 +24,8 @@ async def run(client, row):
     op = row["operation"]
     case = next(c for c in CASES if c["operation"] == op)
     name = snake(op).replace("fetch_", "get_").replace("list_sports", "get_sports")
+    if op == "fetchCommentsById":
+        name = "get_comment_thread"
     args = {snake(k): v for k, v in case["params"].items()}
     for key in ("market_id", "provider_id"):
         if key in args:
@@ -31,7 +36,8 @@ async def run(client, row):
         nonlocal calls
         calls += 1
         expected = urlsplit(case["target"])
-        assert request.method == "GET" and request.url.host == "gamma-api.polymarket.com"
+        host = "combos-rfq-api.polymarket.com" if op == "listComboMarkets" else "gamma-api.polymarket.com"
+        assert request.method == "GET" and request.url.host == host
         assert request.url.path == expected.path
         assert parse_qs(request.url.query.decode()) == parse_qs(expected.query)
         return httpx.Response(row.get("status", 200), content=json.dumps(row["body"]),
@@ -43,7 +49,9 @@ async def run(client, row):
             v = await (action.first_page() if case.get("paging") else action)
         if v is None:
             return "absent"
-        if op in ("listMarkets", "listEvents"):
+        if op == "fetchCommentsById":
+            return f"items {len(v)}"
+        if op in ("listMarkets", "listEvents", "listComboMarkets", "listComments", "listCommentsByUserAddress"):
             return f"items {len(v.items)} {str(v.has_more).lower()}"
         if op == "fetchEvent":
             return f"markets {len(v.markets)}"

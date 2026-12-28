@@ -51,7 +51,8 @@ pub fn combo_markets(q: ComboMarkets = ComboMarkets {}) -> Page<ComboMarket> nee
     let doc = document(fetch(.Combos, "/v1/rfq/combo-markets${p.suffix()}")?)?
     let n = doc.root()
     let next = optional_string(n, "next_cursor")?
-    if next.is_some() && (next == q.cursor || next == .Some("")) { fail .Pagination("combo cursor") }
+    if next == .Some("") { fail .Schema("next_cursor") }
+    if next.is_some() && next == q.cursor { fail .Pagination("repeated combo cursor") }
     Page { items: collect(field(n, "markets")?, { r => try combo_market(r) })?, next }
 }
 

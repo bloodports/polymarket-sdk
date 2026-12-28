@@ -1,8 +1,8 @@
 namespace discover.gamma_failures
 
-priv layer Reply(route: str, code: u64, body: str): polymarket.Http {
+priv layer Reply(expected: polymarket.Api, route: str, code: u64, body: str): polymarket.Http {
     fn get(api: polymarket.Api, path: str) -> polymarket.Response fails { polymarket.Error } {
-        if api != .Gamma || route != path { fail .Transport("unexpected Gamma request $path") }
+        if api != expected || route != path { fail .Transport("unexpected Gamma request $path") }
         polymarket.Response { status: code, body: body.clone() }
     }
 }
@@ -39,6 +39,24 @@ priv fn project(op: str) -> str needs { polymarket.Http } fails { polymarket.Err
             let page = polymarket.list_events()?
             "items ${page.items.len()} ${page.next.is_some()}"
         },
+        "fetchCommentsById" => {
+            let thread = polymarket.comments_by_key("7", .Some(true))?
+            "items ${thread.len()}"
+        },
+        "listComments" => {
+            let page = polymarket.comments(.Event(3), limit: 2)?
+            "items ${page.items.len()} ${page.has_more}"
+        },
+        "listCommentsByUserAddress" => {
+            let owner = polymarket.Address.parse("0x0000000000000000000000000000000000000001")?
+            let page = polymarket.user_comments(owner, polymarket.Offset { limit: 2 }, .Some("id"), .Some(false))?
+            "items ${page.items.len()} ${page.has_more}"
+        },
+        "listComboMarkets" => {
+            let skip = polymarket.ConditionId.parse("0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")?
+            let page = polymarket.combo_markets(limit: .Some(1), exclude: [skip])?
+            "items ${page.items.len()} ${page.next.is_some()}"
+        },
         _ => {
             let _ = discover.gamma.call(op)?
             "accepted"
@@ -50,7 +68,8 @@ priv fn run_case(row: std.json.DocNode, op: str, cases: std.json.DocNode) -> str
     let path = route(cases, op)?
     let code = if row.get("status").is_none() { 200 } else { discover.replay.number(row, "status")? }
     let body = discover.replay.raw(row, "body")?
-    provide { Reply(path.clone(), code, body.clone()) } {
+    let api: polymarket.Api = if op == "listComboMarkets" { .Combos } else { .Gamma }
+    provide { Reply(api, path.clone(), code, body.clone()) } {
         return project(op) catch {
             polymarket.Error.Api { status, .. } => "api $status",
             polymarket.Error.Schema(_) => "schema",
@@ -62,13 +81,15 @@ priv fn run_case(row: std.json.DocNode, op: str, cases: std.json.DocNode) -> str
 pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
     let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/gamma_failures.json")?)?
     let gamma = discover.replay.parse(std.sys.Fs.read_text("fixtures/gamma.json")?)?
+    let community = discover.replay.parse(std.sys.Fs.read_text("fixtures/community.json")?)?
     let scenarios = discover.replay.need(gamma.root().get("cases"))?
     let rows = doc.root()
     let it = rows.elems()
     let lines = ""
     while it.next(rows) is .Some(row) {
         let op = discover.replay.read(row, "operation")?
-        let result = run_case(row, op, scenarios)?
+        let other = op == "listComboMarkets" || op.contains("Comments")
+        let result = if other { run_case(row, op, community.root())? } else { run_case(row, op, scenarios)? }
         if result != discover.replay.read(row, "expected")? { fail .Schema("gamma_failures replay $op $result") }
         lines.push("$op $result\n")
     }
