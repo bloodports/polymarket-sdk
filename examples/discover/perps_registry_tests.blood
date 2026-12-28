@@ -14,9 +14,8 @@ test "perps registry exposes metadata and retains exact nanoseconds before proje
 }
 test "perps registry rejects malformed proxy rows and missing credentials before fetching" {
     let owner = polymarket.Address.parse("0x0000000000000000000000000000000000000001")?
-    let prefix = r#"{"address":"0x0000000000000000000000000000000000000001","keys":[{"proxy":"0x00000000000000000000000000000000000000ab","expiry":"#
     for tail in ["0", "-1", "null", "1.5", "\"123\"", "1,\"label\":null", "18446744073709551616"] {
-        let body = "$prefix$tail}]}"
+        let body = registry_body(tail)
         assert (try polymarket.PerpsCredentialsInfo.decode(body, owner)) is .Err(.Schema(_))
     }
     let creds = polymarket.PerpsCredentials { proxy: owner.clone(), secret: std.Redacted.new(""), expires_at_ms: 12 }
@@ -28,4 +27,38 @@ priv layer NoReads: polymarket.PerpsReads {
     fn get(target: str, auth: polymarket.PerpsCredentials) -> polymarket.Response fails { polymarket.Error } {
         fail .Transport(target.clone())
     }
+}
+
+priv fn registry_body(wire: str) -> str {
+    let prefix = r#"{"address":"0x0000000000000000000000000000000000000001","keys":[{"proxy":"0x00000000000000000000000000000000000000ab","expiry":"#
+    "$prefix$wire}]}"
+}
+test "proxy expiry boundaries match both reference decoders at their documented precisions" {
+    provide { std.sys.Host } {
+        let owner = polymarket.Address.parse("0x0000000000000000000000000000000000000001")?
+        let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/proxy_expiry.json")?)?
+        let rows = doc.root()
+        let it = rows.elems()
+        assert rows.len() == 22
+        while it.next(rows) is .Some(row) {
+            let wire = discover.replay.read(row, "wire")?
+            let body = registry_body(wire)
+            if discover.replay.need(row.get("blood"))?.is_null() {
+                assert (try polymarket.PerpsCredentialsInfo.decode(body, owner)) is .Err(.Schema(_))
+            } else {
+                let info = polymarket.PerpsCredentialsInfo.decode(body, owner)?
+                assert info.keys[0].expires_at_ms == discover.replay.number(row, "blood")?
+                assert "${info.keys[0].expiry_wire}" == wire
+            }
+        }
+    }
+}
+
+test "proxy expiry never extends authority across a submillisecond suffix" (seed: u64) {
+    let owner = polymarket.Address.parse("0x0000000000000000000000000000000000000001")?
+    let ms = 1700000000000 + (seed % 1000000000)
+    let wire = ms * 1000000 + (seed % 1000000)
+    let registry = polymarket.PerpsCredentialsInfo.decode(registry_body("$wire"), owner)?
+    assert registry.keys[0].expiry_wire == wire
+    assert registry.keys[0].expires_at_ms == ms
 }
