@@ -4,8 +4,8 @@ priv layer RewardBoard: Http {
     fn get(api: Api, path: str) -> Response fails { Error } {
         if api != .Clob { fail .Transport("unexpected service") }
         let body = match path {
-            "/rewards/markets/current?sponsored=true" => r#"{"next_cursor":"LTE=","data":[{"condition_id":"0x2d3c4fc5cde6dfb43448402b912e41bd4453e3f030448ed026bff8f1a0bc072e","sponsored_daily_rate":10.25,"native_daily_rate":20,"sponsors_count":2}]}"#,
-            "/rewards/markets/multi?q=one%20two&tag_slug=us&tag_slug=eu&event_id=1&event_id=2&order_by=volume_24hr&position=DESC&min_volume_24hr=5.00&page_size=2" => r#"{"data":[{"condition_id":"0x2d3c4fc5cde6dfb43448402b912e41bd4453e3f030448ed026bff8f1a0bc072e","market_id":"561263","market_competitiveness":0,"rewards_config":[],"rewards_max_spread":4.5,"rewards_min_size":50,"spread":0.001,"tokens":[{"token_id":"1","outcome":"Yes","price":0.0005}],"volume_24hr":289.52,"event_id":"31552","created_at":"2025-07-08T19:05:57.129881Z","one_day_price_change":-0.01,"end_date":""}],"next_cursor":"QQ=="}"#,
+            "/rewards/markets/current?sponsored=true" => r#"{"limit":1,"count":1,"next_cursor":"LTE=","data":[{"condition_id":"0x2d3c4fc5cde6dfb43448402b912e41bd4453e3f030448ed026bff8f1a0bc072e","sponsored_daily_rate":10.25,"native_daily_rate":20,"sponsors_count":2}]}"#,
+            "/rewards/markets/multi?q=one%20two&tag_slug=us&tag_slug=eu&event_id=1&event_id=2&order_by=volume_24hr&position=DESC&min_volume_24hr=5.00&page_size=2" => r#"{"limit":2,"count":1,"data":[{"condition_id":"0x2d3c4fc5cde6dfb43448402b912e41bd4453e3f030448ed026bff8f1a0bc072e","market_id":"561263","market_slug":"slug","event_slug":"event","image":"","group_item_title":"Home","question":"Which?","market_competitiveness":0,"rewards_config":[],"rewards_max_spread":4.5,"rewards_min_size":50,"spread":0.001,"tokens":[{"token_id":"1","outcome":"Yes","price":0.0005}],"volume_24hr":289.52,"event_id":"31552","created_at":"2025-07-08T19:05:57.129881Z","one_day_price_change":-0.01,"end_date":""}],"next_cursor":"QQ=="}"#,
             _ => fail .Transport("unexpected filter"),
         }
         Response { status: 200, body }
@@ -22,4 +22,18 @@ test "reward directory repeats tag and event filters and retains signed price ch
         assert (try reward_markets(event_ids: [0])) is .Err(.Invalid(_))
         assert (try reward_markets(tags: [""])) is .Err(.Invalid(_))
     }
+}
+
+test "reward views validate required metadata and keep precise reward periods" {
+    let partial = document(r#"{"condition_id":"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}"#)?
+    assert reward(partial.root(), .Current)?.rates.is_empty()
+    for view in [RewardView.Market, RewardView.Directory, RewardView.Earnings] {
+        assert (try reward(partial.root(), view)) is .Err(.Schema(_))
+    }
+    let row = document(r#"{"asset_address":"asset","rate_per_day":1,"start_date":1000,"end_date":"2026-01-03T00:00:00.123456789Z"}"#)?
+    let rate = reward_rate(row.root())?
+    assert rate.start.ns == 1000000000
+    assert rate.end == .Some(clob_time("2026-01-03T00:00:00.123456789Z")?)
+    let invalid = document(r#"{"asset_address":"asset","rate_per_day":1,"start_date":"2026-02-31"}"#)?
+    assert (try reward_rate(invalid.root())) is .Err(.Schema(_))
 }

@@ -12,9 +12,9 @@ priv layer Community: Http {
             else { fail .Transport("unexpected Gamma path") }
         } else if api == .Clob {
             if path == "/rewards/markets/current" || path == "/rewards/markets/$c" || path == "/rewards/markets/multi?page_size=100&next_cursor=a%3D" {
-                "{\"data\":[{\"condition_id\":\"$c\",\"rewards_max_spread\":2.5,\"rewards_config\":[{\"asset_address\":\"$u\",\"start_date\":\"2026-12-27\",\"rate_per_day\":20}]}],\"next_cursor\":\"LTE=\"}"
+                "{\"limit\":1,\"count\":1,\"data\":[{\"question\":\"Question?\",\"market_id\":\"123\",\"market_slug\":\"slug\",\"event_id\":\"2\",\"event_slug\":\"evt\",\"image\":\"\",\"group_item_title\":\"item\",\"market_competitiveness\":1.75,\"rewards_min_size\":\"15\",\"volume_24hr\":3.25,\"spread\":\"0.05\",\"one_day_price_change\":\"-0.01\",\"created_at\":1700000000000,\"end_date\":\"\",\"tokens\":[],\"condition_id\":\"$c\",\"rewards_max_spread\":2.5,\"rewards_config\":[{\"asset_address\":\"$u\",\"start_date\":\"2026-12-27\",\"rate_per_day\":20}]}],\"next_cursor\":\"LTE=\"}"
             } else if path == "/rebates/current?date=2026-12-27&maker_address=$u" {
-                "[{\"condition_id\":\"$c\",\"maker_address\":\"$u\",\"date\":\"2026-12-27\",\"rebated_fees_usdc\":\"5.05\"}]"
+                "[{\"condition_id\":\"$c\",\"maker_address\":\"$u\",\"asset_address\":\"$u\",\"date\":\"2026-12-27\",\"rebated_fees_usdc\":\"5.05\"}]"
             } else { fail .Transport("unexpected CLOB path") }
         } else { fail .Transport("unexpected service") }
         Response { status: 200, body: data }
