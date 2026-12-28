@@ -66,18 +66,18 @@ pub fn FeedDriver.poll(mut d: FeedDriver) -> Option<std.Redacted<str>> needs { s
 }
 pub fn Subscription.matches(q: Subscription, event: MarketEvent) -> bool {
     match event.update {
-        .Snapshot { asset_id, .. } => q.ids.contains(asset_id.text()),
-        .Trade { asset_id, .. } => q.ids.contains(asset_id.text()),
-        .Tick { asset_id, .. } => q.ids.contains(asset_id.text()),
-        .Best { asset_id, .. } => q.custom && q.ids.contains(asset_id.text()),
+        .Snapshot { asset_id, .. } => watches_asset(q, asset_id),
+        .Trade { asset_id, .. } => watches_asset(q, asset_id),
+        .Tick { asset_id, .. } => watches_asset(q, asset_id),
+        .Best { asset_id, .. } => q.custom && watches_asset(q, asset_id),
         .Changes(changes) => {
-            for change in changes { if q.ids.contains(change.asset_id.text()) { return true } }
+            for change in changes { if watches_asset(q, change.asset_id) { return true } }
             false
         },
         .Listed { .. } => q.custom,
         .Resolved { announcement, .. } => {
             if !q.custom { return false }
-            for id in announcement.assets { if q.ids.contains(id.text()) { return true } }
+            for id in announcement.assets { if watches_asset(q, id) { return true } }
             false
         },
         .Unknown { .. } => false,

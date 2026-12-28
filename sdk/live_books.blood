@@ -23,8 +23,8 @@ pub fn LiveBooks.new(pairs: Vec<(ConditionId, AssetId)>) -> LiveBooks fails { Er
 }
 pub fn LiveBooks.len(group: LiveBooks) -> u64 { group.books.len() }
 pub fn LiveBooks.subscription(group: LiveBooks, custom: bool = true) -> Subscription {
-    let ids = Vec.with_capacity<str>(group.len())
-    for book in group.books { ids.push(book.id.text()) }
+    let ids = std.Set.with_capacity<str>(group.len())
+    for book in group.books { let _ = ids.insert_str_view(book.id.value) }
     Subscription { ids, custom }
 }
 

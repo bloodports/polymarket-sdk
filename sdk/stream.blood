@@ -2,25 +2,36 @@ namespace polymarket
 
 pub const MARKET_WS: str = "wss://ws-subscriptions-clob.polymarket.com/ws/market"
 
+// Only local subscription IDs are inserted. Set retains first-seen order
+// because active lists are immutable and we never remove keys in place.
 pub struct Subscription {
-    priv ids: Vec<str>,
+    priv ids: std.Set<str>,
     priv custom: bool,
 }
 pub fn Subscription.new(ids: Vec<AssetId>, custom: bool) -> Subscription fails { Error } {
-    let keys: Vec<str> = []
-    for id in ids {
-        if !keys.contains(id.text()) { keys.push(id.text()) }
-    }
-    if keys.is_empty() { fail .Invalid("empty subscription") }
+    if ids.is_empty() { fail .Invalid("empty subscription") }
+    let keys = std.Set.with_capacity<str>(ids.len())
+    for id in ids { let _ = keys.insert_str_view(id.value) }
     Subscription { ids: keys, custom }
 }
+
+priv fn watches_asset(s: Subscription, id: AssetId) -> bool {
+    if s.ids.len() <= 4 {
+        for key in s.ids.items_view() { if key == id.value { return true } }
+        return false
+    }
+    s.ids.contains_str(id.value)
+}
 pub fn Subscription.initial(s: Subscription) -> str {
-    "{\"assets_ids\":${std.json.encode(s.ids)},\"custom_feature_enabled\":${s.custom},\"type\":\"market\"}"
+    "{\"assets_ids\":${std.json.encode(s.ids.items())},\"custom_feature_enabled\":${s.custom},\"type\":\"market\"}"
 }
 pub fn Subscription.update(s: Subscription, subscribe: bool) -> str {
-    let ids = std.json.encode(s.ids)
+    market_update(s.ids.items(), s.custom, subscribe)
+}
+priv fn market_update(keys: Vec<str>, custom: bool, subscribe: bool) -> str {
+    let ids = std.json.encode(keys)
     if subscribe {
-        "{\"assets_ids\":$ids,\"custom_feature_enabled\":${s.custom},\"operation\":\"subscribe\"}"
+        "{\"assets_ids\":$ids,\"custom_feature_enabled\":$custom,\"operation\":\"subscribe\"}"
     } else {
         "{\"assets_ids\":$ids,\"operation\":\"unsubscribe\"}"
     }

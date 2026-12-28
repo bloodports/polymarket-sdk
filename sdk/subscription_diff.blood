@@ -8,31 +8,34 @@ priv fn only_in(left: Vec<str>, right: Vec<str>) -> Vec<str> {
 
 /// Combines a physical connection's active interests in stable first-seen order.
 pub fn Subscription.combine(queries: Vec<Subscription>) -> Subscription fails { Error } {
-    let ids: Vec<str> = []
+    if queries.len() == 1 { return queries[0].clone() }
+    let ids = std.Set.new<str>()
     let custom = false
     for q in queries {
-        for id in q.ids { if !ids.contains(id) { ids.push(id.clone()) } }
+        for id in q.ids.items_view() { let _ = ids.insert_str_view(id) }
         custom = custom || q.custom
     }
     if ids.is_empty() { fail .Invalid("no market interests") }
     Subscription { ids, custom }
 }
 
+priv fn unmatched_assets(left: Subscription, right: Subscription) -> Vec<str> {
+    let result: Vec<str> = []
+    for id in left.ids.items_view() {
+        if !right.ids.contains_str(id) { result.push(id.clone()) }
+    }
+    result
+}
+
 /// Emit additions before removals. When only custom features change, CLOB
 /// applies the flag on a subscribe for an already active asset.
 pub fn Subscription.changes(before: Subscription, after: Subscription) -> Vec<str> {
-    let added = only_in(after.ids, before.ids)
-    let removed = only_in(before.ids, after.ids)
+    let added = unmatched_assets(after, before)
+    let removed = unmatched_assets(before, after)
     let frames: Vec<str> = []
-    if added.is_empty() && before.custom != after.custom { added.push(after.ids[0].clone()) }
-    if !added.is_empty() {
-        let q = Subscription { ids: added, custom: after.custom }
-        frames.push(q.update(true))
-    }
-    if !removed.is_empty() {
-        let q = Subscription { ids: removed, custom: false }
-        frames.push(q.update(false))
-    }
+    if added.is_empty() && before.custom != after.custom { added.push(after.ids.items_view()[0].clone()) }
+    if !added.is_empty() { frames.push(market_update(added, after.custom, true)) }
+    if !removed.is_empty() { frames.push(market_update(removed, false, false)) }
     frames
 }
 
