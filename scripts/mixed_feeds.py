@@ -4,6 +4,7 @@ from contextlib import ExitStack
 import json
 from pathlib import Path
 import re
+import sys
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -14,6 +15,7 @@ from polymarket.clients.async_secure import AsyncSecureClient
 from polymarket.errors import RequestRejectedError, UserInputError
 from polymarket.models.clob.api_key import ApiKeyCreds
 from polymarket.streams import _specs
+from price_stream import event_text
 
 ADDRESS = "0x" + "0" * 39 + "1"
 CREDS = ApiKeyCreds(apiKey="fixture", secret="dGVzdC1zZWNyZXQ=", passphrase="mock")
@@ -41,6 +43,36 @@ def wire_op(f):
     keys = f.get("assets_ids") or f.get("markets") or f.get("chs") or [s["filter"]["symbol"] for s in f.get("subscriptions", [])]
     custom = "!" if f.get("custom_feature_enabled") else ""
     return change + ("auth" if kind == "auth" else ",".join(sorted(keys))) + custom
+
+
+async def price_replay(c, row, live, opens, writes):
+    first = await c.subscribe([spec(s) for s in row["subscriptions"]])
+    socket, = live
+    second = None
+    try:
+        for frame in row["frames"]:
+            socket.receive(frame)
+            await asyncio.sleep(0)
+        second = await c.subscribe([spec(s) for s in row["second"]])
+        assert len(opens) == len(live) == 1 and len(writes) == 2
+        seen = []
+
+        async def consume():
+            async for event in second:
+                seen.append(event)
+
+        reader = asyncio.create_task(consume())
+        for _ in range(10):
+            await asyncio.sleep(0)
+        await second.close()
+        await reader
+        event, = seen
+        assert event.type == "subscribe"
+        return event_text(event)
+    finally:
+        if second is not None:
+            await second.close()
+        await first.close()
 
 
 async def churn(c, row, live, opens, writes):
@@ -148,6 +180,8 @@ async def run(row):
             stack.enter_context(patch("polymarket._internal.streams." + module + ".AsyncWebSocketConnection", Local))
         c = await AsyncSecureClient.create(private_key="offline", wallet=ADDRESS, credentials=CREDS) if row["secure"] else AsyncPublicClient()
         try:
+            if "frames" in row:
+                return await price_replay(c, row, live, opens, writes)
             if "second" in row:
                 return await churn(c, row, live, opens, writes)
             h = await c.subscribe([spec(s) for s in row["subscriptions"]])
@@ -195,7 +229,12 @@ async def run(row):
 
 
 async def main():
-    for row in json.loads(Path("fixtures/mixed_feeds.json").read_text()):
+    replay = sys.argv[1:] == ["--replays"]
+    source = json.loads(Path("fixtures/price_stream.json").read_text()) if replay else []
+    suite = "price_replays" if replay else "mixed_feeds"
+    for row in json.loads(Path(f"fixtures/{suite}.json").read_text()):
+        if replay:
+            row["frames"] = source[row["source"] - 1]["frames"]
         result = await asyncio.wait_for(run(row), timeout=5)
         print(row["operation"], result, flush=True)
 

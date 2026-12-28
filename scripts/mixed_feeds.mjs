@@ -2,6 +2,7 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
+import { show } from "./price_event.mjs"
 const { createPublicClient, createSecureClient } = await import(resolve(process.argv[2], ".compare/client_auth/clients.js"))
 const address = "0x" + "0".repeat(39) + "1"
 const signer = { getAddress: async () => address, signTypedData: async () => { throw Error("offline") } }
@@ -68,6 +69,36 @@ function wireOp(f) {
   return operation + (f.op === "auth" ? "auth" : [...keys].sort().join(",")) + custom
 }
 
+async function priceReplay(c, row, specs) {
+  const first = await c.subscribe(specs)
+  const [socket] = live
+  let second
+  try {
+    for (const frame of row.frames) {
+      socket.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(frame) }))
+      await new Promise(resolve => setImmediate(resolve))
+    }
+    second = await c.subscribe(row.second.map(spec => ({
+      ...spec, onSubscribed: ({ symbol }) => confirmed.push(symbol),
+    })))
+    assert.equal(openings, 1)
+    assert.equal(live.size, 1)
+    assert.equal(confirmed.length, 2)
+    assert.equal(writes.length, 2)
+    const received = []
+    const reader = (async () => { for await (const event of second) received.push(event) })()
+    await new Promise(resolve => setImmediate(resolve))
+    await second.close()
+    await reader
+    assert.equal(received.length, 1)
+    assert.equal(received[0].type, "subscribe")
+    return show(received[0])
+  } finally {
+    if (second) await second.close()
+    await first.close()
+  }
+}
+
 async function churn(c, row, specs) {
   const first = await c.subscribe(specs)
   const other = row.second.map(spec => spec.onSubscribed ?
@@ -114,6 +145,7 @@ async function run(row) {
   try {
     const specs = row.subscriptions.map(spec => spec.onSubscribed ?
       { ...spec, onSubscribed: ({ symbol }) => { confirmed.push(symbol) } } : spec)
+    if (row.frames) return await priceReplay(c, row, specs)
     if (row.second) return await churn(c, row, specs)
     h = await c.subscribe(specs)
     let result = [live.size, ...[...demand].sort(), "acks", ...[...new Set(confirmed)].sort()].join(" ")
@@ -151,4 +183,10 @@ async function run(row) {
     assert.equal(live.size, 0)
   }
 }
-for (const row of JSON.parse(readFileSync("fixtures/mixed_feeds.json"))) console.log(row.operation, await run(row))
+const replay = process.argv[3] === "--replays"
+const source = replay ? JSON.parse(readFileSync("fixtures/price_stream.json")) : []
+const suite = replay ? "price_replays" : "mixed_feeds"
+for (const row of JSON.parse(readFileSync("fixtures/" + suite + ".json"))) {
+  if (replay) row.frames = source[row.source - 1].frames
+  console.log(row.operation, await run(row))
+}

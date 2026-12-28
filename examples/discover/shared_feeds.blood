@@ -57,7 +57,7 @@ priv fn record(history: std.sync.Mutex<str>, action: str) {
 priv fn release_history(move history: std.sync.Mutex<str>) {
     let _ = std.sync.Mutex.into_inner<str>(move history)
 }
-priv layer Peer(incoming: str, after: str): Timeline, polymarket.SharedConnection needs { std.sys.Clock, std.tasks.Tasks } {
+priv layer Peer(incoming: str, after: str, preload: Vec<str>): Timeline, polymarket.SharedConnection needs { std.sys.Clock, std.tasks.Tasks } {
     let requested: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
     let completed: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
     let opened: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
@@ -90,7 +90,9 @@ priv layer Peer(incoming: str, after: str): Timeline, polymarket.SharedConnectio
                 for frame in frames { record(trace, wire(mut stream, frame.expose().to_owned())?) }
                 stream.written()
                 if step != completed.load(.SeqCst) {
-                    if step == 1 { let _ = stream.receive(incoming)? }
+                    if step == 3 {
+                        for frame in preload { let _ = stream.receive(frame)? }
+                    } else if step == 1 { let _ = stream.receive(incoming)? }
                     else { let _ = stream.receive(after)? }
                     completed.store(step, .SeqCst)
                 }
@@ -113,11 +115,21 @@ priv fn count(w: polymarket.StreamWatch) -> (u64, u64) fails { polymarket.Error 
     }
     (events, acks)
 }
-priv fn consume(pool: polymarket.StreamPool, first: polymarket.StreamWatch, topics: Vec<polymarket.Topic>) -> str needs { Timeline, std.sys.Clock, std.tasks.Tasks } fails { polymarket.Error } {
+priv fn replay_snapshot(w: polymarket.StreamWatch) -> str needs { Timeline } fails { polymarket.Error } {
+    let .Some(.Event { event: .PriceSubscribed(ack), .. }) = w.poll()? else { fail .Schema("missing cached acknowledgement") }
+    let .Some(.Event { event: .Price(e), .. }) = w.poll()? else { fail .Schema("missing cached prices") }
+    if !(e.data is .Snapshot(_)) || w.poll()?.is_some() { fail .Schema("expected one replay") }
+    if Timeline.history() != "1 shared =auth/+${ack.symbol}" { fail .Schema("unexpected socket writes") }
+    discover.price_stream.project(e)
+}
+
+priv fn consume(pool: polymarket.StreamPool, first: polymarket.StreamWatch, topics: Vec<polymarket.Topic>, late: bool) -> str needs { Timeline, std.sys.Clock, std.tasks.Tasks } fails { polymarket.Error } {
     first.wait_ready(3000)?
+    if late && !Timeline.deliver(3) { fail .Schema("missing preload") }
     let second = pool.subscribe(topics)?
     defer second.close()
     second.wait_ready(3000)?
+    if late { return replay_snapshot(second)? }
     if pool.connections() != 1 || !Timeline.deliver(1) { fail .Schema("shared delivery") }
     let (a, first_ack) = count(first)?
     let (b, second_ack) = count(second)?
@@ -127,15 +139,15 @@ priv fn consume(pool: polymarket.StreamPool, first: polymarket.StreamWatch, topi
     if extra != 0 || !first.closed() { fail .Schema("stale acknowledgement") }
     "${Timeline.history()} acks ${first_ack + second_ack} delivered $a $b $c"
 }
-pub fn replay(client: polymarket.Client, topics: Vec<polymarket.Topic>, other: Vec<polymarket.Topic>, incoming: str, after: str) -> str needs { std.sys.Clock, std.tasks.Tasks } fails { polymarket.Error } {
+pub fn replay(client: polymarket.Client, topics: Vec<polymarket.Topic>, other: Vec<polymarket.Topic>, incoming: str, after: str, preload: Vec<str> = []) -> str needs { std.sys.Clock, std.tasks.Tasks } fails { polymarket.Error } {
     let pool = client.stream_pool()?
     defer pool.close()
     let first = pool.subscribe(topics)?
     defer first.close()
-    provide { std.sys.Random.Fixed, Peer(incoming.clone(), after.clone()) } {
+    provide { std.sys.Random.Fixed, Peer(incoming.clone(), after.clone(), preload.clone()) } {
         scope {
             let runner = fork { try pool.run(0) }
-            let result = try consume(pool, first, other)
+            let result = try consume(pool, first, other, !preload.is_empty())
             pool.cancel()
             let stopped = std.tasks.Task.join_ok(move runner)
             if stopped is .Err(err) { fail err.clone() }

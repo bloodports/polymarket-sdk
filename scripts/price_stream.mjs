@@ -2,16 +2,11 @@
 // new listener would receive after a series of in-order and late updates.
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
+import { show } from "./price_event.mjs"
 const root = process.argv[2]
 const { PolyboltEnvelopeSchema, parsePolyboltEvent } = await import(resolve(root, "packages/bindings/dist/subscriptions/index.js"))
 const { PriceSession } = await import(resolve(root, ".compare/price_stream/session.js"))
 
-function show(e) {
-  const p = e.payload
-  const head = [e.topic.replace("prices.", "price."), e.timestamp, e.seq, e.dropped, p.symbol.toLowerCase(), p.source,
-    p.marketStatus, p.windowSeconds, p.receivedAt, p.isCarriedForward, e.type].map(v => v ?? "-")
-  return [...head, ...(p.data ?? [p]).map(x => x.timestamp + "=" + x.value)].join(" ")
-}
 async function check({ frames }) {
   const events = frames.map(raw => {
     const envelope = PolyboltEnvelopeSchema.safeParse(raw)

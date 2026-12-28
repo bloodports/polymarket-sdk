@@ -19,7 +19,7 @@ ALIASES = {
 }
 # One output row per case. Low-level ABI, typed-data and stream fixtures
 # support multiple workflows and are counted separately from named actions.
-SUITES = ("wire", "gamma", "discovery_walks", "data", "account", "depth", "community", "clob_stream", "perps_info", "session_reads", "session_rest", "session_ws", "session_consent", "client_auth", "extensions", "perps_overflow", "trading", "rfq_requests", "rfq_ws", "owner_keys", "owner_transfer", "wallet_calls", "wallet_batch", "negative_risk", "wallet_approvals", "wallet_positions", "wallet_merges", "session_keys", "wallet_ready", "wallet_plans", "wallet_relay", "builder_auth", "user_stream", "sports_stream", "price_stream", "price_socket", "perps_stream", "gamma_queries", "gamma_failures", "read_policy", "market_failures", "data_queries", "activity", "portfolio_queries", "reward_queries", "account_queries", "cancellations", "settlement", "order_records", "allowance", "mixed_feeds", "account_limits", "perps_failures", "session_pages", "session_lifecycle", "session_events", "session_risk", "session_cancel", "session_orders")
+SUITES = ("wire", "gamma", "discovery_walks", "data", "account", "depth", "community", "clob_stream", "perps_info", "session_reads", "session_rest", "session_ws", "session_consent", "client_auth", "extensions", "perps_overflow", "trading", "rfq_requests", "rfq_ws", "owner_keys", "owner_transfer", "wallet_calls", "wallet_batch", "negative_risk", "wallet_approvals", "wallet_positions", "wallet_merges", "session_keys", "wallet_ready", "wallet_plans", "wallet_relay", "builder_auth", "user_stream", "sports_stream", "price_stream", "price_socket", "perps_stream", "gamma_queries", "gamma_failures", "read_policy", "market_failures", "data_queries", "activity", "portfolio_queries", "reward_queries", "account_queries", "cancellations", "settlement", "order_records", "allowance", "mixed_feeds", "price_replays", "account_limits", "perps_failures", "session_pages", "session_lifecycle", "session_events", "session_risk", "session_cancel", "session_orders")
 AUXILIARY = ("", "root_helpers", "order", "abi", "perps", "streams", "predictions", "metadata", "wallet_review", "key_exchange", "relay_inspection", "balance_refresh", "relay_preparation", "order_preparation")
 SUPPLEMENTS = ("metadata", "wallet_review", "key_exchange", "relay_inspection", "balance_refresh", "relay_preparation", "order_preparation",)
 MODEL_SUITES = ("gamma-fields", "gamma-extras", "combo-pending", "data-fields", "portfolio-fields", "reward-fields", "account-fields", "perps-fields", "session-fields", "event-fields", "risk-fields", "perps-cancel-fields", "perps-order-fields")
@@ -757,6 +757,22 @@ def subscription_review():
         fail("Missing overlapping subscription delivery")
     if not {"market", "user", "sports", "perps.tickers", "prices.equity"} <= shared:
         fail("Missing shared connection delivery before and after cancelling the first watch")
+    # Reuse the decoder fixtures, with a second real public subscription
+    # arriving only after the history has changed on the first connection.
+    prices = read_cases("price_stream")
+    overlapping = set()
+    for row in read_cases("price_replays"):
+        i = row["source"]
+        if not (1 <= i <= len(prices)) or " subscribe" not in prices[i-1]["expected"]:
+            fail(f"Invalid price replay source {i}")
+        topic = row["second"][0]["topic"]
+        if (row["subscriptions"][0]["topic"] != topic or not row["secure"] or
+                prices[i-1]["frames"][0]["channel"] != topic.replace("prices.", "price.")):
+            fail(f"Price replay key mismatch at {i}")
+        if len(prices[i-1]["frames"]) > 1:
+            overlapping.add(topic)
+    if overlapping != {t for t in required if t.startswith("prices.")}:
+        fail("Missing late price readers on one or more channels")
     if not {(True, 6), (False, 3)} <= closed:
         fail("Missing multi-socket close checks")
     for suite in ("clob_stream", "user_stream", "price_stream", "price_socket", "sports_stream", "perps_stream"):

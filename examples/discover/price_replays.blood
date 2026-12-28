@@ -1,0 +1,8 @@
+namespace discover.price_replays
+
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host, std.tasks.PoolTasks } { std.sys.Stdio.write_out(discover.mixed_feeds.price_replays()?)? }
+}
+test "shared price feeds replay exact spot and TWAP history to the second subscription" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert !discover.mixed_feeds.price_replays()?.is_empty() }
+}

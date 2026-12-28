@@ -501,6 +501,12 @@ blood --frozen run discover.mixed_feeds.main > build/blood-mixed_feeds.txt
 diff -u fixtures/mixed_feeds-ts.txt build/ts-mixed_feeds.txt
 diff -u build/py-mixed_feeds.txt build/blood-mixed_feeds.txt
 
+node scripts/mixed_feeds.mjs "$ts" --replays > build/ts-price_replays.txt
+"$py/.venv/bin/python" -B scripts/mixed_feeds.py --replays > build/py-price_replays.txt
+blood --frozen run discover.price_replays.main > build/blood-price_replays.txt
+diff -u build/ts-price_replays.txt build/blood-price_replays.txt
+diff -u build/py-price_replays.txt build/blood-price_replays.txt
+
 "$py/.venv/bin/python" -B scripts/account_limits.py > build/py-account_limits.txt
 blood --frozen run discover.account_limits.main > build/blood-account_limits.txt
 diff -u fixtures/account_limits-py.txt build/py-account_limits.txt

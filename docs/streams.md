@@ -52,6 +52,8 @@ A new reader on a shared price key receives its current confirmation, then the l
 
 The replay counts against the reader's queue limit. Allocate at least two slots per active price key plus room for incoming events. A write barrier separates the initial history from subsequent live updates. On a gap the SDK clears the affected channel's history. Unattributed transport loss clears history on the socket. Reconnects and completed unsubscriptions discard confirmations too. Market order books are separate and require a new snapshot after loss.
 
+[Twenty late-join cases](../fixtures/price_replays.json) feed the [same recorded prices](../fixtures/price_stream.json) to a first listener in each SDK. The second subscription must reuse the connection and produce one snapshot matching source, status, timestamps, sequence and full-precision values. The one-based `source` field identifies the input. All credentials in these tests are synthetic.
+
 For a custom `SharedConnection` provider, send the optional `SharedFeed.initial()` frame, then call `written()` even if there was no frame. Repeat for each ordered `poll()` batch and return on `.None`. Feed text to `receive` and immediately send its optional reply. Count binary or malformed transport data with `dropped`. Never acknowledge a failed write. Bound all socket waits, poll during quiet periods, and close on every exit. The native provider checks for changes at least every 100 ms while waiting on an idle, connected socket.
 
 ## Select interests

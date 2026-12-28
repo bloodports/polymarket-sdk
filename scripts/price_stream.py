@@ -25,7 +25,10 @@ def check(frames):
         if event is None:
             return "drop"
         snapshot = refresh_snapshot(snapshot, event)
-    e = event if len(frames) == 1 else snapshot
+    return event_text(event if len(frames) == 1 else snapshot)
+
+
+def event_text(e):
     p = e.payload
     values = [
         e.topic.replace("prices.", "price."), ms(e.timestamp), e.seq, e.dropped, p.symbol.lower(), p.source,
@@ -36,5 +39,6 @@ def check(frames):
     return " ".join(map(display, values))
 
 
-for row in json.loads(Path("fixtures/price_stream.json").read_text()):
-    print(row["operation"], check(row["frames"]))
+if __name__ == "__main__":
+    for row in json.loads(Path("fixtures/price_stream.json").read_text()):
+        print(row["operation"], check(row["frames"]))

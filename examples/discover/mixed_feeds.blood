@@ -118,7 +118,7 @@ priv fn inspect(mut driver: polymarket.FeedDriver, mut demand: Vec<str>, mut acc
         _ => fail .Schema("unexpected socket"),
     }
 }
-priv fn replay(row: std.json.DocNode, op: str) -> str needs { std.sys.Clock, std.tasks.Tasks } fails { polymarket.Error } {
+priv fn replay(row: std.json.DocNode, op: str, preload: Vec<str> = []) -> str needs { std.sys.Clock, std.tasks.Tasks } fails { polymarket.Error } {
     let raw = discover.replay.need(row.get("subscriptions"))?
     let it = raw.elems()
     let topics: Vec<polymarket.Topic> = []
@@ -131,6 +131,7 @@ priv fn replay(row: std.json.DocNode, op: str) -> str needs { std.sys.Clock, std
         let other: Vec<polymarket.Topic> = []
         let extra = second.elems()
         while extra.next(second) is .Some(n) { other.push(topic(n)?) }
+        if !preload.is_empty() { return discover.shared_feeds.replay(c, topics, other, "", "", preload)? }
         return discover.shared_feeds.replay(c, topics, other, discover.replay.raw(row, "incoming")?, discover.replay.raw(row, "after")?)?
     }
     provide { std.sys.Clock.Test } { single(row, op, c, topics)? }
@@ -197,4 +198,29 @@ pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
 }
 test "mixed subscriptions deliver the requested filters and invalidate drivers on close" {
     provide { std.sys.Host, std.tasks.PoolTasks } { assert !cases()?.is_empty() }
+}
+
+pub fn price_replays() -> str needs { std.sys.Fs, std.tasks.Tasks, std.sys.Clock } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/price_replays.json")?)?
+    let prices = discover.replay.parse(std.sys.Fs.read_text("fixtures/price_stream.json")?)?
+    let rows = doc.root()
+    let it = rows.elems()
+    let lines = ""
+    while it.next(rows) is .Some(row) {
+        let op = discover.replay.read(row, "operation")?
+        let index = discover.replay.number(row, "source")?
+        if index == 0 { fail polymarket.Error.Schema("price history index") }
+        let source = discover.replay.need(prices.root().at(index - 1))?
+        let frames = discover.replay.need(source.get("frames"))?
+        let history: Vec<str> = []
+        let items = frames.elems()
+        while items.next(frames) is .Some(item) {
+            let frame = std.bytes.to_str(item.raw_bytes()) catch { _ => fail polymarket.Error.Schema("frame") }
+            history.push(frame)
+        }
+        let value = replay(row, op, history)?
+        if value != discover.replay.read(source, "expected")? { fail polymarket.Error.Schema("price history $index") }
+        lines.push("$op $value\n")
+    }
+    lines
 }

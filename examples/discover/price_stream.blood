@@ -6,7 +6,7 @@ priv fn code(status: Option<polymarket.EquityStatus>) -> str {
 }
 priv fn num(value: Option<u64>) -> str { match value { .Some(n) => "$n", .None => "-" } }
 priv fn point(p: polymarket.PricePoint) -> str { "${p.timestamp_ms}=${p.value.text()}" }
-priv fn project(e: polymarket.PriceEvent) -> str {
+pub fn project(e: polymarket.PriceEvent) -> str {
     let out = "${e.channel.wire()} ${e.timestamp_ms} ${e.sequence} ${num(e.dropped)} ${std.text.lower(e.symbol)} ${e.source}"
     out.push(" ${code(e.market_status)} ${num(e.window_seconds)}")
     match e.data {
