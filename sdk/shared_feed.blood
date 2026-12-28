@@ -203,10 +203,17 @@ priv fn report_loss(stream: SharedFeed, count: u64, when: Option<u64>) {
 /// Decode one message and deliver every valid sibling. The optional return
 /// value is an immediate protocol reply, such as a sports heartbeat.
 pub fn SharedFeed.receive(mut stream: SharedFeed, raw: str) -> Option<std.Redacted<str>> needs { std.sys.Clock } fails { Error } {
+    let decoder = transient_decoder()
+    stream.receive_reusing(raw, mut decoder)?
+}
+
+/// Equivalent to receive, with reusable public market parsing storage.
+/// Use a fresh decoder for each physical connection.
+pub fn SharedFeed.receive_reusing(mut stream: SharedFeed, raw: str, mut decoder: MarketDecoder) -> Option<std.Redacted<str>> needs { std.sys.Clock } fails { Error } {
     if !stream.started { fail .Invalid("stream not started") }
     if std.tasks.scope_cancelled() { fail .Cancelled }
     let adding = stream.driver.prices.pending is .Some(request) && request.operation == "subscribed"
-    let step = stream.driver.receive(raw)?
+    let step = stream.driver.receive_reusing(raw, mut decoder)?
     let id = stream.socket
     // Only an explicit Polybolt loss report is a load signal. Malformed
     // frames invalidate local history but do not penalize the server.

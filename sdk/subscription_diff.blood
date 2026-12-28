@@ -104,8 +104,14 @@ pub fn parse_market_batch(raw: str) -> MarketBatch fails { Error } {
 
 /// Reuse the JSON tape across public market messages on one connection.
 /// The decoded values own their strings and outlive the next call.
-pub struct MarketDecoder { priv doc: std.json.Doc }
+pub struct MarketDecoder { priv doc: std.json.Doc, priv reuse: bool = true }
 pub fn MarketDecoder.new() -> MarketDecoder { MarketDecoder { doc: std.json.Doc.new() } }
+
+// The ordinary driver accepts a single borrowed frame without copying
+// its bytes into a temporary buffer. Native loops retain their own tape.
+priv fn transient_decoder() -> MarketDecoder {
+    MarketDecoder { doc: std.json.Doc.new(), reuse: false }
+}
 
 /// Clear both output fields before parsing, including on invalid JSON.
 /// A malformed sibling increments dropped while valid events keep wire order.
@@ -113,7 +119,7 @@ pub fn MarketDecoder.decode_into(mut decoder: MarketDecoder, raw: str, mut batch
     batch.events.clear()
     batch.dropped = 0
     // Do not permanently grow the tape to fit an unusually large snapshot.
-    if raw.len() > 65536 {
+    if !decoder.reuse || raw.len() > 65536 {
         let doc = document(raw)?
         read_market_rows(mut batch, doc.root())
         return

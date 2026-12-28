@@ -59,6 +59,7 @@ priv fn drive_controlled(feed: polymarket.Feed, url: str, stop: std.tasks.Cancel
         let socket = open_feed(url, feed.headers(), config)?
         defer socket.close(http.WsClose.normal(), 1000)
         let driver = polymarket.FeedDriver.start(feed)
+        let decoder = polymarket.MarketDecoder.new()
         if driver.refresh(true)?.is_none() {
             stop.cancel()
             return
@@ -78,7 +79,7 @@ priv fn drive_controlled(feed: polymarket.Feed, url: str, stop: std.tasks.Cancel
             send_frame(mut socket, driver.poll()?)?
             match read_stream_frame(mut socket)? {
                 .Text(text) => {
-                    let step = if require_all { driver.receive_checked(text)? } else { driver.receive(text)? }
+                    let step = driver.receive_reusing(text, mut decoder, require_all)?
                     if step.dropped > 0 { polymarket.RealtimeControl.dropped(feed.channel(), step.dropped) }
                     send_frame(mut socket, step.send)?
                     for event in step.events {
@@ -137,6 +138,7 @@ priv fn drive_shared(mut stream: polymarket.SharedFeed, url: str, config: http.W
     scope {
         if stream.closed() || std.tasks.scope_cancelled() { fail .Cancelled }
         let socket = open_feed(url, stream.headers(), config)?
+        let decoder = polymarket.MarketDecoder.new()
         defer socket.close(http.WsClose.normal(), 1000)
         send_frame(mut socket, stream.initial()?)?
         stream.written()
@@ -149,7 +151,7 @@ priv fn drive_shared(mut stream: polymarket.SharedFeed, url: str, config: http.W
             match read_stream_frame(mut socket)? {
                 .Wait => (),
                 .Binary => stream.dropped(1),
-                .Text(text) => send_frame(mut socket, stream.receive(text)?)?,
+                .Text(text) => send_frame(mut socket, stream.receive_reusing(text, mut decoder)?)?,
             }
         }
     }

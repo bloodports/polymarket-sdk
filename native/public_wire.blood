@@ -52,11 +52,27 @@ priv fn write_message<T: ?Discard + SecureFeedStream>(mut wire: T, mut client: h
     }
 }
 
+priv fn wire_event<T: ?Discard + SecureFeedStream>(mut wire: T, mut client: http.WsClient, mut stream: polymarket.SharedFeed, mut decoder: polymarket.MarketDecoder, event: http.WsEvent) needs { std.sys.Clock, std.sys.Random } fails { polymarket.Error } {
+    match event {
+        .Opened { .. } => {
+            write_message(mut wire, mut client, stream.initial()?)?
+            stream.written()
+        },
+        .Message(.Text(text)) => write_message(mut wire, mut client, stream.receive_reusing(text, mut decoder)?)?,
+        .Message(.Binary(_)) => stream.dropped(1),
+        .Closed(.Clean(.Status { code, .. })) => fail .SocketClosed(code),
+        .Closed(.Clean(.NoStatus)) => fail .SocketClosed(1005),
+        .Closed(.Abnormal) => fail .SocketClosed(1006),
+        .Ping(_) | .Pong(_) => (),
+    }
+}
+
 priv fn wire_pump<T: ?Discard + SecureFeedStream>(mut wire: T, mut client: http.WsClient, mut stream: polymarket.SharedFeed) needs { std.sys.Clock, std.sys.Random } fails { polymarket.Error } {
     let deadline = http.read_deadline(std.sys.Clock.now(), 10000)
     flush_frames(mut wire, mut client)?
     let rx = std.bytes.Bytes.new()
     let events: Vec<http.WsEvent> = []
+    let decoder = polymarket.MarketDecoder.new()
     while !stream.closed() {
         if std.tasks.scope_cancelled() { fail .Cancelled }
         if client.phase() is .Open {
@@ -73,20 +89,9 @@ priv fn wire_pump<T: ?Discard + SecureFeedStream>(mut wire: T, mut client: http.
         events.clear()
         let received = try client.receive(rx.view_of(), mut events)
         flush_frames(mut wire, mut client)?
-        for event in events {
+        for i in 0..events.len() {
             if stream.closed() { return }
-            match event {
-                .Opened { .. } => {
-                    write_message(mut wire, mut client, stream.initial()?)?
-                    stream.written()
-                },
-                .Message(.Text(text)) => write_message(mut wire, mut client, stream.receive(text)?)?,
-                .Message(.Binary(_)) => stream.dropped(1),
-                .Closed(.Clean(.Status { code, .. })) => fail .SocketClosed(code),
-                .Closed(.Clean(.NoStatus)) => fail .SocketClosed(1005),
-                .Closed(.Abnormal) => fail .SocketClosed(1006),
-                .Ping(_) | .Pong(_) => (),
-            }
+            wire_event(mut wire, mut client, mut stream, mut decoder, events[i])?
         }
         if received.is_err() { fail .Transport("invalid WebSocket frame or upgrade response") }
     }

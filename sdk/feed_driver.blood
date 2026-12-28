@@ -86,7 +86,7 @@ priv fn market_match(queries: Vec<Subscription>, event: MarketEvent) -> bool {
     for q in queries { if q.matches(event) { return true } }
     false
 }
-priv fn receive_frame(mut d: FeedDriver, raw: str) -> FeedStep needs { std.sys.Clock } fails { Error } {
+priv fn receive_frame(mut d: FeedDriver, raw: str, mut decoder: MarketDecoder) -> FeedStep needs { std.sys.Clock } fails { Error } {
     let now = std.sys.Clock.now()
     let channel = d.feed.channel()
     if (channel == .Market || channel == .User) && raw == "PONG" {
@@ -121,7 +121,7 @@ priv fn receive_frame(mut d: FeedDriver, raw: str) -> FeedStep needs { std.sys.C
             for event in move events { step.events.push(.User(move event)) }
         },
         .Market(_, queries) => {
-            let MarketBatch { events, dropped } = parse_market_batch(raw)?
+            let MarketBatch { events, dropped } = decoder.decode(raw)?
             step.dropped = dropped
             step.events.reserve(events.len())
             for event in move events {
@@ -140,10 +140,23 @@ priv fn receive_frame(mut d: FeedDriver, raw: str) -> FeedStep needs { std.sys.C
 /// Bad server data is local to a message. Report loss and keep the socket
 /// open. Transport and authentication failures still reach the caller.
 pub fn FeedDriver.receive(mut d: FeedDriver, raw: str) -> FeedStep needs { std.sys.Clock } fails { Error } {
-    receive_frame(mut d, raw) catch {
+    let decoder = transient_decoder()
+    d.receive_reusing(raw, mut decoder)?
+}
+
+/// Keep one decoder local to each socket reader. It is used only for the
+/// public market channel. Set require_all to surface price refusals as errors.
+pub fn FeedDriver.receive_reusing(mut d: FeedDriver, raw: str, mut decoder: MarketDecoder, require_all: bool = false) -> FeedStep needs { std.sys.Clock } fails { Error } {
+    let step = receive_frame(mut d, raw, mut decoder) catch {
         Error.Schema(_) => FeedStep { dropped: 1 },
         _ => ?,
     }
+    if require_all {
+        for event in step.events {
+            if event is .PriceRejected(item) { fail .RealtimeRejected(item.reason.clone()) }
+        }
+    }
+    step
 }
 
 /// Polybolt acknowledges the authentication exchange, then the individual
@@ -160,9 +173,6 @@ pub fn FeedDriver.awaiting_acceptance(d: FeedDriver) -> bool {
 /// subscription attempt. receive() instead reports the individual refusal
 /// as an event so a controller can keep other subscriptions alive.
 pub fn FeedDriver.receive_checked(mut d: FeedDriver, raw: str) -> FeedStep needs { std.sys.Clock } fails { Error } {
-    let step = d.receive(raw)?
-    for event in step.events {
-        if event is .PriceRejected(item) { fail .RealtimeRejected(item.reason.clone()) }
-    }
-    step
+    let decoder = transient_decoder()
+    d.receive_reusing(raw, mut decoder, true)?
 }
