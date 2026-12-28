@@ -55,15 +55,7 @@ priv fn wait_for_retry(start: u64, attempt: u64, q: PerpsCancelOptions) -> bool 
     let delay = cancel_delay(attempt)?
     if delay >= retry_budget(start, q)? { return false }
     if q.signal is .Some(token) {
-        // The external token can wake a wait. Still observe an independent
-        // parent scope promptly even when only that scope is cancelled.
-        let left = delay
-        while left > 0 {
-            if std.tasks.scope_cancelled() { fail .Cancelled }
-            let slice = std.num.min(left, 10)
-            if token.wait_timeout(slice * 1000000) { return false }
-            left -= slice
-        }
+        if interrupted_delay(token, delay)? { return false }
     } else {
         std.tasks.sleep(std.time.millis(delay.to_i64())) catch { _ => fail .Cancelled }
     }

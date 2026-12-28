@@ -247,3 +247,37 @@ test "price capacity halves once per five seconds until sixty seconds of recover
         assert c.target() == 32
     }
 }
+
+priv layer DrainedSocket: RealtimeConnection, RealtimeObserver, InFlight {
+    let drained: std.sync.WaitFlag = std.sync.WaitFlag.new()
+    defer std.sync.WaitFlag.close(move drained)
+    fn started() -> bool { drained.wait_timeout(2500000000) }
+    fn on_event(event: RealtimeEvent) -> bool { true }
+    fn disconnected(channel: Channel, attempt: u64) { drained.notify_all() }
+    fn listen(feed: Feed, stop: std.tasks.CancelSource) fails { Error } { fail .SocketClosed(4003) }
+}
+
+@timeout(ms: 6000)
+test "parent scope interrupts a ten second reconnect delay even if the group stays open" {
+    let q = PriceSubscription { query: .Crypto(["ethusd"]), provider: .Pyth }
+    provide { DrainedSocket, HighJitter, std.tasks.PoolTasks } {
+        let handle = feed_client()?.subscribe([.Prices(q)])?
+        defer handle.close()
+        let result = scope {
+            let token = std.tasks.scope_token()
+            let cancel = fork {
+                let ready = InFlight.started()
+                token.cancel()
+                ready
+            }
+            let outcome = try handle.run(1)
+            (std.tasks.Task.join_ok(move cancel), outcome)
+        }
+        assert result.0 && result.1 is .Err(.Cancelled)
+        assert handle.cancelled()
+        let signal = std.tasks.CancelSource.new()
+        defer signal.close()
+        signal.cancel()
+        assert interrupted_delay(signal.token(), 9999)?
+    }
+}

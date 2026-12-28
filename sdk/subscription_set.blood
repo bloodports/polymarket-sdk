@@ -114,6 +114,20 @@ pub shareable service RealtimeObserver {
 pub shareable service RealtimeConnection {
     fn listen(feed: Feed, stop: std.tasks.CancelSource) fails { Error }
 }
+// A separately owned stop token wakes this wait directly. Also check the
+// enclosing task scope so parent cancellation never waits for a long backoff.
+priv fn interrupted_delay(token: std.tasks.CancelToken, ms: u64) -> bool needs { std.tasks.Tasks } fails { Error } {
+    let left = ms
+    while left > 0 {
+        if std.tasks.scope_cancelled() { fail .Cancelled }
+        let slice = std.num.min(left, 10)
+        if token.wait_timeout(slice * 1000000) { return true }
+        left -= slice
+    }
+    if std.tasks.scope_cancelled() { fail .Cancelled }
+    token.is_cancelled()
+}
+
 priv fn run_feed(feed: Feed, stop: std.tasks.CancelSource, retries: u64) -> u64 needs { RealtimeObserver, RealtimeConnection, std.tasks.Tasks, std.sys.Random } fails { Error } {
     let attempt: u64 = 0
     scope {
@@ -139,7 +153,7 @@ priv fn run_feed(feed: Feed, stop: std.tasks.CancelSource, retries: u64) -> u64 
                 fail err.clone()
             }
             attempt += 1
-            if stop.token().wait_timeout(delay * 1000000) { return attempt }
+            if interrupted_delay(stop.token(), delay)? { return attempt }
         }
     }
 }
