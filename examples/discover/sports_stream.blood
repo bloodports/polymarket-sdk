@@ -18,6 +18,13 @@ priv fn run_case(row: std.json.DocNode, op: str) -> str fails { polymarket.Error
             "$a|$b|${p.period ?? "-"}|${p.elapsed ?? "-"}|${p.turn ?? "-"}|$time"
         },
         .SportsPatch(p) => "patch|${p.slug}|${p.score ?? "-"}|${millis(p.last_update)}|${millis(p.finished_at)}",
+        .SportsScore(p) => {
+            let key = match p.key {
+                .Game(id) => "game:$id", .Metadata(id) => "metadata:$id",
+            }
+            let sport = match p.details.live_state { .Some(s) => s.sport.clone(), .None => "-" }
+            "score|$key|${p.league}|${p.score}|${p.live}|${p.ended}|$sport|${millis(p.finished_at)}"
+        },
         _ => fail .Schema("sports event"),
     }
 }

@@ -54,7 +54,7 @@ priv fn accepts_event(q: Interest, e: RealtimeEvent) -> bool {
     match e {
         .Market(item) => q is .Market(market) && market.matches(item),
         .User(item) => q is .User(user) && user.matches(item),
-        .Sports(_) | .SportsPatch(_) => q is .Sports,
+        .Sports(_) | .SportsPatch(_) | .SportsScore(_) => q is .Sports,
         .Perps(item) => q is .Perps(scope) && matches_perps(scope, item),
         .SequenceGap { .. } => false,
         _ => {

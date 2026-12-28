@@ -1,16 +1,69 @@
 namespace polymarket
 
+/// Provider identifiers have separate namespaces. Never parse an opaque
+/// metadata game ID as a number or substitute the update's own id.
+@derive(Eq, Show)
+pub enum SportsScoreKey { Game(u64), Metadata(str) }
+@derive(Eq, Show)
+pub enum TennisServer { Home, Away, Unknown(str) }
+pub struct TennisState {
+    pub home_points: Option<str>, pub away_points: Option<str>,
+    pub serving: Option<TennisServer>, pub tiebreak: Option<bool>,
+}
+/// Preserve the complete state object, including fields from new sports.
+pub struct SportsLiveState {
+    pub sport: str, pub tennis: Option<TennisState>, pub raw_json: str,
+}
+pub struct SportsDetails {
+    pub id: Option<u64> = .None,
+    pub metadata_game_id: Option<str> = .None,
+    pub live_state: Option<SportsLiveState> = .None,
+}
+/// Score updates observed on the public sports socket without a slug
+/// or all of the fields required for the unified SDK's full result.
+pub struct SportsScore {
+    pub key: SportsScoreKey, pub league: str, pub score: str,
+    pub live: bool, pub ended: bool, pub status: Option<str>,
+    pub home_team: Option<str>, pub away_team: Option<str>,
+    pub period: Option<str>, pub elapsed: Option<str>, pub turn: Option<str>,
+    pub sportradar_id: Option<str>,
+    pub finished_at: Option<std.time.Timestamp>, pub last_update: Option<std.time.Timestamp>,
+    pub details: SportsDetails,
+}
+
+priv fn sports_state(n: std.json.DocNode) -> Option<SportsLiveState> fails { Error } {
+    let .Some(state) = n.get("liveState") else { return .None }
+    if state.is_null() { return .None }
+    let sport = nonempty_string(state, "sport")?
+    let tennis: Option<TennisState> = .None
+    if sport == "tennis" && state.get("tennis") is .Some(t) && !t.is_null() {
+        if !t.is_object() { fail .Schema("tennis") }
+        let serving: Option<TennisServer> = match optional_string(t, "serving")? {
+            .Some("home") => .Some(.Home), .Some("away") => .Some(.Away),
+            .Some(value) => .Some(.Unknown(value.clone())), .None => .None,
+        }
+        tennis = .Some(TennisState {
+            home_points: optional_string(t, "homePoints")?, away_points: optional_string(t, "awayPoints")?,
+            serving, tiebreak: flag(t, "tiebreak")?,
+        })
+    }
+    let raw_json = std.bytes.to_str(state.raw_bytes()) catch { _ => fail .Schema("liveState") }
+    .Some(SportsLiveState { sport, tennis, raw_json })
+}
+
 /// The expanded game snapshot accepted by the unified SDKs.
 pub struct SportsResult {
     pub game_id: u64, pub sportradar_id: Option<str>, pub slug: Option<str>, pub league: str,
     pub home_team: Option<str>, pub away_team: Option<str>, pub status: str, pub live: bool,
     pub ended: bool, pub score: str, pub period: Option<str>, pub elapsed: Option<str>,
+    pub details: SportsDetails = SportsDetails {},
     pub finished_ms: Option<u64>, pub turn: Option<str>,
     pub finished_at: Option<std.time.Timestamp>, pub last_update: Option<std.time.Timestamp>,
 }
 /// The public AsyncAPI also permits partial game updates. Slug is the only
 /// required property. Absence of a flag is distinct from a false flag.
 pub struct SportsPatch {
+    pub details: SportsDetails = SportsDetails {},
     pub slug: str, pub live: Option<bool>, pub ended: Option<bool>, pub score: Option<str>,
     pub period: Option<str>, pub elapsed: Option<str>, pub turn: Option<str>,
     pub last_update: Option<std.time.Timestamp>, pub finished_at: Option<std.time.Timestamp>,
@@ -51,6 +104,10 @@ pub fn sports_event(text: str) -> RealtimeEvent fails { Error } {
     let period = optional_string(n, "period")?
     let elapsed = optional_string(n, "elapsed")?
     let turn = optional_string(n, "turn")?
+    let details = SportsDetails {
+        id: optional_uint(n, "id")?, metadata_game_id: optional_string(n, "metadataGameId")?,
+        live_state: sports_state(n)?,
+    }
     if game_id is .Some(id) && league is .Some(code) && status is .Some(state) &&
        live is .Some(running) && ended is .Some(done) && score is .Some(points) {
         let finished_ms: Option<u64> = match finished_at {
@@ -60,14 +117,24 @@ pub fn sports_event(text: str) -> RealtimeEvent fails { Error } {
         return .Sports(SportsResult {
             game_id: id, slug, league: code.clone(), status: state.clone(), live: running, ended: done,
             score: points.clone(), sportradar_id, home_team, away_team, period, elapsed, turn,
-            last_update, finished_at, finished_ms,
+            last_update, finished_at, finished_ms, details,
+        })
+    }
+    if slug.is_none() && league is .Some(code) && !code.is_empty() &&
+       live is .Some(running) && ended is .Some(done) && score is .Some(points) {
+        let key: SportsScoreKey = if game_id is .Some(id) { .Game(id) }
+        else if details.metadata_game_id is .Some(value) && !value.is_empty() { .Metadata(value.clone()) }
+        else { fail .Schema("missing sports game identity") }
+        return .SportsScore(SportsScore {
+            key, league: code.clone(), score: points.clone(), live: running, ended: done, status,
+            home_team, away_team, period, elapsed, turn, sportradar_id, finished_at, last_update, details,
         })
     }
     let .Some(key) = slug else { fail .Schema("incomplete sports event without slug") }
     if key.is_empty() { fail .Schema("empty sports slug") }
     .SportsPatch(SportsPatch {
         slug: key.clone(), game_id, league, status, live, ended, score, sportradar_id, home_team, away_team,
-        period, elapsed, turn, last_update, finished_at,
+        period, elapsed, turn, last_update, finished_at, details,
     })
 }
 pub fn SportsResult.decode(text: str) -> SportsResult fails { Error } {

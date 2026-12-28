@@ -1,0 +1,63 @@
+namespace polymarket
+
+// Synthetic keys. The shape, including a match with neither slug nor
+// status, was observed on the public sports channel on 2026-12-28.
+priv const TENNIS_LIVE: str = r#"{"id":81,"gameId":21,"leagueAbbreviation":"utr","score":"5-4","period":"S1","homeTeam":"North","awayTeam":"South","live":true,"ended":false,"liveState":{"sport":"tennis","tennis":{"homePoints":"40","awayPoints":"30","serving":"home","tiebreak":false}}}"#
+priv const CRICKET_SCORE: str = r#"{"metadataGameId":"id0000048","leagueAbbreviation":"cricket","score":"153-150","period":"Live","live":true,"ended":false}"#
+
+test "sports scores keep opaque metadata keys separate from numeric game and update IDs" {
+    let .SportsScore(t) = sports_event(TENNIS_LIVE)? else { fail Error.Schema("expected score") }
+    assert t.key == .Game(21) && t.details.id == .Some(81)
+    assert t.status.is_none() && t.details.metadata_game_id.is_none()
+    assert t.live && !t.ended && t.score == "5-4" && t.period == .Some("S1")
+    assert t.home_team == .Some("North") && t.away_team == .Some("South")
+    let .Some(state) = t.details.live_state else { fail Error.Schema("expected state") }
+    let .Some(points) = state.tennis else { fail Error.Schema("expected tennis") }
+    assert state.sport == "tennis" && state.raw_json.contains("homePoints")
+    assert points.home_points == .Some("40") && points.away_points == .Some("30")
+    assert points.serving == .Some(.Home) && points.tiebreak == .Some(false)
+    let .SportsScore(c) = sports_event(CRICKET_SCORE)? else { fail Error.Schema("metadata key") }
+    assert c.key == .Metadata("id0000048") && c.details.id.is_none()
+    assert c.details.live_state.is_none() && c.status.is_none()
+    assert (try SportsResult.decode(TENNIS_LIVE)) is .Err(.Schema(_))
+    assert (try SportsResult.decode(CRICKET_SCORE)) is .Err(.Schema(_))
+}
+
+test "sports state extends complete games and slug updates without changing their variants" {
+    let finished = r#"{"slug":"game","live":false,"ended":true,"finishedTimestamp":"2026-03-04T20:01:02.123456789Z","liveState":{"sport":"tennis","tennis":{"homePoints":null,"awayPoints":null,"serving":null,"tiebreak":false}}}"#
+    let .SportsPatch(patch) = sports_event(finished)? else { fail Error.Schema("sports patch") }
+    assert patch.finished_at is .Some(t) && t.ns == 1772654462123456789
+    let .Some(s) = patch.details.live_state else { fail Error.Schema("finished state") }
+    assert s.tennis is .Some(t) && t.serving.is_none() && t.home_points.is_none() && t.away_points.is_none()
+    let game = std.text.replace(TENNIS_LIVE, r#""gameId":21"#, r#""gameId":21,"status":"InProgress","metadataGameId":"001""#)
+    let incoming = std.text.replace(game, r#""serving":"home""#, r#""serving":"away""#)
+    let full = SportsResult.decode(incoming)?
+    assert full.status == "InProgress" && full.details.metadata_game_id == .Some("001")
+    assert full.details.live_state is .Some(v) && v.tennis is .Some(t) && t.serving == .Some(.Away)
+    let next = std.text.replace(incoming, r#""serving":"away""#, r#""serving":"rotate""#)
+    let data = SportsResult.decode(next)?
+    assert data.details.live_state is .Some(v) && v.tennis is .Some(t) && t.serving == .Some(.Unknown("rotate"))
+    let unfamiliar = r#"{"slug":"test","liveState":{"sport":"future","phase":{"value":"01"}}}"#
+    let .SportsPatch(update) = sports_event(unfamiliar)? else { fail Error.Schema("future score") }
+    assert update.details.live_state is .Some(v) && v.sport == "future" && v.tennis.is_none() && v.raw_json.contains(r#""value":"01""#)
+}
+
+test "sports scores fan out to each sports topic and preserve opaque keys" (seed: u64) {
+    provide { std.sys.Clock.Test } {
+        let topics: Vec<Topic> = [.Sports, .Perps(.Tickers(.None)), .Sports]
+        let handle = Client.production()?.subscribe(topics)?
+        defer handle.close()
+        let sports = handle.driver(0)?
+        assert sports.initial()?.is_none()
+        let slug = "00$seed"
+        let raw = std.text.replace(CRICKET_SCORE, "id0000048", slug)
+        let frame = sports.receive(raw)?
+        assert frame.events.len() == 1 && frame.dropped == 0
+        assert frame.events[0] is .SportsScore(s) && s.key == .Metadata(slug.clone())
+        assert sports.feed().recipients(frame.events[0]) == [0u64, 2u64]
+        let .Some(reply) = sports.receive("ping")?.send else { fail Error.Schema("sports pong") }
+        assert reply.eq_str("pong")
+        let tennis = sports.receive(TENNIS_LIVE)?
+        assert tennis.dropped == 0 && tennis.events[0] is .SportsScore(_)
+    }
+}

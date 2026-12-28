@@ -216,12 +216,26 @@ The first reader signals the transport to interrupt **its own connection** after
 | Topic | Selection | Access |
 | --- | --- | --- |
 | `.Market` | `Subscription.new(asset_ids, custom)`. Token IDs are the same outcome identifiers. Custom features enable best bid and ask, new markets and resolutions. | Public |
-| `.Sports` | All results. Handle partial `SportsPatch` messages as well as complete snapshots. | Public |
+| `.Sports` | Full results, [score updates and slug patches](#read-sports-updates). | Public |
 | `.Perps` | Trades, best bid and ask, order book, candles, tickers and statistics. The last two allow all instruments. One-second candles are HTTP only. | Public, experimental |
 | `.User` | `UserSubscription.new(conditions)`. An omitted or empty filter requests all user markets. | CLOB account |
 | `.Prices` | Crypto pairs, equities and 60-second TWAPs. Pass an explicit provider. Crypto uses canonical lowercase USD pairs. Equities support snapshots, updates or both. | CLOB account, plus a provider key for Chainlink |
 
 A single group coalesces listeners by endpoint. Polybolt additionally partitions by requested provider and Chainlink key, with a default of 64 filters per connection. The current task pool supports up to 64 sockets per group. Direct calls to `client.subscribe` own separate connection groups. Use `pool.subscribe` on a common pool for socket sharing. The RFQ quoter and private perpetual sessions use distinct authenticated request/reply protocols.
+
+## Read sports updates
+
+Subscribe to `.Sports` once per connection. No subscription frame is required. The driver replies to lowercase `ping` with `pong`. A single connection can serve several local subscribers. Use the same `sports_event(text)?` decoder to replay a stored message offline.
+
+| Event | Identity | What the reader can rely on |
+| --- | --- | --- |
+| `.Sports(game)` | Numeric `game.game_id` | Expanded result with league, status, score and both flags. `SportsResult.decode` accepts this form only. |
+| `.SportsPatch(patch)` | Nonempty `patch.slug` | Partial update. Preserve the previous value when a flag is absent. A present `false` can clear it. |
+| `.SportsScore(score)` | `score.key` is `.Game(u64)` or `.Metadata(str)` | No slug. A nonempty league, score field and both flags are required. Status can be absent. Prefer the numeric game ID when both keys are present. |
+
+Check expanded results first, then slug patches. Keep the namespaces of the two score keys separate. The top-level `details.id` is never a substitute for either key. Store an opaque metadata ID verbatim, including leading zeros. On all three events, `details.live_state` keeps the source object in `raw_json`. For tennis, `tennis` exposes the two point strings, serving side and tiebreak flag. Points and server may be null at match end. Unknown serving sides retain the original string.
+
+The [sports specification](https://docs.polymarket.com/api-reference/wss/sports.md) requires a slug. The public socket also sent slugless tennis and cricket scores on 2026-12-28. Neither pinned client delivered those messages. The score variant is a Blood extension based on that observation. The server can change this undocumented format. Match all three variants when upgrading an exhaustive consumer. See [synthetic replays](../fixtures/sports_stream.json) for accepted and rejected examples.
 
 ## Track readiness and loss
 

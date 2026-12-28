@@ -379,5 +379,454 @@
       "finished_timestamp": "2026-03-04T20:01:02.123Z"
     },
     "expected": "patch|bos-sea|-|-|1772654462123"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "frame": {
+      "id": 81,
+      "gameId": 21,
+      "leagueAbbreviation": "utr",
+      "homeTeam": "North",
+      "awayTeam": "South",
+      "score": "5-4",
+      "period": "S1",
+      "live": true,
+      "ended": false,
+      "liveState": {
+        "sport": "tennis",
+        "tennis": {
+          "homePoints": "40",
+          "awayPoints": "30",
+          "serving": "home",
+          "tiebreak": false
+        }
+      }
+    },
+    "expected": "score|game:21|utr|5-4|true|false|tennis|-"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "frame": {
+      "id": 81,
+      "gameId": 21,
+      "leagueAbbreviation": "utr",
+      "homeTeam": "North",
+      "awayTeam": "South",
+      "score": "6-3, 6-4",
+      "period": "FT",
+      "live": false,
+      "ended": true,
+      "liveState": {
+        "sport": "tennis",
+        "tennis": {
+          "homePoints": null,
+          "awayPoints": null,
+          "serving": null,
+          "tiebreak": false
+        }
+      },
+      "finishedTimestamp": "2026-03-04T20:01:02.123456789Z"
+    },
+    "expected": "score|game:21|utr|6-3, 6-4|false|true|tennis|1772654462123"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "frame": {
+      "metadataGameId": "id0000048",
+      "leagueAbbreviation": "cricket",
+      "score": "153-150",
+      "period": "Live",
+      "live": true,
+      "ended": false
+    },
+    "expected": "score|metadata:id0000048|cricket|153-150|true|false|-|-"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "frame": {
+      "metadataGameId": "new/42",
+      "leagueAbbreviation": "new",
+      "score": "153-150",
+      "period": "Live",
+      "live": true,
+      "ended": false,
+      "liveState": {
+        "sport": "other",
+        "other": {
+          "quarter": 3
+        }
+      }
+    },
+    "expected": "score|metadata:new/42|new|153-150|true|false|other|-"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "frame": {
+      "id": 81,
+      "gameId": 21,
+      "leagueAbbreviation": "utr",
+      "homeTeam": "North",
+      "awayTeam": "South",
+      "score": "5-4",
+      "period": "S1",
+      "live": true,
+      "ended": false,
+      "liveState": {
+        "sport": "tennis",
+        "tennis": {
+          "serving": "neutral",
+          "tiebreak": true
+        }
+      },
+      "metadataGameId": "id0081"
+    },
+    "expected": "score|game:21|utr|5-4|true|false|tennis|-"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "frame": {
+      "id": 81,
+      "gameId": 21,
+      "leagueAbbreviation": "utr",
+      "homeTeam": "North",
+      "awayTeam": "South",
+      "score": "5-4",
+      "period": "S1",
+      "live": true,
+      "ended": false,
+      "liveState": {
+        "sport": "tennis",
+        "tennis": null
+      }
+    },
+    "expected": "score|game:21|utr|5-4|true|false|tennis|-"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "frame": {
+      "metadataGameId": "007",
+      "leagueAbbreviation": "cricket",
+      "score": "153-150",
+      "period": "Live",
+      "live": false,
+      "ended": true,
+      "liveState": null,
+      "status": "Finished"
+    },
+    "expected": "score|metadata:007|cricket|153-150|false|true|-|-"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "frame": {
+      "metadataGameId": "",
+      "leagueAbbreviation": "cricket",
+      "score": "153-150",
+      "period": "Live",
+      "live": true,
+      "ended": false
+    },
+    "expected": "drop"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "frame": {
+      "metadataGameId": 477,
+      "leagueAbbreviation": "cricket",
+      "score": "153-150",
+      "period": "Live",
+      "live": true,
+      "ended": false
+    },
+    "expected": "drop"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "frame": {
+      "metadataGameId": "id0000048",
+      "leagueAbbreviation": "cricket",
+      "period": "Live",
+      "live": true,
+      "ended": false
+    },
+    "expected": "drop"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "frame": {
+      "id": 81,
+      "gameId": 21,
+      "leagueAbbreviation": "utr",
+      "homeTeam": "North",
+      "awayTeam": "South",
+      "score": "5-4",
+      "period": "S1",
+      "ended": false,
+      "liveState": {
+        "sport": "tennis",
+        "tennis": {
+          "homePoints": "40",
+          "awayPoints": "30",
+          "serving": "home",
+          "tiebreak": false
+        }
+      }
+    },
+    "expected": "drop"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "frame": {
+      "id": 81,
+      "leagueAbbreviation": "utr",
+      "homeTeam": "North",
+      "awayTeam": "South",
+      "score": "5-4",
+      "period": "S1",
+      "live": true,
+      "ended": false,
+      "liveState": {
+        "sport": "tennis",
+        "tennis": {
+          "homePoints": "40",
+          "awayPoints": "30",
+          "serving": "home",
+          "tiebreak": false
+        }
+      }
+    },
+    "expected": "drop"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "frame": {
+      "id": 81,
+      "gameId": "21",
+      "leagueAbbreviation": "utr",
+      "homeTeam": "North",
+      "awayTeam": "South",
+      "score": "5-4",
+      "period": "S1",
+      "live": true,
+      "ended": false,
+      "liveState": {
+        "sport": "tennis",
+        "tennis": {
+          "homePoints": "40",
+          "awayPoints": "30",
+          "serving": "home",
+          "tiebreak": false
+        }
+      }
+    },
+    "expected": "drop"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "frame": {
+      "id": 81,
+      "gameId": 21,
+      "leagueAbbreviation": "utr",
+      "homeTeam": "North",
+      "awayTeam": "South",
+      "score": "5-4",
+      "period": "S1",
+      "live": true,
+      "ended": false,
+      "liveState": []
+    },
+    "expected": "drop"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "frame": {
+      "id": 81,
+      "gameId": 21,
+      "leagueAbbreviation": "utr",
+      "homeTeam": "North",
+      "awayTeam": "South",
+      "score": "5-4",
+      "period": "S1",
+      "live": true,
+      "ended": false,
+      "liveState": {
+        "sport": "tennis",
+        "tennis": 5
+      }
+    },
+    "expected": "drop"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "frame": {
+      "id": 81,
+      "gameId": 21,
+      "leagueAbbreviation": "utr",
+      "homeTeam": "North",
+      "awayTeam": "South",
+      "score": "5-4",
+      "period": "S1",
+      "live": true,
+      "ended": false,
+      "liveState": {
+        "sport": "tennis",
+        "tennis": {
+          "homePoints": 0
+        }
+      }
+    },
+    "expected": "drop"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "frame": {
+      "id": 81,
+      "gameId": 21,
+      "leagueAbbreviation": "utr",
+      "homeTeam": "North",
+      "awayTeam": "South",
+      "score": "5-4",
+      "period": "S1",
+      "live": true,
+      "ended": false,
+      "liveState": {
+        "sport": "tennis",
+        "tennis": {
+          "tiebreak": "true"
+        }
+      }
+    },
+    "expected": "drop"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "frame": {
+      "id": 81,
+      "gameId": 21,
+      "leagueAbbreviation": "utr",
+      "homeTeam": "North",
+      "awayTeam": "South",
+      "score": "5-4",
+      "period": "S1",
+      "live": true,
+      "ended": false,
+      "liveState": {
+        "sport": "tennis",
+        "tennis": {
+          "homePoints": "40",
+          "awayPoints": "30",
+          "serving": "home",
+          "tiebreak": false
+        }
+      },
+      "status": "LIVE"
+    },
+    "expected": "sport_result|21|-|-|utr|North|South|LIVE|true|false|5-4|S1|-|-|-"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "frame": {
+      "id": 81,
+      "gameId": 21,
+      "leagueAbbreviation": "utr",
+      "homeTeam": "North",
+      "awayTeam": "South",
+      "score": "5-4",
+      "period": "S1",
+      "live": true,
+      "ended": false,
+      "liveState": {
+        "sport": "tennis",
+        "tennis": {
+          "homePoints": "40",
+          "awayPoints": "30",
+          "serving": "home",
+          "tiebreak": false
+        }
+      },
+      "slug": "north-south"
+    },
+    "expected": "patch|north-south|5-4|-|-"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "frame": {
+      "id": 81,
+      "gameId": null,
+      "leagueAbbreviation": "utr",
+      "homeTeam": "North",
+      "awayTeam": "South",
+      "score": "5-4",
+      "period": "S1",
+      "live": true,
+      "ended": false,
+      "liveState": {
+        "sport": "tennis",
+        "tennis": {
+          "homePoints": "40",
+          "awayPoints": "30",
+          "serving": "home",
+          "tiebreak": false
+        }
+      }
+    },
+    "expected": "drop"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "frame": {
+      "id": 81,
+      "gameId": 21,
+      "leagueAbbreviation": "utr",
+      "homeTeam": "North",
+      "awayTeam": "South",
+      "score": "5-4",
+      "period": "S1",
+      "live": true,
+      "ended": null,
+      "liveState": {
+        "sport": "tennis",
+        "tennis": {
+          "homePoints": "40",
+          "awayPoints": "30",
+          "serving": "home",
+          "tiebreak": false
+        }
+      }
+    },
+    "expected": "drop"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "frame": {
+      "metadataGameId": "id0000048",
+      "leagueAbbreviation": "",
+      "score": "153-150",
+      "period": "Live",
+      "live": true,
+      "ended": false
+    },
+    "expected": "drop"
   }
 ]

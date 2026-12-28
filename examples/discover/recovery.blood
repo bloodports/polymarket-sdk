@@ -106,6 +106,7 @@ priv fn verify_topic(proxy: polymarket_native.PublicProxy, topic: polymarket.Top
                 .Ok(.Some(.Event { event: .Perps(data), .. })) if data.data is .Ticker(_) => std.sys.Stdio.eprintln("Received a perpetuals ticker"),
                 .Ok(.Some(.Event { event: .Sports(_), .. })) => std.sys.Stdio.eprintln("Received a sports event"),
                 .Ok(.Some(.Event { event: .SportsPatch(_), .. })) => std.sys.Stdio.eprintln("Received a sports patch"),
+                .Ok(.Some(.Event { event: .SportsScore(_), .. })) => std.sys.Stdio.eprintln("Received a sports score"),
                 .Ok(.None) => fail .Timeout("no public update in 14.5 seconds"),
                 .Err(err) => fail err.clone(),
                 _ => fail .Schema("expected a public ticker or sports event"),
