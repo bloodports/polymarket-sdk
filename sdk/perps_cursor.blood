@@ -1,0 +1,88 @@
+namespace polymarket
+
+/// A saved continuation, including the inclusive boundary identifiers.
+/// A cursor is local state. Never send this envelope to the venue.
+pub enum PerpsCursor {
+    Candles(CandleCursor), FundingHistory(PerpsRange), Trades(PerpsTradeCursor),
+}
+
+priv struct PerpsCursorFields { start: str, end: str, instrument: str, trades: str }
+priv fn perps_cursor_fields(format: CursorFormat) -> PerpsCursorFields {
+    PerpsCursorFields {
+        start: cursor_name(format, "startTimestamp", "start_timestamp"),
+        end: cursor_name(format, "endTimestamp", "end_timestamp"),
+        instrument: cursor_name(format, "instrumentId", "instrument_id"),
+        trades: cursor_name(format, "seenTradeIds", "seen_trade_ids"),
+    }
+}
+
+priv fn saved_interval(n: std.json.DocNode) -> CandleInterval fails { Error } {
+    let text = nonempty_string(n, "interval")?
+    let options: [CandleInterval; 8] = [.Second, .Minute, .FiveMinutes, .QuarterHour, .Hour, .FourHours, .Day, .Week]
+    for interval in options { if text == interval.wire() { return interval } }
+    fail .Pagination("unsupported cursor interval")
+}
+priv fn saved_range(n: std.json.DocNode, keys: PerpsCursorFields, format: CursorFormat) -> PerpsRange fails { Error } {
+    let start_ms = cursor_uint(n, keys.start, format)?
+    let end_ms = cursor_uint(n, keys.end, format)?
+    if start_ms > end_ms { fail .Pagination("inverted cursor window") }
+    PerpsRange { instrument_id: cursor_uint(n, keys.instrument, format)?, start_ms, end_ms }
+}
+priv fn saved_trades(n: std.json.DocNode, keys: PerpsCursorFields, format: CursorFormat) -> Vec<u64> fails { Error } {
+    let rows = field(n, keys.trades)?
+    let it = array(rows)?
+    let result: Vec<u64> = []
+    while it.next(rows) is .Some(row) {
+        result.push(portable_uint(unsigned_node(row)?, format)?)
+    }
+    result
+}
+
+priv fn perps_cursor(n: std.json.DocNode, format: CursorFormat) -> PerpsCursor fails { Error } {
+    let keys = perps_cursor_fields(format)
+    let kind = nonempty_string(n, "kind")?
+    let allowed: Vec<str> = ["kind", keys.start.clone(), keys.end.clone(), keys.instrument.clone()]
+    if kind == "perpsCandles" { allowed.push("interval") }
+    if kind == "perpsTrades" { allowed.push(keys.trades.clone()) }
+    cursor_fields(n, allowed)?
+    let window = saved_range(n, keys, format)?
+    match kind {
+        "perpsCandles" => .Candles(CandleCursor { window, interval: saved_interval(n)? }),
+        "perpsFundingHistory" => .FundingHistory(window),
+        "perpsTrades" => .Trades(PerpsTradeCursor { window, seen: saved_trades(n, keys, format)? }),
+        _ => fail .Pagination("cursor kind"),
+    }
+}
+pub fn PerpsCursor.parse(raw: str, format: CursorFormat = .TypeScript) -> PerpsCursor fails { Error } {
+    let text = cursor_text(raw)?
+    let doc = cursor_document(text)?
+    perps_cursor(doc.root(), format) catch { _ => fail .Pagination("invalid perpetuals cursor") }
+}
+
+priv fn saved_window(kind: str, r: PerpsRange, keys: PerpsCursorFields) -> str {
+    "\"kind\":\"$kind\",\"${keys.instrument}\":${r.instrument_id},\"${keys.start}\":${r.start_ms},\"${keys.end}\":${r.end_ms}"
+}
+priv fn perps_state(c: PerpsCursor, format: CursorFormat) -> str {
+    let keys = perps_cursor_fields(format)
+    match c {
+        .Candles(q) => {
+            let state = saved_window("perpsCandles", q.window, keys)
+            "{$state,\"interval\":\"${q.interval.wire()}\"}"
+        },
+        .FundingHistory(r) => {
+            let state = saved_window("perpsFundingHistory", r, keys)
+            "{$state}"
+        },
+        .Trades(q) => {
+            let state = saved_window("perpsTrades", q.window, keys)
+            "{$state,\"${keys.trades}\":${std.json.encode(q.seen)}}"
+        },
+    }
+}
+
+/// Encode only complete states that can be read back without narrowing.
+pub fn PerpsCursor.encode(c: PerpsCursor, format: CursorFormat = .TypeScript) -> str fails { Error } {
+    let raw = std.enc.base64_str(perps_state(c, format), .Standard)
+    let _ = PerpsCursor.parse(raw, format)?
+    raw
+}

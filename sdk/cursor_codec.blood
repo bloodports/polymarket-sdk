@@ -1,0 +1,36 @@
+namespace polymarket
+
+/// The two unified SDKs use different local continuation envelopes.
+@derive(Copy, Eq, Show)
+pub enum CursorFormat { TypeScript, Python }
+
+priv fn cursor_text(raw: str) -> str fails { Error } {
+    let bytes = std.enc.base64_decode_vec(raw, .Standard) catch { _ => fail .Pagination("invalid base64 cursor") }
+    std.bytes.to_str(bytes.view_of()) catch { _ => fail .Pagination("invalid cursor encoding") }
+}
+priv fn cursor_document(text: str) -> std.json.Doc fails { Error } {
+    std.json.Doc.parse_with(text, std.json.ParseOptions { surrogates: .Reject }) catch { _ => fail .Pagination("invalid cursor JSON") }
+}
+
+// A cursor is a saved query. Unknown fields can change its meaning. Refuse
+// ambiguous or mixed-format objects before they can alter the resumed read.
+priv fn cursor_fields(n: std.json.DocNode, allowed: Vec<str>) fails { Error } {
+    if !n.is_object() || n.len() > allowed.len() { fail .Pagination("cursor fields") }
+    let names: Vec<str> = []
+    let fields = n.fields()
+    while fields.next(n) is .Some(kv) {
+        let key = kv.key_str()
+        if !allowed.contains(key) || names.contains(key) { fail .Pagination("cursor fields") }
+        names.push(key)
+    }
+}
+priv fn portable_uint(value: u64, format: CursorFormat) -> u64 fails { Error } {
+    if format == .TypeScript && value > 9007199254740991 { fail .Pagination("unsafe cursor integer") }
+    value
+}
+priv fn cursor_uint(n: std.json.DocNode, field_name: str, format: CursorFormat) -> u64 fails { Error } {
+    portable_uint(wire_uint(n, field_name)?, format)?
+}
+priv fn cursor_name(format: CursorFormat, ts: str, py: str) -> str {
+    if format == .Python { py.clone() } else { ts.clone() }
+}

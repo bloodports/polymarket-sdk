@@ -1,0 +1,62 @@
+namespace polymarket
+
+test "perpetuals cursor codecs resume public history reads with every overlap ID" {
+    provide { HistoryInfo } {
+        let w = PerpsRange { instrument_id: 1, start_ms: 0, end_ms: 2000 }
+        let .Some(c) = perps_candles(CandleCursor { window: w, interval: .Second })?.next else { fail Error.Pagination("candle") }
+        let .Some(r) = perps_funding(w)?.next else { fail Error.Pagination("funding") }
+        let .Some(t) = perps_trades(PerpsTradeCursor { window: w })?.next else { fail Error.Pagination("trade") }
+        let trades = PerpsCursor.Trades(t.clone())
+        for format in [CursorFormat.TypeScript, CursorFormat.Python] {
+            let raw = PerpsCursor.Candles(c).encode(format)?
+            let .Candles(candle) = PerpsCursor.parse(raw, format)? else { fail Error.Pagination("candle type") }
+            assert candle == c && perps_candles(candle)?.next.is_none()
+            let rate = PerpsCursor.FundingHistory(r).encode(format)?
+            let .FundingHistory(window) = PerpsCursor.parse(rate, format)? else { fail Error.Pagination("funding type") }
+            assert window == r && perps_funding(window)?.next.is_none()
+            let .Trades(page) = PerpsCursor.parse(trades.encode(format)?, format)? else { fail Error.Pagination("trade type") }
+            assert page.window == t.window && page.seen == t.seen
+            let second = perps_trades(page)?
+            assert second.items.len() == 1 && second.items[0].id == 9
+            assert second.next is .Some(q) && q.seen.len() == 2 && perps_trades(q)?.items.is_empty()
+        }
+        assert (try PerpsCursor.parse(trades.encode(.Python)?)) is .Err(.Pagination(_))
+    }
+}
+
+test "perpetuals cursor codecs retain exact overlap keys and refuse unsafe TypeScript integers" (seed: u64) {
+    let n = seed % 9007199254740992
+    let range = PerpsRange { instrument_id: n, start_ms: n, end_ms: 9007199254740991 }
+    let intervals: [CandleInterval; 8] = [.Second, .Minute, .FiveMinutes, .QuarterHour, .Hour, .FourHours, .Day, .Week]
+    for interval in intervals {
+        let q = CandleCursor { window: range, interval }
+        assert PerpsCursor.parse(PerpsCursor.Candles(q).encode()?)? is .Candles(got) && got == q
+    }
+    let trade = PerpsCursor.Trades(PerpsTradeCursor { window: range, seen: [seed, std.u64.MAX] })
+    assert (try trade.encode()) is .Err(.Pagination(_))
+    let state = PerpsCursor.parse(trade.encode(.Python)?, .Python)?
+    assert state is .Trades(q) && q.seen[0] == seed && q.seen[1] == std.u64.MAX
+    let bad = PerpsCursor.FundingHistory(PerpsRange { instrument_id: 0, start_ms: n + 1, end_ms: n })
+    assert (try bad.encode()) is .Err(.Pagination(_))
+}
+
+test "perpetuals cursor codecs reject invalid UTF-8 mixed shapes and ambiguous fields" {
+    for raw in ["?", "/w==", "AA==", "", "e30="] {
+        assert (try PerpsCursor.parse(raw)) is .Err(.Pagination(_))
+    }
+    for text in [
+        "null", "[]", "{", r#"{"kind":"\ud800"}"#,
+        r#"{"kind":"other","instrumentId":1,"startTimestamp":1,"endTimestamp":1}"#,
+        r#"{"kind":"perpsCandles","instrumentId":1,"startTimestamp":1,"endTimestamp":2,"interval":"1ms"}"#,
+        r#"{"kind":"perpsTrades","instrumentId":1,"startTimestamp":1,"endTimestamp":2,"seenTradeIds":[true]}"#,
+        r#"{"kind":"perpsTrades","instrumentId":1,"startTimestamp":1,"endTimestamp":2,"seenTradeIds":null}"#,
+        r#"{"kind":"perpsFundingHistory","instrumentId":"1","startTimestamp":1,"endTimestamp":2}"#,
+        r#"{"kind":"perpsFundingHistory","instrumentId":1,"startTimestamp":true,"endTimestamp":2}"#,
+        r#"{"kind":"perpsFundingHistory","instrumentId":1,"startTimestamp":2,"endTimestamp":1}"#,
+        r#"{"kind":"perpsFundingHistory","instrumentId":1,"start_timestamp":1,"endTimestamp":2}"#,
+        r#"{"kind":"perpsFundingHistory","instrumentId":1,"startTimestamp":0,"startTimestamp":1}"#,
+        r#"{"kind":"perpsFundingHistory","instrumentId":1,"startTimestamp":0,"endTimestamp":1,"cursor":"a"}"#,
+    ] {
+        assert (try PerpsCursor.parse(std.enc.base64_str(text, .Standard))) is .Err(.Pagination(_))
+    }
+}
