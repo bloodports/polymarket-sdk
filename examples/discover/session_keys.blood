@@ -32,7 +32,10 @@ priv fn act(op: str, p: std.json.DocNode, w: polymarket.Wallet) -> str needs {
         }
     }
     let result = polymarket.authorize_session_key(c, w, grant)?
-    "${project(result.key)} ${result.receipt.hash}"
+    let .Relayed(id) = result.transaction.id else { fail .Schema("session transaction") }
+    let hash = discover.replay.need(result.transaction.hash.clone())?
+    if hash != result.receipt.hash { fail .Schema("session receipt") }
+    "${project(result.key)} $id $hash"
 }
 
 priv fn run_case(row: std.json.DocNode, op: str) -> str needs { std.sys.Clock } fails { polymarket.Error } {

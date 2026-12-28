@@ -135,6 +135,7 @@ pub fn authorize_session_key(c: Contracts, owner: Wallet, grant: SessionGrant, p
     let expected = SessionKey { address: grant.address.clone(), valid_until_s: seconds_now()? + 15534000, scopes: grant.scopes.clone() }
     let transaction = change_session(c, owner, expected, grant.idempotency_key, false)?
     let receipt = wait_for_relay(transaction, policy)?
+    transaction.hash = .Some(receipt.hash.clone())
     let .Some(key) = wait_registry(owner, expected, false, policy)? else { fail .Schema("session grant") }
     AuthorizedSession { key: key.clone(), transaction, receipt }
 }

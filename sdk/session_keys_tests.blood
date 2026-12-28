@@ -39,6 +39,7 @@ test "session authorization checks transaction then reordered scopes expiry and 
         let a = authorize_session_key(c, w, demo_grant()?, p)?
         assert a.key.address == demo_account(10)? && a.key.scopes[0] == .CombosRfq
         assert a.key.valid_until_s == 1715534000 && a.receipt.hash == BUILDER_A
+        assert a.transaction.id is .Relayed("r/1") && a.transaction.hash == .Some(a.receipt.hash.clone())
         revoke_session_key(c, w, a.key.address, .None, p)?
         assert fetch_session_keys(w)?.is_empty()
     }

@@ -52,7 +52,7 @@ async function act(s, row) {
     case "fetchSessionKeys": return (await s.fetchSessionKeys()).map(projectKey).join(" ") || "none"
     case "authorizeSessionKey": {
       const result = await s.authorizeSessionKey(p)
-      return [projectKey(result.sessionKey), result.transaction.transactionHash].join(" ")
+      return [projectKey(result.sessionKey), result.transaction.transactionId, result.transaction.transactionHash].join(" ")
     }
     case "revokeSessionKey": await s.revokeSessionKey(p); return "revoked"
     default: throw Error("unknown workflow")

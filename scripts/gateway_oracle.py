@@ -67,7 +67,7 @@ async def dispatch(s, row):
         return " ".join(map(project_key, await s.fetch_session_keys())) or "none"
     if op == "authorizeSessionKey":
         result = await s.authorize_session_key(**p)
-        return f"{project_key(result.session_key)} {result.transaction.transaction_hash}"
+        return f"{project_key(result.session_key)} {result.transaction.transaction_id} {result.transaction.transaction_hash}"
     if op == "revokeSessionKey":
         await s.revoke_session_key(**p)
         return "revoked"
