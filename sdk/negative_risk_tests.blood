@@ -35,3 +35,24 @@ test "negative risk convert and horizontal operations agree with TypeScript ABI"
         assert WalletStats.submitted() == 3
     }
 }
+
+test "wallet free router encoders include Other and reject zero or out of range values" (seed: u64) {
+    provide { BloodKeccak } {
+        let c = Contracts.polygon()?
+        let e = NegativeRiskEvent.parse("${NEG_EVENT}000000")?
+        let n = Units.parse("${seed % 999999 + 1}")?
+        let i = seed % 4
+        let key = e.condition(i)?
+        let q = NegativeRiskOperation { condition: key, amount: n }
+        let call = Call.convert(c, e, i, n)?
+        assert call.to == c.protocol_v2_router
+        assert call.data == prepare_convert(c, demo_wallet()?, q)?.calls[0].data
+        assert Call.horizontal(c, e, .Split, n)?.data == prepare_horizontal_split(c, demo_wallet()?, q)?.calls[0].data
+        assert Call.horizontal(c, e, .Merge, n)?.data == prepare_horizontal_merge(c, demo_wallet()?, q)?.calls[0].data
+        let zero = Units.parse("0")?
+        assert (try Call.convert(c, e, i, zero)).is_err()
+        assert (try Call.convert(c, e, e.arity() + 1, n)).is_err()
+        assert (try Call.horizontal(c, e, .Split, zero)).is_err()
+        assert (try Call.horizontal(c, e, .Merge, zero)).is_err()
+    }
+}

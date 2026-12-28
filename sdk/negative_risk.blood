@@ -37,19 +37,39 @@ pub fn ConditionId.negative_risk(c: ConditionId) -> NegativeRiskCondition fails 
 pub struct NegativeRiskOperation {
     pub condition: ConditionId, pub amount: Units, pub metadata: Option<str> = .None,
 }
+priv fn event_word(event: NegativeRiskEvent) -> str {
+    "${event.id[2..60]}000000"
+}
+
+/// Encode a router conversion without constructing a wallet or transaction.
+/// The event arity is also the index of the final Other condition.
+pub fn Call.convert(c: Contracts, event: NegativeRiskEvent, index: u64, amount: Units) -> Call needs { EthereumHash } fails { Error } {
+    if index > event.arity() { fail .Invalid("negative risk index exceeds Other") }
+    if amount.is_zero() { fail .Invalid("positive amount required") }
+    let args = "${event_word(event)}${word_u64(index)}${word(amount.value)}"
+    encode_call(c.protocol_v2_router, "convert(bytes29,uint16,uint256)", args)
+}
+
+/// Encode an event-wide split or merge, including Other. Amount is per condition.
+pub fn Call.horizontal(c: Contracts, event: NegativeRiskEvent, action: PairAction, amount: Units) -> Call needs { EthereumHash } fails { Error } {
+    if amount.is_zero() { fail .Invalid("positive amount required") }
+    let args = "${event_word(event)}${word(amount.value)}"
+    let sig = match action {
+        .Split => "horizontalSplit(bytes29,uint256)",
+        .Merge => "horizontalMerge(bytes29,uint256)",
+    }
+    encode_call(c.protocol_v2_router, sig, args)
+}
+
 @derive(Copy, Eq)
 priv enum RiskAction { Convert, Split, Merge }
 priv fn risk_transaction(c: Contracts, wallet: Wallet, q: NegativeRiskOperation, action: RiskAction) -> Transaction needs { EthereumHash } fails { Error } {
     let key = q.condition.negative_risk()?
-    if q.amount.is_zero() { fail .Invalid("positive amount required") }
     let event = key.event.text()
-    let prefix = "${event[2..60]}000000"
-    let amount = word(q.amount.value)
-    let target = c.protocol_v2_router.clone()
     let call = match action {
-        .Convert => encode_call(target, "convert(bytes29,uint16,uint256)", "$prefix${word_u64(key.index)}$amount"),
-        .Split => encode_call(target, "horizontalSplit(bytes29,uint256)", "$prefix$amount"),
-        .Merge => encode_call(target, "horizontalMerge(bytes29,uint256)", "$prefix$amount"),
+        .Convert => Call.convert(c, key.event, key.index, q.amount)?,
+        .Split => Call.horizontal(c, key.event, .Split, q.amount)?,
+        .Merge => Call.horizontal(c, key.event, .Merge, q.amount)?,
     }
     let label = match action {
         .Convert => "Convert ${q.amount.text()} for condition ${key.event.condition(key.index)?.text()}",
