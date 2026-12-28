@@ -33,6 +33,9 @@ pub fn project(mode: str) -> arrow.RecordBatch needs { std.sys.Fs } fails { std.
     if mode == "gamma-series" && sample("listSeries")? is .Series(v) {
         return polymarket_frames.to_arrow<polymarket.Series>([v])?
     }
+    if mode == "gamma-search" && sample("search")? is .Results(v) {
+        return polymarket_frames.to_arrow<polymarket.Results>([v])?
+    }
     fail polymarket.Error.Invalid("catalog table")
 }
 
@@ -95,5 +98,15 @@ test "series frames distinguish omitted collections from empty ones" {
         let joined = polymarket_frames.to_arrow<polymarket.Series>([s])?
         assert joined.column_by_name("collections") is .Some(.List(_))
         assert joined.column_by_name("events") is .Some(.List(_))
+    }
+}
+
+test "search frames keep the events, tags and profiles of one result together" {
+    provide { std.sys.Host } {
+        let table = project("gamma-search")?
+        assert table.num_rows() == 1 && table.num_columns() == 3
+        assert table.column_by_name("profiles") is .Some(.List(_))
+        assert table.column_by_name("tags") is .Some(.List(_))
+        assert table.column_by_name("events") is .Some(.List(_))
     }
 }

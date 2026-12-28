@@ -1,0 +1,59 @@
+namespace polymarket_frames
+
+priv fn gamma_search_tag(v: polymarket.Tag) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("id", .Text(v.id.clone()))?
+    r.add("label", text_cell(v.label))?
+    r.add("slug", text_cell(v.slug))?
+    r.add("event_count", index_cell(v.event_count)?)?
+    r
+}
+
+priv fn gamma_profile(v: polymarket.Profile) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("id", text_cell(v.id))?
+    r.add("name", text_cell(v.name))?
+    r.add("user", index_cell(v.user_id)?)?
+    r.add("referral", text_cell(v.referral))?
+    r.add("created_by", index_cell(v.created_by)?)?
+    r.add("updated_by", index_cell(v.updated_by)?)?
+    r.add("created_at", optional_date_time(v.created_at)?)?
+    r.add("updated_at", optional_date_time(v.updated_at)?)?
+    r.add("utm_source", text_cell(v.utm_source))?
+    r.add("utm_medium", text_cell(v.utm_medium))?
+    r.add("utm_campaign", text_cell(v.utm_campaign))?
+    r.add("utm_content", text_cell(v.utm_content))?
+    r.add("utm_term", text_cell(v.utm_term))?
+    r.add("wallet_activated", yes_no(v.wallet_activated))?
+    r.add("pseudonym", text_cell(v.pseudonym))?
+    r.add("display_username_public", yes_no(v.display_username_public))?
+    r.add("profile_image", text_cell(v.image))?
+    r.add("bio", text_cell(v.bio))?
+    r.add("wallet", text_cell(v.proxy_wallet))?
+    r.add("profile_image_optimized", optimized_cell(v.optimized_image)?)?
+    r.add("is_close_only", yes_no(v.is_close_only))?
+    r.add("is_cert_req", yes_no(v.certification_required))?
+    r.add("cert_req_date", optional_date_time(v.certification_date)?)?
+    r.add("discord_username", text_cell(v.discord))?
+    r.add("x_username", text_cell(v.x_username))?
+    r.add("verified_badge", yes_no(v.verified))?
+    r.add("dub_partner_id", text_cell(v.partner_id))?
+    r.add("terms_accepted_at", optional_date_time(v.terms_accepted)?)?
+    r.add("view_only_acknowledged_at", optional_date_time(v.acknowledged)?)?
+    r.add("is_referral_restricted", yes_no(v.referral_restricted))?
+    r
+}
+
+priv fn gamma_search_results(v: polymarket.Results) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("events", struct_cells(v.events, { item => try gamma_event(item) })?)?
+    r.add("tags", struct_cells(v.tags, { item => try gamma_search_tag(item) })?)?
+    r.add("profiles", struct_cells(v.profiles, { item => try gamma_profile(item) })?)?
+    r
+}
+
+impl FrameModel for polymarket.Results {
+    fn arrow_batch(rows: [polymarket.Results], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
+        try project_rows(rows, end, { item => try gamma_search_results(item) })
+    }
+}
