@@ -17,3 +17,24 @@ Use `BuilderTrades.pages()`, `ComboUser.position_pages(filter)` or `ComboUser.ac
 - The watermark filters use epoch seconds and include both endpoints. Blood follows Python's last supported second of 9999 in query 26. The two optional response clocks ending in `_us` preserve the server's microseconds.
 - Builder match times accept seconds, milliseconds, microseconds and calendar timestamps. Creation and update dates use milliseconds for numeric inputs. Calendar strings retain up to nine fractional digits within the signed nanosecond range.
 - Blood keeps a single asset ID and refuses conflicting aliases. `ComboActivity.action()` and `ComboStatus.parse()` leave unfamiliar wire values available for logging or a later decoder.
+
+## Rewards and earnings
+
+The [reward queries](../fixtures/reward_queries.json) run through the public and authenticated client factories. Blood uses the native HTTP adapters over a closed stub. The fixtures use a synthetic EOA and compare the signature after `#` for every authenticated request. The [account samples](../fixtures/account.json) also exercise a deposit wallet. Numbers in the sample column refer to these rows or to the [public depth entries](../fixtures/depth.json).
+
+| Method | Sample | Query rows | Checks |
+| --- | --- | ---: | --- |
+| `fetchCurrentRebates` | Depth 4–5 | 1–6 | Null response, calendar validation, nonzero maker |
+| `fetchOrderScoring` | Account 11 | 7–11 | Escaped ID, empty ID and boolean |
+| `fetchOrdersScoring` | Account 12 | 12–17 | POST body escaping, ID membership and scores |
+| `fetchRewardPercentages` | Account 13 | 18–22 | Condition keys and percentages |
+| `fetchTotalEarningsForUserForDay` | Account 15 | 23–28 | Calendar, sponsored true and false, optional TypeScript cursor |
+| `listCurrentRewards` | Depth 1 | 29–33 | Daily rates and sponsor count |
+| `listMarketRewards` | Depth 2 | 34–38 | Condition, token prices, reward configuration |
+| `listRewardMarkets` | Depth 3 | 39–46 | Repeated filters, defaults, bounds, sort, invalid selectors |
+| `listUserEarningsAndMarketsConfig` | Account 16 | 47–51 | Competition, ordering, position, page size and earnings |
+| `listUserEarningsForDay` | Account 14 | 52–56 | UTC date, asset, maker and amount |
+
+All five paginated methods compare the resumed request. Use `Rewards.pages`, `RewardFilter.pages`, `daily_earning_pages` or `EarningsFilter.pages`. The total-earnings request accepts an optional cursor as in TypeScript and returns a list without a next cursor. Directory range bounds follow the service's minimum-exclusive and maximum-inclusive convention. A zero bound disables the filter.
+
+The [field comparison](../scripts/account_fields.py) populates all 96 structured result fields, including attached token and reward schedules. Scalar and dictionary returns have dedicated projections. Both scoring routes also exercise the [signed request policy](../fixtures/read_policy.json) in cases 33–50. The [difference ledger](parity.md#reading-the-comparison-results) records validation choices where one or both references disagree.

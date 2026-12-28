@@ -281,12 +281,34 @@ def portfolio_review():
     return review_queries("portfolio_queries", actions, actions)
 
 
+def rewards_review():
+    public = {"listCurrentRewards", "listMarketRewards", "listRewardMarkets", "fetchCurrentRebates"}
+    signed = {"fetchOrderScoring", "fetchOrdersScoring", "fetchRewardPercentages",
+              "listUserEarningsForDay", "fetchTotalEarningsForUserForDay", "listUserEarningsAndMarketsConfig"}
+    actions = public | signed
+    samples = {row["operation"] for suite in ("depth", "account") for row in read_cases(suite)}
+    if actions - samples:
+        fail(f"Missing direct incentive result checks: {sorted(actions - samples)}")
+    for row in read_cases("reward_queries"):
+        if row["expected"].startswith("/"):
+            for target in row["expected"].split():
+                if ("#" in target) != (row["operation"] in signed):
+                    fail(f"Unexpected authentication for {target.split('#')[0]}")
+    for op in ("fetchOrderScoring", "fetchOrdersScoring"):
+        options = {r["expected"] for r in read_cases("read_policy") if r["operation"] == op}
+        required = {"cancelled 0 0", "cancelled 1 0", "ok 3 2", "timeout 1 0", "limited 0 2 2"}
+        if required - options:
+            fail(f"Missing authenticated option comparisons for {op}")
+    return review_queries("reward_queries", actions, {op for op in actions if op.startswith("list")})
+
+
 def check_model_evidence():
     fields = json.loads((ROOT / "docs/typescript-fields.json").read_text())
     for keys, suites in (
         (discovery_review(), ("gamma-fields", "combo-pending")),
         (market_review(), ("data-fields",)),
         (portfolio_review(), ("portfolio-fields",)),
+        (rewards_review(), ("reward-fields",)),
     ):
         expected = {(key.split("/")[1], leaf) for key in keys for leaf in result_leaves(fields[key])}
         values = set()
@@ -300,7 +322,7 @@ def check_model_evidence():
 
 
 def check_reviews():
-    reviews = {**discovery_review(), **market_review(), **portfolio_review()}
+    reviews = {**discovery_review(), **market_review(), **portfolio_review(), **rewards_review()}
     with (ROOT / "docs/methods.csv").open() as source:
         for row in csv.DictReader(source):
             name = row["group"] + "/" + (row["typescript"] or row["python"])
