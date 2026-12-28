@@ -12,7 +12,7 @@ test "events expose live sports state relationships and lossless metadata" {
     assert open_interest.text() == "7.8100"
     let .Some(optimized_image) = event.display.optimized_image else { fail Error.Schema("optimized_image") }
     assert optimized_image.optimized == .Some("img")
-    assert event.trading.neg_risk_fee_bips == .Some(30)
+    assert event.trading.neg_risk_fee_bips == .Some(Decimal.parse("30")?)
     assert event.resolution.automatically_resolved == .Some(true)
     let .Some(estimated_value) = event.estimation.estimated_value else { fail Error.Schema("estimated_value") }
     assert estimated_value.text() == "-1.10"
@@ -38,4 +38,12 @@ test "event optional objects preserve absence and validate presence" {
     for bad in [r#"{"events":[{"id":"1","eventMetadata":3}]}"#, r#"{"events":[{"id":"2","teams":{}}]}"#, r#"{"events":[{"id":"3","externalPartners":[{}]}]}"#] {
         assert (try parse_events(bad)).is_err()
     }
+}
+
+test "Gamma event negative-risk fees retain fractions of a basis point" {
+    let events = parse_events(r#"{"events":[{"id":"7","negRiskFeeBips":1.06250001},{"id":"8","negRiskFeeBips":2.5e-2},{"id":"9"}]}"#)?
+    assert events.items[0].trading.neg_risk_fee_bips == .Some(Decimal.parse("1.06250001")?)
+    assert events.items[1].trading.neg_risk_fee_bips == .Some(Decimal.parse("0.025")?)
+    assert events.items[2].trading.neg_risk_fee_bips.is_none()
+    assert (try parse_events(r#"{"events":[{"id":"7","negRiskFeeBips":"infinite"}]}"#)) is .Err(.Schema(_))
 }
