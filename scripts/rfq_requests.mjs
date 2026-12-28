@@ -46,7 +46,7 @@ async function run(row) {
       assert.deepEqual(JSON.parse(body), JSON.parse(step.body))
       assert.equal(req.headers.get("poly_builder_signature"), mac("builder", message))
     } else assert.equal(req.headers.get("poly_builder_api_key"), null)
-    return Response.json(step.response)
+    return Response.json(step.response, { status: step.status ?? 200 })
   }
   const c = createPublicClient({ fetch, apiKey })
   const s = await c.beginAuthentication({ wallet: address, credentials: creds }, signer).then(authenticateWith(signer))
@@ -54,26 +54,29 @@ async function run(row) {
     const p = row.params
     switch (row.operation) {
       case "requestComboQuote": {
-        const { quote: q, reason } = await s.requestComboQuote(p)
-        return q ? [q.rfqId, q.quoteId, q.direction, q.blendedPrice, q.totalRequired, q.netReceive ?? "-"] : [reason]
+        const { rfqId, quote: q, reason } = await s.requestComboQuote(p)
+        return q ? [rfqId, q.rfqId, q.quoteId, q.direction, q.builderCode, q.expiresAt, q.positionId,
+          q.makerAmount, q.takerAmount, q.blendedPrice, q.totalRequired, q.netReceive ?? "-"] : [rfqId, reason]
       }
       case "acceptComboQuote": {
         const { quote } = await s.requestComboQuote(p)
         const a = await s.acceptComboQuote(quote)
-        return [a.status, a.rfqId, a.takerOrderHash ?? a.reason]
+        return [a.status, a.rfqId, a.takerOrderHash ?? "-", a.reason ?? "-", a.error?.code ?? "-", a.error?.message ?? "-"]
       }
       case "fetch_rfq_status": {
         const v = await fetchRfqStatus(s, p)
-        return [v.rfqId, v.status, v.txHash ?? v.takerOrderHash]
+        return [v.rfqId, v.status, v.txHash ?? "-", v.takerOrderHash ?? "-", v.error?.code ?? "-", v.error?.message ?? "-"]
       }
       case "waitForComboFill": {
-        const r = await s.waitForComboFill({ ...p, pollingIntervalMs: 1 })
-        return [r.rfqId, r.status, r.txHash ?? r.error.code]
+        const r = await s.waitForComboFill(p)
+        return [r.rfqId, r.status, r.txHash ?? "-", r.error?.code ?? "-", r.error?.message ?? "-"]
       }
       default: throw Error("unknown RFQ action")
     }
   } catch (e) {
     if (row.invalid && e.name === "UnexpectedResponseError") return ["schema"]
+    if (row.rejection === "input" && e.name === "UserInputError") return ["input"]
+    if (row.rejection === "rejected" && e.name === "RfqRequestRejectedError") return ["rejected", e.status, e.code]
     throw e
   } finally {
     await s.closeSubscriptions()

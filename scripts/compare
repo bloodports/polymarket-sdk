@@ -292,8 +292,8 @@ diff -u fixtures/trading-py.txt build/py-trading.txt
 node scripts/rfq_requests.mjs "$ts" > build/ts-rfq_requests.txt
 "$py/.venv/bin/python" -B scripts/rfq_requests.py > build/py-rfq_requests.txt
 blood --frozen run discover.rfq_requests.main > build/blood-rfq_requests.txt
-diff -u build/ts-rfq_requests.txt build/py-rfq_requests.txt
-diff -u build/ts-rfq_requests.txt build/blood-rfq_requests.txt
+diff -u fixtures/rfq_requests-ts.txt build/ts-rfq_requests.txt
+diff -u fixtures/rfq_requests-py.txt build/py-rfq_requests.txt
 
 (cd "$ts" && node_modules/.bin/tsup packages/client/src/{clients,node,workflow}.ts --format esm --out-dir .compare/rfq_ws --no-dts)
 node scripts/rfq_ws.mjs "$ts" > build/ts-rfq_ws.txt

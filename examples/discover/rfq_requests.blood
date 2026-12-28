@@ -1,14 +1,16 @@
 namespace discover.rfq_requests
 
 priv const ROOT: str = "https://combos-rfq-gateway-builder.polymarket.com"
-priv struct Step { path: str, body: str, response: str }
+priv struct Step { status: u16, path: str, body: str, response: str }
 priv fn parse_steps(row: std.json.DocNode) -> Vec<Step> fails { polymarket.Error } {
     let steps: Vec<Step> = []
     let requests = discover.replay.need(row.get("requests"))?
     let it = requests.elems()
     while it.next(requests) is .Some(q) {
         let body = if q.get("body").is_some() { discover.replay.read(q, "body")? } else { "" }
-        steps.push(Step { path: discover.replay.read(q, "path")?, body, response: discover.replay.raw(q, "response")? })
+        let status: u64 = if q.get("status").is_some() { discover.replay.number(q, "status")? } else { 200 }
+        if status > 599 || status < 100 { fail .Schema("reply status") }
+        steps.push(Step { status: status.to_u16(), path: discover.replay.read(q, "path")?, body, response: discover.replay.raw(q, "response")? })
     }
     steps
 }
@@ -24,7 +26,7 @@ priv layer Sequence(keys: polymarket.Credentials, steps: Vec<Step>): polymarket.
         let verb = if step.body.is_empty() { "GET" } else { "POST" }
         if payload != "$timestamp_s$verb${step.path}${step.body}" { fail .Signing }
         http.ClientStubCtrl.clear_routes()
-        http.ClientStubCtrl.on(method, .Url("$ROOT${step.path}"), 200, step.response)
+        http.ClientStubCtrl.on(method, .Url("$ROOT${step.path}"), step.status, step.response)
         polymarket.Authorization {
             address: polymarket.Address.parse(discover.offline_wallet.ADDRESS)?, api_key: keys.key.clone(),
             passphrase: keys.passphrase.clone(), signature: keys.hmac(payload)?,
@@ -54,46 +56,49 @@ priv fn check_requests(steps: Vec<Step>, keys: polymarket.Credentials, builder: 
 }
 
 priv fn quote_input(p: std.json.DocNode) -> polymarket.ComboRequest fails { polymarket.Error } {
-    let legs: Vec<polymarket.AssetId> = []
+    let legs: Vec<str> = []
     let values = discover.replay.need(p.get("legPositionIds"))?
     let it = values.elems()
-    while it.next(values) is .Some(n) { legs.push(polymarket.AssetId.parse(discover.replay.need(n.as_str())?)?) }
-    let intent: polymarket.ComboIntent = if discover.replay.read(p, "direction")? == "BUY" {
-        .Buy(polymarket.Decimal.parse(discover.replay.read(p, "amount")?)?)
-    } else {
-        .Sell(polymarket.Decimal.parse(discover.replay.read(p, "size")?)?)
+    while it.next(values) is .Some(n) { legs.push(discover.replay.need(n.as_str())?) }
+    let intent: polymarket.ComboIntent = match discover.replay.read(p, "direction")? {
+        "BUY" => .Buy(polymarket.Decimal.parse(discover.replay.read(p, "amount")?)?),
+        "SELL" => .Sell(polymarket.Decimal.parse(discover.replay.read(p, "size")?)?),
+        _ => fail .Invalid("direction"),
     }
-    polymarket.ComboRequest { legs, intent }
+    let side: polymarket.BinaryOutcome = if p.get("side").is_some() && discover.replay.read(p, "side")? == "NO" { .No } else { .Yes }
+    polymarket.ComboRequest.from_legs(legs, intent, side)?
+}
+priv fn problem(error: Option<polymarket.RfqProblem>) -> str {
+    match error { .None => "- -", .Some(e) => "${e.code} ${e.message}" }
 }
 priv fn act(op: str, p: std.json.DocNode, w: polymarket.Wallet) -> str needs { polymarket.RfqRequester, polymarket.RfqAcceptance, polymarket.RfqStatusReader, polymarket.TypedSigner, polymarket.EthereumHash, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { polymarket.Error } {
     if op == "fetch_rfq_status" {
         let s = polymarket.fetch_rfq_status(w, discover.replay.read(p, "rfqId")?)?
-        return match s.state {
-            .Executing => "${s.id} EXECUTING ${discover.replay.need(s.taker_order_hash)?}",
-            .Filled => "${s.id} FILLED ${discover.replay.need(s.transaction_hash)?}",
-            _ => fail .Schema("unexpected status"),
-        }
+        return "${s.id} ${s.state.wire()} ${s.transaction_hash ?? "-"} ${s.taker_order_hash ?? "-"} ${problem(s.error)}"
     }
     if op == "waitForComboFill" {
-        return match polymarket.wait_for_combo_fill(w, discover.replay.read(p, "rfqId")?, 30000, 1)? {
-            .Filled { id, hash } => "$id FILLED $hash",
-            .Failed(s) => "${s.id} FAILED ${discover.replay.need(s.error)?.code}",
+        let timeout: u64 = if p.get("timeoutMs").is_some() { discover.replay.number(p, "timeoutMs")? } else { 30000 }
+        let interval = discover.replay.number(p, "pollingIntervalMs")?
+        return match polymarket.wait_for_combo_fill(w, discover.replay.read(p, "rfqId")?, timeout, interval)? {
+            .Filled { id, hash } => "$id FILLED $hash - -",
+            .Failed(s) => "${s.id} ${s.state.wire()} - ${problem(s.error)}",
         }
     }
     let q = match polymarket.request_combo_quote(w, quote_input(p)?)? {
         .Ready(v) => v,
-        .Unavailable { reason: .NoQuotes, .. } => return "NO_QUOTES",
-        .Unavailable { reason: .SizeTooLarge, .. } => return "SIZE_TOO_LARGE",
+        .Unavailable { rfq_id, reason: .NoQuotes } => return "$rfq_id NO_QUOTES",
+        .Unavailable { rfq_id, reason: .SizeTooLarge } => return "$rfq_id SIZE_TOO_LARGE",
     }
     if op == "requestComboQuote" {
         let net = match q.net_receive { .Some(v) => v.normalized(), .None => "-" }
-        return "${q.rfq_id} ${q.quote_id} ${q.direction.wire()} ${q.blended_price.normalized()} ${q.total_required.normalized()} $net"
+        let fields = "${q.rfq_id} ${q.rfq_id} ${q.quote_id} ${q.direction.wire()} ${q.builder.text()} ${q.expires_at_ms}"
+        fields.push(" ${q.position_id.text()} ${q.maker_amount.normalized()} ${q.taker_amount.normalized()}")
+        return "$fields ${q.blended_price.normalized()} ${q.total_required.normalized()} $net"
     }
     if op != "acceptComboQuote" { fail .Invalid("RFQ action") }
     match polymarket.accept_combo_quote(polymarket.Contracts.polygon()?, w, q)? {
-        .Executing { id, taker_order_hash } => "executing $id ${discover.replay.need(taker_order_hash)?}",
-        .Failed { id, reason: .MakerDeclined, .. } => "failed $id MAKER_DECLINED",
-        _ => fail .Schema("unexpected acceptance"),
+        .Executing { id, taker_order_hash } => "executing $id ${taker_order_hash ?? "-"} - - -",
+        .Failed { id, reason, error } => "failed $id - ${reason.wire()} ${problem(error)}",
     }
 }
 
@@ -115,6 +120,8 @@ priv fn run_case(row: std.json.DocNode, op: str) -> str needs { std.sys.Clock } 
     } {
         let p = discover.replay.need(row.get("params"))?
         let result = act(op, p, w) catch {
+            polymarket.Error.Invalid(_) | polymarket.Error.Precision => "input",
+            polymarket.Error.RfqRejected { status, code } => "rejected $status $code",
             polymarket.Error.Schema(_) => {
                 if row.get("invalid").is_none() { fail .Schema("unexpected RFQ rejection") }
                 "schema"

@@ -10,7 +10,8 @@ from unittest.mock import patch
 import httpx
 from polymarket.auth import BuilderApiKey
 from polymarket.clients.async_secure import AsyncSecureClient
-from polymarket.errors import UnexpectedResponseError
+from polymarket.errors import UnexpectedResponseError, UserInputError
+from polymarket.rfq import RfqRequestRejectedError
 from polymarket.models.clob.api_key import ApiKeyCreds
 
 ADDRESS = "0x" + "0" * 39 + "1"
@@ -24,6 +25,14 @@ def mac(key, value):
     return urlsafe_b64encode(hmac.digest(key, value, "sha256")).decode()
 
 
+def problem(v):
+    return (v.error.code, v.error.message) if v.error else ("-", "-")
+
+
+def fmt(value):
+    return "-" if value is None else format(value.normalize(), "f")
+
+
 async def dispatch(s, op, p):
     if op in ("requestComboQuote", "acceptComboQuote"):
         params = dict(p)
@@ -32,17 +41,18 @@ async def dispatch(s, op, p):
         q = result.quote
         if op == "acceptComboQuote":
             a = await s.accept_combo_quote(q)
-            return a.status, a.rfq_id, a.taker_order_hash or a.reason
+            return a.status, a.rfq_id, a.taker_order_hash or "-", a.reason or "-", *problem(a)
         if not q:
-            return (result.reason,)
-        return (q.rfq_id, q.quote_id, q.direction, q.blended_price.normalize(),
-                q.total_required.normalize(), q.net_receive if q.net_receive is not None else "-")
+            return result.rfq_id, result.reason
+        return (result.rfq_id, q.rfq_id, q.quote_id, q.direction, q.builder_code, q.expires_at, q.position_id,
+                fmt(q.maker_amount), fmt(q.taker_amount), fmt(q.blended_price), fmt(q.total_required), fmt(q.net_receive))
     if op == "fetch_rfq_status":
         v = await s.fetch_rfq_status(rfq_id=p["rfqId"])
-        return v.rfq_id, v.status, v.tx_hash or v.taker_order_hash
+        return v.rfq_id, v.status, v.tx_hash or "-", v.taker_order_hash or "-", *problem(v)
     if op == "waitForComboFill":
-        v = await s.wait_for_combo_fill(rfq_id=p["rfqId"], polling_interval=0.001)
-        return v.rfq_id, v.status, v.tx_hash or v.error.code
+        v = await s.wait_for_combo_fill(rfq_id=p["rfqId"], polling_interval=p["pollingIntervalMs"] / 1000,
+                                        timeout=p.get("timeoutMs", 30_000) / 1000)
+        return v.rfq_id, v.status, v.tx_hash or "-", *problem(v)
     raise AssertionError(op)
 
 
@@ -70,7 +80,7 @@ async def run(row):
             assert request.headers["POLY_BUILDER_SIGNATURE"] == mac(b"builder", message)
         else:
             assert "POLY_BUILDER_API_KEY" not in request.headers
-        return httpx.Response(200, json=step["response"])
+        return httpx.Response(step.get("status", 200), json=step["response"])
 
     init = httpx.AsyncClient.__init__
 
@@ -89,6 +99,12 @@ async def run(row):
             except UnexpectedResponseError:
                 assert row.get("invalid")
                 fields = ("schema",)
+            except UserInputError:
+                assert row.get("rejection") == "input"
+                fields = ("input",)
+            except RfqRequestRejectedError as err:
+                assert row.get("rejection") == "rejected"
+                fields = ("rejected", err.status, err.code)
             assert not steps
             assert len(signatures) == int(row["operation"] == "acceptComboQuote")
             return fields
