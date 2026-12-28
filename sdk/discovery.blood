@@ -40,6 +40,7 @@ pub struct Market {
     pub resolution: ResolutionInfo = ResolutionInfo {},
     pub rewards: MarketRewards = MarketRewards {},
     pub sports: MarketSports = MarketSports {},
+    pub extra: MarketExtra = MarketExtra {},
 }
 pub struct Event {
     pub id: str,
@@ -146,6 +147,7 @@ priv fn market_node(n: std.json.DocNode) -> Option<Market> fails { Error } {
         resolution: gamma_resolution(n)?,
         rewards: gamma_rewards(n)?,
         sports: gamma_sports(n)?,
+        extra: market_extra(n)?,
         yes: outcome(names[0], tokens, positions, prices, 0)?,
         no: outcome(names[1], tokens, positions, prices, 1)?,
     })

@@ -36,3 +36,34 @@ test "Gamma event extras reject malformed reference lists and nontext IDs" {
         assert result is .Err(.Schema(_))
     }
 }
+
+test "Gamma market extras retain linked markets and schema free category numbers" {
+    let body = r#"{"markets":[{"id":"m","outcomes":["Y","N"],"markets":[{"id":"other","conditionId":"","outcomes":"[\"A\",\"B\",\"C\"]","outcomePrices":"[\"0.200\",0.3,\"0.5\"]","volume":"1234567890123456789012345.0001","eventSlug":"next"},{"id":"more"}],"categories":[null,9007199254740993,{"label":"Politics"}],"imageOptimized":{"id":"opt","imageSizeKbOptimized":100.100},"internalUsers":[]},{"id":"two","outcomes":["Up","Down"],"markets":[]}]}"#
+    provide { Reply("/markets/keyset?limit=20&closed=false", body) } {
+        let q = polymarket.MarketQuery {}
+        let page = q.fetch()?
+        let e = page.items[0].extra
+        let rows = discover.replay.need(e.related)?
+        assert rows.len() == 2 && rows[0].condition_id.is_none()
+        assert rows[0].event_slug == .Some("next")
+        assert discover.replay.need(rows[0].volume)?.text() == "1234567890123456789012345.0001"
+        assert discover.replay.need(rows[0].labels()?)?[2] == "C"
+        assert discover.replay.need(rows[0].prices()?)?[0].text() == "0.200"
+        assert rows[1].labels()?.is_none() && rows[1].prices()?.is_none()
+        assert discover.replay.need(e.internal_users)?.is_empty()
+        assert discover.replay.need(discover.replay.need(e.image_optimized)?.optimized_kb)?.text() == "100.100"
+        let categories = discover.replay.need(e.categories_json)?
+        assert categories[0] == "null" && categories[1] == "9007199254740993"
+        assert categories[2] == r#"{"label":"Politics"}"#
+        assert discover.replay.need(page.items[1].extra.related)?.is_empty()
+        assert page.items[1].extra.categories_json.is_none()
+    }
+}
+test "Gamma market extras reject invalid references and validate embedded prices on demand" {
+    for invalid in [r#""markets":[{"id":"2","conditionId":"abc"}]"#, r#""markets":[{"id":"2","outcomes":[]}]"#, r#""categories":{}"#, r#""iconOptimized":42"#] {
+        let result = try polymarket.parse_markets("{\"markets\":[{\"id\":\"1\",\"outcomes\":[\"Y\",\"N\"],$invalid}]}")
+        assert result is .Err(.Schema(_))
+    }
+    let other = polymarket.RelatedMarket { id: "2", outcomes_json: .Some("[3]"), prices_json: .Some("[1.01]") }
+    assert (try other.labels()).is_err() && (try other.prices()).is_err()
+}
