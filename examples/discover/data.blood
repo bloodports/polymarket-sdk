@@ -46,7 +46,7 @@ pub enum Sample {
     Standing(polymarket.Standing),
     Winner(polymarket.Winner),
 }
-priv fn call(op: str) -> Sample needs { polymarket.Http } fails { polymarket.Error } {
+pub fn call(op: str) -> Sample needs { polymarket.Http } fails { polymarket.Error } {
     let c = polymarket.ConditionId.parse("0x3333333333333333333333333333333333333333333333333333333333333333")?
     let user = polymarket.Address.parse("0x1111111111111111111111111111111111111111")?
     let board = polymarket.Board { category: .Some("Test"), window: .Some(.Day) }

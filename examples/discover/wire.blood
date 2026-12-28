@@ -49,7 +49,7 @@ pub enum Sample {
     AssetTrade(polymarket.AssetTrade),
     Book(polymarket.Book),
 }
-priv fn clob(op: str) -> Sample needs { polymarket.Http, polymarket.BatchHttp } fails { polymarket.Error } {
+pub fn clob(op: str) -> Sample needs { polymarket.Http, polymarket.BatchHttp } fails { polymarket.Error } {
     let id = polymarket.AssetId.parse("7")?
     match op {
         "fetchMidpoint" => .Price(polymarket.fetch_midpoint(id)?),

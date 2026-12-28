@@ -1,0 +1,85 @@
+namespace discover.market_failures
+
+priv struct Request {
+    api: polymarket.Api,
+    target: str,
+    batch: str = "null",
+}
+priv layer Reply(expected: Request, code: u64, payload: str): polymarket.Http, polymarket.BatchHttp {
+    fn get(api: polymarket.Api, path: str) -> polymarket.Response fails { polymarket.Error } {
+        if api != expected.api || path != expected.target || expected.batch != "null" {
+            fail .Transport("unexpected market request $path")
+        }
+        polymarket.Response { status: code, body: payload.clone() }
+    }
+    fn read(route: polymarket.Batch, body: str) -> polymarket.Response fails { polymarket.Error } {
+        if route.api() != expected.api || route.path() != expected.target || body != expected.batch {
+            fail .Transport("unexpected batch")
+        }
+        polymarket.Response { status: code, body: payload.clone() }
+    }
+}
+
+priv fn request(op: str, data: std.json.DocNode, wire: std.json.DocNode) -> Request fails { polymarket.Error } {
+    if op == "estimateMarketPrice" { return Request { api: .Clob, target: "/book?token_id=7" } }
+    let it = data.elems()
+    while it.next(data) is .Some(row) {
+        if discover.replay.read(row, "operation")? == op {
+            return Request { api: .Data, target: discover.replay.read(row, "target")? }
+        }
+    }
+    let batches = wire.elems()
+    while batches.next(wire) is .Some(row) {
+        if discover.replay.read(row, "operation")? == op {
+            return Request {
+                api: .Clob, target: discover.replay.read(row, "target")?,
+                batch: discover.replay.raw(row, "body")?,
+            }
+        }
+    }
+    fail .Invalid("unknown operation")
+}
+priv fn call(op: str, api: polymarket.Api) -> str needs { polymarket.Http, polymarket.BatchHttp } fails { polymarket.Error } {
+    if api == .Data {
+        let _ = discover.data.call(op)?
+    } else if op == "estimateMarketPrice" {
+        let id = polymarket.AssetId.parse("7")?
+        let _ = polymarket.estimate_market_price(id, .Buy(polymarket.Decimal.parse("1")?))?
+    } else {
+        let _ = discover.wire.clob(op)?
+    }
+    "accepted"
+}
+priv fn run_case(row: std.json.DocNode, op: str, target: Request) -> str fails { polymarket.Error } {
+    let code = if row.get("status").is_none() { 200 } else { discover.replay.number(row, "status")? }
+    let body = discover.replay.raw(row, "body")?
+    provide { Reply(target.clone(), code, body) } {
+        return call(op, target.api) catch {
+            polymarket.Error.Api { status, .. } => "api $status",
+            polymarket.Error.Schema(_) => "schema",
+            e => fail e,
+        }
+    }
+}
+
+pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/market_failures.json")?)?
+    let data = discover.replay.parse(std.sys.Fs.read_text("fixtures/data.json")?)?
+    let wire = discover.replay.parse(std.sys.Fs.read_text("fixtures/wire.json")?)?
+    let rows = doc.root()
+    let it = rows.elems()
+    let lines = ""
+    while it.next(rows) is .Some(row) {
+        let op = discover.replay.read(row, "operation")?
+        let result = run_case(row, op, request(op, data.root(), wire.root())?)?
+        if result != discover.replay.read(row, "expected")? { fail .Schema("market_failures replay $op $result") }
+        lines.push("$op $result\n")
+    }
+    lines
+}
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } { std.sys.Stdio.write_out(cases()?)? }
+}
+test "market data requests preserve HTTP failures and reject malformed schemas" {
+    provide { std.sys.Host } { assert !cases()?.is_empty() }
+}
