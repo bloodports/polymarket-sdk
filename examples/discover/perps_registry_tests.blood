@@ -1,0 +1,31 @@
+namespace discover.proxy_metadata
+
+test "perps registry exposes metadata and retains exact nanoseconds before projecting expiry" {
+    let owner = polymarket.Address.parse("0x0000000000000000000000000000000000000001")?
+    let proxy = polymarket.Address.parse("0x00000000000000000000000000000000000000ab")?
+    let body = r#"{"address":"0x0000000000000000000000000000000000000001","keys":[{"proxy":"0x00000000000000000000000000000000000000AB","label":"read only","expiry":1700000040999999999},{"proxy":"0x0000000000000000000000000000000000000003","expiry":1700000000001}]}"#
+    let registry = polymarket.PerpsCredentialsInfo.decode(body, owner)?
+    assert registry.address == owner && registry.keys.len() == 2
+    let row = discover.replay.need(registry.find(proxy))?
+    assert row.label == .Some("read only") && row.expiry_wire == 1700000040999999999
+    assert row.expires_at_ms == 1700000040999 && registry.find(owner).is_none()
+    assert registry.keys[1].expires_at_ms == 1700000000001 && registry.keys[1].label.is_none()
+    assert (try polymarket.PerpsCredentialsInfo.decode(body, proxy)) is .Err(.Schema(_))
+}
+test "perps registry rejects malformed proxy rows and missing credentials before fetching" {
+    let owner = polymarket.Address.parse("0x0000000000000000000000000000000000000001")?
+    let prefix = r#"{"address":"0x0000000000000000000000000000000000000001","keys":[{"proxy":"0x00000000000000000000000000000000000000ab","expiry":"#
+    for tail in ["0", "-1", "null", "1.5", "\"123\"", "1,\"label\":null", "18446744073709551616"] {
+        let body = "$prefix$tail}]}"
+        assert (try polymarket.PerpsCredentialsInfo.decode(body, owner)) is .Err(.Schema(_))
+    }
+    let creds = polymarket.PerpsCredentials { proxy: owner.clone(), secret: std.Redacted.new(""), expires_at_ms: 12 }
+    provide { NoReads } {
+        assert (try polymarket.fetch_perps_credentials_info(owner, creds)) is .Err(.Invalid(_))
+    }
+}
+priv layer NoReads: polymarket.PerpsReads {
+    fn get(target: str, auth: polymarket.PerpsCredentials) -> polymarket.Response fails { polymarket.Error } {
+        fail .Transport(target.clone())
+    }
+}

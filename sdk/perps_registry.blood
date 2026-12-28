@@ -1,0 +1,49 @@
+namespace polymarket
+
+/// Metadata only. A proxy row has no private key or authentication secret.
+pub struct PerpsProxyKey {
+    pub proxy: Address,
+    pub label: Option<str>,
+    pub expires_at_ms: u64,
+    /// Original unsigned quantity. Some deployments send nanoseconds.
+    pub expiry_wire: u64,
+}
+priv fn proxy_key(n: std.json.DocNode) -> PerpsProxyKey fails { Error } {
+    let expiry_wire = wire_uint(n, "expiry")?
+    if expiry_wire == 0 { fail .Schema("proxy expiry") }
+    // Preserve all digits before flooring at the unified client's threshold.
+    let expires_at_ms = if expiry_wire > 9007199254740991 { expiry_wire / 1000000 } else { expiry_wire }
+    PerpsProxyKey {
+        proxy: address_field(n, "proxy")?,
+        label: wire_optional_string(n, "label")?,
+        expires_at_ms, expiry_wire,
+    }
+}
+
+/// A verified owner and every key in the supplied registry. Decoding the
+/// response does not imply the caller controls any of these addresses.
+pub struct PerpsCredentialsInfo {
+    pub address: Address,
+    pub keys: Vec<PerpsProxyKey>,
+}
+pub fn PerpsCredentialsInfo.decode(body: str, owner: Address) -> PerpsCredentialsInfo fails { Error } {
+    let doc = document(body)?
+    let address = address_field(doc.root(), "address")?
+    if !same_address(address, owner) { fail .Schema("perps credential owner") }
+    let keys = collect(field(doc.root(), "keys")?, { k => try proxy_key(k) })?
+    PerpsCredentialsInfo { address, keys }
+}
+/// Find the first matching entry, after validating the entire response.
+pub fn PerpsCredentialsInfo.find(info: PerpsCredentialsInfo, proxy: Address) -> Option<PerpsProxyKey> {
+    for key in info.keys {
+        if same_address(key.proxy, proxy) { return .Some(key.clone()) }
+    }
+    .None
+}
+
+pub fn fetch_perps_credentials_info(owner: Address, credentials: PerpsCredentials) -> PerpsCredentialsInfo needs { PerpsReads } fails { Error } {
+    if std.tasks.scope_cancelled() { fail .Cancelled }
+    if credentials.secret.expose().is_empty() || credentials.expires_at_ms == 0 { fail .Invalid("perps credentials") }
+    let response = PerpsReads.get("/v1/account/credentials", credentials)?
+    PerpsCredentialsInfo.decode(account_body(move response)?, owner)?
+}

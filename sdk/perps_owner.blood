@@ -59,26 +59,9 @@ pub fn validate_perps_credentials(owner: Address, credentials: PerpsCredentials)
     if std.tasks.scope_cancelled() { fail .Cancelled }
     if credentials.secret.expose().is_empty() || credentials.expires_at_ms == 0 { fail .Invalid("perps credentials") }
     if !PerpsKeyring.has_proxy(credentials.proxy)? { fail .Signing }
-    if std.tasks.scope_cancelled() { fail .Cancelled }
-    let response = PerpsReads.get("/v1/account/credentials", credentials)?
-    let doc = document(account_body(move response)?)?
-    if !same_address(address_field(doc.root(), "address")?, owner) { fail .Schema("perps credential owner") }
-    let keys = field(doc.root(), "keys")?
-    let it = array(keys)?
-    // Validate the entire registry, including unrelated proxies. A malformed
-    // entry after the selected one must not become invisible to the decoder.
-    let matched: Option<u64> = .None
-    while it.next(keys) is .Some(k) {
-        let proxy = address_field(k, "proxy")?
-        let expiry = wire_uint(k, "expiry")?
-        if expiry == 0 { fail .Schema("proxy expiry") }
-        if k.get("label").is_some() { let _ = wire_string(k, "label")? }
-        if matched.is_none() && same_address(proxy, credentials.proxy) {
-            // The server currently returns nanoseconds. Also accept milliseconds.
-            matched = .Some(if expiry > 9007199254740991 { expiry / 1000000 } else { expiry })
-        }
-    }
-    let .Some(expires_at_ms) = matched else { fail .Schema("perps proxy missing") }
+    let registry = fetch_perps_credentials_info(owner, credentials)?
+    let .Some(matched) = registry.find(credentials.proxy) else { fail .Schema("perps proxy missing") }
+    let expires_at_ms = matched.expires_at_ms
     if expires_at_ms <= now_ms()? { fail .Schema("expired perps credentials") }
     PerpsCredentials { proxy: credentials.proxy.clone(), secret: credentials.secret.clone(), expires_at_ms }
 }
