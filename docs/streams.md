@@ -70,7 +70,7 @@ A single group coalesces listeners by endpoint. Polybolt additionally partitions
 
 ## Stop and verify
 
-Call `group.cancel()` from the supervising scope to interrupt a running group. Join the child tasks and consume the handle with `group.close()`. A cancelled handle cannot restart. To stop multiple independently created groups together, register them with [a client session](clients.md). Explicit closure is separate from server-side credential revocation.
+Call `group.cancel()` from the supervising scope to interrupt a running group. Join the child tasks and consume the handle with `group.close()`. The parent can borrow the group into `fork { try group.run() }` and retain the right to signal `group.cancel()`. A second runner on the same handle fails. A cancelled handle cannot restart. To stop multiple independently created groups together, register them with [a client session](clients.md). Explicit closure is separate from server-side credential revocation.
 
 ```bash
 blood --frozen run discover.mixed_feeds.main

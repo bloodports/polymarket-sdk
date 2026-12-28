@@ -281,3 +281,61 @@ test "parent scope interrupts a ten second reconnect delay even if the group sta
         assert interrupted_delay(signal.token(), 9999)?
     }
 }
+
+@timeout(ms: 6000)
+test "a parent can stop a borrowed subscription and cannot start a second worker" {
+    let q = PriceSubscription { query: .Crypto(["ethusd"]), provider: .Pyth }
+    provide { DrainedSocket, HighJitter, std.tasks.PoolTasks } {
+        let handle = feed_client()?.subscribe([.Prices(q)])?
+        defer handle.close()
+        scope {
+            let runner = fork { try handle.run(1) }
+            let started = InFlight.started()
+            let duplicate = try handle.run(1)
+            handle.cancel()
+            let outcome = std.tasks.Task.join_ok(move runner)
+            assert started && duplicate is .Err(.Invalid(_))
+            assert outcome.is_ok() && handle.cancelled()
+        }
+        let empty = Client.production()?.subscribe([.Sports])?
+        defer empty.close()
+        let result = scope {
+            std.tasks.scope_token().cancel()
+            try empty.run()
+        }
+        assert result is .Err(.Cancelled)
+    }
+}
+
+test "socket limits reject excessive independent price shards before any network work" {
+    let symbols: Vec<str> = []
+    for i in 0..65 { symbols.push("token${i}usd") }
+    let q = PriceSubscription { query: .Crypto(symbols), provider: .Pyth }
+    let client = feed_client()?
+    assert (try plan_feeds(client, [.Prices(q.clone())], 1)) is .Err(.Invalid(_))
+    let pool = client.stream_pool(1)?
+    defer pool.close()
+    assert registration_failure(try pool.subscribe([.Prices(q)])) is .Invalid(_)
+    assert pool.active_subscriptions() == 0 && pool.connections() == 0
+}
+
+priv layer NoFeedJitter: std.sys.Random {
+    fn bytes(n: u64) -> Vec<u8> { [] }
+}
+test "failed reconnect entropy aborts the watch without a second network attempt" {
+    provide { FeedFixture(true), std.tasks.Tasks.Deterministic, NoFeedJitter } {
+        let group = Client.production()?.subscribe([.Sports])?
+        defer group.close()
+        assert (try group.run(1)) is .Err(.Transport("jitter source"))
+        assert FeedMetrics.exits() == 1 && group.cancelled()
+    }
+    provide { MockStreamSockets(true, false), std.tasks.PoolTasks, std.sys.Clock.Live, NoFeedJitter } {
+        let pool = Client.production()?.stream_pool()?
+        defer pool.close()
+        let watch = pool.subscribe([.Sports])?
+        defer watch.close()
+        pool.run(1, true)?
+        assert (try watch.next()) is .Err(.Transport("jitter source"))
+        assert PoolCounts.opened() == 1 && PoolCounts.released() == 1
+    }
+}

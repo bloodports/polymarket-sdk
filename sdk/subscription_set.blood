@@ -26,8 +26,10 @@ pub fn Feed.channel(feed: Feed) -> Channel {
         .Perps(_) => .Perps, .Prices(_, _) => .Realtime,
     }
 }
-pub linear struct Subscriptions {
-    priv feeds: Vec<Feed>, priv stop: std.tasks.CancelSource,
+// The non-discardable CancelSource keeps the handle linear. The outer
+// struct stays shareable so a parent can stop a borrowed worker.
+pub struct Subscriptions {
+    priv feeds: Vec<Feed>, priv stop: std.tasks.CancelSource, priv started: std.sync.Atomic<u64>,
 }
 pub fn Subscriptions.connections(s: Subscriptions) -> u64 { s.feeds.len() }
 /// Start an independent protocol driver for an offline replay or a host-owned
@@ -102,7 +104,7 @@ pub fn Client.subscribe(client: Client, topics: Vec<Topic>, price_limit: u64 = 6
         let listeners = index_interests(feeds[i], topics)?
         feeds[i].listeners = move listeners
     }
-    Subscriptions { feeds, stop: std.tasks.CancelSource.new() }
+    Subscriptions { feeds, stop: std.tasks.CancelSource.new(), started: std.sync.Atomic.new<u64>(0) }
 }
 
 /// Returning false from on_event cancels all sibling feeds. disconnected
@@ -161,6 +163,7 @@ priv fn run_feed(feed: Feed, stop: std.tasks.CancelSource, retries: u64) -> u64 
 /// connections and the caller regains control after cleanup has completed.
 pub fn Subscriptions.run(s: Subscriptions, retries: u64 = 5) needs { RealtimeObserver, RealtimeConnection, std.tasks.Tasks, std.sys.Random } fails { Error } {
     if s.cancelled() { fail .Cancelled }
+    if s.started.swap(1, .SeqCst) != 0 { fail .Invalid("subscription already running") }
     defer s.cancel()
     scope {
         let _ = std.tasks.all_n(s.feeds.len(), 64, { i => try run_feed(s.feeds[i], s.stop, retries) })?
