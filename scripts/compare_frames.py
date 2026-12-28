@@ -125,6 +125,7 @@ def cases():
     yield "account-directory", rewards.parse_reward_markets_page(listings["listRewardMarkets"]).items
     catalog = {op: item for op, item, _ in community.samples()}
     yield "community-builder", [catalog["listBuilderTrades"]]
+    yield "community-markets", [catalog["listComboMarkets"]]
     yield "traders", [TraderLeaderboardEntry.model_validate(data["listTraderLeaderboard"]["data"][0])]
     yield "builders", [BuilderStanding.model_validate(data["listBuilderLeaderboard"]["data"][0])]
     yield "winners", [MarketBiggestWinner.model_validate(data["listBiggestWinners"]["data"][0])]
@@ -187,16 +188,18 @@ def export(mode, models, adapter):
     return table
 
 
-def align_reward_metrics(mode, actual, expected):
+def align_decimal_metrics(mode, actual, expected):
     # This is the only normalization before the exact reader comparisons.
     # Require the Blood output to be decimal and verify every value first.
-    if mode not in {"account-current", "account-market", "account-directory", "account-payout"}:
+    metrics = {
+        "account-current": ["rewards_max_spread"],
+        "account-market": ["rewards_max_spread", "market_competitiveness"],
+        "account-directory": ["rewards_max_spread", "market_competitiveness"],
+        "account-payout": ["rewards_max_spread", "market_competitiveness", "earning_percentage"],
+        "community-markets": ["volume"],
+    }.get(mode)
+    if not metrics:
         return actual
-    metrics = ["rewards_max_spread"]
-    if mode != "account-current":
-        metrics.append("market_competitiveness")
-    if mode == "account-payout":
-        metrics.append("earning_percentage")
     for name in metrics:
         ours = actual.column(name)
         theirs = expected.column(name)
@@ -214,7 +217,7 @@ def check(mode, models):
     raw = subprocess.check_output([ROOT / "build/frames", mode], cwd=ROOT)
     actual = pa.ipc.open_stream(raw).read_all()
     expected = export(mode, models, to_arrow)
-    actual = align_reward_metrics(mode, actual, expected)
+    actual = align_decimal_metrics(mode, actual, expected)
     if not actual.schema.equals(expected.schema, check_metadata=True):
         raise AssertionError(f"{mode} schema\n{actual.schema}\nexpected\n{expected.schema}")
     if not actual.equals(expected):

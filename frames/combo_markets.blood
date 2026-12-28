@@ -1,0 +1,41 @@
+namespace polymarket_frames
+
+priv fn combo_outcome(v: polymarket.Outcome) -> Cell fails { Error } {
+    let .Some(id) = v.position else { fail .InvalidRecord }
+    let r = Row.new()
+    r.add("label", .Text(v.label.clone()))?
+    r.add("position_id", .Text(id.text()))?
+    r.add("price", price_cell(v.price))?
+    .Struct(r)
+}
+@derive(Copy, Eq)
+pub enum ComboSchema { Native, Python }
+
+priv fn combo_listing(v: polymarket.ComboMarket, schema: ComboSchema) -> Row fails { Error } {
+    let r = Row.new()
+    let outcomes = Row.new()
+    outcomes.add("yes", combo_outcome(v.yes)?)?
+    outcomes.add("no", combo_outcome(v.no)?)?
+    r.add("id", .Text(v.id.clone()))?
+    r.add("condition_id", .Text(v.condition_id.text()))?
+    r.add("slug", .Text(v.slug.clone()))?
+    r.add("title", .Text(v.title.clone()))?
+    r.add("outcomes", .Struct(outcomes))?
+    r.add("image", .Text(v.image.clone()))?
+    r.add("volume", .Quantity(v.volume.clone()))?
+    r.add("tags", text_list(v.tags))?
+    if schema == .Native { r.add("pending", .Flag(v.pending))? }
+    r
+}
+
+/// Include the venue's pending flag by default. Pass ComboSchema.Python
+/// to reproduce the Python column selection. Volume always stays decimal.
+pub fn combo_markets(rows: [polymarket.ComboMarket], schema: ComboSchema = .Native, end: polymarket.CollectionEnd = .Complete) -> arrow.RecordBatch fails { Error } {
+    project_rows(rows, end, { item => try combo_listing(item, schema) })?
+}
+
+impl FrameModel for polymarket.ComboMarket {
+    fn arrow_batch(rows: [polymarket.ComboMarket], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
+        try combo_markets(rows, .Native, end)
+    }
+}

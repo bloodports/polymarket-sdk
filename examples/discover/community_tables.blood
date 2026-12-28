@@ -16,6 +16,9 @@ pub fn project(mode: str) -> arrow.RecordBatch needs { std.sys.Fs } fails { std.
     if mode == "community-builder" && sample("listBuilderTrades")? is .BuilderTrade(v) {
         return polymarket_frames.to_arrow<polymarket.BuilderTrade>([v])?
     }
+    if mode == "community-markets" && sample("listComboMarkets")? is .ComboMarket(v) {
+        return polymarket_frames.combo_markets([v], .Python)?
+    }
     fail polymarket.Error.Invalid("community table")
 }
 
@@ -28,5 +31,18 @@ test "builder trade frames retain size and fees in separate share and USDC colum
         let .BuilderTrade(t) = sample("listBuilderTrades")? else { fail arrow.Error.TypeMismatch }
         t.bucket = std.u64.MAX
         assert (try polymarket_frames.to_arrow<polymarket.BuilderTrade>([t])) is .Err(.IntegerRange)
+    }
+}
+
+test "combo frames retain the pending flag unless selecting the Python columns" {
+    provide { std.sys.Host } {
+        let common = project("community-markets")?
+        assert common.num_columns() == 8 && common.column_by_name("pending").is_none()
+        let .ComboMarket(listing) = sample("listComboMarkets")? else { fail arrow.Error.TypeMismatch }
+        let full = polymarket_frames.to_arrow<polymarket.ComboMarket>([listing.clone()])?
+        assert full.num_columns() == 9 && full.column_by_name("pending").is_some()
+        assert full.column_by_name("outcomes") is .Some(.Struct(_))
+        listing.no.position = .None
+        assert (try polymarket_frames.combo_markets([listing])) is .Err(.InvalidRecord)
     }
 }
