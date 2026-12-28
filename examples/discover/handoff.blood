@@ -1,0 +1,48 @@
+namespace discover.handoff
+
+pub struct Pair { pub ts: str, pub py: str }
+pub service Checkpoints {
+    fn verify(ts: str, py: str) -> Pair fails { polymarket.Error }
+    fn checked() -> u64
+}
+
+// The default offline test exercises both directions without any foreign
+// runtime. Differential CI also supplies the actual tokens from both clients.
+pub layer Verify(expected: Option<Pair>): Checkpoints {
+    let count: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn checked() -> u64 { count.load(.SeqCst) }
+    fn verify(ts: str, py: str) -> Pair fails { polymarket.Error } {
+        let _ = count.fetch_add(1, .SeqCst)
+        let .Some(pair) = expected else { return Pair { ts: ts.clone(), py: py.clone() } }
+        if pair.ts != ts { fail .Schema("different TypeScript checkpoint") }
+        if pair.py != py { fail .Schema("different Python checkpoint") }
+        pair.clone()
+    }
+}
+
+pub fn exchange<T>(p: T,
+    save: (T, polymarket.CursorFormat) -> Result<Option<str>, polymarket.Error>,
+    restore: (T, str, polymarket.CursorFormat) -> Result<T, polymarket.Error>,
+) -> T needs { Checkpoints } fails { polymarket.Error } {
+    let ts = discover.replay.need(save(p, .TypeScript)?)?
+    let py = discover.replay.need(save(p, .Python)?)?
+    let pair = Checkpoints.verify(ts, py)?
+    let a = restore(p, pair.ts, .TypeScript)?
+    let b = restore(p, pair.py, .Python)?
+    if save(a, .Python)? != .Some(py) || save(b, .TypeScript)? != .Some(ts) {
+        fail .Schema("cursor changed across languages")
+    }
+    b
+}
+
+pub fn load(path: Option<str>) -> Vec<Pair> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let .Some(file) = path else { return [] }
+    let doc = discover.replay.parse(std.sys.Fs.read_text(file)?)?
+    let entries = doc.root()
+    let it = entries.elems()
+    let pairs: Vec<Pair> = []
+    while it.next(entries) is .Some(row) {
+        pairs.push(Pair { ts: discover.replay.read(row, "ts")?, py: discover.replay.read(row, "py")? })
+    }
+    pairs
+}

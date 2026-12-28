@@ -8,6 +8,17 @@ _SOURCE = sys.argv[sys.argv.index("--checkpoints") + 1:] if _ACTIVE else []
 _INCOMING = json.loads(Path(_SOURCE[0]).read_text()) if _SOURCE else None
 
 
+def checkpoint(op, cursor):
+    if not _ACTIVE:
+        return cursor
+    if _INCOMING is not None:
+        expected, other = _INCOMING.pop(0)
+        assert op == expected
+        return other
+    print("checkpoint", op, cursor)
+    return cursor
+
+
 async def pages(paginator, op):
     if not _ACTIVE or op in {"listFills", "listBuilderEarnings"}:
         async for page in paginator:
@@ -19,13 +30,7 @@ async def pages(paginator, op):
         if not page.has_more:
             break
         assert page.next_cursor
-        cursor = page.next_cursor
-        if _INCOMING is not None:
-            expected, cursor = _INCOMING.pop(0)
-            assert op == expected
-        else:
-            print("checkpoint", op, cursor)
-        paginator = paginator.from_cursor(cursor)
+        paginator = paginator.from_cursor(checkpoint(op, page.next_cursor))
 
 
 def consumed():

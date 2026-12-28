@@ -2,11 +2,13 @@ namespace discover.gamma_queries
 
 // These are consumer calls. The TS and Python adapters build the same
 // requests from the params in fixtures/gamma_queries.json.
-priv fn thread_pages(parent: polymarket.Parent, q: polymarket.CommentQuery) needs { polymarket.Http } fails { polymarket.Error } {
+priv fn thread_pages(parent: polymarket.Parent, q: polymarket.CommentQuery) needs { discover.handoff.Checkpoints, polymarket.Http } fails { polymarket.Error } {
     let walk = q.pages(parent)?
-    if walk.next()?.is_none() || walk.next()?.is_none() || walk.next()?.is_some() { fail .Schema("comment walk") }
+    if walk.next()?.is_none() { fail .Schema("missing initial page") }
+    let resumed = discover.handoff.exchange(walk, { p, f => try p.checkpoint(f) }, { p, key, f => try p.resume(key, f) })?
+    if resumed.next()?.is_none() || resumed.next()?.is_some() { fail .Schema("incomplete walk") }
 }
-priv fn invoke(scenario: str) needs { polymarket.Http } fails { polymarket.Error } {
+priv fn invoke(scenario: str) needs { discover.handoff.Checkpoints, polymarket.Http } fails { polymarket.Error } {
     match scenario {
         "all market filters" => {
             let q = polymarket.MarketQuery {}
@@ -44,10 +46,10 @@ priv fn invoke(scenario: str) needs { polymarket.Http } fails { polymarket.Error
             q.uma_resolution = .Some("disputed")
             q.common.volume_max = .Some(polymarket.Decimal.parse("512.5")?)
             q.common.volume_min = .Some(polymarket.Decimal.parse("0")?)
-            let pages = q.pages()?
-            let _ = discover.replay.need(pages.next()?)?
-            let _ = discover.replay.need(pages.next()?)?
-            if pages.next()?.is_some() { fail .Schema("keyset continuation") }
+            let walk = q.pages()?
+            if walk.next()?.is_none() { fail .Schema("missing initial page") }
+            let resumed = discover.handoff.exchange(walk, { p, f => try p.checkpoint(f) }, { p, key, f => try p.resume(key, f) })?
+            if resumed.next()?.is_none() || resumed.next()?.is_some() { fail .Schema("incomplete walk") }
         },
         "all event filters" => {
             let q = polymarket.EventQuery {}
@@ -92,10 +94,10 @@ priv fn invoke(scenario: str) needs { polymarket.Http } fails { polymarket.Error
             q.title_search = .Some("Júnior + winter")
             q.common.volume_max = .Some(polymarket.Decimal.parse("23.1")?)
             q.common.volume_min = .Some(polymarket.Decimal.parse("0.1")?)
-            let pages = q.pages()?
-            let _ = discover.replay.need(pages.next()?)?
-            let _ = discover.replay.need(pages.next()?)?
-            if pages.next()?.is_some() { fail .Schema("keyset continuation") }
+            let walk = q.pages()?
+            if walk.next()?.is_none() { fail .Schema("missing initial page") }
+            let resumed = discover.handoff.exchange(walk, { p, f => try p.checkpoint(f) }, { p, key, f => try p.resume(key, f) })?
+            if resumed.next()?.is_none() || resumed.next()?.is_some() { fail .Schema("incomplete walk") }
         },
         "no identifier" => {
             let q = polymarket.MarketQuery {}
@@ -218,9 +220,10 @@ priv fn invoke(scenario: str) needs { polymarket.Http } fails { polymarket.Error
             q.locale = .Some("it")
             q.order = .Some("id")
             q.ascending = .Some(true)
-            let first = q.fetch()?
-            q.page.offset = discover.replay.need(first.next)?
-            if q.fetch()?.next.is_some() { fail .Schema("offset continuation") }
+            let walk = q.pages()?
+            if walk.next()?.is_none() { fail .Schema("missing initial page") }
+            let resumed = discover.handoff.exchange(walk, { p, f => try p.checkpoint(f) }, { p, key, f => try p.resume(key, f) })?
+            if resumed.next()?.is_none() || resumed.next()?.is_some() { fail .Schema("incomplete walk") }
         },
         "tag by id" => {
             let q = polymarket.TagDetail { key: .Key("9") }
@@ -265,9 +268,10 @@ priv fn invoke(scenario: str) needs { polymarket.Http } fails { polymarket.Error
             q.page.limit = discover.replay.need(polymarket.PageSize.check(2))?
             q.recurrence = .Some(.Monthly)
             q.slugs = ["up", "down"]
-            let first = q.fetch()?
-            q.page.offset = discover.replay.need(first.next)?
-            if q.fetch()?.next.is_some() { fail .Schema("offset continuation") }
+            let walk = q.pages()?
+            if walk.next()?.is_none() { fail .Schema("missing initial page") }
+            let resumed = discover.handoff.exchange(walk, { p, f => try p.checkpoint(f) }, { p, key, f => try p.resume(key, f) })?
+            if resumed.next()?.is_none() || resumed.next()?.is_some() { fail .Schema("incomplete walk") }
         },
         "oversized series page" => {
             let q = polymarket.SeriesQuery {}
@@ -286,9 +290,10 @@ priv fn invoke(scenario: str) needs { polymarket.Http } fails { polymarket.Error
             q.provider_ids = [2, 1]
             q.order = .Some("name")
             q.ascending = .Some(true)
-            let first = q.fetch()?
-            q.page.offset = discover.replay.need(first.next)?
-            if q.fetch()?.next.is_some() { fail .Schema("offset continuation") }
+            let walk = q.pages()?
+            if walk.next()?.is_none() { fail .Schema("missing initial page") }
+            let resumed = discover.handoff.exchange(walk, { p, f => try p.checkpoint(f) }, { p, key, f => try p.resume(key, f) })?
+            if resumed.next()?.is_none() || resumed.next()?.is_some() { fail .Schema("incomplete walk") }
         },
         "clarification filters" => {
             let q = polymarket.ClarificationQuery {}
@@ -299,9 +304,10 @@ priv fn invoke(scenario: str) needs { polymarket.Http } fails { polymarket.Error
             q.page.limit = discover.replay.need(polymarket.PageSize.check(2))?
             q.question_ids = ["q1", "q2"]
             q.tx_hash = .Some("0xabababababababababababababababababababababababababababababababab")
-            let first = q.fetch()?
-            q.page.offset = discover.replay.need(first.next)?
-            if q.fetch()?.next.is_some() { fail .Schema("offset continuation") }
+            let walk = q.pages()?
+            if walk.next()?.is_none() { fail .Schema("missing initial page") }
+            let resumed = discover.handoff.exchange(walk, { p, f => try p.checkpoint(f) }, { p, key, f => try p.resume(key, f) })?
+            if resumed.next()?.is_none() || resumed.next()?.is_some() { fail .Schema("incomplete walk") }
         },
         "state and visibility" => {
             let q = polymarket.ClarificationQuery {}
@@ -325,9 +331,10 @@ priv fn invoke(scenario: str) needs { polymarket.Http } fails { polymarket.Error
             q.search_profiles = .Some(true)
             q.search_tags = .Some(false)
             q.sort = .Some(.ClosedTime)
-            let first = polymarket.search("café & sport", q)?
-            q.page = discover.replay.need(polymarket.PageSize.check(discover.replay.need(first.next)?))?
-            if polymarket.search("café & sport", q)?.has_more { fail .Schema("search continuation") }
+            let walk = q.pages("café & sport")?
+            if walk.next()?.is_none() { fail .Schema("missing initial page") }
+            let resumed = discover.handoff.exchange(walk, { p, f => try p.checkpoint(f) }, { p, key, f => try p.resume(key, f) })?
+            if resumed.next()?.is_none() || resumed.next()?.is_some() { fail .Schema("incomplete walk") }
         },
         "empty query" => {
             let q = polymarket.Search {}
@@ -360,10 +367,10 @@ priv fn invoke(scenario: str) needs { polymarket.Http } fails { polymarket.Error
         "user threads and replies" => {
             let user = polymarket.Address.parse("0x1111111111111111111111111111111111111111")?
             let q = polymarket.Offset { limit: 2 }
-            let page = polymarket.user_comments(user, q, .Some("createdAt"), .Some(true))?
-            let .Some(.Offset(n)) = page.next else { fail .Schema("expected user comment offset") }
-            q.offset = n
-            if polymarket.user_comments(user, q, .Some("createdAt"), .Some(true))?.has_more { fail .Schema("user comments") }
+            let walk = polymarket.user_comment_pages(user, q, .Some("createdAt"), .Some(true))?
+            if walk.next()?.is_none() { fail .Schema("missing initial page") }
+            let resumed = discover.handoff.exchange(walk, { p, f => try p.checkpoint(f) }, { p, key, f => try p.resume(key, f) })?
+            if resumed.next()?.is_none() || resumed.next()?.is_some() { fail .Schema("incomplete walk") }
         },
         "thread by opaque id" => {
             let _ = polymarket.comments_by_key("0007", .Some(false))?
@@ -374,13 +381,15 @@ priv fn invoke(scenario: str) needs { polymarket.Http } fails { polymarket.Error
                 polymarket.ConditionId.parse("0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")?,
             ] }
             let walk = q.pages()?
-            if walk.next()?.is_none() || walk.next()?.is_none() || walk.next()?.is_some() { fail .Schema("combo walk") }
+            if walk.next()?.is_none() { fail .Schema("missing initial page") }
+            let resumed = discover.handoff.exchange(walk, { p, f => try p.checkpoint(f) }, { p, key, f => try p.resume(key, f) })?
+            if resumed.next()?.is_none() || resumed.next()?.is_some() { fail .Schema("incomplete walk") }
         },
         _ => fail .Schema("unknown Gamma request"),
     }
 }
 
-priv fn run_case(row: std.json.DocNode, data: std.json.DocNode) -> str fails { polymarket.Error } {
+priv fn run_case(row: std.json.DocNode, data: std.json.DocNode) -> str needs { discover.handoff.Checkpoints } fails { polymarket.Error } {
     let name = discover.replay.read(row, "scenario")?
     let custom = row.get("first").is_some()
     let body = if custom { discover.replay.raw(row, "first")? } else {
@@ -413,23 +422,36 @@ priv fn run_case(row: std.json.DocNode, data: std.json.DocNode) -> str fails { p
     }
 }
 
-pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+pub fn cases(input: Option<str> = .None) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
     let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/gamma_queries.json")?)?
     let responses = discover.replay.parse(std.sys.Fs.read_text("fixtures/gamma.json")?)?
     let payloads = discover.replay.need(responses.root().get("payloads"))?
     let rows = doc.root()
     let it = rows.elems()
+    let pairs = discover.handoff.load(input)?
+    let index = 0u64
     let lines = ""
     while it.next(rows) is .Some(row) {
         let op = discover.replay.read(row, "operation")?
-        let result = run_case(row, payloads)?
+        let resumed = row.get("resume").is_some()
+        let pair: Option<discover.handoff.Pair> = .None
+        if resumed && input.is_some() {
+            pair = .Some(discover.replay.need(pairs.get_cloned(index))?)
+            index += 1
+        }
+        let result = provide { discover.handoff.Verify(pair) } {
+            let value = run_case(row, payloads)?
+            if discover.handoff.Checkpoints.checked() != (if resumed { 1u64 } else { 0u64 }) { fail polymarket.Error.Schema("cursor count") }
+            value
+        }
         if result != discover.replay.read(row, "expected")? { fail .Schema("gamma_queries replay $op $result") }
         lines.push("$op $result\n")
     }
+    if pairs.len() != index { fail .Schema("extra checkpoints") }
     lines
 }
 pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
-    provide { std.sys.Host } { std.sys.Stdio.write_out(cases()?)? }
+    provide { std.sys.Host } { std.sys.Stdio.write_out(cases(std.sys.Env.arg(0))?)? }
 }
 test "discovery filters and resumed targets match pinned client requests" {
     provide { std.sys.Host } { assert !cases()?.is_empty() }
