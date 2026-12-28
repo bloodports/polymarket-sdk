@@ -2,6 +2,13 @@ namespace polymarket
 
 @derive(Copy, Eq, Show)
 pub enum PlanScope { Combo, Directional, DirectionalSplit }
+/// Combo plans use a singular router_call and carry no scope field.
+pub fn PlanScope.wire(s: PlanScope) -> Option<str> {
+    match s {
+        .Directional => .Some("directional"), .DirectionalSplit => .Some("directional_split"),
+        .Combo => .None,
+    }
+}
 pub struct Plan {
     pub scope: PlanScope, pub hash: str, pub chain_id: u64,
     pub wallet: Address, pub router_calls: Vec<Call>,
@@ -27,7 +34,10 @@ pub enum PlanOperationKind {
     Compress, MergeDirectional, HorizontalMerge, SplitDirectional, Other(str),
 }
 pub fn PlanOperation.operation_kind(op: PlanOperation) -> PlanOperationKind {
-    match op.kind {
+    PlanOperationKind.parse(op.kind)
+}
+pub fn PlanOperationKind.parse(raw: str) -> PlanOperationKind {
+    match raw {
         "split" => .Split,
         "merge" => .Merge,
         "redeem" => .Redeem,
@@ -121,4 +131,17 @@ priv fn directional_operation(n: std.json.DocNode) -> PlanOperation fails { Erro
 priv fn candidate_position(n: std.json.DocNode) -> AssetId fails { Error } {
     let .Some(id) = n.as_str() else { fail .Schema("candidate position ID") }
     asset(id)?
+}
+
+pub fn PlanOperationKind.wire(value: PlanOperationKind) -> str {
+    match value {
+        .Split => "split", .Merge => "merge", .Redeem => "redeem",
+        .SplitOnCondition => "split_on_condition", .MergeOnCondition => "merge_on_condition",
+        .SplitOnEvent => "split_on_event", .MergeOnEvent => "merge_on_event",
+        .ConvertOnEvent => "convert_on_event", .Extract => "extract", .Inject => "inject",
+        .ConvertToYesBasket => "convert_to_yes_basket", .MergeFromYesBasket => "merge_from_yes_basket",
+        .Compress => "compress", .MergeDirectional => "merge_directional",
+        .HorizontalMerge => "horizontal_merge", .SplitDirectional => "split_directional",
+        .Other(s) => s.clone(),
+    }
 }

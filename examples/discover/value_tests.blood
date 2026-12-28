@@ -524,3 +524,17 @@ test "typed query choices encode the official spelling for each service" {
     assert polymarket.Direction.Descending.perps_wire() == "desc"
     assert polymarket.Direction.Descending.wire() == "DESC"
 }
+
+test "collateral plans retain every typed operation and distinguish the unscoped combo format" {
+    provide { std.sys.Host } {
+        assert strings("CollateralReturnKnownOperationKind", { raw =>
+            let value = polymarket.PlanOperationKind.parse(raw)
+            if value is .Other(_) { return false }
+            value.wire() == raw
+        })? == 16
+        labels<polymarket.PlanScope>("CollateralReturnScope", [.Directional, .DirectionalSplit], { s => s.wire() ?? "" })?
+    }
+    assert polymarket.PlanScope.Combo.wire().is_none()
+    assert polymarket.PlanOperationKind.parse("merge_directional") == .MergeDirectional
+    assert polymarket.PlanOperationKind.parse("future_plan").wire() == "future_plan"
+}

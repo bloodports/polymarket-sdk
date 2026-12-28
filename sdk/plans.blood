@@ -12,8 +12,7 @@ pub fn PlanReport.decode(body: str, expected: PlanScope) -> PlanReport fails { E
     let hash = wire_string(n, "plan_hash")?
     if !valid_hex(hash) || hash.len() <= 2 { fail .Schema("plan hash") }
     let combo = expected == .Combo
-    if !combo {
-        let name = if expected == .DirectionalSplit { "directional_split" } else { "directional" }
+    if expected.wire() is .Some(name) {
         if wire_string(n, "scope")? != name { fail .Schema("plan scope") }
     }
     let calls: Vec<Call> = if combo { [plan_call(field(n, "router_call")?)?] } else { collect(field(n, "router_calls")?, { r => try plan_call(r) })? }
