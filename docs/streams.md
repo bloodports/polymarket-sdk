@@ -186,6 +186,16 @@ A single group coalesces listeners by endpoint. Polybolt additionally partitions
 - `FeedStep.dropped` records malformed items or server-reported losses. Do not trade on a book after a sequence gap. Track one `LiveBook` per asset. Reset on disconnect and wait for a fresh snapshot. Check `state()`, `sequence()` and `fresh(now_ms, max_age_ms)` before using a quote. Unsequenced snapshots cannot establish continuity.
 - Reconnect uses bounded full jitter, starting at 250 ms for ordinary feeds and one second for prices, capped at 30 seconds. Policy close 1008 is terminal. Polybolt 4001 and 4008 are terminal, while 4003 uses a ten-second drain window. Retry counts are per connection. In a fixed group, a terminal error cancels sibling sockets. A pool limits terminal errors to watches using the failed socket.
 
+The single-market `stream(subscription, retries)` adapter uses the same close-code policy as the market channel in a group. `Observer.disconnected()` runs once after each connection attempt, including a clean exit. A 1008 close returns `Error.SocketClosed(1008)` immediately. An eligible close retains its numeric status when the retry budget expires. The native adapters discard peer reason text and raw network errors.
+
+### Locate damage within a batch
+
+For a manually driven connection, read `step.loss_before(i)` **before** dispatching `step.events[i]`. After the loop, check `step.loss_before(step.events.len())` even for an empty batch. The last call accounts for damage following the final valid event. The positions in `FeedStep` include any sequence-gap events added by the driver. When the peer sends only a loss count, the driver reports it at position zero.
+
+The same lookup works on a `MarketBatch`, a `UserBatch` and a `PerpsMarketBatch` before conversion to a feed step. User and perpetual subscriptions count only matching events when assigning positions. An unrelated valid event is filtered silently. A malformed entry can share a position with another malformed entry. `ControlledFeeds` invokes the loss callback in order. A pool delivers the corresponding `Dropped` messages in order.
+
+For example, consider one batch containing a valid book, an unreadable entry and another valid update. The first loss belongs to position one. Processing all losses before the book would incorrectly make the first snapshot look fresh. Use `LiveBook.apply_batch` or `ingest` to apply the invalidation at the correct point. For private streams, reconcile outstanding state before relying on subsequent updates.
+
 ## Stop and verify
 
 Call `group.cancel()` from the supervising scope to interrupt a running group. Join the child tasks and consume the handle with `group.close()`. The parent can borrow the group into `fork { try group.run() }` and retain the right to signal `group.cancel()`. A second runner on the same handle fails. A cancelled handle cannot restart. To stop multiple independently created groups together, register them with [a client session](clients.md). Explicit closure is separate from server-side credential revocation.
