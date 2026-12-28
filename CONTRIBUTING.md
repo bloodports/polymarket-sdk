@@ -30,6 +30,18 @@ Batch small local commits before pushing. The hosted matrix checks the main bran
 
 For statement and explicit branch coverage, see [coverage instrumentation and reference runs](docs/coverage.md). To check TypeScript field paths offline, run `scripts/fields discovery/listMarkets signal`.
 
+## Check a release build or sanitizer
+
+The optional [runtime check](scripts/check-runtime) uses `blood --frozen --json test --list` to partition the suite. Blood requires the VM for simulated fibers. The runner executes those tests on the VM and applies the selected mode to every native test. It checks the full list of names, environment and actual uncached verdicts. Any failure, refusal or omitted case fails the check. It requires the development dependencies above. The sanitizer modes also need matching Clang compiler-rt libraries for the target.
+
+```bash
+scripts/check-runtime release
+scripts/check-runtime asan
+scripts/check-runtime ubsan
+```
+
+These modes are intended for local validation. Sanitizers cover the generated native code and runtime. They do not instrument interpreted test bodies or establish the safety of host signers, TLS or cryptography. Use unsanitized release builds for performance measurements.
+
 ## Replay a fixture
 
 For one suite, use `blood --frozen run discover.market_failures.main`. For several suites, build the [offline entry point](examples/discover/replays.blood) once. A fresh process per suite keeps the clock, stub queues and scheduler state independent.
