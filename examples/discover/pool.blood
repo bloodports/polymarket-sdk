@@ -42,9 +42,10 @@ pub fn opening(client: polymarket.Client, asset: polymarket.AssetId) -> polymark
     }
 }
 
-priv fn read_market(client: polymarket.Client, asset: polymarket.AssetId, proxy: Option<str>) -> polymarket.MarketEvent needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks } fails { polymarket.Error } {
+priv fn read_market(client: polymarket.Client, asset: polymarket.AssetId, proxy: Option<str>, system_tls: bool) -> polymarket.MarketEvent needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, std.sys.Process } fails { polymarket.Error } {
     if proxy is .Some(origin) {
         let tunnel = polymarket_native.PublicProxy.parse(origin)?
+        if system_tls { provide { SystemProxy(tunnel) } { return opening(client, asset)? } }
         provide { polymarket_native.PublicProxyFeeds(tunnel) } { return opening(client, asset)? }
     }
     provide { polymarket_native.SharedFeeds } { opening(client, asset)? }
@@ -57,9 +58,11 @@ pub fn main() -> u8 {
             return 2
         }
         let proxy: Option<str> = .None
+        let system_tls = false
         if std.sys.Env.arg(1) is .Some(mode) {
-            if mode != "--proxy" || std.sys.Env.arg(2).is_some() {
-                std.sys.Stdio.eprintln("Usage: pool ASSET_ID [--proxy]")
+            system_tls = mode == "--system-proxy"
+            if (!system_tls && mode != "--proxy") || std.sys.Env.arg(2).is_some() {
+                std.sys.Stdio.eprintln("Usage: pool ASSET_ID [--proxy|--system-proxy]")
                 return 2
             }
             proxy = std.sys.Env.var("HTTPS_PROXY")
@@ -72,7 +75,7 @@ pub fn main() -> u8 {
         try {
             let client = polymarket.Client.production()?
             let asset = polymarket.AssetId.parse(arg)?
-            let book = with_timeout(std.time.seconds(20)) { read_market(client, asset, proxy)? }
+            let book = with_timeout(std.time.seconds(20)) { read_market(client, asset, proxy, system_tls)? }
             if book.update is .Snapshot { bids, asks, .. } {
                 std.sys.Stdio.eprintln("Both readers received ${bids.len()} bids and ${asks.len()} asks")
             }

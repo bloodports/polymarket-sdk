@@ -13,6 +13,9 @@ pub fn PublicProxy.parse(origin: str) -> PublicProxy fails { polymarket.Error } 
     PublicProxy { host: p.host.clone(), port: p.port }
 }
 
+/// Host and port for a trusted system TLS provider, without user information.
+pub fn PublicProxy.authority(proxy: PublicProxy) -> str { "${proxy.host}:${proxy.port}" }
+
 // Restrict resolution to the proxy. Keep the requested host in the URL for
 // SNI, certificate checks and the WebSocket upgrade.
 priv layer ProxyLookup(proxy: PublicProxy, target: str): http.HostLookup needs { http.HostLookup } {

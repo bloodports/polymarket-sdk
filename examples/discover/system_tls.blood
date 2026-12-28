@@ -1,0 +1,56 @@
+namespace discover.pool
+
+// This opt-in, public-only example leaves TLS to the operating system's
+// OpenSSL installation. Blood owns RFC 6455, heartbeats, routing and lifetime.
+priv struct Pipe { child: std.sys.IoChild }
+impl polymarket_native.SecureFeedStream for Pipe {
+    fn read_feed(mut wire: Pipe, mut bytes: std.bytes.Bytes, timeout_ns: u64) -> Result<bool, polymarket.Error> {
+        match try wire.child.read_stdout_within(mut bytes, timeout_ns) {
+            .Ok(0) => .Err(.Transport("TLS peer closed or certificate verification failed")),
+            .Ok(_) => .Ok(true),
+            .Err(std.sys.IoError { kind: .TimedOut, .. }) => .Ok(false),
+            .Err(_) => if std.tasks.scope_cancelled() { .Err(.Cancelled) } else { .Err(.Transport("TLS read failed")) },
+        }
+    }
+    fn write_feed(mut wire: Pipe, bytes: [u8]) -> Result<(), polymarket.Error> {
+        match try wire.child.write_all(bytes) {
+            .Ok(_) => .Ok(()),
+            .Err(_) => .Err(.Transport("TLS write failed")),
+        }
+    }
+}
+priv fn finish(move pipe: Pipe) needs { std.sys.Process } {
+    let Pipe { child } = move pipe
+    child.close_stdin()
+    if (try child.wait_within(250000000)) is .Ok(.Some(_)) {
+        let _ = child.close_exit() catch { std.sys.IoError { .. } => return }
+    } else { child.abort() }
+}
+priv fn connector(host: str, proxy: polymarket_native.PublicProxy) -> std.sys.Command {
+    let cmd = std.sys.command("openssl")
+    cmd.timeout_ns = 20000000000
+    cmd.env = .Some([])
+    cmd.args = ["s_client", "-quiet", "-no_ign_eof", "-verify_return_error",
+        "-connect", "$host:443", "-servername", host.clone(), "-verify_hostname", host.clone(),
+        "-proxy", proxy.authority()]
+    cmd
+}
+priv layer SystemProxy(proxy: polymarket_native.PublicProxy): polymarket.SharedConnection needs { std.sys.Process, std.sys.Random, std.sys.Clock } {
+    fn listen(mut stream: polymarket.SharedFeed) fails { polymarket.Error } {
+        let host = polymarket_native.public_feed_host(stream)?
+        let cmd = connector(host, proxy)
+        let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped()) catch {
+            _ => fail .Transport("could not start openssl")
+        }
+        let pipe = Pipe { child: move child }
+        defer finish(move pipe)
+        polymarket_native.run_public_feed(mut pipe, mut stream)?
+    }
+}
+
+test "system TLS example requires peer and hostname verification without inherited environment" {
+    let cmd = connector("example.org", polymarket_native.PublicProxy.parse("http://proxy.example:8300")?)
+    assert cmd.env == .Some([]) && cmd.timeout_ns == 20000000000
+    assert cmd.args == ["s_client", "-quiet", "-no_ign_eof", "-verify_return_error", "-connect", "example.org:443",
+        "-servername", "example.org", "-verify_hostname", "example.org", "-proxy", "proxy.example:8300"]
+}

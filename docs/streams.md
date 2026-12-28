@@ -123,6 +123,16 @@ Implement [`SecureFeedStream`](../native/public_wire.blood) for the type that ow
 
 Keep the byte transport local to one worker. On a clean local stop, Blood sends a normal close frame. The adapter closes the underlying channel on every exit. The pool controls the retry budget. See [the in-memory byte peer](../native/public_wire_tests.blood) for fragmented data, pings, remote close, truncation and rejected writes.
 
+### Try system TLS in the example
+
+The optional [OpenSSL adapter](../examples/discover/system_tls.blood) implements this interface for a single public smoke test. It starts `openssl s_client` from the host's PATH with explicit certificate and hostname verification, an empty child environment and a 20-second lifetime. It uses no shell. This process is confined to the example. Neither SDK package requires OpenSSL.
+
+```bash
+blood --frozen run discover.pool.main -- "$ASSET_ID" --system-proxy
+```
+
+Use a trusted executable and system trust store. The example fails closed on a certificate error. It never switches providers automatically. In the Linux test environment, Blood 0.0.25 rejected the proxy's leaf certificate with `CertError.BadEncoding`. The explicit system adapter verified the same host with OpenSSL 3.5.7 and delivered a public CLOB snapshot to both readers. Live delivery on other networks and channels remains unverified.
+
 ## Select interests
 
 | Topic | Selection | Access |
