@@ -123,7 +123,7 @@ async def run(row):
         if url.startswith(CLOB + "/"):
             assert h["POLY_API_KEY"] == CREDS.key and h["POLY_SIGNATURE"]
             assert "RELAYER_API_KEY" not in h
-            if url == CLOB + "/auth/api-keys":
+            if not row.get("deployment") and url == CLOB + "/auth/api-keys":
                 return httpx.Response(200, json={"apiKeys": [CREDS.key]})
         elif row.get("defaultWallet") and len(steps) == len(row["steps"]):
             # Python uses a public client for the first legacy-wallet lookup.

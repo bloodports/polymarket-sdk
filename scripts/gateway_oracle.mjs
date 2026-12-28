@@ -89,7 +89,7 @@ async function run(row) {
       assert.equal(req.headers.get("poly_api_key"), creds.key)
       assert.ok(req.headers.get("poly_signature"))
       assert.equal(req.headers.get("relayer_api_key"), null)
-      if (url.pathname === "/auth/api-keys") return Response.json({ apiKeys: [creds.key] })
+      if (!row.deployment && url.pathname === "/auth/api-keys") return Response.json({ apiKeys: [creds.key] })
     } else {
       assert.equal(req.headers.get("relayer_api_key"), "relay-key")
       assert.equal(req.headers.get("relayer_api_key_address"), address)

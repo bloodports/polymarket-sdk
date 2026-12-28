@@ -1,14 +1,30 @@
 namespace discover.wallet_ready
 
-priv fn prepare(row: std.json.DocNode, op: str) -> str needs { polymarket.EthereumHash, polymarket.RelayReads, polymarket.RelayCommands, std.tasks.Tasks } fails { polymarket.Error } {
-    let c = polymarket.Contracts.polygon()?
-    let w = if row.get("defaultWallet").is_some() {
-        polymarket.default_wallet(c, polymarket.Address.parse(discover.offline_wallet.ADDRESS)?)?
-    } else { discover.gateway_replay.wallet(row)? }
-    let ready = polymarket.setup_gasless_wallet(c, w)?
-    if op == "is_gasless_ready" && !ready.is_gasless_ready() { fail .Schema("readiness") }
-    if ready.uses_relayer() == (w.kind == .Eoa) { fail .Schema("relay path") }
-    ready.wallet().funder.text()
+priv fn prepare(row: std.json.DocNode, op: str) -> str needs { http.Client, polymarket.EthereumHash, polymarket.RelayReads, polymarket.RelayCommands, std.tasks.Tasks } fails { polymarket.Error } {
+    let c = polymarket.Client.production()?
+    let owner = polymarket.Address.parse(discover.offline_wallet.ADDRESS)?
+    let selected: Option<polymarket.Address> = if row.get("defaultWallet").is_some() { .None } else {
+        .Some(polymarket.Address.parse(discover.replay.read(row, "wallet")?)?)
+    }
+    let wallet = c.resolve_wallet(owner, selected)?
+    let credentials = discover.gateway_replay.credentials()
+    provide {
+        std.sys.Clock.Test, polymarket_native.SignedReads, polymarket_native.KeyExchange, discover.offline_wallet.Fixed,
+        polymarket.BloodHmac(wallet.clone(), .Some(credentials)), polymarket.TypedAttestations,
+    } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        let secure = c.authenticate_ready() catch {
+            e => {
+                if polymarket.AccountContext.current().is_some() { fail .Signing }
+                fail e
+            },
+        }
+        let ready = secure.ready
+        if !secure.client.is_secure() || secure.status != .Reused || discover.offline_wallet.Signatures.count() != 0 { fail .Signing }
+        if op == "is_gasless_ready" && !ready.is_gasless_ready() { fail .Schema("readiness") }
+        if ready.uses_relayer() == (wallet.kind == .Eoa) { fail .Schema("relay path") }
+        return ready.wallet().funder.text()
+    }
 }
 priv fn run_case(row: std.json.DocNode, op: str) -> str fails { polymarket.Error } {
     let owner = polymarket.Address.parse(discover.offline_wallet.ADDRESS)?
