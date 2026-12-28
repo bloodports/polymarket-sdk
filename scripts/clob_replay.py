@@ -19,7 +19,7 @@ def snake(key):
     return re.sub(r"(?<!^)(?=[A-Z])", "_", key).lower().replace("volume24hr", "volume_24hr")
 
 
-async def replay(row, sample, secure):
+async def replay(row, sample, secure, *, positional=(), project=None):
     op = row["operation"]
     args = {snake(k): v for k, v in row["params"].items()}
     name = snake(op).replace("fetch_", "get_")
@@ -69,7 +69,7 @@ async def replay(row, sample, secure):
                   if secure else AsyncPublicClient())
         async with client:
             try:
-                action = getattr(client, name)(**args)
+                action = getattr(client, name)(*positional, **args)
                 if cursor:
                     action = action.from_cursor(cursor)
                 first = await (action.first_page() if op.startswith("list") else action)
@@ -86,7 +86,7 @@ async def replay(row, sample, secure):
                     last = await action.from_cursor(first.next_cursor).first_page()
                     assert not last.has_more
                 assert len(requests) == (2 if row.get("resume") else 1)
-                return " ".join(requests)
+                return " ".join(requests) + (" " + project(first) if project else "")
             except UserInputError:
                 assert not requests
                 return "invalid"

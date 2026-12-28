@@ -1,0 +1,75 @@
+namespace discover.order_records
+
+priv fn restore(n: std.json.DocNode, w: polymarket.Wallet) -> polymarket.SignedOrder needs { polymarket.EthereumHash } fails { polymarket.Error } {
+    let raw = std.bytes.to_str(n.raw_bytes()) catch { _ => fail polymarket.Error.Schema("order record") }
+    let record = polymarket.OrderRecord.parse(std.Redacted.new(move raw))?
+    let order = record.restore(polymarket.Contracts.polygon()?, w, false)?
+    if !order.record().json()?.eq_str(record.json()?.expose()) { fail .Transport("changed order") }
+    order
+}
+
+priv fn invoke(row: std.json.DocNode, op: str, w: polymarket.Wallet) -> str needs { polymarket.EthereumHash, polymarket.AccountSigner, polymarket.AccountCommands, polymarket.CredentialStore, std.sys.Clock } fails { polymarket.Error } {
+    let orders: Vec<polymarket.SignedOrder> = []
+    let outcomes: Vec<polymarket.Placement> = []
+    if op == "postOrder" {
+        let o = restore(discover.replay.need(row.get("order"))?, w)?
+        outcomes.push(polymarket.post_order(o)?)
+        orders.push(o)
+    } else {
+        let items = discover.replay.need(row.get("orders"))?
+        let it = items.elems()
+        while it.next(items) is .Some(v) { orders.push(restore(v, w)?) }
+        if row.get("repeat").is_some() {
+            let item = orders[0].clone()
+            for _ in 1..discover.replay.number(row, "repeat")? { orders.push(item.clone()) }
+        }
+        outcomes = polymarket.post_orders(orders)?
+    }
+    let hashes: Vec<str> = []
+    for order in orders {
+        let hash = order.signing_digest()?
+        if !hashes.contains(hash) { hashes.push(hash) }
+    }
+    let results: Vec<str> = []
+    for r in outcomes { results.push(r.json()) }
+    "${std.text.join(hashes, " ")} [${std.text.join(results, ",")}]"
+}
+
+priv fn run_case(row: std.json.DocNode, op: str) -> str fails { polymarket.Error } {
+    let reply = discover.clob_replay.reply(row, .Post, "")?
+    let w = discover.clob_replay.wallet()?
+    let creds = discover.clob_replay.credentials()
+    let conf = http.ClientStubConfig.empty()
+    provide {
+        std.sys.Clock.Test, std.tasks.Tasks.Deterministic, http.Client.Stub(move conf), polymarket.BloodKeccak,
+        polymarket_native.SignedCommands, polymarket.BloodHmac(w.clone(), .Some(creds)),
+    } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        reply.install()
+        let result = try invoke(row, op, w)
+        return match result {
+            .Ok(projection) => "${reply.verify(true, .Ok(()))?} $projection",
+            .Err(e) => reply.verify(true, .Err(e.clone()))?,
+        }
+    }
+}
+
+pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/order_records.json")?)?
+    let rows = doc.root()
+    let it = rows.elems()
+    let lines = ""
+    while it.next(rows) is .Some(row) {
+        let op = discover.replay.read(row, "operation")?
+        let result = run_case(row, op)?
+        if result != discover.replay.read(row, "expected")? { fail .Schema("order_records replay $op $result") }
+        lines.push("$op $result\n")
+    }
+    lines
+}
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } { std.sys.Stdio.write_out(cases()?)? }
+}
+test "portable order proofs and all placement variants match the signed command clients" {
+    provide { std.sys.Host } { assert !cases()?.is_empty() }
+}

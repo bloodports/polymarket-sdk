@@ -468,4 +468,10 @@ node scripts/settlement.mjs "$ts" > build/ts-settlement.txt
 blood --frozen run discover.settlement.main > build/blood-settlement.txt
 diff -u fixtures/settlement-ts.txt build/ts-settlement.txt
 diff -u fixtures/settlement-py.txt build/py-settlement.txt
+
+node scripts/order_records.mjs "$ts" > build/ts-order_records.txt
+"$py/.venv/bin/python" -B scripts/order_records.py > build/py-order_records.txt
+blood --frozen run discover.order_records.main > build/blood-order_records.txt
+diff -u fixtures/order_records-ts.txt build/ts-order_records.txt
+diff -u fixtures/order_records-py.txt build/py-order_records.txt
 scripts/evidence --record

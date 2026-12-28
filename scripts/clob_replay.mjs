@@ -26,7 +26,7 @@ function target(route) {
   return url.pathname + (items.length ? "?" + items.join("&") : "")
 }
 
-export async function replay(row, sample, secure) {
+export async function replay(row, sample, secure, project) {
   const { operation: op, params, resume, status = 200 } = row
   const requests = []
   const fetch = async (input, init) => {
@@ -74,14 +74,14 @@ export async function replay(row, sample, secure) {
       assert.equal(last.hasMore, false)
     }
     assert.equal(requests.length, resume ? 2 : 1)
-    return requests.join(" ")
+    return requests.join(" ") + (project ? " " + project(page) : "")
   } catch (e) {
     if (e.name === "OrderHeartbeatMismatchError") return "mismatch " + JSON.stringify(e.heartbeatId)
     if (e.name === "RequestRejectedError") {
       if (e.restriction) return [e.restriction, e.retryAfter ?? "-"].join(" ")
       return "api " + e.status
     }
-    if (e.name === "UnexpectedResponseError") return "schema"
+    if (e.name === "UnexpectedResponseError" || e.name === "ZodError") return "schema"
     if (e.name === "UserInputError" && !requests.length) return "invalid"
     throw e
   } finally {
