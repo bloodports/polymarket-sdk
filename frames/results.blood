@@ -56,4 +56,7 @@ impl FrameModel for polymarket.Results {
     fn arrow_batch(rows: [polymarket.Results], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
         try project_rows(rows, end, { item => try gamma_search_results(item) })
     }
+    fn ipc_stream(rows: [polymarket.Results], end: polymarket.CollectionEnd) -> Result<std.bytes.Bytes, Error> {
+        try project_stream(rows, end, { item => try gamma_search_results(item) })
+    }
 }

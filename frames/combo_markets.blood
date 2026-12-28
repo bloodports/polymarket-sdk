@@ -34,8 +34,16 @@ pub fn combo_markets(rows: [polymarket.ComboMarket], schema: ComboSchema = .Nati
     project_rows(rows, end, { item => try combo_listing(item, schema) })?
 }
 
+/// Encode either combo listing layout for Arrow readers supporting Decimal256.
+pub fn combo_markets_ipc(rows: [polymarket.ComboMarket], schema: ComboSchema = .Native, end: polymarket.CollectionEnd = .Complete) -> std.bytes.Bytes fails { Error } {
+    project_stream(rows, end, { item => try combo_listing(item, schema) })?
+}
+
 impl FrameModel for polymarket.ComboMarket {
     fn arrow_batch(rows: [polymarket.ComboMarket], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
         try combo_markets(rows, .Native, end)
+    }
+    fn ipc_stream(rows: [polymarket.ComboMarket], end: polymarket.CollectionEnd) -> Result<std.bytes.Bytes, Error> {
+        try combo_markets_ipc(rows, .Native, end)
     }
 }

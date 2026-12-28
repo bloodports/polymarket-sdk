@@ -14,25 +14,27 @@ priv fn sample(op: str) -> discover.community.Sample needs { std.sys.Fs } fails 
 
 pub fn project(mode: str) -> arrow.RecordBatch needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error, polymarket_frames.Error } {
     if mode == "community-builder" && sample("listBuilderTrades")? is .BuilderTrade(v) {
-        return polymarket_frames.to_arrow<polymarket.BuilderTrade>([v])?
+        return discover.ipc.checked<polymarket.BuilderTrade>([v])?
     }
     if mode == "community-markets" && sample("listComboMarkets")? is .ComboMarket(v) {
-        return polymarket_frames.combo_markets([v], .Python)?
+        let batch = polymarket_frames.combo_markets([v.clone()], .Python)?
+        discover.ipc.same(batch, polymarket_frames.combo_markets_ipc([v], .Python)?)?
+        return batch
     }
     if mode == "community-activity" && sample("listComboActivity")? is .ComboActivity(v) {
-        return polymarket_frames.to_arrow<polymarket.ComboActivity>([v])?
+        return discover.ipc.checked<polymarket.ComboActivity>([v])?
     }
     if mode == "community-positions" && sample("listComboPositions")? is .ComboPosition(v) {
-        return polymarket_frames.to_arrow<polymarket.ComboPosition>([v])?
+        return discover.ipc.checked<polymarket.ComboPosition>([v])?
     }
     if mode == "community-legs" && sample("listComboPositions")? is .ComboPosition(v) {
-        return polymarket_frames.to_arrow<polymarket.ComboLeg>(v.holding.legs)?
+        return discover.ipc.checked<polymarket.ComboLeg>(v.holding.legs)?
     }
     if mode == "community-comments" && sample("listComments")? is .Comment(v) {
-        return polymarket_frames.to_arrow<polymarket.Comment>([v])?
+        return discover.ipc.checked<polymarket.Comment>([v])?
     }
     if mode == "community-user" && sample("listCommentsByUserAddress")? is .Comment(v) {
-        return polymarket_frames.to_arrow<polymarket.Comment>([v])?
+        return discover.ipc.checked<polymarket.Comment>([v])?
     }
     fail polymarket.Error.Invalid("community table")
 }
@@ -54,7 +56,7 @@ test "combo frames retain the pending flag unless selecting the Python columns" 
         let common = project("community-markets")?
         assert common.num_columns() == 8 && common.column_by_name("pending").is_none()
         let .ComboMarket(listing) = sample("listComboMarkets")? else { fail arrow.Error.TypeMismatch }
-        let full = polymarket_frames.to_arrow<polymarket.ComboMarket>([listing.clone()])?
+        let full = discover.ipc.checked<polymarket.ComboMarket>([listing.clone()])?
         assert full.num_columns() == 9 && full.column_by_name("pending").is_some()
         assert full.column_by_name("outcomes") is .Some(.Struct(_))
         listing.no.position = .None

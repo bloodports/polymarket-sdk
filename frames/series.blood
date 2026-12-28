@@ -79,4 +79,7 @@ impl FrameModel for polymarket.Series {
     fn arrow_batch(rows: [polymarket.Series], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
         try project_rows(rows, end, { item => try gamma_series(item) })
     }
+    fn ipc_stream(rows: [polymarket.Series], end: polymarket.CollectionEnd) -> Result<std.bytes.Bytes, Error> {
+        try project_stream(rows, end, { item => try gamma_series(item) })
+    }
 }

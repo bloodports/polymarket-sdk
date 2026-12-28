@@ -119,4 +119,7 @@ impl FrameModel for polymarket.Comment {
     fn arrow_batch(rows: [polymarket.Comment], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
         try project_rows(rows, end, { item => try comment_row(item) })
     }
+    fn ipc_stream(rows: [polymarket.Comment], end: polymarket.CollectionEnd) -> Result<std.bytes.Bytes, Error> {
+        try project_stream(rows, end, { item => try comment_row(item) })
+    }
 }

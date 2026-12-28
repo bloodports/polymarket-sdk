@@ -253,4 +253,7 @@ impl FrameModel for polymarket.Event {
     fn arrow_batch(rows: [polymarket.Event], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
         try project_rows(rows, end, { item => try gamma_event(item) })
     }
+    fn ipc_stream(rows: [polymarket.Event], end: polymarket.CollectionEnd) -> Result<std.bytes.Bytes, Error> {
+        try project_stream(rows, end, { item => try gamma_event(item) })
+    }
 }

@@ -107,14 +107,23 @@ impl FrameModel for polymarket.ComboLeg {
     fn arrow_batch(rows: [polymarket.ComboLeg], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
         try project_rows(rows, end, { item => try leg_row(item) })
     }
+    fn ipc_stream(rows: [polymarket.ComboLeg], end: polymarket.CollectionEnd) -> Result<std.bytes.Bytes, Error> {
+        try project_stream(rows, end, { item => try leg_row(item) })
+    }
 }
 impl FrameModel for polymarket.ComboActivity {
     fn arrow_batch(rows: [polymarket.ComboActivity], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
         try project_rows(rows, end, { item => try combo_activity_row(item) })
     }
+    fn ipc_stream(rows: [polymarket.ComboActivity], end: polymarket.CollectionEnd) -> Result<std.bytes.Bytes, Error> {
+        try project_stream(rows, end, { item => try combo_activity_row(item) })
+    }
 }
 impl FrameModel for polymarket.ComboPosition {
     fn arrow_batch(rows: [polymarket.ComboPosition], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
         try project_rows(rows, end, { item => try combo_position_row(item) })
+    }
+    fn ipc_stream(rows: [polymarket.ComboPosition], end: polymarket.CollectionEnd) -> Result<std.bytes.Bytes, Error> {
+        try project_stream(rows, end, { item => try combo_position_row(item) })
     }
 }
