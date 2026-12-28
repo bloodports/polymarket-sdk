@@ -33,6 +33,17 @@ pub struct PerpsChase {
     pub order_id: Option<u64>,
 }
 
+/// Parse exact TWAP or chase inputs with optional scientific notation.
+/// Exponent magnitude is limited to 100. The normalized coefficient must
+/// fit in 96 bits at a scale of at most 28. Order quantities must also be
+/// positive, which is enforced by the corresponding command constructor.
+pub fn Decimal.parse_schedule(value: str) -> Decimal fails { Error } {
+    let literal = wire_decimal(value, 100) catch { _ => fail .Invalid("schedule decimal") }
+    let expanded = Decimal.parse(literal)?
+    let result = Decimal.parse(expanded.normalized())?
+    if !result.is_zero() { validate_perps_decimal(result)? }
+    result
+}
 priv fn schedule_arg(value: Decimal, positive: bool) -> OpArg fails { Error } {
     let v = Decimal.parse(value.normalized())?
     if positive || v.value != "0" { validate_perps_decimal(v)? }

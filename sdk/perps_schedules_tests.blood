@@ -1,0 +1,23 @@
+namespace polymarket
+
+test "perps schedule decimals preserve all 96 bits without rounding" {
+    assert Decimal.parse_schedule("3.000E+1")?.text() == "30"
+    assert Decimal.parse_schedule("123.000000E-4")?.text() == "0.0123"
+    assert Decimal.parse_schedule("0e-100")?.is_zero()
+    assert Decimal.parse_schedule("79228162514264337593543950335e-28")?.text() == "7.9228162514264337593543950335"
+    assert Decimal.parse_schedule("0.00000000000000000000000000010000000")?.text() == "0.0000000000000000000000000001"
+    for input in ["1e-29", "0e+101", "79228162514264337593543950336", "-1", "3e3.2", "1.2e"] {
+        assert (try Decimal.parse_schedule(input)) is .Err(_)
+    }
+}
+
+test "schedule mantissas round trip across every supported scale" (seed: u64) {
+    let scale = seed % 29
+    let mantissa = seed / 29
+    let value = Decimal.parse_schedule("${mantissa}e-$scale")?
+    let fixed = value.normalized()
+    assert Decimal.parse_schedule(fixed)? == value
+    assert value.scale() <= scale
+    let n = scaled(value, scale, false)?
+    assert n == Units.parse("$mantissa")?.value
+}

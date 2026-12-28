@@ -2,7 +2,7 @@ namespace polymarket
 
 // JSON numbers can use exponents. Move the radix point on the original
 // digits, never through an IEEE-754 value. Cap expansion of untrusted input.
-priv fn wire_decimal(value: str) -> str fails { Error } {
+priv fn wire_decimal(value: str, max_shift: u64 = 256) -> str fails { Error } {
     let at = value.find("e") ?? (value.find("E") ?? value.len())
     if at == value.len() { return value.clone() }
     let base = value[0..at].clone()
@@ -13,7 +13,7 @@ priv fn wire_decimal(value: str) -> str fails { Error } {
     let exponent = power[skip..power.len()].clone()
     if !digits(exponent) { fail .Schema("exponent") }
     let shift = std.num.parse_u64(exponent) catch { _ => fail .Schema("exponent") }
-    if shift > 256 { fail .Schema("decimal expansion") }
+    if shift > max_shift { fail .Schema("decimal expansion") }
     if shift == 0 { return base }
     let mantissa = base[0..literal.point].clone()
     if literal.point < base.len() { mantissa.push(base[literal.point + 1..base.len()]) }
