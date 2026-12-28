@@ -40,6 +40,9 @@ function fields(t, node, seen = new Set()) {
     if (d && (ts.isMethodDeclaration(d) || ts.isMethodSignature(d) ||
         (ts.getCombinedModifierFlags(d) & (ts.ModifierFlags.Private | ts.ModifierFlags.Protected)))) continue
     const v = checker.getTypeOfSymbolAtLocation(p, d ?? node)
+    // An optional never field excludes a key from a union member. Only
+    // count it when at least one member actually accepts a value.
+    if (v.flags & (ts.TypeFlags.Never | ts.TypeFlags.Undefined)) continue
     out.push(p.name)
     for (const child of fields(v, d ?? node, parents)) out.push(p.name + "." + child)
   }
