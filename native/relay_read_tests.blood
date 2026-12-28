@@ -1,0 +1,21 @@
+namespace polymarket_native
+
+test "native relay policy propagates timeouts and target and closes raw results" {
+    let conf = http.ClientStubConfig.empty()
+    let owner = polymarket.Address.parse("0x0000000000000000000000000000000000000001")?
+    let p = polymarket.ReadPolicy { retries: 0, timeout_ms: .Some(77) }
+    provide {
+        std.sys.Clock.Test, std.tasks.Tasks.Deterministic, http.Client.Stub(move conf),
+        polymarket.RelayerKey(owner, std.Redacted.new("synthetic")), RelayReadTransport,
+        polymarket.ReadDelay.Scoped, polymarket.RateUpdates.Ignore, polymarket.RetryingRelayReads(p),
+    } {
+        let path = "/v1/account/transactions/params?address=${owner.text()}&type=WALLET-CREATE"
+        let target = "${polymarket.Environment.production()?.relayer}$path"
+        http.ClientStubCtrl.on(.Get, .Url(target), 200, "{\"address\":\"${owner.text()}\",\"nonce\":\"0\"}")
+        assert polymarket.fetch_execute_params(owner, .WalletCreate)?.nonce.is_zero()
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 1 && sent[0].timeout.total_ms == 77 && sent[0].timeout.headers_ms == 77
+        assert sent[0].headers.get("relayer_api_key") == .Some("synthetic")
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+}

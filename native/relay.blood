@@ -1,22 +1,5 @@
 namespace polymarket_native
 
-priv const RELAY_TRANSACTIONS: str = "/v1/account/transactions/"
-priv fn relay_query(target: str) -> str fails { polymarket.Error } {
-    for i in 0..target.len() {
-        let c = target.byte(i)
-        if c < 33 || c > 126 || c == 35 || c == 92 { fail .Invalid("relay read target") }
-    }
-    if target.starts_with("/relay-payload?address=") && target.ends_with("&type=PROXY") { return "/relay-payload" }
-    if target.starts_with("/deployed?address=") { return "/deployed" }
-    if target.starts_with("${RELAY_TRANSACTIONS}params?address=") { return "${RELAY_TRANSACTIONS}params" }
-    if !target.starts_with(RELAY_TRANSACTIONS) { fail .Invalid("relay read target") }
-    let id = target[RELAY_TRANSACTIONS.len()..target.len()]
-    if id.is_empty() || id.contains("?") || id.contains("/") || id == "." || id == ".." || std.text.lower(id).contains("%2e") {
-        fail .Invalid("relay transaction id")
-    }
-    target.clone()
-}
-
 priv fn gateway_headers(move req: http.ClientRequest, proof: polymarket.GatewayProof, command: bool) -> http.ClientRequest fails { polymarket.Error } {
     match proof {
         .Public => {
@@ -39,15 +22,23 @@ priv fn gateway_post(host: str, path: str, payload: std.Redacted<str>, command: 
     private_json(gateway_headers(move raw, proof, command)?, payload)?
 }
 
+priv fn relay_get(request: polymarket.RelayRead, proof: polymarket.GatewayProof) -> http.ClientRequest fails { polymarket.Error } {
+    let host = polymarket.Environment.production()?.relayer
+    let req = http.ClientRequest.get("$host${request.path()}").with_max_response_bytes(16777216)
+    gateway_headers(move req, proof, false)?
+}
 /// Read-only transaction parameters, deployment and status. Signed GETs
 /// send query parameters to the gateway but omit them from the preimage.
 pub layer RelayQueries: polymarket.RelayReads needs { polymarket.GatewayAuthorizer, http.Client } {
     fn get(path: str) -> polymarket.Response fails { polymarket.Error } {
-        let route = relay_query(path)?
-        let host = polymarket.Environment.production()?.relayer
-        let req = http.ClientRequest.get("$host$path").with_max_response_bytes(16777216)
-        let proof = polymarket.GatewayAuthorizer.proof(.Get, route, std.Redacted.new(""))?
-        private_call(gateway_headers(move req, proof, false)?)?
+        let request = polymarket.RelayRead.parse(path)?
+        let proof = polymarket.GatewayAuthorizer.proof(.Get, request.signing_path(), std.Redacted.new(""))?
+        private_call(relay_get(request, proof)?)?
+    }
+}
+pub layer RelayReadTransport: polymarket.RelayReadTransport needs { http.Client, std.sys.Clock } {
+    fn attempt(request: polymarket.RelayRead, proof: polymarket.GatewayProof, timeout_ms: Option<u64>) -> polymarket.ReadReply fails { polymarket.Error } {
+        read_reply(relay_get(request, proof)?, timeout_ms)?
     }
 }
 /// Optional policy-aware planning transport. The route and gateway proof

@@ -1,0 +1,51 @@
+namespace polymarket
+
+priv const RELAY_TRANSACTIONS: str = "/v1/account/transactions/"
+priv fn relay_query(target: str) -> str fails { Error } {
+    for i in 0..target.len() {
+        let c = target.byte(i)
+        if c < 33 || c > 126 || c == 35 || c == 92 { fail .Invalid("relay read target") }
+    }
+    if target.starts_with("/relay-payload?address=") && target.ends_with("&type=PROXY") { return "/relay-payload" }
+    if target.starts_with("/deployed?address=") { return "/deployed" }
+    if target.starts_with("${RELAY_TRANSACTIONS}params?address=") { return "${RELAY_TRANSACTIONS}params" }
+    if !target.starts_with(RELAY_TRANSACTIONS) { fail .Invalid("relay read target") }
+    let id = target[RELAY_TRANSACTIONS.len()..target.len()]
+    if id.is_empty() || id.contains("?") || id.contains("/") || id == "." || id == ".." || std.text.lower(id).contains("%2e") {
+        fail .Invalid("relay transaction id")
+    }
+    target.clone()
+}
+
+/// A validated GET with a separate signing path. The signing path never
+/// contains parameters, even for wallet deployment or nonce requests.
+pub struct RelayRead { priv route: str, priv target: str }
+pub fn RelayRead.parse(target: str) -> RelayRead fails { Error } {
+    RelayRead { route: relay_query(target)?, target: target.clone() }
+}
+pub fn RelayRead.signing_path(request: RelayRead) -> str { request.route.clone() }
+pub fn RelayRead.path(request: RelayRead) -> str { request.target.clone() }
+
+pub service RelayReadTransport {
+    fn attempt(request: RelayRead, proof: GatewayProof, timeout_ms: Option<u64>) -> ReadReply fails { Error }
+}
+/// Resolve one authorization per logical read. Transaction submission,
+/// deployment and session changes are excluded by construction.
+pub layer RetryingRelayReads(policy: ReadPolicy): RelayReads needs { GatewayAuthorizer, RelayReadTransport, ReadDelay, RateUpdates } {
+    fn get(path: str) -> Response fails { Error } {
+        let state = read_loop(policy)?
+        let request = RelayRead.parse(path)?
+        let proof = GatewayAuthorizer.proof(.Get, request.signing_path(), std.Redacted.new(""))?
+        loop {
+            if std.tasks.scope_cancelled() { fail .Cancelled }
+            let reply = RelayReadTransport.attempt(request, proof, policy.timeout_ms) catch {
+                Error.Transport(msg) => {
+                    read_transport_failed(mut state, msg)?
+                    continue
+                },
+                e => fail e,
+            }
+            if accept_read(mut state, move reply, false)? is .Some(response) { return response }
+        }
+    }
+}

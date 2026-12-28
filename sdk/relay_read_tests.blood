@@ -1,0 +1,43 @@
+namespace polymarket
+
+priv layer RelayAttempts(mode: str): GatewayAuthorizer, RelayReadTransport, AccountReadCounts {
+    let count: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    let auth: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn calls() -> u64 { count.load(.SeqCst) }
+    fn proof(method: Method, path: str, body: std.Redacted<str>) -> GatewayProof fails { Error } {
+        if auth.fetch_add(1, .SeqCst) != 0 || path != "/v1/account/transactions/params" || method != .Get || !body.eq_str("") {
+            fail .Signing
+        }
+        .Relayer { address: demo_account(1)?, key: std.Redacted.new("local") }
+    }
+    fn attempt(request: RelayRead, proof: GatewayProof, timeout_ms: Option<u64>) -> ReadReply fails { Error } {
+        let i = count.fetch_add(1, .SeqCst)
+        let .Relayer { key, .. } = proof else { fail .Signing }
+        if !key.eq_str("local") || request.path() != "${request.signing_path()}?address=${demo_account(1)?.text()}&type=SAFE" ||
+            timeout_ms != .Some(50) { fail .Signing }
+        if mode == "timeout" { fail .Timeout("relay") }
+        if i == 0 { fail .Transport("lost") }
+        if i == 1 { return ReadReply { response: Response { status: 429, body: "", retry_after_s: .Some(2) } } }
+        let body = "{\"address\":\"${demo_account(1)?.text()}\",\"nonce\":\"9\"}"
+        ReadReply { response: Response { status: 200, body } }
+    }
+}
+
+test "relay reads reuse one authorization across transport and rate retries and exclude submissions" {
+    let p = ReadPolicy { timeout_ms: .Some(50) }
+    let a = demo_account(1)?
+    provide { RelayAttempts("ok"), ReadSequence("stable"), RetryingRelayReads(p) } {
+        assert (try RelayReads.get("/submit")) is .Err(.Invalid(_))
+        assert (try RelayReads.get("/v1/session-signers/revocations")) is .Err(.Invalid(_))
+        assert fetch_execute_params(a, .Safe)?.nonce.text() == "9"
+        assert AccountReadCounts.calls() == 3 && ReadCounts.waits() == 2300
+    }
+    provide { RelayAttempts("timeout"), ReadSequence("stable"), RetryingRelayReads(p) } {
+        assert (try fetch_execute_params(a, .Safe)) is .Err(.Timeout(_))
+        assert AccountReadCounts.calls() == 1 && ReadCounts.waits() == 0
+    }
+    provide { RelayAttempts("ok"), ReadSequence("stop"), RetryingRelayReads(p) } {
+        assert (try fetch_execute_params(a, .Safe)) is .Err(.Cancelled)
+        assert AccountReadCounts.calls() == 1
+    }
+}
