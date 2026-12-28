@@ -25,8 +25,40 @@ priv fn activity_page(start: u64, count: u64) -> polymarket.Page<polymarket.Acti
         return polymarket.ActivityQuery { user }.fetch()?
     }
 }
+priv service PageCount { fn reads() -> u64 }
+priv layer Archive(first: str, empty: bool): polymarket.Http, PageCount {
+    let calls: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn reads() -> u64 { calls.load(.SeqCst) }
+    fn get(api: polymarket.Api, path: str) -> polymarket.Response fails { polymarket.Error } {
+        if api != .Data { fail .Transport("unexpected service") }
+        let _ = calls.fetch_add(1, .SeqCst)
+        let base = "/v2/prices-history?token_id=7&interval=1d&limit=3"
+        if path == base { return polymarket.Response { status: 200, body: first.clone() } }
+        if path != "$base&cursor=page%2B2%2F%3D" { fail .Transport("unexpected cursor") }
+        let data = if empty { "[]" } else { r#"[{"timestamp":1751673700,"price":0.41,"resolution_seconds":0}]"# }
+        let body = "{\"data\":$data,\"pagination\":{\"has_more\":false,\"next_cursor\":null}}"
+        polymarket.Response { status: 200, body }
+    }
+}
+priv fn paginated(mode: str) -> arrow.RecordBatch needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error, polymarket_frames.Error } {
+    let first = std.sys.Fs.read_text("fixtures/history.json")?
+    let limit: Option<u64> = match mode {
+        "page-skip" => .Some(0), "page-one" => .Some(1),
+        "page-boundary" | "page-exact" => .Some(3), "page-all" => .None,
+        _ => fail polymarket.Error.Invalid("invalid archive mode"),
+    }
+    let q = polymarket.History { window: .Recent(.Day), limit: 3 }
+    let pages = q.pages(polymarket.AssetId.parse("7")?)?
+    provide { Archive(first, mode == "page-exact") } {
+        let result = pages.collect(limit)?
+        let expected: u64 = match mode { "page-skip" => 0, "page-one" => 1, _ => 2 }
+        if PageCount.reads() != expected { fail polymarket.Error.Pagination("wrong request count") }
+        return polymarket_frames.history(result.items, result.end)?
+    }
+}
 /// Export only a checked-in public fixture. stdout contains one Arrow IPC stream.
 priv fn project(mode: str) -> arrow.RecordBatch needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error, polymarket_frames.Error } {
+    if mode.starts_with("page-") { return paginated(mode)? }
     if mode == "activities" { return polymarket_frames.activities(activity_page(0, 26)?.items)? }
     if mode == "credits" { return polymarket_frames.activities(activity_page(9, 11)?.items)? }
     if mode == "directions" { return polymarket_frames.activities(activity_page(20, 6)?.items)? }
@@ -78,7 +110,7 @@ priv fn project(mode: str) -> arrow.RecordBatch needs { std.sys.Fs } fails { std
     }]
     if mode == "unattributed" { return polymarket_frames.books([next])? }
     if mode == "books" || mode == "limited" {
-        return polymarket_frames.books([b, next], mode == "limited")?
+        return polymarket_frames.books([b, next], if mode == "limited" { .DepthLimit } else { .Complete })?
     }
     fail polymarket.Error.Invalid("use book, books, limited, unattributed, empty, history, trade, trades, position, positions, binary, absent, activities, credits, directions or combo")
 }
@@ -203,5 +235,22 @@ test "activity frames preserve first-seen fields, heterogeneous pages and future
         let .Some(.Binary(raw)) = unknown.column_by_name("raw_json") else { fail arrow.Error.TypeMismatch }
         assert discover.replay.need(raw.get_str(0)?)?.contains("future")
         assert polymarket_frames.activities([])?.num_columns() == 0
+    }
+}
+
+test "paginated frame exports distinguish item caps, depth limits and complete pages" {
+    provide { std.sys.Host } {
+        let skip = project("page-skip")?
+        assert skip.num_rows() == 0 && skip.schema().metadata.is_empty()
+        let one = project("page-one")?
+        assert one.num_rows() == 1 && one.schema().metadata.len() == 1
+        assert one.schema().metadata[0].key == "polymarket_truncated"
+        let clipped = project("page-boundary")?
+        assert clipped.num_rows() == 3 && clipped.schema().metadata == one.schema().metadata
+        let exact = project("page-exact")?
+        assert exact.num_rows() == 3 && exact.schema().metadata.is_empty()
+        let all = project("page-all")?
+        assert all.num_rows() == 4 && all.schema().metadata.is_empty()
+        assert project("limited")?.schema().metadata.len() == 2
     }
 }

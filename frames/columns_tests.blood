@@ -40,7 +40,7 @@ test "decimal columns compose with Arrow arrays and explicit page limit metadata
     assert (try t.add("price", arrow.Array.from_i64s([0, 1]))) is .Err(Error.DuplicateColumn)
     assert (try t.add("id", arrow.Array.from_i64s([1]))) is .Err(Error.Arrow(.LengthMismatch))
     t.add("id", arrow.Array.from_i64s([1, 2]))?
-    let batch = t.finish(true)?
+    let batch = t.finish(.DepthLimit)?
     assert batch.num_rows() == 2 && batch.num_columns() == 2
     assert batch.schema().metadata[0].key == "polymarket_truncated"
     assert batch.schema().metadata[1].key == "polymarket_limit_reached"

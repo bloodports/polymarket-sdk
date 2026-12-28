@@ -48,9 +48,9 @@ priv fn direction(side: polymarket.TradeSide) -> str {
 
 /// Public trade rows in original order. Include the legacy token_id alias for
 /// compatibility with Python's model export. Both identifiers remain strings.
-pub fn trades(rows: [polymarket.Trade], limit_reached: bool = false) -> arrow.RecordBatch fails { Error } {
+pub fn trades(rows: [polymarket.Trade], end: polymarket.CollectionEnd = .Complete) -> arrow.RecordBatch fails { Error } {
     let t = Table.new()
-    if rows.is_empty() { return t.finish(limit_reached)? }
+    if rows.is_empty() { return t.finish(end)? }
     t.add("wallet", strings(rows, { r => .Some(r.wallet.text()) })?)?
     t.add("asset_id", strings(rows, { r => .Some(r.asset_id.text()) })?)?
     t.add("condition_id", strings(rows, { r => .Some(r.condition_id.text()) })?)?
@@ -71,5 +71,5 @@ pub fn trades(rows: [polymarket.Trade], limit_reached: bool = false) -> arrow.Re
     t.add("profile_image", strings(rows, { r => r.profile.profile_image.clone() })?)?
     t.add("profile_image_optimized", strings(rows, { r => r.profile.profile_image_optimized.clone() })?)?
     t.add("token_id", strings(rows, { r => .Some(r.asset_id.text()) })?)?
-    t.finish(limit_reached)?
+    t.finish(end)?
 }

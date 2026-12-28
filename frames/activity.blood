@@ -87,8 +87,8 @@ priv fn activity_row(v: polymarket.Activity) -> Row fails { Error } {
 }
 /// Flatten public activity variants in first-seen field order. Unknown kinds
 /// carry raw_json so future fields and their exact number spellings survive.
-pub fn activities(values: [polymarket.Activity], limit_reached: bool = false) -> arrow.RecordBatch fails { Error } {
+pub fn activities(values: [polymarket.Activity], end: polymarket.CollectionEnd = .Complete) -> arrow.RecordBatch fails { Error } {
     let rows: Vec<Row> = []
     for value in values { rows.push(activity_row(value)?) }
-    records(rows, limit_reached)?
+    records(rows, end)?
 }

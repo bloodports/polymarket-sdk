@@ -17,7 +17,7 @@ test "mixed records preserve field order, exact decimals and missing cells" (see
     c.add("maker", .Flag(true))?
     c.add("time", .EpochSeconds(ms / 1000))?
     d.add("value", .Quantity(polymarket.Decimal.parse("200")?))?
-    let batch = records([a, b, c, d], true)?
+    let batch = records([a, b, c, d], .DepthLimit)?
     assert batch.num_rows() == 4 && batch.num_columns() == 6
     let fields = batch.schema().fields
     assert fields[0].name == "side" && fields[5].name == "maker"

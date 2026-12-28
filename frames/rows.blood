@@ -84,7 +84,7 @@ priv fn build_column(mut col: Column, count: u64) -> arrow.Array fails { Error }
 
 /// Preserve first-seen field order and pad absent fields with Arrow nulls.
 /// Project explicitly typed values only. No global type registry or JSON round trip.
-pub fn records(rows: [Row], limit_reached: bool = false) -> arrow.RecordBatch fails { Error } {
+pub fn records(rows: [Row], end: polymarket.CollectionEnd = .Complete) -> arrow.RecordBatch fails { Error } {
     let indices = Map.new<str, u64>()
     let columns: Vec<Column> = []
     for i in 0..rows.len() {
@@ -103,5 +103,5 @@ pub fn records(rows: [Row], limit_reached: bool = false) -> arrow.RecordBatch fa
         let values = build_column(mut columns[i], rows.len())?
         table.add(columns[i].name, move values)?
     }
-    table.finish(limit_reached)?
+    table.finish(end)?
 }

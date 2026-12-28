@@ -41,6 +41,27 @@ levels = pl.from_arrow(table)
 
 Use `polymarket_frames.history(page.items)` for a `polymarket.Page<polymarket.Point>`. Columns are `timestamp`, `price` and `resolution_seconds`. Inputs are epoch seconds. The output uses UTC microseconds, as in the multi-book projection. Zero resolution means an exact tick. Input order is preserved and a cursor never triggers another fetch. Run `build/frames history` for a three-point example.
 
+## Bounded exports
+
+Separate retrieval from conversion. The [collector](market-data.md#collect-a-bounded-sample) uses the network through `polymarket.Http`. The table projection is pure. Carry the end reason into the projection to distinguish a complete result from a partial sample.
+
+```blood
+pub fn recent(token: polymarket.AssetId) -> arrow.RecordBatch needs { polymarket.Http } fails { polymarket.Error, polymarket_frames.Error } {
+    let q = polymarket.History { window: .Recent(.Day), limit: 100 }
+    let result = q.pages(token)?.collect(.Some(200))?
+    polymarket_frames.history(result.items, result.end)?
+}
+```
+
+| End reason | Arrow schema metadata |
+| --- | --- |
+| `.Complete` | None |
+| `.NotRequested` | None. The explicit zero limit skipped the fetch. |
+| `.ItemLimit` | `polymarket_truncated=true` |
+| `.DepthLimit` | Both `polymarket_truncated=true` and `polymarket_limit_reached=true` |
+
+The `page-skip`, `page-one`, `page-exact`, `page-boundary` and `page-all` example modes compare request counts and output with Python's paginator. A limit that lands exactly on a boundary requires checking the next page, including when that page is empty.
+
 ## Public trades
 
 `polymarket_frames.trades(page.items)` emits the 20 fields in Python model order. The deprecated `token_id` column aliases `asset_id`. Unknown sides remain text. Missing display details, including a suppressed outcome index, remain null. The `trade` and `trades` example modes exercise sparse and mixed columns respectively.
@@ -67,7 +88,7 @@ Use `flags(rows, select)` for nullable Booleans. Use `table.nested(validity)` to
 
 `strings(rows, select)`, `integers(rows, select)` and `seconds(rows, select)` let you select fields from any typed records without serializing them to JSON. Return an optional string for `strings` and an optional unsigned integer for the other two. Integers must fit in a signed Arrow Int64. Seconds are checked before conversion to UTC microseconds.
 
-`Table.new()` creates an empty projection. Use `table.add(name, array)` in column order. Each name must be unique and each array must match the first column's length. `table.finish()` consumes the builder and returns a validated `arrow.RecordBatch`. Use `table.finish(true)` if an explicit pagination depth cap stopped collection. This sets both `polymarket_truncated` and `polymarket_limit_reached` to `true`. A continuation cursor alone does not set either flag.
+`Table.new()` creates an empty projection. Use `table.add(name, array)` in column order. Each name must be unique and each array must match the first column's length. `table.finish()` consumes the builder and returns a validated `arrow.RecordBatch`. Pass `table.finish(result.end)` for a collected result. A continuation cursor alone does not set a truncation flag.
 
 `decimal_column` takes a slice of optional `polymarket.SignedAmount` values. It selects the largest integer width and the largest fractional scale across the inputs, then aligns every coefficient to that scale. When every value is missing the Python adapter infers nullable UTF-8, even for amounts and timestamps. Blood follows that convention. Integers and fixed-point values stay exact. The result can lose the *individual* spelling of trailing zeros when several scales share a column. Preserve the source text separately for byte-level replay.
 

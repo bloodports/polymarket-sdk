@@ -17,10 +17,12 @@ pub fn Table.add(mut t: Table, name: str, move values: arrow.Array) fails { Erro
     t.fields.push(arrow.Field.new(name, values.data_type(), true))
     t.columns.push(move values)
 }
-pub fn Table.finish(move t: Table, limit_reached: bool = false) -> arrow.RecordBatch fails { Error } {
+pub fn Table.finish(move t: Table, end: polymarket.CollectionEnd = .Complete) -> arrow.RecordBatch fails { Error } {
     let meta: Vec<arrow.MetadataEntry> = []
-    if limit_reached {
+    if end.truncated() {
         meta.push(arrow.MetadataEntry { key: "polymarket_truncated", value: "true" })
+    }
+    if end == .DepthLimit {
         meta.push(arrow.MetadataEntry { key: "polymarket_limit_reached", value: "true" })
     }
     let schema = arrow.Schema.with_metadata(move t.fields, move meta)

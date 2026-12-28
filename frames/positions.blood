@@ -78,9 +78,9 @@ priv fn opposite(r: polymarket.Position) -> Option<str> {
 
 /// Export Data API positions, retaining signed PnL and nested market metadata.
 /// Ignore the API's missing-value sentinels for calendar date and event ID.
-pub fn positions(rows: [polymarket.Position], limit_reached: bool = false) -> arrow.RecordBatch fails { Error } {
+pub fn positions(rows: [polymarket.Position], end: polymarket.CollectionEnd = .Complete) -> arrow.RecordBatch fails { Error } {
     let t = Table.new()
-    if rows.is_empty() { return t.finish(limit_reached)? }
+    if rows.is_empty() { return t.finish(end)? }
     t.add("wallet", strings(rows, { r => .Some(r.wallet.text()) })?)?
     t.add("asset_id", strings(rows, { r => .Some(r.asset_id.text()) })?)?
     t.add("condition_id", strings(rows, { r => .Some(r.condition_id.text()) })?)?
@@ -120,5 +120,5 @@ pub fn positions(rows: [polymarket.Position], limit_reached: bool = false) -> ar
     t.add("first_entry_at", seconds(rows, { r => r.first_entry_s })?)?
     t.add("token_id", strings(rows, { r => .Some(r.asset_id.text()) })?)?
     t.add("opposite_token_id", strings(rows, opposite)?)?
-    t.finish(limit_reached)?
+    t.finish(end)?
 }

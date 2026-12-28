@@ -10,7 +10,7 @@ from polars.testing import assert_frame_equal
 import pyarrow as pa
 from polymarket.frames import to_arrow, to_pandas, to_polars
 from polymarket.models import OrderBook, PriceHistoryPoint, Trade, Position
-from polymarket.pagination import Page
+from polymarket.pagination import Page, Paginator
 from polymarket.models.data.activity import parse_activity
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -59,11 +59,38 @@ def cases():
     yield "directions", activity[20:26]
     yield "combo", activity[1:2]
 
+    points = tuple(PriceHistoryPoint.model_validate(r) for r in page["data"])
+    for mode in ("page-skip", "page-one", "page-exact", "page-boundary", "page-all"):
+        yield mode, points
+
+
+def export(mode, models, adapter):
+    if not mode.startswith("page-"):
+        return adapter(models)
+    limit = {"page-skip": 0, "page-one": 1, "page-exact": 3, "page-boundary": 3, "page-all": None}[mode]
+    calls = []
+
+    def fetch(cursor):
+        calls.append(cursor)
+        if cursor is None:
+            return Page(items=models, next_cursor="page+2/=", has_more=True)
+        if cursor != "page+2/=":
+            raise AssertionError(f"unexpected cursor {cursor}")
+        last = PriceHistoryPoint.model_validate({"timestamp": 1751673700, "price": 0.41, "resolution_seconds": 0})
+        return Page(items=() if mode == "page-exact" else (last,), has_more=False)
+
+    paginator = Paginator(fetch)
+    table = getattr(paginator, adapter.__name__)(limit=limit)
+    expected = {"page-skip": [], "page-one": [None]}.get(mode, [None, "page+2/="])
+    if calls != expected:
+        raise AssertionError(f"{mode} expected {expected}, got {calls}")
+    return table
+
 
 def check(mode, models):
     raw = subprocess.check_output([ROOT / "build/frames", mode], cwd=ROOT)
     actual = pa.ipc.open_stream(raw).read_all()
-    expected = to_arrow(models)
+    expected = export(mode, models, to_arrow)
     if not actual.schema.equals(expected.schema, check_metadata=True):
         raise AssertionError(f"{mode} schema\n{actual.schema}\nexpected\n{expected.schema}")
     if not actual.equals(expected):
@@ -72,13 +99,13 @@ def check(mode, models):
     for name in ("polymarket_limit_reached", "polymarket_truncated"):
         if (actual.schema.metadata or {}).get(name.encode()) == b"true":
             df.attrs[name] = True
-    reference = to_pandas(models)
+    reference = export(mode, models, to_pandas)
     pd.testing.assert_frame_equal(df, reference, check_exact=True)
     if df.attrs != reference.attrs:
         raise AssertionError(f"{mode} pandas metadata")
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        assert_frame_equal(pl.from_arrow(actual), to_polars(models), check_exact=True)
+        assert_frame_equal(pl.from_arrow(actual), export(mode, models, to_polars), check_exact=True)
     warns = any("pagination depth" in str(w.message) for w in caught)
     if warns != bool(df.attrs.get("polymarket_limit_reached")):
         raise AssertionError(f"{mode} Polars limit warning")
