@@ -138,6 +138,7 @@ def cases():
     yield "gamma-clarifications", [discovery["listMarketClarifications"]]
     yield "gamma-markets", [discovery["listMarkets"]]
     yield "gamma-events", [discovery["listEvents"]]
+    yield "gamma-series", [discovery["listSeries"]]
     yield "traders", [TraderLeaderboardEntry.model_validate(data["listTraderLeaderboard"]["data"][0])]
     yield "builders", [BuilderStanding.model_validate(data["listBuilderLeaderboard"]["data"][0])]
     yield "winners", [MarketBiggestWinner.model_validate(data["listBiggestWinners"]["data"][0])]

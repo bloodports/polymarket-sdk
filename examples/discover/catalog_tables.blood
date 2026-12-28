@@ -30,6 +30,9 @@ pub fn project(mode: str) -> arrow.RecordBatch needs { std.sys.Fs } fails { std.
     if mode == "gamma-events" && sample("listEvents")? is .Event(v) {
         return polymarket_frames.to_arrow<polymarket.Event>([v])?
     }
+    if mode == "gamma-series" && sample("listSeries")? is .Series(v) {
+        return polymarket_frames.to_arrow<polymarket.Series>([v])?
+    }
     fail polymarket.Error.Invalid("catalog table")
 }
 
@@ -78,5 +81,19 @@ test "event frames preserve metadata, schedules and nested market models" {
         e.display.featured_order = .Some(polymarket.SignedAmount.parse("1.5")?)
         e.metadata_json = .Some("[]")
         assert (try polymarket_frames.to_arrow<polymarket.Event>([e])) is .Err(.InvalidRecord)
+    }
+}
+
+test "series frames distinguish omitted collections from empty ones" {
+    provide { std.sys.Host } {
+        let table = project("gamma-series")?
+        let .Some(absent) = table.column_by_name("collections") else { fail arrow.Error.TypeMismatch }
+        assert table.num_columns() == 38 && absent.null_count() == 1 && absent.data_type() == .Utf8
+        let .Series(s) = sample("listSeries")? else { fail arrow.Error.TypeMismatch }
+        s.events_present = true
+        s.collections.push(polymarket.Collection { id: "72", title: .Some("Final") })
+        let joined = polymarket_frames.to_arrow<polymarket.Series>([s])?
+        assert joined.column_by_name("collections") is .Some(.List(_))
+        assert joined.column_by_name("events") is .Some(.List(_))
     }
 }

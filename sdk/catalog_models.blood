@@ -174,8 +174,11 @@ pub struct Series {
     pub score: Option<u64> = .None,
     pub comment_count: Option<u64> = .None,
     pub events: Vec<Event> = [],
+    pub events_present: bool = true,
     pub collections: Vec<Collection> = [],
+    pub collections_present: bool = true,
     pub tags: Vec<Tag> = [],
+    pub tags_present: bool = true,
 }
 priv fn series_node(n: std.json.DocNode) -> Series fails { Error } {
     Series {
@@ -214,8 +217,11 @@ priv fn series_node(n: std.json.DocNode) -> Series fails { Error } {
         cg_asset_name: optional(n, "cgAssetName")?,
         score: optional_uint(n, "score")?,
         comment_count: optional_uint(n, "commentCount")?,
+        events_present: supplied(n, "events"),
         events: children(n, "events", { item => try event_node(item) })?,
+        collections_present: supplied(n, "collections"),
         collections: children(n, "collections", { item => try collection_node(item) })?,
+        tags_present: supplied(n, "tags"),
         tags: children(n, "tags", { item => try tag_node(item) })?,
     }
 }

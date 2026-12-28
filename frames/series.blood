@@ -1,0 +1,82 @@
+namespace polymarket_frames
+
+priv fn gamma_collection_reference(v: polymarket.Collection) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("id", .Text(v.id.clone()))?
+    r.add("ticker", text_cell(v.ticker))?
+    r.add("slug", text_cell(v.slug))?
+    r.add("title", text_cell(v.title))?
+    r.add("subtitle", text_cell(v.subtitle))?
+    r.add("collection_type", text_cell(v.collection_type))?
+    r.add("description", text_cell(v.description))?
+    r.add("tags", text_cell(v.tags))?
+    r.add("image", text_cell(v.image))?
+    r.add("icon", text_cell(v.icon))?
+    r.add("header_image", text_cell(v.header_image))?
+    r.add("layout", text_cell(v.layout))?
+    r.add("active", yes_no(v.active))?
+    r.add("closed", yes_no(v.closed))?
+    r.add("archived", yes_no(v.archived))?
+    r.add("new", yes_no(v.is_new))?
+    r.add("featured", yes_no(v.featured))?
+    r.add("restricted", yes_no(v.restricted))?
+    r.add("is_template", yes_no(v.is_template))?
+    r.add("template_variables", text_cell(v.variables))?
+    r.add("published_at", optional_date_time(v.published_at)?)?
+    r.add("created_by", text_cell(v.created_by))?
+    r.add("updated_by", text_cell(v.updated_by))?
+    r.add("created_at", optional_date_time(v.created_at)?)?
+    r.add("updated_at", optional_date_time(v.updated_at)?)?
+    r.add("disqus_thread", text_cell(v.thread))?
+    r.add("comments_enabled", yes_no(v.comments_enabled))?
+    r
+}
+
+priv fn gamma_series(v: polymarket.Series) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("id", .Text(v.id.clone()))?
+    r.add("ticker", text_cell(v.ticker))?
+    r.add("slug", text_cell(v.slug))?
+    r.add("title", text_cell(v.title))?
+    r.add("subtitle", text_cell(v.subtitle))?
+    r.add("series_type", text_cell(v.series_type))?
+    r.add("recurrence", text_cell(v.recurrence))?
+    r.add("description", text_cell(v.description))?
+    r.add("image", text_cell(v.image))?
+    r.add("icon", text_cell(v.icon))?
+    r.add("layout", text_cell(v.layout))?
+    r.add("active", yes_no(v.active))?
+    r.add("closed", yes_no(v.closed))?
+    r.add("archived", yes_no(v.archived))?
+    r.add("new", yes_no(v.is_new))?
+    r.add("featured", yes_no(v.featured))?
+    r.add("restricted", yes_no(v.restricted))?
+    r.add("is_template", yes_no(v.is_template))?
+    r.add("template_variables", yes_no(v.template_variables))?
+    r.add("published_at", optional_date_time(v.published_at)?)?
+    r.add("created_by", text_cell(v.created_by))?
+    r.add("updated_by", text_cell(v.updated_by))?
+    r.add("created_at", optional_date_time(v.created_at)?)?
+    r.add("updated_at", optional_date_time(v.updated_at)?)?
+    r.add("comments_enabled", yes_no(v.comments_enabled))?
+    r.add("competitive", text_cell(v.competitive))?
+    r.add("volume_24hr", quantity_cell(v.volume_24h))?
+    r.add("volume", quantity_cell(v.volume))?
+    r.add("liquidity", quantity_cell(v.liquidity))?
+    r.add("start_date", optional_date_time(v.start_date)?)?
+    r.add("pyth_token_id", text_cell(v.pyth_token_id))?
+    r.add("cg_asset_name", text_cell(v.cg_asset_name))?
+    r.add("score", index_cell(v.score)?)?
+    r.add("comment_count", index_cell(v.comment_count)?)?
+    r.add("requires_translation", yes_no(v.requires_translation))?
+    r.add("events", struct_cells(v.events, { item => try gamma_event(item) }, v.events_present)?)?
+    r.add("collections", struct_cells(v.collections, { item => try gamma_collection_reference(item) }, v.collections_present)?)?
+    r.add("tags", struct_cells(v.tags, { item => try gamma_tag(item) }, v.tags_present)?)?
+    r
+}
+
+impl FrameModel for polymarket.Series {
+    fn arrow_batch(rows: [polymarket.Series], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
+        try project_rows(rows, end, { item => try gamma_series(item) })
+    }
+}
