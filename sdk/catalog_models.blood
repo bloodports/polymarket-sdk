@@ -39,6 +39,7 @@ priv fn tag_template(n: std.json.DocNode) -> TagTemplate fails { Error } {
 
 pub struct Tag {
     pub id: str,
+    pub requires_translation: Option<bool> = .None,
     pub label: Option<str> = .None,
     pub slug: Option<str> = .None,
     pub force_show: Option<bool> = .None,
@@ -56,6 +57,7 @@ pub struct Tag {
 priv fn tag_node(n: std.json.DocNode) -> Tag fails { Error } {
     Tag {
         id: required(n, "id")?,
+        requires_translation: flag(n, "requiresTranslation")?,
         label: optional(n, "label")?,
         slug: optional(n, "slug")?,
         force_show: flag(n, "forceShow")?,
@@ -135,6 +137,7 @@ priv fn collection_node(n: std.json.DocNode) -> Collection fails { Error } {
 
 pub struct Series {
     pub id: str,
+    pub requires_translation: Option<bool> = .None,
     pub ticker: Option<str> = .None,
     pub slug: Option<str> = .None,
     pub title: Option<str> = .None,
@@ -175,6 +178,7 @@ pub struct Series {
 priv fn series_node(n: std.json.DocNode) -> Series fails { Error } {
     Series {
         id: required(n, "id")?,
+        requires_translation: flag(n, "requiresTranslation")?,
         ticker: optional(n, "ticker")?,
         slug: optional(n, "slug")?,
         title: optional(n, "title")?,

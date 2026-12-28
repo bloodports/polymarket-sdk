@@ -133,6 +133,65 @@ def number(value):
     return literal
 
 
+def python_only(op):
+    market = ["metrics.volume_amm"]
+    event = ["metrics.liquidity_amm", "state.requires_translation", "markets.metrics.volume_amm"]
+    tags = ["requires_translation"]
+    if op in ("listMarkets", "fetchMarket"):
+        return market
+    if op in ("listEvents", "fetchEvent"):
+        return event
+    if op in ("fetchMarketTags", "fetchEventTags", "listTags", "fetchTag", "fetchRelatedTagResources"):
+        return tags
+    if op in ("listSeries", "fetchSeries"):
+        return tags + ["tags.requires_translation"] + ["events." + k for k in event]
+    if op == "search":
+        return ["events." + k for k in event]
+    return []
+
+
+def keys(value, prefix=""):
+    if isinstance(value, list):
+        for item in value:
+            yield from keys(item, prefix)
+    if isinstance(value, dict):
+        for key, item in value.items():
+            name = prefix + key
+            yield name
+            if key != "metadata":  # An opaque JSON object, compared as a whole.
+                yield from keys(item, name + ".")
+
+
+def compare_python(samples, paths):
+    # The secondary SDK has additional fields. Verify both the mapping and
+    # the set of fields left over from the shared TypeScript projections.
+    verified = {k: [] for k in samples if k in ("py", "blood")}
+    for i, record in enumerate(samples["blood"]):
+        op = record["operation"]
+        extra = python_only(op)
+        if "py" in verified:
+            common = {".".join(python_key(k) for k in r["source"].split(".")) for r in paths
+                      if r["operation"] == "discovery/" + op and r["slot"] == "result"}
+            actual = set(keys(samples["py"][i]["value"])) - common
+            if actual != set(extra):
+                raise SystemExit(f"Python-specific fields changed for {op}: {actual ^ set(extra)}")
+        for path in extra:
+            dest = path.replace("volume_amm", "amm_volume").replace("liquidity_amm", "amm_liquidity")
+            typ = "bool" if path.endswith("requires_translation") else "Decimal"
+            for who, out in verified.items():
+                fields = (dest if who == "blood" else path).split(".")
+                data = canonical(read(samples[who][i]["value"], fields), typ, path, who)
+                if empty(data):
+                    raise SystemExit(f"Missing {op} {who} {path}")
+                out.append(f"{op} {path} " + json.dumps(data, default=number))
+    if "py" in verified:
+        for who, lines in verified.items():
+            if lines != verified["blood"]:
+                raise SystemExit("Python-specific values differ: " + str(set(lines) ^ set(verified["blood"])))
+            (ROOT / "build" / f"{who}-gamma-extras.txt").write_text("\n".join(lines) + "\n")
+    print(f"{len(verified['blood'])} additional values from Python's Gamma models")
+
+
 def compare(samples, paths):
     languages = list(samples)
     if len(set(map(len, samples.values()))) != 1 or not samples["blood"]:
@@ -207,6 +266,7 @@ def main():
             for lang, cmd in commands.items()
         }
         compare(samples, paths)
+        compare_python(samples, paths)
 
 
 if __name__ == "__main__":

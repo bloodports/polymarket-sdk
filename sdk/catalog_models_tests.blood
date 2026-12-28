@@ -1,12 +1,14 @@
 namespace polymarket
 
 test "catalog links series to embedded events collections and tag templates" {
-    let doc = document(r#"{"id":7,"volume24hr":"18.0100","events":[{"id":"11","markets":[{"id":"90","outcomes":["Y","N"]}]}],"collections":[{"id":"12","collectionType":"sport","commentsEnabled":false}],"tags":[{"id":"14","event_count":4,"templates":[{"id":"1","marketsNegRisk":true,"eventSlug":"test"}]}]}"#)?
+    let doc = document(r#"{"id":7,"requiresTranslation":true,"volume24hr":"18.0100","events":[{"id":"11","markets":[{"id":"90","outcomes":["Y","N"]}]}],"collections":[{"id":"12","collectionType":"sport","commentsEnabled":false}],"tags":[{"id":"14","requiresTranslation":false,"event_count":4,"templates":[{"id":"1","marketsNegRisk":true,"eventSlug":"test"}]}]}"#)?
     let item = series_node(doc.root())?
     let .Some(vol) = item.volume_24h else { fail Error.Schema("volume") }
     assert vol.text() == "18.0100"
     assert item.events[0].markets[0].yes.label == "Y"
     assert item.collections[0].comments_enabled == .Some(false)
+    assert item.requires_translation == .Some(true)
+    assert item.tags[0].requires_translation == .Some(false)
     assert item.tags[0].event_count == .Some(4)
     assert item.tags[0].templates[0].neg_risk == .Some(true)
     assert item.tags[0].templates[0].event_slug == .Some("test")
