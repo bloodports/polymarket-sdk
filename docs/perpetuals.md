@@ -125,3 +125,32 @@ cap and grant. Do not retry the signature automatically.
 The [consent replay](../fixtures/session_consent.json) checks six receipt
 fields, signed operation bytes, effective terms and error classes without
 a private key.
+
+## Schedules, cancellations and ambiguous responses
+
+A chase or TWAP is a server-side instruction. A successful create returns a
+`ScheduleReceipt` with the schedule ID and acceptance timestamp in milliseconds.
+It does not prove execution. If the response is lost, inspect `fetch_twaps`,
+`fetch_chases`, working orders and fills before deciding whether to retry.
+An active schedule disappearing can mean completion or cancellation.
+
+| Action | Values to supply |
+| --- | --- |
+| `create_chase` | `ChaseInput` with a positive quantity. Use an absolute maximum distance or a bound of 1–1,000 basis points. Post-only defaults to true. |
+| `create_twap` | `TwapInput` with a 5-minute to 24-hour duration. A nonzero interval must be at least 30 seconds and divide the duration. Set price bounds and slippage explicitly. |
+| `pause_twap`, `resume_twap`, `cancel_twap`, `cancel_chase` | The accepted schedule ID. Control operations preserve earlier fills. |
+| `cancel_all_orders` | Optional instrument ID. Omitting it broadens the cancellation to the whole account. |
+| `arm_auto_cancel`, `disarm_auto_cancel` | Arm at least 5 seconds ahead of the clock. Check the echoed deadline. Handle `.PerpsRejected(.AutoCancelDailyLimit)` separately and check `fetch_auto_cancel_status`. |
+
+For schedule inputs such as `"2.5e-6"`, `Decimal.parse_schedule` expands
+the digits without binary floating point. The normalized amount must fit a
+96-bit coefficient and at most 28 fractional digits. Keep command expiry
+separate from the schedule duration or auto-cancel deadline.
+
+The experimental TypeScript helper `executeDeleteCommand` accepts a path,
+a signed operation and a Zod validator. In Blood, select a `PerpsDelete`
+action to bind the path and operation together, then supply a typed decoder
+to `execute_delete_with`. Use `execute_delete_command` for the default
+acknowledgement check. Only supported trade routes can carry proxy headers.
+The [offline consumer](../examples/discover/session_rest.blood) exercises
+these methods with synthetic signatures, including unsuccessful responses.

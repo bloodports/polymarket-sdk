@@ -1076,6 +1076,41 @@ def builder_consent_review():
     return reviews
 
 
+def session_rest_review():
+    """Only credit validated, signed commands and decoded schedule receipts."""
+    requests, failures = defaultdict(set), defaultdict(set)
+    for row in read_cases("session_rest"):
+        key, op = row["key"], row["operation"]
+        if row["expected"] == "invalid":
+            if row["hash"] != "-" or "wire" in row:
+                fail(f"{key} invalid input reached signing")
+            failures[key].add("invalid")
+            continue
+        if not row["hash"].startswith("0x") or len(row["hash"]) != 66 or not json.loads(row["wire"])["type"]:
+            fail(f"{key} missing signed command")
+        if op in ("createTwap", "createChase"):
+            reply = row["response"]
+            if row["expected"].split() != [str(reply.get("twid", reply.get("chid"))), str(reply["ts"])]:
+                fail(f"{key} missing schedule ID or timestamp")
+        elif row["expected"] != "ok":
+            fail(f"{key} missing acknowledgement")
+        requests[key].update(request_paths(row["params"]))
+        failures[key].update(row["failures"])
+    if len(requests) != 10:
+        fail("Review the perpetuals REST commands")
+    reviews = {}
+    for key, paths in requests.items():
+        required = {"schema", "api 422"}
+        if key.endswith(("Twap", "Chase")):
+            required.update(("rejected", "invalid"))
+        if key.endswith("/armAutoCancel"):
+            required.update(("daily limit", "invalid"))
+        if not required <= failures[key]:
+            fail(f"{key} missing command errors {required - failures[key]}")
+        reviews[key] = review_slots(key, {"request": paths}, failures[key])
+    return reviews
+
+
 def check_reviews():
     reviews = {**discovery_review(), **market_review(), **portfolio_review(), **rewards_review(),
                **account_review(), **cancellation_review(), **settlement_review(), **posting_review(),
@@ -1087,7 +1122,8 @@ def check_reviews():
                **perps_public_review(),
                **perps_owner_review(),
                **session_read_review(),
-               **builder_consent_review()}
+               **builder_consent_review(),
+               **session_rest_review()}
     with (ROOT / "docs/methods.csv").open() as source:
         for row in csv.DictReader(source):
             name = row["group"] + "/" + (row["typescript"] or row["python"])

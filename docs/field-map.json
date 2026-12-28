@@ -236,6 +236,32 @@
       "request": "@PerpsSession.approve_builder_fee",
       "result": "BuilderApproval"
     },
+    "perps-session/armAutoCancel": {
+      "request": "@PerpsSession.arm_auto_cancel"
+    },
+    "perps-session/cancelAllOrders": {
+      "request": "@PerpsSession.cancel_all_orders"
+    },
+    "perps-session/cancelChase": {
+      "request": "@PerpsSession.cancel_chase"
+    },
+    "perps-session/cancelTwap": {
+      "request": "@PerpsSession.cancel_twap"
+    },
+    "perps-session/createChase": {
+      "request": "ChaseInput",
+      "result": "ScheduleReceipt"
+    },
+    "perps-session/createTwap": {
+      "request": "TwapInput",
+      "result": "ScheduleReceipt"
+    },
+    "perps-session/disarmAutoCancel": {
+      "request": "@PerpsSession.disarm_auto_cancel"
+    },
+    "perps-session/executeDeleteCommand": {
+      "request": "@PerpsSession.execute_delete_with"
+    },
     "perps-session/fetchAccountConfig": {
       "request": "@PerpsSession.fetch_account_config",
       "result": "PerpsAccountConfig"
@@ -319,6 +345,12 @@
     },
     "perps-session/markNotificationsRead": {
       "request": "ReadNotices"
+    },
+    "perps-session/pauseTwap": {
+      "request": "@PerpsSession.pause_twap"
+    },
+    "perps-session/resumeTwap": {
+      "request": "@PerpsSession.resume_twap"
     },
     "perps-session/revokeBuilderFee": {
       "builderAddress": "@PerpsSession.revoke_builder_fee",
@@ -627,6 +659,38 @@
     "@PerpsSession.approve_builder_fee": {
       "builderAddress": "builder",
       "maxFeeRate": "rate"
+    },
+    "@PerpsSession.arm_auto_cancel": {
+      "cancelAt": "cancel_at_ms",
+      "expiresAt": "expires_at_ms"
+    },
+    "@PerpsSession.cancel_all_orders": {
+      "expiresAt": "expires_at_ms"
+    },
+    "@PerpsSession.cancel_chase": {
+      "chaseId": "id",
+      "expiresAt": "expires_at_ms"
+    },
+    "@PerpsSession.cancel_twap": {
+      "expiresAt": "expires_at_ms",
+      "twapId": "id"
+    },
+    "@PerpsSession.disarm_auto_cancel": {
+      "expiresAt": "expires_at_ms"
+    },
+    "@PerpsSession.execute_delete_with": {
+      "expiresAt": "expires_at_ms",
+      "op": "@PerpsDelete.operation:result",
+      "path": "@PerpsDelete.path:result",
+      "responseSchema": "decode"
+    },
+    "@PerpsSession.pause_twap": {
+      "expiresAt": "expires_at_ms",
+      "twapId": "id"
+    },
+    "@PerpsSession.resume_twap": {
+      "expiresAt": "expires_at_ms",
+      "twapId": "id"
     },
     "@Relations.tags": {
       "id": "q.key",
@@ -981,6 +1045,11 @@
       "end": "window.end_ms",
       "instrumentId": "window.instrument_id",
       "start": "window.start_ms"
+    },
+    "ChaseInput": {
+      "clientOrderId": "client_id",
+      "expiresAt": "@PerpsSession.create_chase:expires_at_ms",
+      "limitPrice": "limit"
     },
     "Clarification": {
       "adapterAddress": "adapter",
@@ -1894,6 +1963,11 @@
       "unit": "@RfqSize.unit:result",
       "value": "@RfqSize.value:result"
     },
+    "ScheduleReceipt": {
+      "chaseId": "id",
+      "timestamp": "timestamp_ms",
+      "twapId": "id"
+    },
     "Selection": {
       "activeInstrumentIds": "active",
       "historyFills": "history"
@@ -2026,6 +2100,10 @@
       "trailingActive": "trail_active",
       "trailingAnchor": "trail_anchor",
       "trailingBps": "trail_bps"
+    },
+    "TwapInput": {
+      "clientOrderId": "client_id",
+      "expiresAt": "@PerpsSession.create_twap:expires_at_ms"
     },
     "UserStats": {
       "allTimePnl": "all_time",
