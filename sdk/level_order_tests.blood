@@ -1,0 +1,49 @@
+namespace polymarket
+
+test "ranked prices preserve prefix ties and distinguish tiny insertions from replacements" (seed: u64) {
+    let b = local_book()?
+    assert b.apply(snapshot()?)? == .Tracking
+    let seq = 8u64
+    let zeroes = ""
+    for _ in 0..(5 + seed % 50) { zeroes.push("0") }
+    for side in [Side.Buy, Side.Sell] {
+        let wire = if side == .Buy { "BUY" } else { "SELL" }
+        let base = if side == .Buy { "0.3" } else { "0.7" }
+        let large = "999999999999999999999999999999999999.000000000000000000000007"
+        for i in 0..9 {
+            let suffix = 1 + (i * 5 + seed % 9) % 9
+            let price = "$base$zeroes$suffix"
+            assert b.apply(delta(seq, price, "1", wire)?)? == .Tracking
+            seq += 1
+        }
+        let before = b.level_count(side)
+        assert before == if side == .Buy { 11 } else { 10 }
+        // Replace a middle entry with redundant leading and trailing zeros.
+        let mid = "00$base${zeroes}500"
+        assert b.apply(delta(seq, mid, large, wire)?)? == .Tracking
+        seq += 1
+        assert b.level_count(side) == before
+        for n in 1..10 {
+            let rank = if side == .Buy { 9 - n } else { n }
+            let .Some(level) = b.level(side, rank) else { fail Error.Schema("missing rank") }
+            if n == 5 {
+                assert level.price.text() == mid && level.size.text() == large
+            } else {
+                assert level.price.text() == "$base$zeroes$n" && level.size.text() == "1"
+            }
+        }
+        assert b.apply(delta(seq, "$base${zeroes}5", "00.00000", wire)?)? == .Tracking
+        seq += 1
+        assert b.level_count(side) == before - 1
+        assert b.apply(delta(seq, mid, "0", wire)?)? == .Tracking
+        seq += 1
+        assert b.level_count(side) == before - 1
+    }
+}
+
+test "equal ranked prices reject a snapshot even when scales differ" {
+    let b = local_book()?
+    let event = feed_event(r#""event_type":"book","asset_id":"1","bids":[{"price":"0.123456000000000000000000000000001","size":"40"},{"price":"00.1234560000000000000000000000000010","size":"8"}],"asks":[]"#, 100)?
+    assert (try b.apply(event)) == .Err(.Schema("book ordering"))
+    assert b.state() == .Gap && b.best_bid().is_none()
+}

@@ -6,10 +6,6 @@ pub enum Depth { Buy(Decimal), Sell(Decimal) }
 @derive(Copy, Eq)
 pub enum Fill { Full, Partial }
 
-priv fn exact(s: str) -> decimal.Decimal fails { Error } {
-    decimal.Decimal.parse_exact(s) catch { _ => fail .Precision }
-}
-
 // Keep the remaining depth in scaled integers. A 256-bit quantity times
 // a 256-bit price fits a 512-bit coefficient. Refuse out-of-range rescaling
 // instead of rounding a marginal order across the next level.

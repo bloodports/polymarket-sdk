@@ -4,7 +4,7 @@ namespace polymarket
 @derive(Copy, Eq, Show)
 pub enum BookState { Missing, Unsequenced, Tracking, Gap, Resolved }
 
-priv struct RankedLevel { key: decimal.Decimal, level: Level }
+priv struct RankedLevel { key: u64, level: Level }
 pub struct LiveBook {
     priv id: AssetId,
     priv market: ConditionId,
@@ -40,30 +40,38 @@ priv fn invalidate(mut b: LiveBook, state: BookState) {
 }
 pub fn LiveBook.reset(mut b: LiveBook) { invalidate(mut b, .Missing) }
 
+// Every supported CLOB tick fits six places. The prefix is only an
+// ordering shortcut. Resolve ties at the original precision, including
+// off-grid wire values with more digits than a typical CLOB quote.
+priv fn compare_level(entry: RankedLevel, key: u64, p: Price) -> std.Ordering {
+    if entry.key != key { return entry.key.cmp(key) }
+    if entry.level.price.amount.scale() <= 6 && p.amount.scale() <= 6 { return .Equal }
+    entry.level.price.amount.compare(p.amount)
+}
 priv fn ranked(levels: Vec<Level>, bid: bool) -> Vec<RankedLevel> fails { Error } {
-    let sorted: Vec<RankedLevel> = []
+    let sorted = Vec.with_capacity<RankedLevel>(levels.len())
     for row in levels {
-        let key = exact(row.price.text())?
+        let .Some(key) = coefficient64(row.price.amount, 6) else { fail .Precision }
         if !sorted.is_empty() {
-            let prev = sorted[sorted.len() - 1].key
-            if (bid && key <= prev) || (!bid && key >= prev) { fail .Schema("book ordering") }
+            let order = compare_level(sorted[sorted.len() - 1], key, row.price)
+            if (bid && order != .Less) || (!bid && order != .Greater) { fail .Schema("book ordering") }
         }
         sorted.push(RankedLevel { key, level: row.clone() })
     }
     sorted
 }
 priv fn replace_level(mut levels: Vec<RankedLevel>, change: Change, bid: bool) fails { Error } {
-    let key = exact(change.price.text())?
+    let .Some(key) = coefficient64(change.price.amount, 6) else { fail .Precision }
     let lo: u64 = 0
     let hi = levels.len()
     while lo < hi {
         let mid = lo + (hi - lo) / 2
-        let v = levels[mid].key
-        if (bid && v < key) || (!bid && v > key) { lo = mid + 1 }
+        let order = compare_level(levels[mid], key, change.price)
+        if (bid && order == .Less) || (!bid && order == .Greater) { lo = mid + 1 }
         else { hi = mid }
     }
-    let exists = lo < levels.len() && levels[lo].key == key
-    if exact(change.size.text())?.is_zero() {
+    let exists = lo < levels.len() && compare_level(levels[lo], key, change.price) == .Equal
+    if change.size.is_zero() {
         if exists { let _ = levels.remove(lo) catch { _ => fail .Schema("level removal") } }
         return
     }
