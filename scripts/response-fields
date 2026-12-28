@@ -17,6 +17,7 @@ import account_fields
 import data_fields
 import perps_fields
 import event_fields
+import gamma_attributes
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS = runpy.run_path(str(ROOT / "scripts/fields"))
@@ -80,7 +81,7 @@ def program():
         lines.extend(['    "{${std.text.join(pairs, ",")}}"', "}"])
         functions[name] = "\n".join(lines)
     arms = "\n".join(f"        .{n}(x) => encode_{n}(x)," for n in SAMPLES)
-    return "namespace discover.inspect\n" + "\n".join(functions.values()) + data_fields.program() + account_fields.program() + perps_fields.program() + event_fields.program() + """
+    return "namespace discover.inspect\n" + "\n".join(functions.values()) + data_fields.program() + account_fields.program() + perps_fields.program() + event_fields.program() + gamma_attributes.program() + """
 priv fn value(item: discover.gamma.Sample) -> str {
     match item {
 """ + arms + r'''
@@ -118,6 +119,7 @@ pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
             let item = discover.gamma.sample(op, target, body)?
             std.sys.Stdio.write_out("{\"operation\":\"$op\",\"value\":${value(item)}}\n")?
         }
+        gamma_attributes()?
         community()?
         data_samples()?
         reward_samples()?
@@ -509,6 +511,11 @@ def main():
             lang: load_records(subprocess.check_output(cmd, cwd=work, text=True))
             for lang, cmd in commands.items()
         }
+        if args.upstreams:
+            cmd = ["node", ROOT / "scripts/gamma_attributes.mjs", ts]
+            samples["ts"].extend(load_records(subprocess.check_output(cmd, cwd=work, text=True)))
+        gamma_attributes.compare(work, ROOT / "build", samples, TOOLS, ALIASES, MODELS,
+                                 read, canonical, empty, number)
         for fixture, suite in (("perps_info", "perps-fields"), ("session_reads", "session-fields"),
                                ("session_events", "event-fields"), ("session_risk", "risk-fields"),
                                ("session_cancel", "perps-cancel-fields"), ("session_orders", "perps-order-fields")):
