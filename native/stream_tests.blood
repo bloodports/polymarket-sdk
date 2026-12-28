@@ -19,7 +19,7 @@ test "dial failure becomes a typed transport failure without external DNS" {
 priv fn serve(listener: std.os.Fd, expected: str, payload: str) -> bool needs { std.sys.Net } fails { std.sys.IoError, std.Malformed } {
     serve_frames(listener, [expected.clone()], payload)?
 }
-priv fn serve_frames(listener: std.os.Fd, expected: Vec<str>, payload: str) -> bool needs { std.sys.Net } fails { std.sys.IoError, std.Malformed } {
+priv fn serve_frames(listener: std.os.Fd, expected: Vec<str>, payload: str, peer_close: Option<[u8; 2]> = .None) -> bool needs { std.sys.Net } fails { std.sys.IoError, std.Malformed } {
     let fd = std.sys.Net.accept(listener)?
     defer std.sys.Net.close_quiet(move fd)
     let bytes = std.bytes.Bytes.new()
@@ -53,13 +53,19 @@ priv fn serve_frames(listener: std.os.Fd, expected: Vec<str>, payload: str) -> b
         std.sys.Net.send(fd, broken.view_of())?
         std.sys.Net.send(fd, binary.view_of())?
     }
-    let greeting = http.ws_encode_frame(true, 1, payload, .None)
-    std.sys.Net.send(fd, greeting.view_of())?
+    if peer_close is .Some(code) {
+        let close = http.ws_encode_frame(true, 8, code, .None)
+        std.sys.Net.send(fd, close.view_of())?
+    } else {
+        let greeting = http.ws_encode_frame(true, 1, payload, .None)
+        std.sys.Net.send(fd, greeting.view_of())?
+    }
     bytes.clear()
     loop {
         if std.sys.Net.recv(fd, mut bytes)? == 0 { return false }
         if http.ws_decode_frame(bytes.view_of(), 8192) is .Frame { frame, .. } {
-            if frame.opcode != 8 { return false }
+            if frame.opcode != 8 || !frame.masked { return false }
+            if peer_close.is_some() { return true }
             let reply = http.ws_encode_frame(true, 8, frame.payload.view_of(), .None)
             std.sys.Net.send(fd, reply.view_of())?
             return true
@@ -190,5 +196,58 @@ test "controlled feeds reject failed dials before sending any subscription" {
         defer handles.close()
         assert (try handles.run(0)) is .Err(.Transport(_))
         assert handles.cancelled() && LossCount.lost() == 0
+    }
+}
+
+@timeout(ms: 15000)
+test "native reconnect performs a fresh handshake and resends the original market watch" {
+    provide { std.sys.Host, http.LiteralLookup, std.tasks.PoolTasks, FirstQuote } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 2 })?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let sub = polymarket.Subscription.new([polymarket.AssetId.parse("1")?], true)?
+        let expected = sub.initial()
+        let payload = r#"{"event_type":"best_bid_ask","market":"test","asset_id":"1","best_bid":"0.13","best_ask":"0.15"}"#
+        let handles = polymarket.Client.production()?.subscribe([.Market(sub)])?
+        defer handles.close()
+        provide { LoopbackFeed("ws://127.0.0.1:$port/ws/market") } {
+            let results = scope {
+                let task = fork {
+                    // RFC 6455 1011, then accept the reconnect on a new socket.
+                    let closed = serve_frames(listener, [expected.clone()], "", .Some([3u8, 243u8])) ?? false
+                    closed && (serve(listener, expected, payload) ?? false)
+                }
+                let result = try handles.run(1)
+                (result, std.tasks.Task.join_ok(move task))
+            }
+            assert results.0.is_ok() && results.1 && handles.cancelled()
+        }
+    }
+}
+
+@timeout(ms: 15000)
+test "native price socket surfaces a peer authentication close without reusing the failed key" {
+    provide { std.sys.Host, http.LiteralLookup, std.tasks.PoolTasks, FirstQuote } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let account = polymarket.Address.parse("0x1111111111111111111111111111111111111111")?
+        let wallet = polymarket.Wallet { signer: account.clone(), funder: account, kind: .Eoa }
+        let keys = polymarket.Credentials {
+            key: std.Redacted.new("local"), secret: std.Redacted.new("example"), passphrase: std.Redacted.new("offline"),
+        }
+        let client = polymarket.Client.production()?.with_account(wallet, keys)?
+        let prices = polymarket.PriceSubscription { provider: .Pyth, query: .Crypto(["ethusd"]) }
+        let handles = client.subscribe([.Prices(prices)])?
+        defer handles.close()
+        let expected = r#"{"op":"auth","auth":{"apiKey":"local","secret":"example","passphrase":"offline"},"rid":"1"}"#
+        provide { LoopbackFeed("ws://127.0.0.1:$port/ws") } {
+            let results = scope {
+                let task = fork { serve_frames(listener, [expected.clone()], "", .Some([15u8, 161u8])) ?? false }
+                let result = try handles.run(2)
+                (result, std.tasks.Task.join_ok(move task))
+            }
+            assert results.0 is .Err(.SocketClosed(4001)) && results.1 && handles.cancelled()
+        }
     }
 }
