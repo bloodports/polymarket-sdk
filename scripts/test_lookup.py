@@ -104,14 +104,24 @@ class LookupTests(unittest.TestCase):
         for key, frame in frames.items():
             with self.subTest(operation=key):
                 self.assertFalse(frame["projector"]["needs"])
+                self.assertFalse(frame["stream"]["needs"])
+                self.assertEqual(frame["stream"]["fails"], ["Error"])
+                self.assertTrue(frame["ipc_call"].startswith(frame["stream"]["name"]))
+                self.assertEqual(frame["ipc_call"].partition("(")[2], frame["call"].partition("(")[2])
                 self.assertEqual(frame["projector"]["fails"], ["Error"])
                 self.assertTrue(frame["model"]["name"].startswith("polymarket."))
         self.assertEqual(frames["discovery/listEvents"]["call"],
                          "polymarket_frames.to_arrow<polymarket.Event>(rows, end)?")
+        self.assertEqual(frames["discovery/listEvents"]["ipc_call"],
+                         "polymarket_frames.to_ipc<polymarket.Event>(rows, end)?")
+        self.assertEqual(frames["perps-session/listEquityHistory"]["ipc_call"],
+                         "polymarket_frames.performance_ipc(rows, .Equity, end)?")
         self.assertIn(".Directory", frames["rewards/listRewardMarkets"]["call"])
         self.assertIn(".Python", frames["discovery/listComboMarkets"]["call"])
         pnl, = LOOKUP["select_symbols"](self.public, "polymarket_frames.performance", exact=True)
         self.assertEqual(pnl["operations"], ["perps-session/listEquityHistory", "perps-session/listPnlHistory"])
+        ipc, = LOOKUP["select_symbols"](self.public, "polymarket_frames.performance_ipc", exact=True)
+        self.assertEqual(ipc["operations"], pnl["operations"])
 
     def test_projection_checks_reject_missing_traits_mismatched_types_and_bad_schemas(self):
         public, _, models = LOOKUP["symbols"]()
@@ -120,6 +130,12 @@ class LookupTests(unittest.TestCase):
         equity = rows["perps-session/listEquityHistory"]
         invalid = [[event, event], [dict(event, model="Client")],
                    [dict(equity, model="Trade")], [dict(equity, variant="Other")]]
+        mismatched = dict(public)
+        name = "polymarket_frames.to_ipc"
+        method, = public[name]
+        mismatched[name] = [dict(method, sig=method["sig"].replace("std.bytes.Bytes", "str"))]
+        with self.assertRaises(SystemExit):
+            LOOKUP["projections"](mismatched, models, [event])
         for case in invalid:
             with self.subTest(case=case), self.assertRaises(SystemExit):
                 LOOKUP["projections"](public, models, case)

@@ -149,7 +149,15 @@ def projections(public, models, rows):
             if variant not in {v.strip() for v in options.split(",")}:
                 raise SystemExit(f"invalid Arrow schema for {key}: {variant}")
             call = f'{func["name"]}(rows, .{variant}, end)?'
+        ipc_name = "to_ipc" if row["projector"] == "to_arrow" else row["projector"] + "_ipc"
+        stream = declaration(public, "polymarket_frames." + ipc_name)
+        params = func["signature"].partition("(")[2].partition(") ->")[0]
+        if (stream["needs"] or stream["fails"] != func["fails"] or
+                f"({params}) -> std.bytes.Bytes" not in stream["signature"]):
+            raise SystemExit(f"mismatched IPC stream signature for {key}")
+        ipc_call = call.replace(func["name"], stream["name"], 1)
         result[key] = {"model": item, "projector": func, "call": call, "example": mode,
+                       "stream": stream, "ipc_call": ipc_call,
                        "variant": variant or None, "guide": "docs/frames.md"}
     return result
 
@@ -239,7 +247,7 @@ def declarations(operations):
             entries.extend(row["pagination"]["methods"].values())
             uses[row["pagination"]["owner"]].add(row["id"])
             frame = row["pagination"]["projection"]
-            entries.extend((frame["model"], frame["projector"]))
+            entries.extend((frame["model"], frame["projector"], frame["stream"]))
         for entry in entries:
             uses[entry["name"]].add(row["id"])
     for name in sorted(public):
@@ -325,6 +333,7 @@ def describe(row):
                 print(f'  {method["file"]}:{method["line"]}  {method["signature"]}')
         frame = page["projection"]
         print(f'  Arrow  {frame["guide"]}  {frame["call"]}  build/frames {frame["example"]}')
+        print(f'  IPC  {frame["ipc_call"]}')
     t = row["test"]
     print(f'  {t["file"]}:{t["line"]}  {t["name"]}')
     if row["field_count"]:
