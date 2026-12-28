@@ -1,0 +1,74 @@
+namespace polymarket
+
+priv fn transfer_at(id: u64, timestamp: u64) -> str {
+    "{\"transfer_id\":$id,\"created_timestamp\":$timestamp,\"type\":\"collateral\",\"asset\":\"USDC\",\"amount\":\"0.10000000000000000001\",\"direction\":\"in\",\"counterparty\":\"0x0000000000000000000000000000000000000002\",\"label\":\"fixture\"}"
+}
+
+priv layer TransferEdge(end: u64, base: u64): PerpsReads {
+    let request: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn get(target: str, auth: PerpsCredentials) -> Response fails { Error } {
+        let index = request.fetch_add(1, .SeqCst)
+        let start = if index == 3 { end - 1 } else { end - 2 }
+        let until = if index == 4 { end - 1 } else { end }
+        if target != "/v1/account/internal-transfers?start_timestamp=$start&end_timestamp=$until" {
+            fail .Transport("transfer boundary")
+        }
+        let first = transfer_at(base, end)
+        let second = transfer_at(base + 1, end - 1)
+        let third = transfer_at(base + 2, end - 1)
+        let data = match index {
+            0 => first.clone(),
+            1 | 2 => "$first,$second",
+            3 => "$first,$second,$third",
+            4 => "$second,$third,${transfer_at(base + 3, end - 2)}",
+            _ => fail .Transport("unnecessary transfer read"),
+        }
+        let more = if index < 3 { "true" } else { "false" }
+        Response { status: 200, body: "{\"data\":[$data],\"more\":$more}" }
+    }
+}
+
+test "perps transfer cursors survive an inclusive upper bound and two overlaps without duplication" (seed: u64) {
+    let end = 2 + seed % 1700000000000
+    let base = 1 + seed % 1000000
+    let format: CursorFormat = if seed % 2 == 0 { .Python } else { .TypeScript }
+    provide { TransferEdge(end, base), std.sys.Clock.Test } {
+        let session = PerpsSession.new(137, synthetic_perps()?)?
+        let w = LedgerWindow { start_ms: .Some(end - 2), end_ms: .Some(end) }
+        for i in 0..4 {
+            let page = session.list_internal_transfers(w)?
+            assert page.items.len() == 1 && page.items[0].id == base + i
+            assert page.items[0].amount.text() == "0.10000000000000000001"
+            if i == 3 { assert page.next.is_none(); break }
+            let .Some(next) = page.next else { fail Error.Pagination("missing transfer cursor") }
+            let cursor = PerpsCursor.InternalTransfers(next.clone())
+            let .InternalTransfers(saved) = PerpsCursor.parse(cursor.encode(format)?, format)? else {
+                fail Error.Pagination("cursor kind")
+            }
+            assert saved.end_ms == .Some(if i == 2 { end - 1 } else { end })
+            assert saved.start_ms == w.start_ms && saved.seen.len() == i + 1
+            w = saved.clone()
+        }
+    }
+}
+
+priv layer PerformanceStall: PerpsReads {
+    fn get(target: str, auth: PerpsCredentials) -> Response fails { Error } {
+        if target != "/v1/account/equity?start_timestamp=3600000&end_timestamp=7200000&interval=1h" {
+            fail .Transport("unexpected account call")
+        }
+        Response { status: 200, body: r#"{"data":[[0,"-10.5"]],"more":true}"# }
+    }
+}
+
+test "perps performance rejects backward windows and preserves a stalled cursor for retry" {
+    provide { PerformanceStall, std.sys.Clock.Test } {
+        let s = PerpsSession.new(137, synthetic_perps()?)?
+        assert (try s.list_pnl_history(start_ms: 1, end_ms: .Some(0), interval: .Hour)) is .Err(.Invalid(_))
+        let pages = s.equity_pages(PerformanceQuery { start_ms: 3600000, end_ms: .Some(7200000), interval: .Hour })?
+        for _ in 0..2 {
+            assert (try pages.next(s)) is .Err(.Pagination("stalled performance interval"))
+            assert pages.cursor() is .Some(w) && w.start_ms == 3600000 && w.end_ms == .Some(7200000)
+        }
+    }
+}

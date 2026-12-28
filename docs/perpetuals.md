@@ -118,6 +118,8 @@ host. A notification receipt changes state and requires `PerpsWrites`.
 | Builder reports | `fetch_builder_approvals`, `list_builder_earnings`, `fetch_builder_earnings_summary` | Pin `as_of_sequence` for the first page and summary. Pass the server cursor to the next earnings call. Only the cursor goes on the wire. |
 | Missed notifications | `list_notifications`, `fetch_unread_notifications_count` | Reuse the next `NoticeQuery`. Check `skipped_unknown`, persist the durable source sequence after processing, and opt into `mark_notifications_read` by IDs or through a timestamp and ID. |
 
+For example, a transfer query ending at millisecond 100 can return rows at both 100 and 99. Repeating the same upper bound can be necessary to include every transfer in that millisecond. Preserve the typed cursor, including the IDs already seen. If every row repeats, the SDK reads the boundary alone. If the boundary response still reports more rows, it returns `.Pagination` instead of silently skipping transfers. [Cases 16–20](../fixtures/session_pages.json) cover repeated boundaries, a zero-width interval and timestamp zero. Cases 21–26 exercise terminal equity and PnL pages in both unified clients.
+
 Stop on `.None`, even if the last page contained items. An empty page can
 still carry a continuation. A `.Pagination` failure can mean that one
 millisecond holds too many transfers for a lossless replay. Stop and

@@ -15,8 +15,9 @@ priv fn unseen_transfers(rows: Vec<InternalTransfer>, seen: Vec<str>) -> Vec<Int
     }
     items
 }
-/// Internal transfers use an exclusive upper time bound. Re-read the
-/// boundary millisecond if all records overlap. Never skip a full bucket.
+/// Internal transfers can repeat a row at the inclusive upper bound.
+/// Retain its ID and the preceding millisecond's IDs. Re-read the narrow
+/// interval when all rows overlap. Never skip a full bucket.
 pub fn PerpsSession.list_internal_transfers(s: PerpsSession, window: LedgerWindow = LedgerWindow {}) -> HistoryPage<InternalTransfer, LedgerWindow> needs { PerpsReads, std.sys.Clock } fails { Error } {
     let w = ledger_bounds(window, 7776000000)?
     let batch = transfer_batch(s, w)?

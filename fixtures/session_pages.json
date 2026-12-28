@@ -905,5 +905,520 @@
     },
     "requests": [],
     "expected": "invalid"
+  },
+  {
+    "operation": "listInternalTransfers",
+    "scenario": "inclusive endpoint and two consecutive overlaps",
+    "params": {
+      "start": 10,
+      "end": 100
+    },
+    "requests": [
+      {
+        "target": "/v1/account/internal-transfers?start_timestamp=10&end_timestamp=100",
+        "response": {
+          "data": [
+            {
+              "transfer_id": 1,
+              "type": "collateral",
+              "asset": "USDC",
+              "amount": "2.510",
+              "direction": "out",
+              "counterparty": "0x0000000000000000000000000000000000000002",
+              "created_timestamp": 100,
+              "label": "test 💧"
+            }
+          ],
+          "more": true
+        }
+      },
+      {
+        "target": "/v1/account/internal-transfers?start_timestamp=10&end_timestamp=100",
+        "response": {
+          "data": [
+            {
+              "transfer_id": 1,
+              "type": "collateral",
+              "asset": "USDC",
+              "amount": "2.510",
+              "direction": "out",
+              "counterparty": "0x0000000000000000000000000000000000000002",
+              "created_timestamp": 100,
+              "label": "test 💧"
+            },
+            {
+              "transfer_id": 2,
+              "type": "collateral",
+              "asset": "USDC",
+              "amount": "2.510",
+              "direction": "out",
+              "counterparty": "0x0000000000000000000000000000000000000002",
+              "created_timestamp": 99,
+              "label": "test 💧"
+            }
+          ],
+          "more": true
+        }
+      },
+      {
+        "target": "/v1/account/internal-transfers?start_timestamp=10&end_timestamp=100",
+        "response": {
+          "data": [
+            {
+              "transfer_id": 1,
+              "type": "collateral",
+              "asset": "USDC",
+              "amount": "2.510",
+              "direction": "out",
+              "counterparty": "0x0000000000000000000000000000000000000002",
+              "created_timestamp": 100,
+              "label": "test 💧"
+            },
+            {
+              "transfer_id": 2,
+              "type": "collateral",
+              "asset": "USDC",
+              "amount": "2.510",
+              "direction": "out",
+              "counterparty": "0x0000000000000000000000000000000000000002",
+              "created_timestamp": 99,
+              "label": "test 💧"
+            }
+          ],
+          "more": true
+        }
+      },
+      {
+        "target": "/v1/account/internal-transfers?start_timestamp=99&end_timestamp=100",
+        "response": {
+          "data": [
+            {
+              "transfer_id": 1,
+              "type": "collateral",
+              "asset": "USDC",
+              "amount": "2.510",
+              "direction": "out",
+              "counterparty": "0x0000000000000000000000000000000000000002",
+              "created_timestamp": 100,
+              "label": "test 💧"
+            },
+            {
+              "transfer_id": 2,
+              "type": "collateral",
+              "asset": "USDC",
+              "amount": "2.510",
+              "direction": "out",
+              "counterparty": "0x0000000000000000000000000000000000000002",
+              "created_timestamp": 99,
+              "label": "test 💧"
+            },
+            {
+              "transfer_id": 3,
+              "type": "collateral",
+              "asset": "USDC",
+              "amount": "2.510",
+              "direction": "out",
+              "counterparty": "0x0000000000000000000000000000000000000002",
+              "created_timestamp": 99,
+              "label": "test 💧"
+            }
+          ],
+          "more": false
+        }
+      },
+      {
+        "target": "/v1/account/internal-transfers?start_timestamp=10&end_timestamp=99",
+        "response": {
+          "data": [
+            {
+              "transfer_id": 2,
+              "type": "collateral",
+              "asset": "USDC",
+              "amount": "2.510",
+              "direction": "out",
+              "counterparty": "0x0000000000000000000000000000000000000002",
+              "created_timestamp": 99,
+              "label": "test 💧"
+            },
+            {
+              "transfer_id": 3,
+              "type": "collateral",
+              "asset": "USDC",
+              "amount": "2.510",
+              "direction": "out",
+              "counterparty": "0x0000000000000000000000000000000000000002",
+              "created_timestamp": 99,
+              "label": "test 💧"
+            },
+            {
+              "transfer_id": 4,
+              "type": "collateral",
+              "asset": "USDC",
+              "amount": "2.510",
+              "direction": "out",
+              "counterparty": "0x0000000000000000000000000000000000000002",
+              "created_timestamp": 98,
+              "label": "test 💧"
+            }
+          ],
+          "more": false
+        }
+      }
+    ],
+    "expected": "1|2|3|4"
+  },
+  {
+    "operation": "listInternalTransfers",
+    "scenario": "single millisecond with another record at the same time",
+    "params": {
+      "start": 10,
+      "end": 10
+    },
+    "requests": [
+      {
+        "target": "/v1/account/internal-transfers?start_timestamp=10&end_timestamp=10",
+        "response": {
+          "data": [
+            {
+              "transfer_id": 5,
+              "type": "collateral",
+              "asset": "USDC",
+              "amount": "2.510",
+              "direction": "out",
+              "counterparty": "0x0000000000000000000000000000000000000002",
+              "created_timestamp": 10,
+              "label": "test 💧"
+            }
+          ],
+          "more": true
+        }
+      },
+      {
+        "target": "/v1/account/internal-transfers?start_timestamp=10&end_timestamp=10",
+        "response": {
+          "data": [
+            {
+              "transfer_id": 5,
+              "type": "collateral",
+              "asset": "USDC",
+              "amount": "2.510",
+              "direction": "out",
+              "counterparty": "0x0000000000000000000000000000000000000002",
+              "created_timestamp": 10,
+              "label": "test 💧"
+            }
+          ],
+          "more": true
+        }
+      },
+      {
+        "target": "/v1/account/internal-transfers?start_timestamp=10&end_timestamp=10",
+        "response": {
+          "data": [
+            {
+              "transfer_id": 5,
+              "type": "collateral",
+              "asset": "USDC",
+              "amount": "2.510",
+              "direction": "out",
+              "counterparty": "0x0000000000000000000000000000000000000002",
+              "created_timestamp": 10,
+              "label": "test 💧"
+            },
+            {
+              "transfer_id": 6,
+              "type": "collateral",
+              "asset": "USDC",
+              "amount": "2.510",
+              "direction": "out",
+              "counterparty": "0x0000000000000000000000000000000000000002",
+              "created_timestamp": 10,
+              "label": "test 💧"
+            }
+          ],
+          "more": false
+        }
+      }
+    ],
+    "expected": "5|6"
+  },
+  {
+    "operation": "listInternalTransfers",
+    "scenario": "terminal overlap at the beginning of time",
+    "params": {
+      "start": 0,
+      "end": 0
+    },
+    "requests": [
+      {
+        "target": "/v1/account/internal-transfers?start_timestamp=0&end_timestamp=0",
+        "response": {
+          "data": [
+            {
+              "transfer_id": 7,
+              "type": "collateral",
+              "asset": "USDC",
+              "amount": "2.510",
+              "direction": "out",
+              "counterparty": "0x0000000000000000000000000000000000000002",
+              "created_timestamp": 0,
+              "label": "test 💧"
+            }
+          ],
+          "more": true
+        }
+      },
+      {
+        "target": "/v1/account/internal-transfers?start_timestamp=0&end_timestamp=0",
+        "response": {
+          "data": [
+            {
+              "transfer_id": 7,
+              "type": "collateral",
+              "asset": "USDC",
+              "amount": "2.510",
+              "direction": "out",
+              "counterparty": "0x0000000000000000000000000000000000000002",
+              "created_timestamp": 0,
+              "label": "test 💧"
+            }
+          ],
+          "more": true
+        }
+      },
+      {
+        "target": "/v1/account/internal-transfers?start_timestamp=0&end_timestamp=0",
+        "response": {
+          "data": [
+            {
+              "transfer_id": 7,
+              "type": "collateral",
+              "asset": "USDC",
+              "amount": "2.510",
+              "direction": "out",
+              "counterparty": "0x0000000000000000000000000000000000000002",
+              "created_timestamp": 0,
+              "label": "test 💧"
+            }
+          ],
+          "more": false
+        }
+      }
+    ],
+    "expected": "7|-"
+  },
+  {
+    "operation": "listInternalTransfers",
+    "scenario": "empty boundary then resume at the previous millisecond",
+    "params": {
+      "start": 10,
+      "end": 100
+    },
+    "requests": [
+      {
+        "target": "/v1/account/internal-transfers?start_timestamp=10&end_timestamp=100",
+        "response": {
+          "data": [
+            {
+              "transfer_id": 11,
+              "type": "collateral",
+              "asset": "USDC",
+              "amount": "2.510",
+              "direction": "out",
+              "counterparty": "0x0000000000000000000000000000000000000002",
+              "created_timestamp": 100,
+              "label": "test 💧"
+            }
+          ],
+          "more": true
+        }
+      },
+      {
+        "target": "/v1/account/internal-transfers?start_timestamp=10&end_timestamp=100",
+        "response": {
+          "data": [
+            {
+              "transfer_id": 11,
+              "type": "collateral",
+              "asset": "USDC",
+              "amount": "2.510",
+              "direction": "out",
+              "counterparty": "0x0000000000000000000000000000000000000002",
+              "created_timestamp": 100,
+              "label": "test 💧"
+            }
+          ],
+          "more": true
+        }
+      },
+      {
+        "target": "/v1/account/internal-transfers?start_timestamp=99&end_timestamp=100",
+        "response": {
+          "data": [],
+          "more": false
+        }
+      },
+      {
+        "target": "/v1/account/internal-transfers?start_timestamp=10&end_timestamp=99",
+        "response": {
+          "data": [
+            {
+              "transfer_id": 12,
+              "type": "collateral",
+              "asset": "USDC",
+              "amount": "2.510",
+              "direction": "out",
+              "counterparty": "0x0000000000000000000000000000000000000002",
+              "created_timestamp": 99,
+              "label": "test 💧"
+            }
+          ],
+          "more": false
+        }
+      }
+    ],
+    "expected": "11|-|12"
+  },
+  {
+    "operation": "listInternalTransfers",
+    "scenario": "empty history",
+    "params": {
+      "start": 10,
+      "end": 100
+    },
+    "requests": [
+      {
+        "target": "/v1/account/internal-transfers?start_timestamp=10&end_timestamp=100",
+        "response": {
+          "data": [],
+          "more": false
+        }
+      }
+    ],
+    "expected": "-"
+  },
+  {
+    "operation": "listEquityHistory",
+    "scenario": "no point available for continuation",
+    "params": {
+      "start": 0,
+      "end": 7200000,
+      "interval": "1h"
+    },
+    "requests": [
+      {
+        "target": "/v1/account/equity?start_timestamp=0&end_timestamp=7200000&interval=1h",
+        "response": {
+          "data": [],
+          "more": true
+        }
+      }
+    ],
+    "expected": "-"
+  },
+  {
+    "operation": "listEquityHistory",
+    "scenario": "terminal empty page",
+    "params": {
+      "start": 0,
+      "end": 7200000,
+      "interval": "1h"
+    },
+    "requests": [
+      {
+        "target": "/v1/account/equity?start_timestamp=0&end_timestamp=7200000&interval=1h",
+        "response": {
+          "data": [],
+          "more": false
+        }
+      }
+    ],
+    "expected": "-"
+  },
+  {
+    "operation": "listEquityHistory",
+    "scenario": "last point reaches the requested end",
+    "params": {
+      "start": 0,
+      "end": 7200000,
+      "interval": "1h"
+    },
+    "requests": [
+      {
+        "target": "/v1/account/equity?start_timestamp=0&end_timestamp=7200000&interval=1h",
+        "response": {
+          "data": [
+            [
+              7200000,
+              "2.00000000000000001"
+            ]
+          ],
+          "more": true
+        }
+      }
+    ],
+    "expected": "7200000"
+  },
+  {
+    "operation": "listPnlHistory",
+    "scenario": "no point available for continuation",
+    "params": {
+      "start": 0,
+      "end": 1700000000000,
+      "interval": "4h"
+    },
+    "requests": [
+      {
+        "target": "/v1/account/pnl?start_timestamp=0&end_timestamp=1700000000000&interval=4h",
+        "response": {
+          "data": [],
+          "more": true
+        }
+      }
+    ],
+    "expected": "-"
+  },
+  {
+    "operation": "listPnlHistory",
+    "scenario": "terminal empty page",
+    "params": {
+      "start": 0,
+      "end": 1700000000000,
+      "interval": "4h"
+    },
+    "requests": [
+      {
+        "target": "/v1/account/pnl?start_timestamp=0&end_timestamp=1700000000000&interval=4h",
+        "response": {
+          "data": [],
+          "more": false
+        }
+      }
+    ],
+    "expected": "-"
+  },
+  {
+    "operation": "listPnlHistory",
+    "scenario": "last point reaches the requested end",
+    "params": {
+      "start": 0,
+      "end": 1700000000000,
+      "interval": "4h"
+    },
+    "requests": [
+      {
+        "target": "/v1/account/pnl?start_timestamp=0&end_timestamp=1700000000000&interval=4h",
+        "response": {
+          "data": [
+            [
+              1700000000000,
+              "2.00000000000000001"
+            ]
+          ],
+          "more": true
+        }
+      }
+    ],
+    "expected": "1700000000000"
   }
 ]
