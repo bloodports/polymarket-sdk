@@ -50,7 +50,8 @@ pub struct PerformanceQuery { pub start_ms: u64, pub end_ms: Option<u64> = .None
 pub struct PerformancePoint { pub timestamp_ms: u64, pub value: SignedAmount }
 priv fn performance_point(n: std.json.DocNode) -> PerformancePoint fails { Error } {
     if !n.is_array() || n.at(2).is_some() { fail .Schema("account history tuple") }
-    PerformancePoint { timestamp_ms: unsigned_node(at(n, 0)?)?, value: signed(scalar(at(n, 1)?)?)? }
+    let .Some(s) = at(n, 1)?.as_str() else { fail .Schema("performance number") }
+    PerformancePoint { timestamp_ms: tuple_uint(n, 0)?, value: signed(s)? }
 }
 priv fn performance_page(s: PerpsSession, query: PerformanceQuery, endpoint: str) -> HistoryPage<PerformancePoint, PerformanceQuery> needs { PerpsReads, std.sys.Clock } fails { Error } {
     let step = query.interval.step_ms()

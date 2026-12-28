@@ -112,3 +112,8 @@ priv fn wire_nullable_uint(n: std.json.DocNode, key: str) -> Option<u64> fails {
     if field(n, key)?.is_null() { return .None }
     .Some(wire_uint(n, key)?)
 }
+
+priv fn wire_optional_string(n: std.json.DocNode, key: str) -> Option<str> fails { Error } {
+    if n.get(key).is_none() { return .None }
+    .Some(wire_string(n, key)?)
+}

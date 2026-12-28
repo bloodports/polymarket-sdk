@@ -51,10 +51,10 @@ pub struct AutoCancelStatus { pub deadline_ms: Option<u64>, pub triggered: u64, 
 pub fn PerpsSession.fetch_auto_cancel_status(s: PerpsSession) -> AutoCancelStatus needs { PerpsReads } fails { Error } {
     let doc = document(account_endpoint(s, "auto-cancel")?)?
     let n = doc.root()
-    let deadline = integer(n, "deadline")?
+    let deadline = wire_uint(n, "deadline")?
     AutoCancelStatus {
         deadline_ms: if deadline == 0 { .None } else { .Some(deadline) },
-        triggered: integer(n, "triggered")?, daily_limit: integer(n, "daily_limit")?, next_reset_ms: integer(n, "next_reset")?,
+        triggered: wire_uint(n, "triggered")?, daily_limit: wire_uint(n, "daily_limit")?, next_reset_ms: wire_uint(n, "next_reset")?,
     }
 }
 pub fn PerpsSession.fetch_twaps(s: PerpsSession) -> Vec<PerpsTwap> needs { PerpsReads } fails { Error } {
@@ -75,6 +75,7 @@ pub fn PerpsSession.fetch_position_snapshots(s: PerpsSession, selection: Selecti
     let doc = document(account_endpoint(s, "credentials")?)?
     let owner = address_field(doc.root(), "address")?
     let body = std.Redacted.new(selection.body(owner)?)
+    if std.tasks.scope_cancelled() { fail .Cancelled }
     let reply = PerpsSnapshotReads.snapshot(body, s.auth)?
     parse_snapshot_results(account_body(move reply)?)?
 }
@@ -113,7 +114,7 @@ pub fn PerpsSession.list_notifications(s: PerpsSession, filter: NoticeQuery = No
 }
 pub fn PerpsSession.fetch_unread_notifications_count(s: PerpsSession) -> u64 needs { PerpsReads } fails { Error } {
     let doc = document(perps_get(s, "/v1/account/notifications?limit=1")?)?
-    integer(doc.root(), "unread")?
+    wire_uint(doc.root(), "unread")?
 }
 pub fn PerpsSession.mark_notifications_read(s: PerpsSession, notices: ReadNotices) needs { PerpsWrites } fails { Error } {
     ensure_perps(s)?

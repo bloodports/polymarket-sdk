@@ -26,8 +26,8 @@ priv fn perps_earnings_query(filter: PerpsEarningsFilter) -> Query fails { Error
 }
 priv fn earnings_window(n: std.json.DocNode) -> EarningsWindow fails { Error } {
     EarningsWindow {
-        start_ms: integer(n, "start_timestamp")?, end_ms: integer(n, "end_timestamp")?,
-        as_of_sequence: integer(n, "as_of_sequence")?,
+        start_ms: wire_uint(n, "start_timestamp")?, end_ms: wire_uint(n, "end_timestamp")?,
+        as_of_sequence: wire_uint(n, "as_of_sequence")?,
     }
 }
 pub fn PerpsSession.list_builder_earnings(s: PerpsSession, filter: PerpsEarningsFilter = PerpsEarningsFilter {}, cursor: Option<str> = .None) -> BuilderEarningsPage needs { PerpsReads } fails { Error } {
@@ -49,7 +49,7 @@ pub fn PerpsSession.fetch_builder_earnings_summary(s: PerpsSession, filter: Perp
     let n = doc.root()
     BuilderEarningsSummary {
         snapshot: earnings_window(n)?, assets: collect(field(n, "data")?, { v => try builder_asset(v) })?,
-        trader_count: integer(n, "trader_count")?, active_approvals: integer(n, "active_approval_count")?,
+        trader_count: wire_uint(n, "trader_count")?, active_approvals: wire_uint(n, "active_approval_count")?,
     }
 }
 pub fn PerpsSession.fetch_builder_approvals(s: PerpsSession, builder: Option<Address> = .None) -> Vec<BuilderApproval> needs { PerpsReads } fails { Error } {
@@ -64,7 +64,7 @@ priv fn builder_cap(s: PerpsSession, addr: Address, require_active: bool) -> Dec
     if !same_address(address_field(n, "address")?, addr) { fail .Schema("builder address") }
     let enabled = boolean(n, "registered")? && boolean(n, "enabled")? && boolean(n, "admission_enabled")?
     if require_active && !enabled { fail .Invalid("builder attribution disabled") }
-    amount(required(n, "max_fee_rate")?)?
+    amount(nonempty_string(n, "max_fee_rate")?)?
 }
 priv fn builder_terms(address: Address, cap: Decimal, approved: Decimal) -> Option<PerpsBuilderTerms> fails { Error } {
     let scale = std.num.max(cap.scale(), approved.scale())

@@ -139,3 +139,19 @@ test "perps builder attribution takes the lower cap then updates approval versio
         assert (try s.revoke_builder_fee(owner)) is .Err(.Invalid(_))
     }
 }
+
+test "perps reads reject price coercion, malformed filters and ambiguous counters" {
+    let bad = document(r#"{"asset":"pUSD","balance":1.5,"value":"3"}"#)?
+    assert (try perps_balance(bad.root())) is .Err(.Schema(_))
+    for raw in [r#"[0,5]"#, r#"["0","1"]"#, r#"[0,"1",9]"#] {
+        assert (try performance_point(document(raw)?.root())) is .Err(.Schema(_))
+    }
+    for raw in [r#"{"instrument_id":0,"cross":true,"leverage":"1"}"#, r#"{"instrument_id":"0","cross":true,"leverage":1}"#] {
+        assert (try perps_config(document(raw)?.root())) is .Err(.Schema(_))
+    }
+    let label = document(r#"{"coid":null,"label":1}"#)?
+    assert (try perps_client_id(label.root(), "coid")) is .Err(.Schema(_))
+    assert (try wire_optional_string(label.root(), "label")) is .Err(.Schema(_))
+    assert (try fill_fee("1e-8")) is .Err(.Schema(_))
+    assert fill_fee("-0.0000000000000001")?.text() == "-0.0000000000000001"
+}

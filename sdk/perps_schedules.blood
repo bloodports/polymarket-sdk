@@ -102,26 +102,26 @@ pub fn PerpsOp.schedule(action: ScheduleAction, id: u64) -> PerpsOp fails { Erro
     }
 }
 priv fn perps_client_id(n: std.json.DocNode, key: str) -> Option<ClientOrderId> fails { Error } {
-    if optional(n, key)? is .Some(s) {
+    if wire_optional_string(n, key)? is .Some(s) {
         let id = ClientOrderId.parse(s) catch { _ => fail .Schema("client order id") }
         return .Some(id)
     }
     .None
 }
 priv fn perps_optional_decimal(n: std.json.DocNode, key: str) -> Option<Decimal> fails { Error } {
-    if optional(n, key)? is .Some(v) { return .Some(amount(v)?) }
+    if wire_optional_string(n, key)? is .Some(v) { return .Some(amount(v)?) }
     .None
 }
 priv fn perps_twap(n: std.json.DocNode) -> PerpsTwap fails { Error } {
     let q = PerpsTwap {
-        id: integer(n, "twid")?, instrument_id: integer(n, "iid")?, side: if boolean(n, "buy")? { .Buy } else { .Sell },
-        quantity: amount(required(n, "qty")?)?, filled: amount(required(n, "fill")?)?,
-        duration_ms: integer(n, "dur")?, interval_ms: integer(n, "ivl")?, randomized: boolean(n, "rnd")?,
-        slippage_bps: integer(n, "slip_bps")?, min_price: amount(required(n, "min_px")?)?,
-        max_price: amount(required(n, "max_px")?)?, reduce_only: boolean(n, "ro")?, status: required(n, "st")?,
-        slices: integer(n, "slices")?, slice_count: integer(n, "slice_count")?, start_ms: integer(n, "sts")?,
-        end_ms: integer(n, "ets")?, created_ms: integer(n, "cts")?, avg_price: perps_optional_decimal(n, "avg_px")?,
-        client_id: perps_client_id(n, "coid")?, order_id: optional_uint(n, "oid")?,
+        id: wire_uint(n, "twid")?, instrument_id: wire_uint(n, "iid")?, side: if boolean(n, "buy")? { .Buy } else { .Sell },
+        quantity: amount(nonempty_string(n, "qty")?)?, filled: amount(nonempty_string(n, "fill")?)?,
+        duration_ms: wire_uint(n, "dur")?, interval_ms: wire_uint(n, "ivl")?, randomized: boolean(n, "rnd")?,
+        slippage_bps: wire_uint(n, "slip_bps")?, min_price: amount(nonempty_string(n, "min_px")?)?,
+        max_price: amount(nonempty_string(n, "max_px")?)?, reduce_only: boolean(n, "ro")?, status: nonempty_string(n, "st")?,
+        slices: wire_uint(n, "slices")?, slice_count: wire_uint(n, "slice_count")?, start_ms: wire_uint(n, "sts")?,
+        end_ms: wire_uint(n, "ets")?, created_ms: wire_uint(n, "cts")?, avg_price: perps_optional_decimal(n, "avg_px")?,
+        client_id: perps_client_id(n, "coid")?, order_id: wire_optional_uint(n, "oid")?,
     }
     if !schedule_id(q.id) || q.interval_ms == 0 || q.duration_ms == 0 || q.slice_count == 0 || q.slippage_bps > 10000 {
         fail .Schema("TWAP")
@@ -130,13 +130,13 @@ priv fn perps_twap(n: std.json.DocNode) -> PerpsTwap fails { Error } {
 }
 priv fn perps_chase(n: std.json.DocNode) -> PerpsChase fails { Error } {
     let q = PerpsChase {
-        id: integer(n, "chid")?, instrument_id: integer(n, "iid")?, side: if boolean(n, "buy")? { .Buy } else { .Sell },
-        quantity: amount(required(n, "qty")?)?, filled: amount(required(n, "fill")?)?,
-        limit: amount(required(n, "lim")?)?, max_distance: amount(required(n, "max_dist")?)?,
-        max_distance_bps: integer(n, "max_dist_bps")?, post_only: boolean(n, "po")?, reduce_only: boolean(n, "ro")?,
-        reference_price: amount(required(n, "reference_price")?)?, reprices: integer(n, "reprices")?,
-        post_only_rejections: integer(n, "post_only_rejections")?, created_ms: integer(n, "cts")?,
-        client_id: perps_client_id(n, "coid")?, order_id: optional_uint(n, "oid")?,
+        id: wire_uint(n, "chid")?, instrument_id: wire_uint(n, "iid")?, side: if boolean(n, "buy")? { .Buy } else { .Sell },
+        quantity: amount(nonempty_string(n, "qty")?)?, filled: amount(nonempty_string(n, "fill")?)?,
+        limit: amount(nonempty_string(n, "lim")?)?, max_distance: amount(nonempty_string(n, "max_dist")?)?,
+        max_distance_bps: wire_uint(n, "max_dist_bps")?, post_only: boolean(n, "po")?, reduce_only: boolean(n, "ro")?,
+        reference_price: amount(nonempty_string(n, "reference_price")?)?, reprices: wire_uint(n, "reprices")?,
+        post_only_rejections: wire_uint(n, "post_only_rejections")?, created_ms: wire_uint(n, "cts")?,
+        client_id: perps_client_id(n, "coid")?, order_id: wire_optional_uint(n, "oid")?,
     }
     if !schedule_id(q.id) || q.max_distance_bps > 1000 { fail .Schema("chase") }
     q
