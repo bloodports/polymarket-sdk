@@ -14,7 +14,8 @@ priv enum Route {
     Market(Subscription, Vec<Subscription>), User(UserSubscription, Credentials), Sports,
     Perps(PerpsSubscription), Prices(PriceGroup, Credentials),
 }
-pub struct Feed { priv route: Route, priv endpoint: str }
+pub struct Feed { priv route: Route, priv endpoint: str, priv defaults: Vec<EndpointHeader> = [] }
+pub fn Feed.headers(feed: Feed) -> Vec<EndpointHeader> { feed.defaults.clone() }
 pub fn Feed.url(feed: Feed) -> str { feed.endpoint.clone() }
 pub fn Feed.channel(feed: Feed) -> Channel {
     match feed.route {
@@ -70,21 +71,21 @@ priv fn plan_feeds(client: Client, topics: Vec<Topic>, price_limit: u64 = 64) ->
     let feeds: Vec<Feed> = []
     if !markets.is_empty() {
         let q = Subscription.combine(markets)?
-        feeds.push(Feed { route: .Market(q, markets), endpoint: client.env.socket(.Market) })
+        feeds.push(Feed { route: .Market(q, markets), endpoint: client.env.socket(.Market), defaults: client.env.headers(Channel.Market.endpoint()) })
     }
-    if sports { feeds.push(Feed { route: .Sports, endpoint: client.env.socket(.Sports) }) }
+    if sports { feeds.push(Feed { route: .Sports, endpoint: client.env.socket(.Sports), defaults: client.env.headers(Channel.Sports.endpoint()) }) }
     if !perps.is_empty() {
-        feeds.push(Feed { route: .Perps(PerpsSubscription.new(perps)?), endpoint: client.env.socket(.Perps) })
+        feeds.push(Feed { route: .Perps(PerpsSubscription.new(perps)?), endpoint: client.env.socket(.Perps), defaults: client.env.headers(Channel.Perps.endpoint()) })
     }
     if user {
         if all_user { conditions = [] }
         let q = UserSubscription { markets: conditions }
-        feeds.push(Feed { route: .User(q, credentials_for_stream(client)?), endpoint: client.env.socket(.User) })
+        feeds.push(Feed { route: .User(q, credentials_for_stream(client)?), endpoint: client.env.socket(.User), defaults: client.env.headers(Channel.User.endpoint()) })
     }
     if !prices.is_empty() {
         let keys = credentials_for_stream(client)?
         for group in price_groups(prices, price_limit)? {
-            feeds.push(Feed { route: .Prices(group.clone(), keys.clone()), endpoint: client.env.socket(.Realtime) })
+            feeds.push(Feed { route: .Prices(group.clone(), keys.clone()), endpoint: client.env.socket(.Realtime), defaults: client.env.headers(Channel.Realtime.endpoint()) })
         }
     }
     // Blood 0.0.25 all_n dispatches at most 64 workers. A connection is a

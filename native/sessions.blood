@@ -30,7 +30,7 @@ priv fn session_open(mut state: Connections, net: SessionNetwork, channel: polym
     if state.last == std.u64.MAX { fail .Transport("session identifier space exhausted") }
     let url = net.env.socket(channel)
     if !net.config.allow_insecure && !url.starts_with("wss://") { fail .Invalid("private sessions require TLS") }
-    let socket = http.WsConn.connect(url, [], .None, net.config) catch {
+    let socket = connect_socket(url, net.env.headers(channel.endpoint()), net.config) catch {
         http.WsConnError.Transport(http.FetchError.Cancelled {}) => fail .Cancelled,
         _ => fail .Transport("private socket handshake failed"),
     }

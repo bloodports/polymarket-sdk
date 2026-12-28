@@ -4,6 +4,9 @@ priv fn socket_roundtrip(port: u16, channel: polymarket.Channel, explicit: bool)
     let env = polymarket.Environment.production()?
     env.perps_socket = "ws://127.0.0.1:$port/v1/ws"
     env.quoter_socket = "ws://127.0.0.1:$port/ws/rfq"
+    env.set_header(.Rest(.Perps), "X-Feed", std.Redacted.new("perps"))?
+    env.set_header(.Rest(.Combos), "X-Feed", std.Redacted.new("quoter"))?
+    env.set_header(.ComboBuilder, "X-Wrong", std.Redacted.new("builder"))?
     let network = SessionNetwork.trusted(env)
     provide { PrivateSessions(network.clone()) } {
         if !((try polymarket.SessionSocket.open(channel)) is .Err(.Invalid(_))) { fail .Schema("cleartext accepted") }
@@ -32,8 +35,9 @@ test "session sockets enforce TLS and close explicitly or when their effect scop
             let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
             defer std.sys.Net.close_quiet(move listener)
             let port = std.sys.Net.local_port(listener)?
+            let name = if channel == .Quoter { "quoter" } else { "perps" }
             let results = scope {
-                let peer = fork { serve(listener, "local probe", r#"{"event_type":"fixture"}"#) ?? false }
+                let peer = fork { serve_frames(listener, ["local probe"], r#"{"event_type":"fixture"}"#, .None, name) ?? false }
                 let result = try socket_roundtrip(port, channel, channel == .Quoter)
                 (result, std.tasks.Task.join_ok(move peer))
             }

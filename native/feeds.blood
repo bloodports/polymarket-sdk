@@ -38,7 +38,7 @@ priv fn drive_feed(feed: polymarket.Feed, url: str, stop: std.tasks.CancelSource
 priv fn drive_controlled(feed: polymarket.Feed, url: str, stop: std.tasks.CancelSource, config: http.WsDialConfig) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, polymarket.RealtimeObserver, polymarket.RealtimeControl, std.tasks.Tasks } fails { polymarket.Error } {
     scope {
         if stop.is_cancelled() || std.tasks.scope_token().is_cancelled() { fail .Cancelled }
-        let socket = http.WsConn.connect(url, [], .None, config) catch { _ => fail .Transport("WebSocket handshake failed") }
+        let socket = connect_socket(url, feed.headers(), config) catch { _ => fail .Transport("WebSocket handshake failed") }
         defer socket.close(http.WsClose.normal(), 1000)
         let driver = polymarket.FeedDriver.start(feed)
         if driver.refresh(true)?.is_none() {

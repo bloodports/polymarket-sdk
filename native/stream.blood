@@ -17,10 +17,33 @@ pub layer Markets: polymarket.MarketSession needs {
     }
 }
 
-priv fn drive(subscription: polymarket.Subscription, url: str, config: http.WsDialConfig) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, polymarket.Observer, std.tasks.Tasks } fails { polymarket.Error } {
+/// Single market stream with an explicit, trusted endpoint. For mixed
+/// subscriptions use Feeds and Client.subscribe instead.
+pub layer ConfiguredMarkets(env: polymarket.Environment): polymarket.MarketSession needs {
+    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots,
+    http.HostLookup, polymarket.Observer, std.tasks.Tasks,
+} {
+    fn listen(subscription: polymarket.Subscription, attempt: u64) fails { polymarket.Error } {
+        if !env.market_socket.starts_with("wss://") { fail .Invalid("expected a secure WebSocket origin") }
+        drive(subscription, env.market_socket, http.WsDialConfig {}, env.headers(.ClobMarket))?
+    }
+}
+
+priv fn clear_socket_headers(move headers: Vec<(str, str)>) {
+    for h in move headers { std.text.zeroize(mut h.1) }
+}
+priv fn connect_socket(url: str, defaults: Vec<polymarket.EndpointHeader>, config: http.WsDialConfig) -> http.WsConn needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } fails { http.WsConnError } {
+    let extra: Vec<(str, str)> = []
+    for h in defaults { extra.push((h.name.clone(), h.value.clone().into_inner())) }
+    defer clear_socket_headers(move extra)
+    http.WsConn.connect(url, extra.view_of(), .None, config)?
+}
+
+priv fn drive(subscription: polymarket.Subscription, url: str, config: http.WsDialConfig, defaults: Vec<polymarket.EndpointHeader> = []) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, polymarket.Observer, std.tasks.Tasks } fails { polymarket.Error } {
     scope {
-        let socket = http.WsConn.connect(url, [], .None, config) catch {
-            e => fail .Transport("$e")
+        let socket = connect_socket(url, defaults, config) catch {
+            http.WsConnError.Transport(http.FetchError.Cancelled {}) => fail .Cancelled,
+            _ => fail .Transport("WebSocket handshake failed")
         }
         defer socket.close(http.WsClose.normal(), 1000)
         send(mut socket, subscription.initial())?

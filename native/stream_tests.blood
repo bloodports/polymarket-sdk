@@ -19,12 +19,16 @@ test "dial failure becomes a typed transport failure without external DNS" {
 priv fn serve(listener: std.os.Fd, expected: str, payload: str) -> bool needs { std.sys.Net } fails { std.sys.IoError, std.Malformed } {
     serve_frames(listener, [expected.clone()], payload)?
 }
-priv fn serve_frames(listener: std.os.Fd, expected: Vec<str>, payload: str, peer_close: Option<[u8; 2]> = .None) -> bool needs { std.sys.Net } fails { std.sys.IoError, std.Malformed } {
+priv fn serve_frames(listener: std.os.Fd, expected: Vec<str>, payload: str, peer_close: Option<[u8; 2]> = .None, expected_header: str = "") -> bool needs { std.sys.Net } fails { std.sys.IoError, std.Malformed } {
     let fd = std.sys.Net.accept(listener)?
     defer std.sys.Net.close_quiet(move fd)
     let bytes = std.bytes.Bytes.new()
     while !bytes.to_str()?.contains("\r\n\r\n") {
         if std.sys.Net.recv(fd, mut bytes)? == 0 { return false }
+    }
+    if !expected_header.is_empty() {
+        let request = std.text.lower(bytes.to_str()?)
+        if !request.contains("\r\nx-feed: $expected_header\r\n") || request.contains("x-wrong:") { return false }
     }
     let key = ""
     for line in bytes.to_str()?.lines() {
@@ -208,14 +212,18 @@ test "native reconnect performs a fresh handshake and resends the original marke
         let sub = polymarket.Subscription.new([polymarket.AssetId.parse("1")?], true)?
         let expected = sub.initial()
         let payload = r#"{"event_type":"best_bid_ask","market":"test","asset_id":"1","best_bid":"0.13","best_ask":"0.15"}"#
-        let handles = polymarket.Client.production()?.subscribe([.Market(sub)])?
+        let env = polymarket.Environment.production()?
+        env.set_header(.ClobMarket, "X-Feed", std.Redacted.new("market"))?
+        env.set_header(.ClobUser, "X-Wrong", std.Redacted.new("user"))?
+        env.set_header(.Rest(.Clob), "X-Wrong", std.Redacted.new("rest"))?
+        let handles = polymarket.Client.new(env).subscribe([.Market(sub)])?
         defer handles.close()
         provide { LoopbackFeed("ws://127.0.0.1:$port/ws/market") } {
             let results = scope {
                 let task = fork {
                     // RFC 6455 1011, then accept the reconnect on a new socket.
-                    let closed = serve_frames(listener, [expected.clone()], "", .Some([3u8, 243u8])) ?? false
-                    closed && (serve(listener, expected, payload) ?? false)
+                    let closed = serve_frames(listener, [expected.clone()], "", .Some([3u8, 243u8]), "market") ?? false
+                    closed && (serve_frames(listener, [expected.clone()], payload, .None, "market") ?? false)
                 }
                 let result = try handles.run(1)
                 (result, std.tasks.Task.join_ok(move task))
@@ -249,5 +257,14 @@ test "native price socket surfaces a peer authentication close without reusing t
             }
             assert results.0 is .Err(.SocketClosed(4001)) && results.1 && handles.cancelled()
         }
+    }
+}
+
+test "configured market streams reject insecure origins before a handshake" {
+    let env = polymarket.Environment.production()?
+    env.market_socket = "ws://localhost"
+    provide { std.sys.Host, http.LiteralLookup, std.tasks.PoolTasks, First, ConfiguredMarkets(env) } {
+        let sub = polymarket.Subscription.new([polymarket.AssetId.parse("1")?], false)?
+        assert (try polymarket.stream(sub, 0)) is .Err(.Invalid(_))
     }
 }
