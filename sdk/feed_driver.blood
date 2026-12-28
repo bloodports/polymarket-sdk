@@ -103,16 +103,26 @@ priv fn receive_frame(mut d: FeedDriver, raw: str, mut decoder: MarketDecoder) -
             } else { step.events.push(sports_event(raw)?) }
         },
         .Perps(q) => {
-            let PerpsMarketBatch { events, dropped } = q.decode_batch(raw)?
+            let PerpsMarketBatch { events, dropped, loss_positions } = q.decode_batch(raw)?
             d.alive = now
             step.dropped = dropped
             step.events.reserve(events.len())
+            let next = 0u64
             for event in move events {
+                // A sequence gap is a second output at this input position.
+                // Deliver earlier damage before either output.
+                if dropped > 0 {
+                    note_loss(mut step.loss_positions, step.events.len(), loss_count(loss_positions, dropped, next))
+                }
                 let info = event.info
                 if sequence_gap(mut d.sequences, info.channel, info.sequence) is .Some(prev) {
                     step.events.push(.SequenceGap { channel: info.channel.clone(), previous: prev, current: info.sequence })
                 }
                 step.events.push(.Perps(move event))
+                next += 1
+            }
+            if dropped > 0 {
+                note_loss(mut step.loss_positions, step.events.len(), loss_count(loss_positions, dropped, next))
             }
         },
         .User(q, _) => {

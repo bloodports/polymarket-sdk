@@ -24,3 +24,29 @@ test "user loss positions survive filtering and preserve the order of valid acco
         assert lost.events.is_empty() && lost.loss_before(0) == 2
     }
 }
+
+test "perps loss positions precede synthetic sequence events and include a damaged tail" {
+    let q = PerpsSubscription.new([.Book(7)])?
+    let book = r#"{"b":[],"a":[]}"#
+    let a = event_frame("book::7", 1, book)
+    let b = event_frame("book::7", 3, book)
+    let malformed = r#"{"ch":"book::7"}"#
+    let other = event_frame("book::8", 2, book)
+    let raw = "[$a,$malformed,$other,$malformed,$b,$malformed]"
+    let batch = q.decode_batch(raw)?
+    assert batch.dropped == 3 && batch.events.len() == 2
+    assert batch.loss_before(0) == 0 && batch.loss_before(1) == 2
+    assert batch.loss_before(2) == 1 && batch.loss_before(3) == 0
+    assert q.decode_batch(a)?.loss_positions.is_empty()
+    let feeds = plan_feeds(Client.production()?, [.Perps(.Book(7))])?
+    provide { std.sys.Clock.Test } {
+        let driver = FeedDriver.start(feeds[0])
+        let step = driver.receive(raw)?
+        assert step.events.len() == 3 && step.dropped == 3
+        assert step.events[1] is .SequenceGap { previous: 1, current: 3, .. }
+        assert step.loss_before(0) == 0 && step.loss_before(1) == 2
+        assert step.loss_before(2) == 0 && step.loss_before(3) == 1
+        let broken = driver.receive("[$malformed,$other]")?
+        assert broken.events.is_empty() && broken.loss_before(0) == 1
+    }
+}

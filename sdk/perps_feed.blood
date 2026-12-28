@@ -121,12 +121,23 @@ pub fn PerpsSubscription.decode(q: PerpsSubscription, text: str) -> Option<Perps
     let doc = document(text)?
     decode_perps_market(q, doc.root())?
 }
-pub struct PerpsMarketBatch { pub events: Vec<PerpsMarketEvent> = [], pub dropped: u64 = 0 }
+pub struct PerpsMarketBatch {
+    pub events: Vec<PerpsMarketEvent> = [],
+    pub dropped: u64 = 0,
+    pub loss_positions: Vec<u64> = [],
+}
+/// Loss before the i-th matching update, prior to synthetic sequence notices.
+pub fn PerpsMarketBatch.loss_before(batch: PerpsMarketBatch, i: u64) -> u64 {
+    loss_count(batch.loss_positions, batch.dropped, i)
+}
 priv fn accept_perps_market(mut out: PerpsMarketBatch, q: PerpsSubscription, n: std.json.DocNode) {
     match try decode_perps_market(q, n) {
         .Ok(.Some(e)) => out.events.push(e.clone()),
         .Ok(.None) => (),
-        .Err(_) => { out.dropped += 1 },
+        .Err(_) => {
+            note_loss(mut out.loss_positions, out.events.len(), 1)
+            out.dropped += 1
+        },
     }
 }
 pub fn PerpsSubscription.decode_batch(q: PerpsSubscription, text: str) -> PerpsMarketBatch fails { Error } {
