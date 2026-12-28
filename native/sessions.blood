@@ -25,16 +25,20 @@ priv fn shutdown_sessions(move live: std.sync.Mutex<Connections>) needs { std.sy
     for entry in move entries { finish_entry(move entry) }
 }
 
+priv fn next_socket_id(last: u64) -> u64 fails { polymarket.Error } {
+    if last == std.u64.MAX { fail .Transport("session identifier space exhausted") }
+    last + 1
+}
 priv fn session_open(mut state: Connections, net: SessionNetwork, channel: polymarket.Channel) -> u64 needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } fails { polymarket.Error } {
     if !(channel is .Quoter | .Perps) { fail .Invalid("expected a private session channel") }
-    if state.last == std.u64.MAX { fail .Transport("session identifier space exhausted") }
+    let next = next_socket_id(state.last)?
     let url = net.env.socket(channel)
     if !net.config.allow_insecure && !url.starts_with("wss://") { fail .Invalid("private sessions require TLS") }
     let socket = connect_socket(url, net.env.headers(channel.endpoint()), net.config) catch {
         http.WsConnError.Transport(http.FetchError.Cancelled {}) => fail .Cancelled,
         _ => fail .Transport("private socket handshake failed"),
     }
-    state.last += 1
+    state.last = next
     state.entries.push_linear(Entry { id: state.last, socket: move socket })
     state.last
 }
@@ -59,10 +63,7 @@ priv fn session_send(mut state: Connections, id: u64, payload: std.Redacted<str>
     state.entries.push_linear(move entry)
 }
 
-priv fn session_message(mut socket: http.WsConn, timeout_ms: u64) -> Option<str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { polymarket.Error } {
-    let now = std.sys.Clock.now()
-    if timeout_ms > (std.u64.MAX - now) / 1000000 { fail .Invalid("receive deadline") }
-    let deadline = now + timeout_ms * 1000000
+priv fn session_message(mut socket: http.WsConn, deadline: u64) -> Option<str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { polymarket.Error } {
     loop {
         if std.sys.Clock.now() >= deadline { return .None }
         let event = socket.next_event(deadline) catch {
@@ -81,8 +82,13 @@ priv fn session_message(mut socket: http.WsConn, timeout_ms: u64) -> Option<str>
 }
 
 priv fn session_receive(mut state: Connections, id: u64, timeout_ms: u64) -> Option<str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { polymarket.Error } {
+    // Reject an unrepresentable caller deadline before taking ownership
+    // of a healthy connection. No I/O has occurred at this point.
+    let now = std.sys.Clock.now()
+    if timeout_ms > (std.u64.MAX - now) / 1000000 { fail .Invalid("receive deadline") }
+    let deadline = now + timeout_ms * 1000000
     let entry = take_entry(mut state, id)?
-    let result = try session_message(mut entry.socket, timeout_ms)
+    let result = try session_message(mut entry.socket, deadline)
     if result.is_err() { finish_entry(move entry) }
     else { state.entries.push_linear(move entry) }
     result?
