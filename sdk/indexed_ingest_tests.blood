@@ -1,0 +1,32 @@
+namespace polymarket
+
+test "indexed ingest isolates ordered damage and clears the whole set on invalid JSON" {
+    let books = LiveBooks.new(book_pairs()?)?
+    let decoder = MarketDecoder.new()
+    let a = AssetId.parse("1")?
+    let b = AssetId.parse("2")?
+    let market = local_book()?.market().text()
+    let other = "{\"event_type\":\"book\",\"market\":\"$market\",\"asset_id\":\"2\",\"epoch\":\"a\",\"seq\":7,\"timestamp\":\"100\",\"bids\":[],\"asks\":[]}"
+    let stats = books.ingest("[$OPEN_DEPTH,0,$other]", mut decoder)?
+    assert stats.decoded == 2 && stats.dropped == 1
+    assert books.get_view(a) is .Some(x) && x.state() == .Gap
+    assert books.get_view(b) is .Some(y) && y.fresh(100, 0)
+    assert books.ingest("PONG", mut decoder)? == MarketFrameStats { decoded: 0, dropped: 0 }
+    let long = OPEN_DEPTH.clone()
+    let padding = " "
+    while padding.len() < 65536 { padding.push(padding.clone()) }
+    long.push(padding)
+    assert books.ingest(long, mut decoder)?.decoded == 1
+    assert books.get_view(a) is .Some(x) && x.fresh(100, 0)
+    assert (try books.ingest("[", mut decoder)) is .Err(.Schema(_))
+    assert books.get_view(a) is .Some(x) && x.state() == .Gap
+    assert books.get_view(b) is .Some(y) && y.state() == .Gap
+    let restored = books.ingest("[{},$OPEN_DEPTH,$other]", mut decoder)?
+    assert restored.dropped == 1 && restored.decoded == 2
+    assert books.get_view(a) is .Some(x) && x.fresh(100, 0)
+    assert books.get_view(b) is .Some(y) && y.fresh(100, 0)
+    let bad = delta(8, "0.5", "1", "UNKNOWN")?
+    assert (try books.apply(bad)) is .Err(.Schema(_))
+    assert books.get_view(a) is .Some(x) && x.state() == .Gap
+    assert books.get_view(b) is .Some(y) && y.state() == .Gap
+}

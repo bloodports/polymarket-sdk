@@ -1,0 +1,22 @@
+namespace polymarket
+
+/// Counts refer to decoded events, including duplicates and other assets.
+/// Read each book's own state and freshness before using its levels.
+@derive(Copy, Eq, Show)
+pub struct MarketFrameStats { pub decoded: u64, pub dropped: u64 }
+
+/// Decode once per complete CLOB frame and apply it in wire order. A bad
+/// JSON envelope has unknown scope and invalidates every unresolved book.
+/// Reset after a disconnect even when the previous frame was a PONG.
+pub fn LiveBooks.ingest(mut group: LiveBooks, raw: str, mut decoder: MarketDecoder) -> MarketFrameStats fails { Error } {
+    if raw == "PONG" { return MarketFrameStats { decoded: 0, dropped: 0 } }
+    errdefer interrupt_books(mut group, .Gap)
+    if raw.len() > 65536 {
+        let batch = parse_market_batch(raw)?
+        group.apply_batch(batch)?
+        return MarketFrameStats { decoded: batch.events.len(), dropped: batch.dropped }
+    }
+    decode_rows(mut decoder.doc, raw, mut decoder.scratch, true)?
+    group.apply_batch(decoder.scratch)?
+    MarketFrameStats { decoded: decoder.scratch.events.len(), dropped: decoder.scratch.dropped }
+}
