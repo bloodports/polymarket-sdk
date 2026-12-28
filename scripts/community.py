@@ -43,50 +43,56 @@ def canonical(query, is_data):
     return result
 
 
-for row in json.loads(Path("fixtures/community.json").read_text()):
-    op, page = row["operation"], row["page"]
-    params = {re.sub(r"(?<!^)(?=[A-Z])", "_", k).lower(): v for k, v in row["params"].items()}
-    limit = params.pop("page_size", 100)
-    if op == "listBuilderTrades":
-        path, query = builders.build_list_builder_trades_request(**params)
-        parse = builders.parse_builder_trades_page
-    else:
-        if op == "listComments":
-            build[op] = gamma.list_comments_keyset_spec if page == "keyset" else gamma.list_comments_spec
-        spec = build[op](**params)
-        path = spec.path
-        if page == "single":
-            query, parse = spec.params, spec.parse
+def samples():
+    for row in json.loads(Path("fixtures/community.json").read_text()):
+        op, page = row["operation"], row["page"]
+        params = {re.sub(r"(?<!^)(?=[A-Z])", "_", k).lower(): v for k, v in row["params"].items()}
+        limit = params.pop("page_size", 100)
+        if op == "listBuilderTrades":
+            path, query = builders.build_list_builder_trades_request(**params)
+            parse = builders.parse_builder_trades_page
         else:
-            query = {**(spec.base_params or {}), "limit": limit}
-            if page == "offset":
-                query["offset"] = 0
-                parse = spec.parse_items
+            if op == "listComments":
+                build[op] = gamma.list_comments_keyset_spec if page == "keyset" else gamma.list_comments_spec
+            spec = build[op](**params)
+            path = spec.path
+            if page == "single":
+                query, parse = spec.params, spec.parse
             else:
-                parse = spec.parse_page
-    url = urlsplit(row["target"])
-    assert url.path == path, (op, path, url.path)
-    is_data = row["api"] == "data"
-    assert canonical(query, is_data) == canonical(parse_qs(url.query), is_data), (op, query, url.query)
-    result = parse(row["response"])
-    if page == "keyset":
-        assert bool(result.server_next_cursor) == row["next"]
-        result = result.items
-    elif page == "offset":
-        count = spec.page_fill(result) if spec.page_fill else len(result)
-        assert (count >= limit) == row["next"]
-    elif page == "clob":
-        assert result.has_more == row["next"]
-        result = result.items
-    fields = " ".join(map(str, project[op](result[0])))
-    assert fields == row["expected"], (op, fields, row["expected"])
-    try:
-        parse(False)
-    except UnexpectedResponseError:
-        pass
-    else:
-        raise AssertionError(f"{op} accepted malformed data")
-    if "--fields" in sys.argv:
-        print(json.dumps({"operation": op, "value": result[0].model_dump(mode="json")}))
-    else:
-        print(op, fields)
+                query = {**(spec.base_params or {}), "limit": limit}
+                if page == "offset":
+                    query["offset"] = 0
+                    parse = spec.parse_items
+                else:
+                    parse = spec.parse_page
+        url = urlsplit(row["target"])
+        assert url.path == path, (op, path, url.path)
+        is_data = row["api"] == "data"
+        assert canonical(query, is_data) == canonical(parse_qs(url.query), is_data), (op, query, url.query)
+        result = parse(row["response"])
+        if page == "keyset":
+            assert bool(result.server_next_cursor) == row["next"]
+            result = result.items
+        elif page == "offset":
+            count = spec.page_fill(result) if spec.page_fill else len(result)
+            assert (count >= limit) == row["next"]
+        elif page == "clob":
+            assert result.has_more == row["next"]
+            result = result.items
+        fields = " ".join(map(str, project[op](result[0])))
+        assert fields == row["expected"], (op, fields, row["expected"])
+        try:
+            parse(False)
+        except UnexpectedResponseError:
+            pass
+        else:
+            raise AssertionError(f"{op} accepted malformed data")
+        yield op, result[0], fields
+
+
+if __name__ == "__main__":
+    for op, value, fields in samples():
+        if "--fields" in sys.argv:
+            print(json.dumps({"operation": op, "value": value.model_dump(mode="json")}))
+        else:
+            print(op, fields)

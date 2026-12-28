@@ -1,0 +1,37 @@
+namespace polymarket_frames
+
+priv fn builder_trade_row(v: polymarket.BuilderTrade) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("id", .Text(v.id.clone()))?
+    r.add("trade_type", .Text(v.trade_type.clone()))?
+    r.add("taker_order_hash", .Text(v.taker_order_hash.clone()))?
+    r.add("builder", .Text(v.builder.clone()))?
+    r.add("market", .Text(v.condition_id.text()))?
+    r.add("condition_id", .Text(v.condition_id.text()))?
+    r.add("asset_id", .Text(v.asset_id.text()))?
+    r.add("side", .Text(direction(v.side)))?
+    r.add("size", .Quantity(v.size.clone()))?
+    r.add("size_usdc", .Quantity(v.usdc_size.clone()))?
+    r.add("price", .Price(v.price.clone()))?
+    r.add("status", .Text(v.status.clone()))?
+    r.add("outcome", .Text(v.outcome.clone()))?
+    r.add("outcome_index", .Integer(ordinal(v.outcome_index)?))?
+    r.add("owner", .Text(v.owner.clone()))?
+    r.add("maker", .Text(v.maker.clone()))?
+    r.add("transaction_hash", .Text(v.transaction_hash.clone()))?
+    r.add("matched_at", micros(v.matched_at)?)?
+    r.add("bucket_index", .Integer(ordinal(v.bucket)?))?
+    r.add("fee", .Quantity(v.fee.clone()))?
+    r.add("fee_usdc", .Quantity(v.fee_usdc.clone()))?
+    r.add("error_msg", text_cell(v.message))?
+    r.add("created_at", optional_time(v.created_at)?)?
+    r.add("updated_at", optional_time(v.updated_at)?)?
+    r.add("token_id", .Text(v.asset_id.text()))?
+    r
+}
+
+impl FrameModel for polymarket.BuilderTrade {
+    fn arrow_batch(rows: [polymarket.BuilderTrade], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
+        try project_rows(rows, end, { item => try builder_trade_row(item) })
+    }
+}

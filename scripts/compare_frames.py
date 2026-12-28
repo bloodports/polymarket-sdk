@@ -7,6 +7,7 @@ import json
 import subprocess
 import warnings
 
+import community
 import perps_info
 import session_pages
 import session_reads
@@ -122,6 +123,8 @@ def cases():
     yield "account-current", rewards.parse_current_rewards_page(listings["listCurrentRewards"]).items
     yield "account-market", rewards.parse_market_rewards_page(listings["listMarketRewards"]).items
     yield "account-directory", rewards.parse_reward_markets_page(listings["listRewardMarkets"]).items
+    catalog = {op: item for op, item, _ in community.samples()}
+    yield "community-builder", [catalog["listBuilderTrades"]]
     yield "traders", [TraderLeaderboardEntry.model_validate(data["listTraderLeaderboard"]["data"][0])]
     yield "builders", [BuilderStanding.model_validate(data["listBuilderLeaderboard"]["data"][0])]
     yield "winners", [MarketBiggestWinner.model_validate(data["listBiggestWinners"]["data"][0])]

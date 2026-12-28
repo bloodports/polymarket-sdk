@@ -1,0 +1,32 @@
+namespace discover.community_tables
+
+priv fn sample(op: str) -> discover.community.Sample needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let source = discover.replay.parse(std.sys.Fs.read_text("fixtures/community.json")?)?
+    let rows = source.root()
+    let it = rows.elems()
+    while it.next(rows) is .Some(row) {
+        if discover.replay.read(row, "operation")? == op {
+            return discover.community.sample(row, discover.replay.raw(row, "response")?)?
+        }
+    }
+    fail .Schema("missing community sample")
+}
+
+pub fn project(mode: str) -> arrow.RecordBatch needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error, polymarket_frames.Error } {
+    if mode == "community-builder" && sample("listBuilderTrades")? is .BuilderTrade(v) {
+        return polymarket_frames.to_arrow<polymarket.BuilderTrade>([v])?
+    }
+    fail polymarket.Error.Invalid("community table")
+}
+
+test "builder trade frames retain size and fees in separate share and USDC columns" {
+    provide { std.sys.Host } {
+        let data = project("community-builder")?
+        assert data.num_columns() == 25
+        assert data.column_by_name("size_usdc").is_some() && data.column_by_name("size").is_some()
+        assert data.column_by_name("fee_usdc").is_some() && data.column_by_name("fee").is_some()
+        let .BuilderTrade(t) = sample("listBuilderTrades")? else { fail arrow.Error.TypeMismatch }
+        t.bucket = std.u64.MAX
+        assert (try polymarket_frames.to_arrow<polymarket.BuilderTrade>([t])) is .Err(.IntegerRange)
+    }
+}

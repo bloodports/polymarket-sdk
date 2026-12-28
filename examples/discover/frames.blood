@@ -143,6 +143,7 @@ priv fn project(mode: str) -> arrow.RecordBatch needs { std.sys.Fs } fails { std
     }
     if mode.starts_with("ledger-") { return discover.ledger_tables.project(mode)? }
     if mode.starts_with("account-") { return discover.account_tables.project(mode)? }
+    if mode.starts_with("community-") { return discover.community_tables.project(mode)? }
     if mode == "calendar" { return calendar_projection()? }
     if mode == "promoted" { return promoted_projection()? }
     if mode == "nested" { return nested_projection()? }
