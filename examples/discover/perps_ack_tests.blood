@@ -53,3 +53,56 @@ test "perps ack recorded builder rate is independent of request consent" {
     assert terms.fee_rate.negative && terms.fee_rate.text() == "-0.0100"
     assert (try polymarket.Decimal.parse("-0.0100")).is_err()
 }
+
+// Expected tuples are [status, order ID, client ID, builder fee, reason].
+// Keep unknown rejection text inside the test process.
+priv fn compare_command(reply: str, expected: std.json.DocNode) fails { polymarket.Error } {
+    let result = try polymarket.PerpsCommandAck.decode(reply)
+    if expected.is_null() {
+        assert result is .Err(.Schema(_))
+        return
+    }
+    let ack = result?
+    let status = discover.replay.need(discover.replay.need(expected.at(0))?.as_str())?
+    match ack {
+        .Accepted => assert status == "ok",
+        .Rejected(reason) => {
+            assert status == "err"
+            assert reason.eq_str(discover.replay.need(discover.replay.need(expected.at(4))?.as_str())?)
+        },
+    }
+}
+priv fn compare_order(reply: str, expected: std.json.DocNode, cancel: bool) fails { polymarket.Error } {
+    let result = if cancel { try polymarket.OrderAck.decode_cancel(reply) } else { try polymarket.OrderAck.decode_post(reply) }
+    if expected.is_null() {
+        assert result is .Err(.Schema(_))
+        return
+    }
+    let row = result?
+    let oid = if row.order_id is .Some(id) { "$id" } else { "-" }
+    let coid = if row.client_id is .Some(id) { id.text() } else { "-" }
+    let fee = if row.builder is .Some(b) { b.fee_rate.text() } else { "-" }
+    let output: Vec<str> = [row.status(), oid, coid, fee, row.error ?? "-"]
+    assert expected.len() == output.len()
+    for i in 0..output.len() {
+        assert expected.at(i) is .Some(node) && node.as_str() == .Some(output[i].clone())
+    }
+}
+test "perps ack differential cases use the unified schemas with synthetic payloads" {
+    provide { std.sys.Host } {
+        let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/perps_ack.json")?)?
+        let rows = doc.root()
+        let it = rows.elems()
+        assert rows.len() == 54
+        while it.next(rows) is .Some(row) {
+            let kind = discover.replay.read(row, "kind")?
+            let reply = discover.replay.raw(row, "reply")?
+            let expected = discover.replay.need(row.get("ts"))?
+            if kind == "command" { compare_command(reply, expected)? }
+            else {
+                assert kind == "cancel" || kind == "post"
+                compare_order(reply, expected, kind == "cancel")?
+            }
+        }
+    }
+}
