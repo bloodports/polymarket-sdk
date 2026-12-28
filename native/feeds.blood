@@ -11,6 +11,24 @@ pub layer Feeds: polymarket.RealtimeConnection needs {
         drive_feed(feed, feed.url(), stop, http.WsDialConfig {})?
     }
 }
+/// Static watchlists with one callback per matching logical subscription,
+/// including overlapping filters. The connection observer still receives
+/// exactly one copy of each physical event and can veto delivery.
+pub layer IndexedFeeds: polymarket.RealtimeConnection needs {
+    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots,
+    http.HostLookup, polymarket.RealtimeObserver, polymarket.TopicObserver, std.tasks.Tasks,
+} {
+    fn listen(feed: polymarket.Feed, stop: std.tasks.CancelSource) fails { polymarket.Error } {
+        if !feed.url().starts_with("wss://") { fail .Invalid("expected a secure WebSocket origin") }
+        drive_indexed(feed, feed.url(), stop, http.WsDialConfig {})?
+    }
+}
+priv fn drive_indexed(feed: polymarket.Feed, url: str, stop: std.tasks.CancelSource, config: http.WsDialConfig) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, polymarket.RealtimeObserver, polymarket.TopicObserver, std.tasks.Tasks } fails { polymarket.Error } {
+    provide { polymarket.TopicDispatch(feed.clone()) } {
+        drive_feed(feed, url, stop, config)?
+    }
+}
+
 /// Host-provided subscriptions can change on an open connection. The
 /// provider must replay its latest watchlist on each initial poll.
 pub layer ControlledFeeds: polymarket.RealtimeConnection needs {

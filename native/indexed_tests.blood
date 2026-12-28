@@ -1,0 +1,60 @@
+namespace polymarket_native
+
+priv shareable service IndexedCount { fn counts() -> (u64, u64) }
+priv layer IndexedObserver: polymarket.RealtimeObserver, polymarket.TopicObserver, IndexedCount {
+    let events: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    let slots: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn disconnected(channel: polymarket.Channel, attempt: u64) {}
+    fn counts() -> (u64, u64) { (events.load(.SeqCst), slots.load(.SeqCst)) }
+    fn on_event(event: polymarket.RealtimeEvent) -> bool {
+        let _ = events.fetch_add(1, .SeqCst)
+        true
+    }
+    fn on_topic(index: u64, event: polymarket.RealtimeEvent) -> bool {
+        let previous = slots.fetch_add(index + 1, .SeqCst)
+        previous == 0 && index == 0
+    }
+}
+
+priv layer LocalIndex(url: str): polymarket.RealtimeConnection needs {
+    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots,
+    http.HostLookup, polymarket.RealtimeObserver, polymarket.TopicObserver, std.tasks.Tasks,
+} {
+    fn listen(feed: polymarket.Feed, stop: std.tasks.CancelSource) fails { polymarket.Error } {
+        drive_indexed(feed, url, stop, allow_private_ips: true, allow_insecure: true)?
+    }
+}
+
+@timeout(ms: 15000)
+test "one incoming market message reaches overlapping indexed listeners and closes once" {
+    provide { std.sys.Host, http.LiteralLookup, std.tasks.PoolTasks, IndexedObserver } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let id = polymarket.AssetId.parse("1")?
+        let sub = polymarket.Subscription.new([id.clone()], true)?
+        let plain = polymarket.Subscription.new([id.clone()], false)?
+        let expected = sub.initial()
+        let payload = r#"{"event_type":"best_bid_ask","market":"test","asset_id":"1","best_bid":"0.13","best_ask":"0.15"}"#
+        let handles = polymarket.Client.production()?.subscribe([.Market(sub.clone()), .Market(plain), .Market(sub.clone())])?
+        defer handles.close()
+        provide { LocalIndex("ws://127.0.0.1:$port/ws/market") } {
+            let results = scope {
+                let task = fork { serve(listener, expected, payload) ?? false }
+                let result = try handles.run(0)
+                (result, std.tasks.Task.join_ok(move task))
+            }
+            assert results.0.is_ok() && results.1 && handles.cancelled()
+            let counts = IndexedCount.counts()
+            assert counts.0 == 1 && counts.1 == 4
+        }
+        let env = polymarket.Environment.production()?
+        env.market_socket = "ws://localhost"
+        let bad = polymarket.Client.new(env).subscribe([.Market(sub)])?
+        defer bad.close()
+        provide { IndexedFeeds } {
+            assert (try bad.run(0)) is .Err(.Invalid(_))
+            assert bad.cancelled()
+        }
+    }
+}
