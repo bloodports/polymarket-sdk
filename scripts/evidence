@@ -1046,6 +1046,36 @@ def session_read_review():
     return reviews
 
 
+def builder_consent_review():
+    requests, failures = defaultdict(set), defaultdict(set)
+    for row in read_cases("session_consent"):
+        key = row["key"]
+        if row.get("failure"):
+            failures[key].add(row["failure"])
+            if row["expected"] != row["failure"]:
+                fail(f"Missing consent rejection for {key}")
+            continue
+        requests[key].update(request_paths(row["params"]))
+        approval = row["response"]
+        args = json.loads(row["wire"])["args"]
+        if not row["hash"].startswith("0x") or len(row["hash"]) != 66 or not all(
+            approval[k] == args[k] for k in ("builder", "max_fee_rate", "approval_version")
+        ):
+            fail(f"Missing committed builder fee for {key}")
+        receipt = [str(approval[k]) for k in ("trader", "builder", "max_fee_rate", "approval_version", "timestamp", "sequence")]
+        values = row["expected"].split()
+        if receipt != values[:6] or len(values) != 8:
+            fail(f"Missing consent response fields for {key}")
+    if len(requests) != 2 or any("builderAddress" not in p for p in requests.values()):
+        fail("Exercise explicit addresses for builder grants and revocations")
+    reviews = {}
+    for key, paths in requests.items():
+        if not {"schema", "api 422", "invalid"} <= failures[key]:
+            fail(f"Missing builder failure path for {key}")
+        reviews[key] = review_slots(key, {"request": paths}, failures[key])
+    return reviews
+
+
 def check_reviews():
     reviews = {**discovery_review(), **market_review(), **portfolio_review(), **rewards_review(),
                **account_review(), **cancellation_review(), **settlement_review(), **posting_review(),
@@ -1056,7 +1086,8 @@ def check_reviews():
                **rfq_review(),
                **perps_public_review(),
                **perps_owner_review(),
-               **session_read_review()}
+               **session_read_review(),
+               **builder_consent_review()}
     with (ROOT / "docs/methods.csv").open() as source:
         for row in csv.DictReader(source):
             name = row["group"] + "/" + (row["typescript"] or row["python"])

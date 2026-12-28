@@ -101,3 +101,27 @@ The [account cases](../fixtures/session_reads.json) include HTTP refusals,
 schema errors and exact fee calculations. The Python SDK exposes the unread
 count on the notifications page. Blood also offers the TypeScript convenience
 method.
+
+## Builder consent
+
+Only the owner can authorize a fee. The
+[builder rules](https://docs.polymarket.com/perps/builder-codes.md) require
+different trader and builder addresses. Use `approve_builder_fee` with
+a nonnegative fixed-point rate of at most 28 fractional digits. Pass zero or
+use `revoke_builder_fee` to revoke. With no explicit address, both use the
+session's configured builder. Revoking another builder leaves the current
+attribution in place. Earlier orders retain their recorded fee terms.
+
+Blood checks the returned trader, builder, version and rate before applying a
+grant. It uses the highest version when a read contains overlapping records
+for one builder, as Python does. The TypeScript client uses the first match.
+Conflicting grants at the same version fail validation. A lost receipt can
+mean consent changed on the server. Blood clears the cached rate for that
+builder on dispatch. After an uncertain response, use
+`fetch_builder_approvals` for the target address and
+`refresh_builder_fee()` to refresh the configured builder by reading the
+cap and grant. Do not retry the signature automatically.
+
+The [consent replay](../fixtures/session_consent.json) checks six receipt
+fields, signed operation bytes, effective terms and error classes without
+a private key.

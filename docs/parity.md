@@ -168,3 +168,15 @@ The following mutable pages were read on 2026-12-27. SHA-256 identifies the exac
 | [Gamma OpenAPI](https://docs.polymarket.com/api-spec/gamma-openapi.yaml) | `c4effb587b47f7c34ed63c7433e586289bddd5afd4999fc59831eba50be65680` |
 | [Market pagination](https://docs.polymarket.com/api-reference/markets/list-markets-keyset-pagination.md) | `c45e7c2a744fb96842583231540eabc224083748262f04f69bdc3f48eee38b6d` |
 | [Data API v2 OpenAPI](https://data-api.polymarket.com/v2/openapi.json) | `e904923f771956bc8e8e8c688279f999d1d7b7ffee04acdeb47e5f81faaf4c01` |
+
+Additional perpetuals references retrieved on 2026-12-28
+
+| Source | SHA-256 |
+| --- | --- |
+| [Perps account management](https://docs.polymarket.com/perps/account-management.md) | `605b2d515da1de6ee2c202db6f01cd32c83d822bc23e72d76d07252c910a13d8` |
+| [Perps authenticated sessions](https://docs.polymarket.com/perps/authenticated-sessions.md) | `1c9948f4377af50a2c2613edc8f00e36053761aeab8c591ddd951040d2a71b49` |
+| [Perps builder codes](https://docs.polymarket.com/perps/builder-codes.md) | `b5dd964866c782bef6a54e8c72820a3e4a90b27f2b85caa02bb912826e156cfd` |
+| [Perps market data](https://docs.polymarket.com/perps/market-data.md) | `9839e5e7722dbc692163ce51e8f7cfbcc632d65a59b3cba687a2dbe776ec2fce` |
+| [Perps notifications](https://docs.polymarket.com/perps/notifications.md) | `ecfa4d9aa84c28303a8dba3d574e8a6d38bcb0df319696fdfd1ff2bcc30f04e4` |
+| [Perps realtime updates](https://docs.polymarket.com/perps/realtime-updates.md) | `4bffb2c028ea1efde0c655017dca482162839c29394c4807fec4d7dcd72dfe42` |
+| [Perps trading](https://docs.polymarket.com/perps/trading.md) | `60012a1917e0f18056ee8decef27026822824ad20d4b53cbaea8500b40d91de3` |
