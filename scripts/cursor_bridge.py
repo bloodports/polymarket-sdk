@@ -8,6 +8,14 @@ _SOURCE = sys.argv[sys.argv.index("--checkpoints") + 1:] if _ACTIVE else []
 _INCOMING = json.loads(Path(_SOURCE[0]).read_text()) if _SOURCE else None
 
 
+def parse_checkpoint(line):
+    label, op, raw = line.split(maxsplit=2)
+    cursor = json.loads(raw)
+    if label != "checkpoint" or not isinstance(cursor, str) or not cursor:
+        raise ValueError(f"Invalid checkpoint for {op}")
+    return op, cursor
+
+
 def checkpoint(op, cursor):
     if not _ACTIVE:
         return cursor
@@ -15,12 +23,12 @@ def checkpoint(op, cursor):
         expected, other = _INCOMING.pop(0)
         assert op == expected
         return other
-    print("checkpoint", op, cursor)
+    print("checkpoint", op, json.dumps(cursor))
     return cursor
 
 
 async def pages(paginator, op):
-    if not _ACTIVE or op in {"listFills", "listBuilderEarnings"}:
+    if not _ACTIVE:
         async for page in paginator:
             yield page
         return

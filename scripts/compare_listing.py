@@ -8,13 +8,14 @@ from pathlib import Path
 import subprocess
 import sys
 
+from cursor_bridge import parse_checkpoint
+
 
 def capture(suite, language, command, names):
     output, tokens = [], []
     for line in subprocess.check_output([*command, "--checkpoints"], text=True).splitlines():
         if line.startswith("checkpoint "):
-            _, op, token = line.split()
-            tokens.append((op, token))
+            tokens.append(parse_checkpoint(line))
         else:
             output.append(line)
     assert [op for op, _ in tokens] == names, (suite, language, names)

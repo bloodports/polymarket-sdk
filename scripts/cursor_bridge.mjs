@@ -7,13 +7,13 @@ const source = mode > 0 && process.argv[mode + 1]
 const incoming = source ? JSON.parse(readFileSync(source)) : null
 
 export function checkpoint(op, cursor) {
-  if (mode < 0 || op === "listFills" || op === "listBuilderEarnings") return cursor
+  if (mode < 0) return cursor
   if (incoming) {
     const [expected, other] = incoming.shift()
     assert.equal(op, expected)
     return other
   }
-  console.log("checkpoint", op, cursor)
+  console.log("checkpoint", op, JSON.stringify(cursor))
   return cursor
 }
 

@@ -4,11 +4,36 @@ Each oracle still verifies every requested path, query and projected result.
 Run from scripts/compare with the same pinned upstream modules and test data.
 """
 import base64
+from collections import Counter
 import json
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from urllib.parse import parse_qs, urlsplit
+
+from cursor_bridge import parse_checkpoint
+
+
+# Expected continuations in each direction. A new case for one pager must
+# never hide lost coverage of another with the same aggregate count.
+EXPECTED = {
+    "listPerpsCandles": 1, "listPerpsFundingHistory": 1, "listPerpsTrades": 3,
+    "listDeposits": 3, "listWithdrawals": 3, "listFundingPayments": 3,
+    "listEquityHistory": 1, "listPnlHistory": 1, "listNotifications": 1,
+    "listInternalTransfers": 10, "listFills": 2, "listBuilderEarnings": 2,
+}
+OPAQUE = {"listFills", "listBuilderEarnings"}
+
+
+def service_keys():
+    # Blood's native session walk verifies these exact request targets.
+    for case in json.loads(Path("fixtures/session_pages.json").read_text()):
+        op = case["operation"]
+        if op in OPAQUE:
+            for request in case["requests"][1:]:
+                key, = parse_qs(urlsplit(request["target"]).query)["cursor"]
+                yield op, key
 
 
 def state(raw):
@@ -32,8 +57,7 @@ def invoke(command, source=None):
     checkpoints, output = [], []
     for line in lines:
         if line.startswith("checkpoint "):
-            _, op, raw = line.split()
-            checkpoints.append((op, raw))
+            checkpoints.append(parse_checkpoint(line))
         else:
             output.append(line)
     return checkpoints, output
@@ -53,12 +77,20 @@ def compare(suite, directory):
         remote, baseline = recorded[target]
         for (op, raw), (expected, other) in zip(local, remote, strict=True):
             assert op == expected
+            if op in OPAQUE:
+                # Never normalize, decode or wrap a key owned by the service.
+                assert raw == other, (suite, op, origin)
+                outgoing.append((op, raw))
+                result.append((origin, op))
+                continue
             pair = subprocess.check_output(["build/cursors", origin, raw], text=True).split()
             output = dict(zip(("ts", "py"), pair, strict=True))
             assert state(output[origin]) == state(raw), (suite, op, origin)
             assert equivalent_state(output[target]) == equivalent_state(other), (suite, op, target)
             outgoing.append((op, output[target]))
-            result.append(op)
+            result.append((origin, op))
+        if suite == "session_pages":
+            assert [(op, key) for op, key in outgoing if op in OPAQUE] == list(service_keys())
         path = directory / f"{suite}-{target}.json"
         path.write_text(json.dumps(outgoing))
         assert invoke(engines[target], path) == ([], baseline), (suite, target)
@@ -67,5 +99,10 @@ def compare(suite, directory):
 
 with tempfile.TemporaryDirectory() as tmp:
     cases = compare("perps_info", Path(tmp)) + compare("session_pages", Path(tmp))
-    assert len(cases) == 40 and len(set(cases)) == 10, cases
-    print(f"{len(cases)} cross-language resumes over {len(set(cases))} perpetuals paginators")
+    for side in ("ts", "py"):
+        totals = Counter(op for origin, op in cases if origin == side)
+        if totals != EXPECTED:
+            raise AssertionError(f"Unexpected continuation counts for {side}: {totals}")
+    keys = sum(1 for _, op in cases if op in OPAQUE)
+    print(f"{len(cases)} cross-language resumes over {len(EXPECTED)} perpetuals paginators "
+          f"({len(cases) - keys} converted, {keys} opaque)")

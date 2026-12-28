@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 import unittest
 
+from cursor_bridge import parse_checkpoint
 from frame_samples import ledger_samples
 
 EVIDENCE = runpy.run_path(str(Path(__file__).with_name("evidence")))
@@ -41,6 +42,14 @@ class EvidenceTests(unittest.TestCase):
         ):
             with self.subTest(label=label), self.assertRaisesRegex(ValueError, label):
                 ledger_samples(candidates)
+
+    def test_opaque_checkpoint_transcript_preserves_the_full_key(self):
+        for key in ('A/B=', '  two words  ', 'a\tb\nc', '"\\', '♥'):
+            encoded = "checkpoint listBuilderEarnings " + json.dumps(key)
+            self.assertEqual(parse_checkpoint(encoded), ("listBuilderEarnings", key))
+        for raw in ("", "null", "0", '""', "[]", "true", "raw"):
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                parse_checkpoint("checkpoint listBuilderEarnings " + raw)
 
     def test_inventory_and_fixture_drift(self):
         with tempfile.TemporaryDirectory() as name:

@@ -108,7 +108,7 @@ For fills, put the next server key in the original `PerpsFillsQuery.cursor`. For
 
 ## Verification
 
-The [query replay](../scripts/compare_listing.py) checks 108 official tokens across discovery, Data, portfolios, accounts and rewards. Blood emits identical bytes, restores both forms and checks the next request against fixtures. The [perpetuals replay](../scripts/compare_cursors.py) verifies 40 cross-language continuations through ten paginators. Python sorts seen keys while TypeScript preserves insertion order. The comparison checks the same keys with duplicate counts, then resumes through the actual opposing client. These cases are offline. No user credentials or external account operations are involved.
+The [query replay](../scripts/compare_listing.py) checks 108 official tokens across discovery, Data, portfolios, accounts and rewards. Blood emits identical bytes, restores both forms and checks the next request against fixtures. The [perpetuals replay](../scripts/compare_cursors.py) verifies 62 cross-language continuations through all 12 perpetuals paginators. Each direction covers 27 structured cursors, two fill keys and two builder earnings keys. The [native walk](../examples/discover/session_pages.blood) checks the same service keys in the exact next requests. Python sorts seen keys while TypeScript preserves insertion order. The comparison checks the same keys with duplicate counts, then resumes through the actual opposing client. These cases are offline. No user credentials or external account operations are involved.
 
 ```bash
 blood --frozen test -k 'checkpoint' -k 'cursor'
