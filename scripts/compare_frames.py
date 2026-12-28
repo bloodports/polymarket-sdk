@@ -117,6 +117,11 @@ def cases():
     yield "account-trades", trades
     yield "account-makers", trades[0].maker_orders
     yield "account-daily", rewards.parse_user_earnings_page(clob["listUserEarningsForDay"]).items
+    yield "account-payout", rewards.parse_user_rewards_earnings_page(clob["listUserEarningsAndMarketsConfig"]).items
+    listings = {r["operation"]: r["response"] for r in json.loads((ROOT / "fixtures/depth.json").read_text())["entries"]}
+    yield "account-current", rewards.parse_current_rewards_page(listings["listCurrentRewards"]).items
+    yield "account-market", rewards.parse_market_rewards_page(listings["listMarketRewards"]).items
+    yield "account-directory", rewards.parse_reward_markets_page(listings["listRewardMarkets"]).items
     yield "traders", [TraderLeaderboardEntry.model_validate(data["listTraderLeaderboard"]["data"][0])]
     yield "builders", [BuilderStanding.model_validate(data["listBuilderLeaderboard"]["data"][0])]
     yield "winners", [MarketBiggestWinner.model_validate(data["listBiggestWinners"]["data"][0])]
@@ -179,10 +184,34 @@ def export(mode, models, adapter):
     return table
 
 
+def align_reward_metrics(mode, actual, expected):
+    # This is the only normalization before the exact reader comparisons.
+    # Require the Blood output to be decimal and verify every value first.
+    if mode not in {"account-current", "account-market", "account-directory", "account-payout"}:
+        return actual
+    metrics = ["rewards_max_spread"]
+    if mode != "account-current":
+        metrics.append("market_competitiveness")
+    if mode == "account-payout":
+        metrics.append("earning_percentage")
+    for name in metrics:
+        ours = actual.column(name)
+        theirs = expected.column(name)
+        if not pa.types.is_decimal128(ours.type) or not pa.types.is_float64(theirs.type):
+            raise AssertionError(f"{mode}/{name} expected Decimal128 and Float64")
+        converted = [None if v is None else Decimal(str(v)) for v in theirs.to_pylist()]
+        if ours.to_pylist() != converted:
+            raise AssertionError(f"{mode}/{name} loses precision")
+        actual = actual.set_column(actual.schema.get_field_index(name), name, ours.cast(theirs.type))
+    print(mode, "checked Decimal128 vs Python Float64 for", ", ".join(metrics))
+    return actual
+
+
 def check(mode, models):
     raw = subprocess.check_output([ROOT / "build/frames", mode], cwd=ROOT)
     actual = pa.ipc.open_stream(raw).read_all()
     expected = export(mode, models, to_arrow)
+    actual = align_reward_metrics(mode, actual, expected)
     if not actual.schema.equals(expected.schema, check_metadata=True):
         raise AssertionError(f"{mode} schema\n{actual.schema}\nexpected\n{expected.schema}")
     if not actual.equals(expected):

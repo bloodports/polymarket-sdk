@@ -1,0 +1,119 @@
+namespace polymarket_frames
+
+/// Several unified endpoints return Reward with different field sets.
+/// Choose the source explicitly, including for an empty result.
+@derive(Copy, Eq)
+pub enum RewardSchema { Current, Market, Directory }
+
+priv fn reward_tokens(items: [polymarket.RewardToken]) -> Cell fails { Error } {
+    let list = Vec.with_capacity<Cell>(items.len())
+    for item in items {
+        let r = Row.new()
+        r.add("asset_id", .Text(item.id.text()))?
+        r.add("outcome", .Text(item.label.clone()))?
+        r.add("price", .Price(item.price.clone()))?
+        r.add("token_id", .Text(item.id.text()))?
+        list.push(.Struct(r))
+    }
+    .List(list)
+}
+
+priv fn reward_rates(items: [polymarket.RewardRate], with_id: bool, earnings: bool = false) -> Cell fails { Error } {
+    let list = Vec.with_capacity<Cell>(items.len())
+    for item in items {
+        let r = Row.new()
+        if with_id { r.add("id", index_cell(item.id)?)? }
+        r.add("asset_address", .Text(item.asset.clone()))?
+        if !earnings { r.add("start_date", micros(item.start)?)? }
+        r.add("end_date", optional_time(item.end)?)?
+        r.add("rate_per_day", .Quantity(item.daily.clone()))?
+        if earnings { r.add("start_date", micros(item.start)?)? }
+        r.add("total_rewards", quantity_cell(item.total))?
+        list.push(.Struct(r))
+    }
+    .List(list)
+}
+
+priv fn reward_thresholds(mut r: Row, v: polymarket.Reward) fails { Error } {
+    r.add("rewards_max_spread", quantity_cell(v.max_spread))?
+    r.add("rewards_min_size", quantity_cell(v.minimum_size))?
+}
+priv fn reward_row(v: polymarket.Reward, source: RewardSchema) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("condition_id", .Text(v.condition_id.text()))?
+    match source {
+        .Current => {
+            reward_thresholds(mut r, v)?
+            r.add("rewards_config", reward_rates(v.rates, true)?)?
+            r.add("sponsored_daily_rate", quantity_cell(v.daily_sponsored))?
+            r.add("sponsors_count", index_cell(v.sponsors_count)?)?
+            r.add("native_daily_rate", quantity_cell(v.daily_native))?
+            r.add("total_daily_rate", quantity_cell(v.daily_total))?
+        },
+        .Market => {
+            r.add("question", text_cell(v.question))?
+            r.add("market_slug", text_cell(v.market_slug))?
+            r.add("event_slug", text_cell(v.event_slug))?
+            r.add("image", text_cell(v.image))?
+            reward_thresholds(mut r, v)?
+            r.add("market_competitiveness", quantity_cell(v.competitiveness))?
+            r.add("tokens", reward_tokens(v.tokens)?)?
+            r.add("rewards_config", reward_rates(v.rates, false)?)?
+        },
+        .Directory => {
+            r.add("market_id", text_cell(v.market_id))?
+            r.add("market_slug", text_cell(v.market_slug))?
+            r.add("question", text_cell(v.question))?
+            r.add("image", text_cell(v.image))?
+            r.add("market_competitiveness", quantity_cell(v.competitiveness))?
+            r.add("rewards_config", reward_rates(v.rates, true)?)?
+            reward_thresholds(mut r, v)?
+            r.add("spread", quantity_cell(v.spread))?
+            r.add("tokens", reward_tokens(v.tokens)?)?
+            r.add("group_item_title", text_cell(v.group_item))?
+            r.add("volume_24hr", quantity_cell(v.volume_24h))?
+            r.add("event_id", text_cell(v.event_id))?
+            r.add("event_slug", text_cell(v.event_slug))?
+            r.add("created_at", optional_time(v.created_at)?)?
+            r.add("one_day_price_change", signed_cell(v.change_24h))?
+            r.add("end_date", optional_time(v.end_date)?)?
+        },
+    }
+    r
+}
+
+/// Keep the spread threshold and competitiveness as Decimal128 even on
+/// endpoints where the foreign model represents them as floating point.
+pub fn rewards(rows: [polymarket.Reward], source: RewardSchema, end: polymarket.CollectionEnd = .Complete) -> arrow.RecordBatch fails { Error } {
+    project_rows(rows, end, { item => try reward_row(item, source) })?
+}
+
+priv fn payout_row(v: polymarket.MarketEarnings) -> Row fails { Error } {
+    let r = Row.new()
+    let items = Vec.with_capacity<Cell>(v.earnings.len())
+    for item in v.earnings {
+        let part = Row.new()
+        part.add("asset_address", .Text(item.asset.clone()))?
+        part.add("asset_rate", .Quantity(item.rate.clone()))?
+        part.add("earnings", .Quantity(item.earnings.clone()))?
+        items.push(.Struct(part))
+    }
+    r.add("condition_id", .Text(v.market.condition_id.text()))?
+    r.add("earning_percentage", .Quantity(v.percentage.clone()))?
+    r.add("earnings", .List(items))?
+    r.add("event_slug", text_cell(v.market.event_slug))?
+    r.add("image", text_cell(v.market.image))?
+    r.add("maker_address", .Text(v.maker.clone()))?
+    r.add("market_competitiveness", quantity_cell(v.market.competitiveness))?
+    r.add("market_slug", text_cell(v.market.market_slug))?
+    r.add("question", text_cell(v.market.question))?
+    r.add("rewards_config", reward_rates(v.market.rates, false, true)?)?
+    reward_thresholds(mut r, v.market)?
+    r.add("tokens", reward_tokens(v.market.tokens)?)?
+    r
+}
+impl FrameModel for polymarket.MarketEarnings {
+    fn arrow_batch(rows: [polymarket.MarketEarnings], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
+        try project_rows(rows, end, { item => try payout_row(item) })
+    }
+}

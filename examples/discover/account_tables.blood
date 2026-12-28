@@ -9,6 +9,15 @@ priv fn sample(op: str) -> discover.account.Sample needs { std.sys.Fs } fails { 
     }
     fail .Schema("missing account sample")
 }
+priv fn depth(op: str) -> discover.depth.Sample needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let source = discover.replay.parse(std.sys.Fs.read_text("fixtures/depth.json")?)?
+    let rows = discover.replay.need(source.root().get("entries"))?
+    let it = rows.elems()
+    while it.next(rows) is .Some(row) {
+        if discover.replay.read(row, "operation")? == op { return discover.depth.sample(row)? }
+    }
+    fail .Schema("no rewards")
+}
 pub fn project(mode: str) -> arrow.RecordBatch needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error, polymarket_frames.Error } {
     if mode == "account-orders" && sample("listOpenOrders")? is .OpenOrder(v) {
         return polymarket_frames.to_arrow<polymarket.OpenOrder>([v])?
@@ -24,6 +33,18 @@ pub fn project(mode: str) -> arrow.RecordBatch needs { std.sys.Fs } fails { std.
     }
     if mode == "account-daily" && sample("listUserEarningsForDay")? is .DailyEarning(v) {
         return polymarket_frames.to_arrow<polymarket.DailyEarning>([v])?
+    }
+    if mode == "account-payout" && sample("listUserEarningsAndMarketsConfig")? is .MarketEarnings(v) {
+        return polymarket_frames.to_arrow<polymarket.MarketEarnings>([v])?
+    }
+    if mode == "account-current" && depth("listCurrentRewards")? is .Current(v) {
+        return polymarket_frames.rewards([v], .Current)?
+    }
+    if mode == "account-market" && depth("listMarketRewards")? is .Market(v) {
+        return polymarket_frames.rewards([v], .Market)?
+    }
+    if mode == "account-directory" && depth("listRewardMarkets")? is .Listing(v) {
+        return polymarket_frames.rewards([v], .Directory)?
     }
     fail polymarket.Error.Invalid("account table")
 }
@@ -43,5 +64,23 @@ test "account frames distinguish wallet orders and preserve microsecond trade ti
         assert expiring.column_by_name("expires_at").is_some()
         v.created_at = std.time.Timestamp { ns: 1001 }
         assert (try polymarket_frames.to_arrow<polymarket.OpenOrder>([v])) is .Err(.TimeRange)
+    }
+}
+
+test "reward frames keep the source schema, decimal spread and fractional share" {
+    provide { std.sys.Host } {
+        assert project("account-current")?.num_columns() == 8
+        assert project("account-market")?.num_columns() == 10
+        assert project("account-directory")?.num_columns() == 18
+        let config = project("account-payout")?
+        assert config.num_columns() == 13 && config.column_by_name("earning_percentage").is_some()
+        let .MarketEarnings(payout) = sample("listUserEarningsAndMarketsConfig")? else { fail arrow.Error.TypeMismatch }
+        let .Listing(listing) = depth("listRewardMarkets")? else { fail arrow.Error.TypeMismatch }
+        payout.market = listing
+        payout.percentage = polymarket.Decimal.parse("1.000000000000000001")?
+        let batch = polymarket_frames.to_arrow<polymarket.MarketEarnings>([payout], .ItemLimit)?
+        assert batch.schema().metadata.len() == 1
+        assert batch.column_by_name("rewards_config").is_some()
+        assert polymarket_frames.rewards([], .Directory)?.num_columns() == 0
     }
 }
