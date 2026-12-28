@@ -79,10 +79,15 @@ pub fn Call.ctf(target: Address, collateral: Address, condition: ConditionId, ac
 }
 @derive(Copy, Eq)
 pub enum RouterAction { Split, Merge, Redeem(BinaryOutcome) }
-pub fn Call.router(c: Contracts, condition: ConditionId, action: RouterAction, amount: Units) -> Call needs { EthereumHash } fails { Error } {
-    let id = condition.text()
+// Both the ABI encoder and the batch duplicate check must use the same
+// 31 bytes. A padded position carries an outcome in its last byte.
+priv fn router_condition(condition: ConditionId) -> str fails { Error } {
+    let id = condition.value
     if id.len() == 66 && !id.ends_with("00") && !id.ends_with("01") { fail .Invalid("padded bytes31 condition") }
-    let args = "${std.text.lower(id[2..64])}00"
+    std.text.lower(id[2..64])
+}
+pub fn Call.router(c: Contracts, condition: ConditionId, action: RouterAction, amount: Units) -> Call needs { EthereumHash } fails { Error } {
+    let args = "${router_condition(condition)?}00"
     let sig = match action {
         .Split => "split(bytes31,uint256)",
         .Merge => "merge(bytes31,uint256)",

@@ -38,7 +38,10 @@ pub struct MarketMerge { pub market: MarketRef, pub amount: Quantity = .Maximum 
 pub struct OutcomeMerge { pub position: AssetId, pub amount: Quantity = .Maximum }
 pub enum MergeBatch { Markets(Vec<MarketMerge>), Outcomes(Vec<OutcomeMerge>) }
 priv fn merge_item(c: Contracts, w: Wallet, ctx: PositionContext, q: Quantity, mut seen: Vec<str>) -> Call needs { ChainReader, EthereumHash } fails { Error } {
-    let key = std.text.lower(ctx.condition.text())
+    // CTF contracts retain all 32 condition bytes. Only the V2 router
+    // accepts both the compact and the padded forms of a single condition.
+    let key = if ctx.adapter.is_some() { std.text.lower(ctx.condition.text()) }
+        else { router_condition(ctx.condition)? }
     if seen.contains(key) { fail .Invalid("duplicate merge condition") }
     seen.push(key)
     let n = change_amount(c, w, ctx, q, .Merge)?

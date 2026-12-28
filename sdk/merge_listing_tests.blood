@@ -1,0 +1,39 @@
+namespace polymarket
+
+priv layer MergeListings(version: str): Http {
+    fn get(api: Api, path: str) -> Response fails { Error } {
+        if api != .Gamma { fail .Transport("unexpected service") }
+        let base = "/markets/keyset?limit=1&id="
+        let id: u64 = if path == "${base}1" { 1 } else if path == "${base}2" { 2 } else if path == "${base}3" { 3 }
+            else { fail .Transport("unexpected market") }
+        let condition = "0x01000000000000000000000000000000000000000000000000000000000001"
+        if id == 2 { condition.push("00") }
+        if id == 3 { condition.push("01") }
+        let record = "\"id\":\"$id\",\"version\":\"$version\",\"conditionId\":\"$condition\",\"outcomes\":[\"Y\",\"N\"],\"negRisk\":false"
+        let assets = if version == "v1" { "\"clobTokenIds\":[\"${id * 2}\",\"${id * 2 + 1}\"]" }
+            else { "\"positionIds\":[\"7\",\"8\"]" }
+        Response { status: 200, body: "{\"markets\":[{$record,$assets}]}" }
+    }
+}
+
+test "batch merges reject repeated V2 conditions across compact and padded outcome spellings" {
+    provide { MergeListings("v2"), PositionBalances, TxStub, BloodKeccak } {
+        let c = Contracts.polygon()?
+        let w = demo_wallet()?
+        for i in 1..4 {
+            for j in 1..4 {
+                let batch = MergeBatch.Markets([MarketMerge { market: .Id(i) }, MarketMerge { market: .Id(j) }])
+                assert (try merge_multiple_positions(c, w, batch)) is .Err(.Invalid("duplicate merge condition"))
+            }
+        }
+        assert WalletStats.submitted() == 0
+    }
+}
+
+test "batch merges distinguish CTF conditions that differ only in their final byte" {
+    provide { MergeListings("v1"), PositionBalances, BloodKeccak } {
+        let batch = MergeBatch.Markets([MarketMerge { market: .Id(2) }, MarketMerge { market: .Id(3) }])
+        let tx = prepare_multiple_merges(Contracts.polygon()?, demo_wallet()?, batch)?
+        assert tx.calls.len() == 2 && tx.calls[0].data != tx.calls[1].data
+    }
+}
