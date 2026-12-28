@@ -542,6 +542,7 @@ def describe_type(row):
 def python_exports():
     index, _, _ = symbols()
     records = table("python-exports.csv")
+    models = json.loads((ROOT / "docs/python-models.json").read_text())
     seen = set()
     for entry in records:
         name = entry["name"]
@@ -561,7 +562,8 @@ def python_exports():
             if not targets:
                 raise SystemExit(f"Missing Blood target for {name}")
         yield {"python": name, "origin": entry["origin"], "form": form, "blood": targets,
-               "file": path, "note": entry["note"]}
+               "file": path, "note": entry["note"],
+               "fields_argv": ["scripts/fields", "--python", name, "--json"] if name in models else None}
 
 
 def compare_python_exports(exports, root):
@@ -600,6 +602,8 @@ def describe_python_export(row):
         print("  " + row["file"])
     if row["note"]:
         print("  " + row["note"])
+    if row["fields_argv"]:
+        print("  " + " ".join(row["fields_argv"]))
 
 
 def qualified(owner, name):
