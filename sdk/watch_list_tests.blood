@@ -1,0 +1,86 @@
+namespace polymarket
+
+test "watch list updates validate atomically and never recycle socket IDs" {
+    let list = WatchList {}
+    let c = Client.production()?
+    let q = Subscription.new([AssetId.parse("1")?], false)?
+    let a = register_watch(mut list, c, [.Sports, .Market(q.clone())])?
+    let market = list.routes[0].id
+    assert (try register_watch(mut list, c, [])) is .Err(.Invalid(_))
+    assert (try register_watch(mut list, c, [.User(UserSubscription.new())])) is .Err(.Invalid(_))
+    assert (try register_watch(mut list, c, [.Sports, .Perps(.Candles(1, .Second))])) is .Err(.Invalid(_))
+    assert list.last_watch == a && list.entries.len() == 1 && list.routes.len() == 2
+    let b = register_watch(mut list, c, [.Market(q.clone()), .Market(q.clone())])?
+    assert list.routes.len() == 2 && list.routes[0].id == market
+    let owners = list.routes[0].owners.clone()
+    assert owners.len() == 2 && owners[0].watch == a && owners[0].listeners[0].index == 1
+    assert owners[1].watch == b && owners[1].listeners.len() == 2
+    remove_watch(mut list, c, a)?
+    remove_watch(mut list, c, a)?
+    assert list.routes.len() == 1 && list.routes[0].id == market && list.routes[0].owners[0].watch == b
+    remove_watch(mut list, c, b)?
+    assert list.routes.is_empty()
+    assert register_watch(mut list, c, [.Market(q)])? > b && list.routes[0].id > market
+    list.last_route = std.u64.MAX
+    assert (try register_watch(mut list, c, [.Sports])) is .Err(.Invalid(_))
+    list.last_watch = std.u64.MAX
+    assert (try register_watch(mut list, c, [.Sports])) is .Err(.Invalid(_))
+    assert list.routes.len() == 1 && list.entries.len() == 1
+}
+
+priv fn shard_of(list: WatchList, symbol: str) -> u64 {
+    for route in list.routes {
+        let .Prices(group, _) = route.feed.route else { continue }
+        for key in group.keys { if key.symbol == symbol { return route.id } }
+    }
+    0
+}
+priv fn one_symbol(symbol: str) -> Topic {
+    .Prices(PriceSubscription { query: .Crypto([symbol.clone()]), provider: .Pyth })
+}
+
+test "active price filters survive churn on their original sockets and vacancies are reused" (seed: u64) {
+    let c = feed_client()?
+    let limit = 2 + seed % 4
+    let list = WatchList { limit }
+    let ids: Vec<u64> = []
+    let slots: Vec<u64> = []
+    let count = limit * 2 + 1
+    for i in 0..count {
+        let symbol = "asset${i}usd"
+        ids.push(register_watch(mut list, c, [one_symbol(symbol)])?)
+        slots.push(shard_of(list, symbol))
+    }
+    assert list.routes.len() == 3 && !slots.contains(0)
+    let remove = seed % limit
+    remove_watch(mut list, c, ids[remove])?
+    for i in 0..count {
+        let expected = if i == remove { 0 } else { slots[i] }
+        assert shard_of(list, "asset${i}usd") == expected
+    }
+    let _ = register_watch(mut list, c, [one_symbol("newusd"), one_symbol("asset${limit}usd")])?
+    assert shard_of(list, "newusd") == slots[remove]
+    assert shard_of(list, "asset${limit}usd") == slots[limit] && list.routes.len() == 3
+}
+
+test "price watches share a key only within one provider and credential scope" {
+    let c = feed_client()?
+    let list = WatchList {}
+    let spec = PriceSubscription {
+        query: .Equity { symbol: "TSLA", events: .Snapshots },
+        provider: .Chainlink, provider_api_key: .Some(std.Redacted.new("local-a")),
+    }
+    let a = register_watch(mut list, c, [.Prices(spec.clone())])?
+    spec.query = .Equity { symbol: "tsla", events: .Updates }
+    let _ = register_watch(mut list, c, [.Prices(spec.clone())])?
+    assert list.routes.len() == 1 && list.routes[0].owners.len() == 2
+    assert list.routes[0].feed.route is .Prices(before, _) && before.keys[0].events == .All
+    spec.provider_api_key = .Some(std.Redacted.new("local-b"))
+    let _ = register_watch(mut list, c, [.Prices(spec.clone())])?
+    spec.provider = .Binance
+    let _ = register_watch(mut list, c, [.Prices(spec)])?
+    remove_watch(mut list, c, a)?
+    assert list.routes.len() == 3
+    assert list.routes[0].feed.route is .Prices(after, _) && after.keys[0].events == .Updates
+    for route in list.routes { assert route.owners.len() == 1 }
+}

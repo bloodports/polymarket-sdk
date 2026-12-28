@@ -1,0 +1,123 @@
+namespace polymarket
+
+// Watch IDs and socket IDs have different lifetimes. Neither is reused. A
+// frame from a connection still draining cannot reach its replacement.
+priv struct WatchSpec { id: u64, topics: Vec<Topic> }
+priv struct Audience { watch: u64, listeners: Vec<Listener> }
+priv struct WatchRoute { id: u64, feed: Feed, owners: Vec<Audience> = [] }
+priv struct WatchList {
+    entries: Vec<WatchSpec> = [], routes: Vec<WatchRoute> = [],
+    last_watch: u64 = 0, last_route: u64 = 0, limit: u64 = 64,
+}
+
+priv fn retained_keys(old: PriceGroup, wanted: Vec<Feed>) -> Vec<PriceKey> {
+    let keys: Vec<PriceKey> = []
+    for feed in wanted {
+        let .Prices(group, _) = feed.route else { continue }
+        if old.provider != group.provider || !same_provider_key(old.api_key, group.api_key) { continue }
+        // Take the new event selectors even when a symbol keeps its socket.
+        for key in group.keys {
+            if has_price_key(old.keys, key) { keys.push(key.clone()) }
+        }
+    }
+    keys
+}
+
+// Keep active keys on their original sockets. Filling holes before allocating
+// more shards prevents both redundant handshakes and needless resubscriptions.
+priv fn stable_prices(old: Vec<WatchRoute>, wanted: Vec<Feed>, limit: u64) -> (Vec<PriceGroup>, Vec<u64>) {
+    let groups: Vec<PriceGroup> = []
+    let ids: Vec<u64> = []
+    for route in old {
+        let .Prices(group, _) = route.feed.route else { continue }
+        let keys = retained_keys(group, wanted)
+        if !keys.is_empty() {
+            groups.push(PriceGroup { keys, provider: group.provider, api_key: group.api_key.clone() })
+            ids.push(route.id)
+        }
+    }
+    for feed in wanted {
+        let .Prices(group, _) = feed.route else { continue }
+        for key in group.keys {
+            add_price_key(mut groups, group.provider, group.api_key, key, limit)
+        }
+    }
+    (groups, ids)
+}
+priv fn next_route(mut last: u64) -> u64 fails { Error } {
+    if last == std.u64.MAX { fail .Invalid("socket identifier space exhausted") }
+    last += 1
+    last
+}
+priv fn watch_routes(old: Vec<WatchRoute>, wanted: Vec<Feed>, limit: u64, mut last: u64) -> Vec<WatchRoute> fails { Error } {
+    let routes: Vec<WatchRoute> = []
+    let prices: Option<u64> = .None
+    for i in 0..wanted.len() {
+        let channel = wanted[i].channel()
+        if channel == .Realtime {
+            prices = .Some(i)
+            continue
+        }
+        let id: u64 = 0
+        for route in old {
+            if route.feed.channel() == channel {
+                id = route.id
+                break
+            }
+        }
+        if id == 0 { id = next_route(mut last)? }
+        routes.push(WatchRoute { id, feed: wanted[i].clone() })
+    }
+    if prices is .Some(i) {
+        let (groups, ids) = stable_prices(old, wanted, limit)
+        let .Prices(_, keys) = wanted[i].route else { fail .Schema("expected prices") }
+        for j in 0..groups.len() {
+            let id = if j < ids.len() { ids[j] } else { next_route(mut last)? }
+            let feed = Feed {
+                route: .Prices(groups[j].clone(), keys.clone()),
+                endpoint: wanted[i].endpoint.clone(), defaults: wanted[i].defaults.clone(),
+            }
+            routes.push(WatchRoute { id, feed })
+        }
+    }
+    if routes.len() > 64 { fail .Invalid("more than 64 simultaneous sockets per pool") }
+    routes
+}
+
+// Plan, validate and index the entire change before making it visible to a
+// worker. In particular a bad topic never removes existing registrations.
+priv fn WatchList.install(mut list: WatchList, client: Client, move entries: Vec<WatchSpec>) fails { Error } {
+    let topics: Vec<Topic> = []
+    for entry in entries {
+        for topic in entry.topics { topics.push(topic.clone()) }
+    }
+    let wanted: Vec<Feed> = if topics.is_empty() { [] } else { plan_feeds(client, topics, list.limit)? }
+    let last = list.last_route
+    let routes = watch_routes(list.routes, wanted, list.limit, mut last)?
+    for i in 0..routes.len() {
+        let owners: Vec<Audience> = []
+        for entry in entries {
+            let listeners = index_interests(routes[i].feed, entry.topics)?
+            if !listeners.is_empty() { owners.push(Audience { watch: entry.id, listeners }) }
+        }
+        routes[i].owners = move owners
+    }
+    list.entries = move entries
+    list.routes = move routes
+    list.last_route = last
+}
+priv fn register_watch(mut list: WatchList, client: Client, topics: Vec<Topic>) -> u64 fails { Error } {
+    if topics.is_empty() { fail .Invalid("empty subscriptions") }
+    if list.last_watch == std.u64.MAX { fail .Invalid("subscription identifier space exhausted") }
+    let id = list.last_watch + 1
+    let entries = list.entries.clone()
+    entries.push(WatchSpec { id, topics: topics.clone() })
+    list.install(client, move entries)?
+    list.last_watch = id
+    id
+}
+priv fn remove_watch(mut list: WatchList, client: Client, id: u64) fails { Error } {
+    let keep: Vec<WatchSpec> = []
+    for entry in list.entries { if entry.id != id { keep.push(entry.clone()) } }
+    if keep.len() != list.entries.len() { list.install(client, move keep)? }
+}
