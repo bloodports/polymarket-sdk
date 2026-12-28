@@ -27,18 +27,19 @@ priv fn one_request(request: http.ClientRequest) -> http.ClientResponse needs { 
     }
 }
 priv fn read_attempt(env: polymarket.Environment, request: polymarket.ReadRequest) -> http.ClientRequest fails { polymarket.Error } {
-    match request {
+    let (api, req) = match request {
         .Get { api, path } => {
             if !path.starts_with("/") || path.starts_with("//") || path.contains("\\") || path.contains("#") {
                 fail .Invalid("read target")
             }
-            http.ClientRequest.get("${env.rest(api)}$path")
+            (api, http.ClientRequest.get("${rest_base(env.rest(api))?}$path"))
         },
         .BatchPost { route, body } => {
-            let req = http.ClientRequest.post("${env.rest(route.api())}${route.path()}")
-            req.with_json_body(body)
+            let req = http.ClientRequest.post("${rest_base(env.rest(route.api()))?}${route.path()}")
+            (route.api(), req.with_json_body(body))
         },
     }
+    with_defaults(move req, env.headers(.Rest(api))) catch { _ => fail .Invalid("endpoint header") }
 }
 
 /// One bounded, single-hop public HTTP exchange. Use with RetryingReads.

@@ -1,0 +1,78 @@
+namespace polymarket_native
+
+test "routed clients preserve signed paths and keep endpoint credentials out of sibling traffic" {
+    let conf = http.ClientStubConfig.empty()
+    let env = polymarket.Environment.preproduction()?
+    env.clob = "https://exchange.invalid/testing/"
+    env.set_header(.Rest(.Clob), "X-Stage", std.Redacted.new("order-book"))?
+    env.set_header(.Rest(.Gamma), "X-Stage", std.Redacted.new("discovery"))?
+    let routes = Routing.trusted(env)?
+    env.clob = "https://other.invalid"
+    provide { http.Client.Stub(move conf), Routed(routes), Public, SignedReads } {
+        http.ClientStubCtrl.on(.Get, .Url("https://exchange.invalid/testing/order-scoring?order_id=7"), 200, "{}")
+        http.ClientStubCtrl.on_get("/tags/7", 200, r#"{"id":"7"}"#)
+        let reply = polymarket.AccountHttp.get("/order-scoring?order_id=7", 1700000000, fake_authorization()?)?
+        assert reply.status == 200
+        assert polymarket.fetch_tag(.Id(7))?.id == "7"
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 2 && http.ClientStubCtrl.open_body_count() == 0
+        assert sent[0].headers.get("X-Stage") == .Some("order-book")
+        assert sent[0].headers.get("POLY_SIGNATURE") == .Some("fake-signature")
+        assert sent[1].url == "${env.gamma}/tags/7"
+        assert sent[1].headers.get("X-Stage") == .Some("discovery")
+        assert !sent[1].headers.contains("POLY_SIGNATURE")
+    }
+}
+
+test "routed batches preserve ordering, request overrides and nonmatching hosts" {
+    let env = polymarket.Environment.production()?
+    env.relayer = "https://relay.invalid"
+    env.set_header(.Relayer, "Authorization", std.Redacted.new("default"))?
+    let conf = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move conf), Routed(Routing.trusted(env)?) } {
+        let foreign = "https://relayer-v2.polymarket.com.example.org/sign"
+        http.ClientStubCtrl.on(.Get, .Url("${env.relayer}/first"), 202, "")
+        http.ClientStubCtrl.on(.Post, .Url("${env.relayer}/second"), 200, "")
+        http.ClientStubCtrl.on(.Get, .Url(foreign.clone()), 201, "")
+        let source = polymarket.Environment.production()?.relayer
+        let post = http.ClientRequest.post("$source/second").with_json_body("{}").with_header("authorization", "prior")?
+        let batch: Vec<http.ClientRequest> = [http.ClientRequest.get("$source/first"), move post, http.ClientRequest.get(foreign)]
+        let results = http.Client.execute_all(batch.view_of(), 2)
+        assert results.len() == 3 && results[0] is .Ok(a) && a.status == 202
+        assert results[1] is .Ok(b) && b.status == 200
+        assert results[2] is .Ok(c) && c.status == 201
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 3 && http.ClientStubCtrl.open_body_count() == 0
+        assert sent[0].headers.get("Authorization") == .Some("default")
+        assert sent[1].headers.get_all("Authorization") == ["prior"]
+        assert sent[1].body is .Json { data } && data == "{}"
+        assert !sent[2].headers.contains("Authorization")
+    }
+}
+
+test "routed retry providers retain the base path and append only one default" {
+    let env = polymarket.Environment.production()?
+    env.clob = "${env.clob}/testing/"
+    env.set_header(.Rest(.Clob), "X-Trace", std.Redacted.new("local"))?
+    let conf = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move conf), Routed(Routing.trusted(env)?), std.sys.Clock.Test, DataTransport(env) } {
+        http.ClientStubCtrl.on(.Get, .Target("/testing/book?token_id=1"), 200, "{}")
+        http.ClientStubCtrl.on_post("/testing/books", 200, "[]")
+        let _ = polymarket.ReadTransport.attempt(.Get { api: .Clob, path: "/book?token_id=1" }, .Some(34))?
+        let _ = polymarket.ReadTransport.attempt(.BatchPost { route: .Books, body: "[]" }, .Some(34))?
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 2 && http.ClientStubCtrl.open_body_count() == 0
+        for req in sent {
+            assert req.timeout.total_ms == 34 && req.headers.get_all("x-trace") == ["local"]
+        }
+    }
+}
+
+test "routed credentials require distinct trusted HTTPS destinations" {
+    let env = polymarket.Environment.production()?
+    for url in ["http://test.invalid", "https:///empty", "https://test@host.invalid", "https://test.invalid?query",
+        "https://test.invalid#fragment", "https://test.invalid/\n", "https://clob.polymarket.com/v1"] {
+        env.gamma = url.clone()
+        assert (try Routing.trusted(env)) is .Err(.Invalid(_))
+    }
+}

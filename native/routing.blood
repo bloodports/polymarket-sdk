@@ -1,0 +1,87 @@
+namespace polymarket_native
+
+priv struct Destination {
+    pub canonical: str, pub target: str, pub defaults: Vec<polymarket.EndpointHeader>,
+}
+/// Snapshot of endpoints the application trusts with requests and their
+/// credentials. Build once, after all environment overrides have been made.
+pub struct Routing { priv destinations: Vec<Destination> }
+
+priv fn rest_base(url: str) -> str fails { polymarket.Error } {
+    if !https_endpoint(url) || url.contains("?") { fail .Invalid("REST base URL") }
+    let _ = http.parse_url(url) catch { _ => fail .Invalid("REST base URL") }
+    let end = url.len()
+    while end > 8 && url.byte(end - 1) == 47 { end -= 1 }
+    url[0..end].clone()
+}
+priv fn destination(canonical: str, target: str, env: polymarket.Environment, scope: polymarket.Endpoint) -> Destination fails { polymarket.Error } {
+    Destination { canonical: canonical.clone(), target: rest_base(target)?, defaults: env.headers(scope) }
+}
+priv fn same_origin(url: str, base: str) -> bool {
+    url.starts_with(base) && (url.len() == base.len() || url.byte(base.len()) == 47)
+}
+pub fn Routing.trusted(env: polymarket.Environment) -> Routing fails { polymarket.Error } {
+    let source = polymarket.Environment.production()?
+    let rules: Vec<Destination> = []
+    let apis: Vec<polymarket.Api> = [.Gamma, .Clob, .Data, .Combos, .Perps, .Predictions]
+    for api in apis { rules.push(destination(source.rest(api), env.rest(api), env, .Rest(api))?) }
+    rules.push(destination(source.relayer, env.relayer, env, .Relayer)?)
+    rules.push(destination(source.combo_builder, env.combo_builder, env, .ComboBuilder)?)
+    rules.push(destination(source.collateral_return, env.collateral_return, env, .CollateralReturn)?)
+    for r in rules {
+        for other in rules {
+            if r.canonical != other.canonical && same_origin(r.target, other.canonical) {
+                fail .Invalid("conflicting REST origin")
+            }
+        }
+    }
+    Routing { destinations: move rules }
+}
+priv fn with_defaults(move req: http.ClientRequest, defaults: Vec<polymarket.EndpointHeader>) -> http.ClientRequest fails { http.ClientError } {
+    for h in defaults {
+        if !req.headers.contains(h.name) {
+            req.headers.set(h.name, h.value.expose()) catch {
+                err => fail .Request { method: req.method, url: "", kind: .InvalidHeader { err } },
+            }
+        }
+    }
+    req
+}
+priv fn routed_request(routes: Routing, req: http.ClientRequest) -> http.ClientRequest fails { http.ClientError } {
+    for rule in routes.destinations {
+        if same_origin(req.url, rule.canonical) {
+            let suffix = req.url[rule.canonical.len()..req.url.len()]
+            let owned = req.clone()
+            if !same_origin(req.url, rule.target) { owned.url = "${rule.target}$suffix" }
+            return with_defaults(move owned, rule.defaults)?
+        }
+    }
+    req.clone()
+}
+
+/// Place above a single-hop HTTP client, below the SDK's request providers.
+/// Unrelated hosts (including external signers and RPC) are passed through.
+/// Body handles stay with the underlying provider. No retries or redirects.
+pub layer Routed(routes: Routing): http.Client needs { http.Client } {
+    fn open(req: http.ClientRequest) -> http.OpenedResponse fails { http.ClientError } {
+        let target = routed_request(routes, req)?
+        http.Client.open(target)?
+    }
+    fn execute_all(reqs: [http.ClientRequest], max_in_flight: u64) -> Vec<Result<http.ClientResponse, http.ClientError>> {
+        let batch: Vec<http.ClientRequest> = []
+        for req in reqs {
+            let owned = routed_request(routes, req) catch {
+                err => {
+                    // All headers were validated at configuration time. If the
+                    // transport rejects one, fail before sending any of the batch.
+                    let errors: Vec<Result<http.ClientResponse, http.ClientError>> = []
+                    for _ in reqs { errors.push(.Err(err.clone())) }
+                    return errors
+                },
+            }
+            batch.push(move owned)
+        }
+        http.Client.execute_all(batch.view_of(), max_in_flight)
+    }
+    ..
+}
