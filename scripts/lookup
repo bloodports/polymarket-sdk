@@ -88,6 +88,7 @@ def cases():
     for name, info in ledger["action_cases"]().items():
         if info["via"] == "standalone":
             refs["./actions/" + name] = info["cases"]
+    refs.update(ledger["helper_cases"]())
     for name, rows in ledger["prediction_cases"]().items():
         refs["predictions/" + name] = rows
     differences = defaultdict(list)

@@ -130,6 +130,35 @@ ACTION_ALIASES = {
 }
 
 
+def helper_cases():
+    """Trace package and Node helpers separately from ./actions and platform adapters."""
+    with (ROOT / "docs/standalone.csv").open(newline="") as source:
+        expected = {r["surface"] + "/" + r["typescript"] for r in csv.DictReader(source)
+                    if r["coverage"] == "native" and r["surface"] in (".", "./node")}
+    result = defaultdict(list)
+    for i, row in enumerate(read_cases("root_helpers"), 1):
+        name = row["operation"]
+        prefix = "./node/" if name == "builderApiKey" else "./"
+        result[prefix + name].append(f"root_helpers:{i}")
+    # Public client construction, a deep environment fork, credential activation,
+    # gateway headers and remote signing are checked in their respective workflows.
+    for suite, name, select in (
+        ("extensions", "createPublicClient", lambda r: True),
+        ("extensions", "forkEnvironmentConfig", lambda r: r["environment"] == "custom"),
+        ("wallet_ready", "createSecureClient", lambda r: True),
+        ("relay_inspection", "relayerApiKey", lambda r: r["route"] != "-"),
+        ("builder_auth", "remoteBuilderSigning", lambda r: True),
+    ):
+        if "ts" not in LANGUAGES_BY_SUITE.get(suite, LANGUAGES):
+            fail(f"missing TypeScript oracle for {suite}")
+        for i, row in enumerate(read_cases(suite), 1):
+            if select(row):
+                result["./" + name].append(f"{suite}:{i}")
+    if expected != set(result):
+        fail(f"untraced or unknown helper exports {sorted(expected ^ set(result))}")
+    return dict(result)
+
+
 def action_cases():
     """Index the whole ./actions entry point without counting session namesakes."""
     exports = json.loads((ROOT / "docs/typescript-exports.json").read_text())
@@ -1485,7 +1514,7 @@ def checked_decisions():
     return decisions
 
 
-def record(reviews, actions, predictions, decisions):
+def record(reviews, actions, predictions, helpers, decisions):
     report = {"input_sha256": fingerprint(), "comparisons": {}, "operations": defaultdict(list)}
     cases = defaultdict(list)
     for suite, i, name, key in direct_cases():
@@ -1506,6 +1535,7 @@ def record(reviews, actions, predictions, decisions):
     DIFFERENCES["verify"](decisions, report["comparisons"])
     report["decisions"] = decisions
     report["actions"] = actions
+    report["helpers"] = helpers
     report["predictions"] = predictions
     report["reviews"] = reviews
     report["compiler"] = subprocess.check_output(["blood", "--version"], text=True).strip()
@@ -1521,12 +1551,14 @@ def main():
     args = parser.parse_args()
     reviews = check_reviews()
     actions, predictions = action_cases(), prediction_cases()
+    helpers = helper_cases()
+    print(f"{len(helpers)} native package and Node helpers linked to shared or dedicated cases")
     decisions = checked_decisions()
     standalone = [r["cases"] for r in actions.values() if r["via"] == "standalone"]
     print(f'{len(actions)} action exports | {len(standalone)} standalone actions across {sum(map(len, standalone))} cases | {len(predictions)} predictions methods')
     if args.record:
         check_model_evidence()
-        report = record(reviews, actions, predictions, decisions)
+        report = record(reviews, actions, predictions, helpers, decisions)
     elif args.require_current:
         if not OUT.exists():
             fail("Missing comparisons. Run scripts/ci --upstreams TS PYTHON.")
@@ -1535,6 +1567,8 @@ def main():
         DIFFERENCES["verify"](decisions, report["comparisons"])
         if report.get("decisions") != decisions:
             fail("Difference notes changed. Run scripts/ci --upstreams TS PYTHON.")
+        if report.get("helpers") != helpers:
+            fail("Helper evidence changed. Run scripts/ci --upstreams TS PYTHON.")
         if report.get("actions") != actions or report.get("predictions") != predictions:
             fail("Action evidence changed. Run scripts/ci --upstreams TS PYTHON.")
         if report.get("reviews") != reviews or report["input_sha256"] != fingerprint():

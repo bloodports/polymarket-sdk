@@ -4,9 +4,8 @@ import { resolve } from "node:path"
 import assert from "node:assert/strict"
 
 const load = name => import(resolve(process.argv[2], ".compare", name + ".js"))
-const { createPublicClient } = await load("client_auth/clients")
+const { createPublicClient, production, preproduction, forkEnvironmentConfig } = await load("standalone/index")
 const { authenticateWith } = await load("client_auth/workflow")
-const { production, preproduction, forkEnvironmentConfig } = await load("extension_env/environments")
 const paths = JSON.parse(readFileSync("docs/typescript-fields.json"))["base/extend"].result.split(" ")
 const envPaths = paths.map(p => p.replace(/^environment\./, "")).filter((_, i) => paths[i].startsWith("environment."))
 const leaves = envPaths.filter(k => !envPaths.some(p => p.startsWith(k + ".")))

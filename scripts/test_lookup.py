@@ -41,6 +41,19 @@ class LookupTests(unittest.TestCase):
         self.assertTrue(row["cases"])
         self.assertTrue(all(case.startswith("order_preparation:") for case in row["cases"]))
 
+    def test_package_helper_evidence(self):
+        for row in self.rows:
+            if row["group"] not in (".", "./node"):
+                continue
+            with self.subTest(helper=row["id"]):
+                self.assertEqual(bool(row["cases"]), row["status"] == "native")
+        for term, suite in (("./node/builderApiKey", "root_helpers"),
+                            ("./createSecureClient", "wallet_ready"),
+                            ("./remoteBuilderSigning", "builder_auth"),
+                            ("./forkEnvironmentConfig", "extensions")):
+            row, = self.find(term)
+            self.assertTrue(all(case.startswith(suite + ":") for case in row["cases"]))
+
     def test_unknown_method(self):
         self.assertEqual(self.find("does-not-exist"), [])
 

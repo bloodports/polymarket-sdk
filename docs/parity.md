@@ -25,6 +25,15 @@ Run `scripts/exports` offline to check the table against the [pinned runtime exp
 
 The export check measures inventory drift. It does not certify constant-by-constant model parity, runtime equivalence of every TypeScript guard or support for platform-specific host integrations. The `@internal` group includes runtime symbols stripped from the public declarations. Group annotations for experimental and deprecated APIs may overlap other groups.
 
+### Trace a package helper
+
+The ledger links all 20 native equivalents exported at the TypeScript package root and the Node builder provider. The [58 dedicated vectors](../fixtures/root_helpers.json) cover 14 calldata helpers, HMAC and the local builder key. Both SDKs must agree on every byte and on invalid inputs. Existing workflows exercise the public and secure factories, environment forks, relayer keys and remote builder signing through the package entry point. Those cases overlap existing comparisons. This count excludes 13 TypeScript composition and type-guard helpers and four host wallet adapters.
+
+```bash
+scripts/lookup ./routerConvertCall --json
+scripts/lookup ./node/builderApiKey
+```
+
 ### Trace a standalone action
 
 `scripts/evidence` requires at least one TypeScript comparison for each of the 172 public functions on `./actions`. The 127 shared names use client comparisons. The other 45 actions run directly in 352 cases. The counts overlap the client ledger where Python exposes a method for a standalone TypeScript function. After `scripts/ci --upstreams ../ts-sdk ../py-sdk`, look up the exact fixture rows in `build/comparisons.json`. Indices start at one.

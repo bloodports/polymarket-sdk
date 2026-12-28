@@ -4,9 +4,7 @@ import { createHmac } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 
-const load = name => import(resolve(process.argv[2], ".compare/session_keys", name + ".js"))
-const { createSecureClient } = await load("clients")
-const { remoteBuilderSigning } = await load("authorization")
+const { createSecureClient, remoteBuilderSigning } = await import(resolve(process.argv[2], ".compare/standalone/index.js"))
 const address = "0x" + "0".repeat(39) + "1"
 const creds = { key: "fixture", secret: "dGVzdC1zZWNyZXQ=", passphrase: "mock" }
 const url = "https://signer.invalid/api"

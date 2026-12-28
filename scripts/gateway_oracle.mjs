@@ -4,9 +4,7 @@ import { createRequire } from "node:module"
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 
-const load = name => import(resolve(process.argv[2], ".compare/session_keys", name + ".js"))
-const { createSecureClient } = await load("clients")
-const { relayerApiKey } = await load("authorization")
+const { createSecureClient, relayerApiKey } = await import(resolve(process.argv[2], ".compare/standalone/index.js"))
 const TypedData = createRequire(resolve(process.argv[2], "packages/client/package.json"))("ox/TypedData")
 const address = "0x" + "0".repeat(39) + "1"
 const creds = { key: "fixture", secret: "dGVzdC1zZWNyZXQ=", passphrase: "mock" }
