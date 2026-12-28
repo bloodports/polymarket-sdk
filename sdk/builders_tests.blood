@@ -7,7 +7,7 @@ priv layer Attribution: Http {
         let c = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         let a = "0x0000000000000000000000000000000000000001"
         let body = if api == .Clob && path == "/builder/trades?after=1&asset_id=1&before=2&builder_code=$c&id=x%2By&next_cursor=QQ%3D%3D" {
-            r#"{"next_cursor":"LTE=","data":[{"id":"trade-1","tradeType":"TAKER","takerOrderHash":"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","builder":"builder-code","market":"0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","assetId":"1","side":"BUY","size":"1.5","sizeUsdc":"0.75","price":"0.5","status":"TRADE_STATUS_CONFIRMED","outcome":"Yes","outcomeIndex":0,"owner":"owner-1","maker":"0xcccccccccccccccccccccccccccccccccccccccc","transactionHash":"0xdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd","bucketIndex":7,"fee":"0","feeUsdc":"0.01","matchTime":"1777996829","createdAt":"2026-05-05T16:00:30.00756Z"}]}"#
+            r#"{"count":1,"limit":100,"next_cursor":"LTE=","data":[{"id":"trade-1","tradeType":"TAKER","takerOrderHash":"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","builder":"builder-code","market":"0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","assetId":"1","side":"BUY","size":"1.5","sizeUsdc":"0.75","price":"0.5","status":"TRADE_STATUS_CONFIRMED","outcome":"Yes","outcomeIndex":0,"owner":"owner-1","maker":"0xcccccccccccccccccccccccccccccccccccccccc","transactionHash":"0xdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd","bucketIndex":7,"fee":"0","feeUsdc":"0.01","matchTime":"1777996829","createdAt":"2026-05-05T16:00:30.00756Z"}]}"#
         } else if api == .Clob && path == "/fees/builder-fees/$c" {
             r#"{"builder_maker_fee_rate_bps":3,"builder_taker_fee_rate_bps":"15.00"}"#
         } else if api == .Perps && path == "/v1/info/registered?address=$a" {
@@ -65,5 +65,27 @@ test "builder and market clocks respect explicit units and PostgreSQL offsets" {
     assert (try optional_millisecond_date(doc.root(), "far")) is .Err(.Schema(_))
     for raw in ["2026-02-31", "2026-02-28 25:30:00+00", "2026-02-28 10:30:00+30", "2026-02-28T00:00:00.1234567890Z"] {
         assert (try clob_time(raw)) is .Err(.Schema(_))
+    }
+}
+
+priv layer BuilderCycle: Http {
+    fn get(api: Api, path: str) -> Response fails { Error } {
+        if api != .Clob || !path.starts_with("/builder/trades?builder_code=") { fail .Schema("wrong route") }
+        let next = if path.ends_with("&next_cursor=A") { "B" } else { "A" }
+        Response { status: 200, body: "{\"limit\":1,\"count\":0,\"data\":[],\"next_cursor\":\"$next\"}" }
+    }
+}
+
+test "builder cursor resumption catches cycles without consuming failed pages" {
+    let code = BuilderCode.parse("0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")?
+    provide { BuilderCycle } {
+        let pages = BuilderTrades { code: code.clone(), cursor: .Some("A") }.pages()?
+        let .Some(first) = pages.next()? else { fail Error.Schema("missing page") }
+        assert first.next == .Some("B")
+        assert (try pages.next()) is .Err(.Pagination(_))
+        assert (try pages.next()) is .Err(.Pagination(_))
+        for cursor in ["", "LTE="] {
+            assert (try BuilderTrades { code: code.clone(), cursor: .Some(cursor.clone()) }.pages()) is .Err(.Invalid(_))
+        }
     }
 }
