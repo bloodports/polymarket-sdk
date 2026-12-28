@@ -12,7 +12,9 @@ priv fn public_response(r: http.ClientResponse, retry_after_s: Option<u64>) -> p
 // A caller without a Clock can still consume delta-seconds. DataTransport
 // also supports date-based delays, rate notifications and read policies.
 priv fn public_request(move request: http.ClientRequest) -> polymarket.Response needs { http.Client } fails { polymarket.Error } {
+    if std.tasks.scope_cancelled() { fail .Cancelled }
     let result = one_request(request.with_max_response_bytes(16777216))?
+    if std.tasks.scope_cancelled() { fail .Cancelled }
     let retry_after_s: Option<u64> = .None
     if result.headers.get("retry-after") is .Some(value) { retry_after_s = try std.num.parse_u64(value) }
     if result.status == 429 { fail .RateLimited { retry_after_s, rate: quota(result.headers, .None) } }

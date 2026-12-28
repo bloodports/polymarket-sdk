@@ -37,13 +37,16 @@ pub layer ReadDelay.Scoped: ReadDelay needs { std.tasks.Tasks } {
 }
 
 priv fn retry_read(policy: ReadPolicy, request: ReadRequest) -> Response needs { ReadTransport, ReadDelay, RateUpdates } fails { Error } {
+    if std.tasks.scope_cancelled() { fail .Cancelled }
     if policy.timeout_ms == .Some(0) { fail .Invalid("read timeout") }
     let budget: u64 = policy.retries
     let used: u64 = 0
     let delay: u64 = 300
     loop {
+        if std.tasks.scope_cancelled() { fail .Cancelled }
         let reply = ReadTransport.attempt(request, policy.timeout_ms) catch {
             Error.Transport(msg) => {
+                if std.tasks.scope_cancelled() { fail .Cancelled }
                 if used == budget { fail .Transport(msg.clone()) }
                 ReadDelay.wait_ms(delay)?
                 used += 1
@@ -52,7 +55,9 @@ priv fn retry_read(policy: ReadPolicy, request: ReadRequest) -> Response needs {
             },
             e => fail e,
         }
+        if std.tasks.scope_cancelled() { fail .Cancelled }
         if reply.rate is .Some(limit) { RateUpdates.observed(limit) }
+        if std.tasks.scope_cancelled() { fail .Cancelled }
         let status = reply.response.status
         if status == 429 {
             let pause = reply.retry_after_s ?? 1

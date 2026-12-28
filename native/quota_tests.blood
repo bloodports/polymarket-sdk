@@ -49,3 +49,46 @@ test "read transport honors environment timeout and batch allowlist" {
         assert sent[1].timeout.total_ms == 0 && sent[1].url == "https://fixture.invalid/books"
     }
 }
+
+
+test "a cancelled native read scope never reaches HTTP or consumes the next budget" {
+    let conf = http.ClientStubConfig.empty()
+    let env = polymarket.Environment.production()?
+    let policy = polymarket.ReadPolicy { retries: 5, timeout_ms: .None }
+    provide {
+        std.sys.Clock.Test, std.tasks.Tasks.Deterministic, http.Client.Stub(move conf), DataTransport(env),
+        polymarket.ReadDelay.Scoped, polymarket.RateUpdates.Ignore, polymarket.RetryingReads(policy),
+    } {
+        http.ClientStubCtrl.on_get("/tags/7", 200, r#"{"id":"7"}"#)
+        let result = scope {
+            std.tasks.scope_token().cancel()
+            try polymarket.fetch_tag(.Id(7))
+        }
+        assert result is .Err(.Cancelled)
+        assert http.ClientStubCtrl.request_count() == 0
+        assert http.ClientStubCtrl.open_body_count() == 0
+        assert polymarket.fetch_tag(.Id(7))?.id == "7"
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 1 && sent[0].timeout.total_ms == 0
+    }
+}
+
+test "single reads retain gateway hints and rate rejection without replay" {
+    let conf = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move conf), Public, Batches } {
+        let h = http.ClientHeaders.new()
+        h.append("Server", "cloudflare")?
+        h.append("Content-Type", "application/json; charset=utf-8")?
+        h.append("Retry-After", "8")?
+        let target = http.StubMatch.Url("https://gamma-api.polymarket.com/tags/8")
+        let json = r#"{"error":"slow_down","retry_after_seconds":0.2}"#
+        http.ClientStubCtrl.add_route(http.StubRoute.ok(.Get, move target, 403, move h, std.bytes.of_str(json)))
+        let .Err(err) = try polymarket.fetch_tag(.Id(8)) else { fail polymarket.Error.Schema("expected rejection") }
+        let .Some(info) = err.api_problem() else { fail polymarket.Error.Schema("API problem") }
+        assert info.kind == .Passthrough && info.code == .Some("slow_down")
+        assert err.retry_after() == .Some(polymarket.Decimal.parse("8")?)
+        http.ClientStubCtrl.on_post("/books", 429, "busy")
+        assert (try polymarket.BatchHttp.read(.Books, "[]")) is .Err(.RateLimited { .. })
+        assert http.ClientStubCtrl.request_count() == 2 && http.ClientStubCtrl.open_body_count() == 0
+    }
+}
