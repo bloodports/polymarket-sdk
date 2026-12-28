@@ -162,8 +162,15 @@ priv fn register_watch(mut list: WatchList, client: Client, topics: Vec<Topic>) 
     list.last_watch = id
     id
 }
-priv fn remove_watch(mut list: WatchList, client: Client, id: u64) fails { Error } {
+priv fn remove_watches(mut list: WatchList, client: Client, ids: Vec<u64>) fails { Error } {
+    if ids.is_empty() { return }
     let keep: Vec<WatchSpec> = []
-    for entry in list.entries { if entry.id != id { keep.push(entry.clone()) } }
+    if ids.len() == 1 {
+        for entry in list.entries { if entry.id != ids[0] { keep.push(entry.clone()) } }
+    } else {
+        let ended = std.Set.with_capacity<u64>(ids.len())
+        for id in ids { let _ = ended.insert(id) }
+        for entry in list.entries { if !ended.contains(entry.id) { keep.push(entry.clone()) } }
+    }
     if keep.len() != list.entries.len() { list.install(client, move keep)? }
 }

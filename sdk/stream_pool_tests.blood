@@ -3,7 +3,9 @@ namespace polymarket
 priv fn push_count(pool: StreamPool, watch: StreamWatch, count: u64) {
     let id = watch.id
     std.sync.Shared.with_mutex<StreamState, ()>(pool.state, |mut s: StreamState| {
-        send_watch(mut s, id, .Dropped { channel: .Sports, count })
+        let batch = DeliveryBatch {}
+        send_watch(mut batch, mut s, id, .Dropped { channel: .Sports, count })
+        finish_delivery(move batch, mut s)
     })
 }
 
@@ -131,8 +133,10 @@ test "retired watch IDs cannot receive or end a replacement reader" (seed: u64) 
         readers.push_linear(pool.subscribe([.Sports], 1)?)
         assert readers[count - 1].id > stale
         std.sync.Shared.with_mutex<StreamState, ()>(pool.state, |mut s: StreamState| {
-            send_watch(mut s, stale, .Dropped { channel: .Sports, count: 0 })
-            fail_watch(mut s, stale, .Timeout("late refusal"))
+            let batch = DeliveryBatch {}
+            send_watch(mut batch, mut s, stale, .Dropped { channel: .Sports, count: 0 })
+            fail_watch(mut batch, mut s, stale, .Timeout("late refusal"))
+            finish_delivery(move batch, mut s)
         })
         assert pool.active_subscriptions() == count && pool.connections() == 1
         for reader in readers { push_count(pool, reader, reader.id) }
@@ -194,9 +198,63 @@ test "the final watch identifier remains deliverable and cannot roll over to zer
     assert last.id == std.u64.MAX
     assert registration_failure(try pool.subscribe([.Sports])) is .Invalid(_)
     std.sync.Shared.with_mutex<StreamState, ()>(pool.state, |mut s: StreamState| {
-        send_watch(mut s, 0, .Dropped { channel: .Sports, count: 0 })
-        fail_watch(mut s, 0, .Timeout("invalid ID"))
+        let batch = DeliveryBatch {}
+        send_watch(mut batch, mut s, 0, .Dropped { channel: .Sports, count: 0 })
+        fail_watch(mut batch, mut s, 0, .Timeout("invalid ID"))
+        finish_delivery(move batch, mut s)
     })
     push_count(pool, last, 7)
     assert last.poll()? is .Some(.Dropped { count: 7, .. }) && !last.closed()
+}
+
+test "shared simultaneous overflows preserve individual faults on the final pool revision" {
+    provide { std.sys.Clock.Test } {
+        let pool = Client.production()?.stream_pool()?
+        defer pool.close()
+        let first = pool.subscribe([.Sports], 1)?
+        defer first.close()
+        let second = pool.subscribe([.Sports], 1)?
+        defer second.close()
+        let peer = pool.subscribe([.Sports], 3)?
+        defer peer.close()
+        let socket = open_shared_feed(pool, 1)?
+        defer release_shared_feed(move socket)
+        let _ = socket.initial()?
+        socket.dropped(1)
+        std.sync.Shared.with_mutex<StreamState, ()>(pool.state, |mut s: StreamState| { s.revision = std.u64.MAX - 1 })
+        socket.dropped(2)
+        assert (try first.poll()) is .Err(.StreamOverflow(1))
+        assert (try second.poll()) is .Err(.StreamOverflow(1))
+        assert (try peer.poll()) is .Err(.Invalid("pool revision exhausted"))
+        assert socket.closed() && pool.connections() == 0 && pool.active_subscriptions() == 0
+    }
+}
+
+test "shared terminal socket failure retires all its owners and keeps unrelated listeners" {
+    provide { std.sys.Clock.Test } {
+        let pool = Client.production()?.stream_pool()?
+        defer pool.close()
+        let mixed = pool.subscribe([market_interest("1")?, .Sports, market_interest("2")?], 2)?
+        defer mixed.close()
+        let second = pool.subscribe([market_interest("2")?, .Perps(.Book(7))], 2)?
+        defer second.close()
+        let unaffected = pool.subscribe([.Sports], 2)?
+        defer unaffected.close()
+        let market = open_shared_feed(pool, 1)?
+        defer release_shared_feed(move market)
+        let scores = open_shared_feed(pool, 2)?
+        defer release_shared_feed(move scores)
+        assert market.channel() == .Market && scores.channel() == .Sports && pool.connections() == 3
+        let _ = scores.initial()?
+        scores.written()
+        assert lost_route(pool, 1, 0, .Some(.Timeout("market"))).is_none()
+        assert market.closed() && !scores.closed()
+        assert pool.active_subscriptions() == 1 && pool.connections() == 1
+        assert (try mixed.ready()) is .Err(.Timeout("market"))
+        assert (try second.poll()) is .Err(.Timeout("market"))
+        assert unaffected.ready()?
+        scores.dropped(3)
+        assert unaffected.poll()? is .Some(.Dropped { channel: .Sports, count: 3 })
+        assert unaffected.poll()?.is_none()
+    }
 }

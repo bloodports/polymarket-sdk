@@ -33,7 +33,9 @@ priv fn lost_route(pool: StreamPool, socket: u64, attempt: u64, fatal: Option<Er
         if fatal is .Some(reason) {
             let ids: Vec<u64> = []
             for owner in s.list.routes[index].owners { ids.push(owner.watch) }
-            for id in ids { fail_watch(mut s, id, reason) }
+            let batch = DeliveryBatch {}
+            for id in ids { fail_watch(mut batch, mut s, id, reason) }
+            finish_delivery(move batch, mut s)
             return .None
         }
         announce(mut s, socket, .Disconnected { channel, attempt })

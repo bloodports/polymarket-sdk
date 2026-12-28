@@ -15,10 +15,12 @@ test "watch list updates validate atomically and never recycle socket IDs" {
     let owners = list.routes[0].owners.clone()
     assert owners.len() == 2 && owners[0].watch == a && owners[0].listeners[0].index == 1
     assert owners[1].watch == b && owners[1].listeners.len() == 2
-    remove_watch(mut list, c, a)?
-    remove_watch(mut list, c, a)?
+    remove_watches(mut list, c, [])?
+    assert list.entries.len() == 2
+    remove_watches(mut list, c, [a, a, 0])?
+    remove_watches(mut list, c, [a])?
     assert list.routes.len() == 1 && list.routes[0].id == market && list.routes[0].owners[0].watch == b
-    remove_watch(mut list, c, b)?
+    remove_watches(mut list, c, [b])?
     assert list.routes.is_empty()
     assert register_watch(mut list, c, [.Market(q)])? > b && list.routes[0].id > market
     list.last_route = std.u64.MAX
@@ -53,7 +55,7 @@ test "active price filters survive churn on their original sockets and vacancies
     }
     assert list.routes.len() == 3 && !slots.contains(0)
     let remove = seed % limit
-    remove_watch(mut list, c, ids[remove])?
+    remove_watches(mut list, c, [ids[remove]])?
     for i in 0..count {
         let expected = if i == remove { 0 } else { slots[i] }
         assert shard_of(list, "asset${i}usd") == expected
@@ -79,7 +81,7 @@ test "price watches share a key only within one provider and credential scope" {
     let _ = register_watch(mut list, c, [.Prices(spec.clone())])?
     spec.provider = .Binance
     let _ = register_watch(mut list, c, [.Prices(spec)])?
-    remove_watch(mut list, c, a)?
+    remove_watches(mut list, c, [a])?
     assert list.routes.len() == 3
     assert list.routes[0].feed.route is .Prices(after, _) && after.keys[0].events == .Updates
     for route in list.routes { assert route.owners.len() == 1 }

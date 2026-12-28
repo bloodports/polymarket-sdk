@@ -222,9 +222,11 @@ priv fn record_write(mut state: StreamState, id: u64, through: u64, active: Vec<
     }
     // Sending can remove a watch on overflow. Collect recipients first.
     let replay = price_replays(state.live[i], before, state.list.routes[index].owners)
+    let batch = DeliveryBatch {}
     for delivery in replay {
-        send_watch(mut state, delivery.watch, .Event { topic: delivery.topic, event: delivery.event.clone() })
+        send_watch(mut batch, mut state, delivery.watch, .Event { topic: delivery.topic, event: delivery.event.clone() })
     }
+    finish_delivery(move batch, mut state)
 }
 
 /// Report a successful initial write or poll batch, including a no-op batch.

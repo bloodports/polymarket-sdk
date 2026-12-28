@@ -58,21 +58,6 @@ priv fn stop_watches(mut state: StreamState, fault: Option<Error>) {
     }
     wake_runner(state)
 }
-priv fn end_watch(mut state: StreamState, i: u64, fault: Option<Error>) {
-    if state.outputs[i].ended { return }
-    state.outputs[i].ended = true
-    state.outputs[i].fault = fault.clone()
-    std.sync.Sink.close<StreamMessage>(state.outputs[i].sink)
-    let id = state.outputs[i].id
-    let .Some(client) = state.client else { return }
-    if (try remove_watch(mut state.list, client, id)) is .Err(err) {
-        end_pool(mut state, .Some(err.clone()))
-        return
-    }
-    if state.revision == std.u64.MAX { end_pool(mut state, .Some(.Invalid("pool revision exhausted"))) }
-    else { state.revision += 1 }
-    wake_runner(state)
-}
 // IDs are monotone. A new pool has one-based IDs in registration order.
 // Only displaced or subsequently registered readers need an index entry.
 // Retain the slot and any terminal error until the watch handle is closed.
@@ -81,13 +66,48 @@ priv fn watch_slot(state: StreamState, id: u64) -> Option<u64> {
     state.slots.get_cloned(id)
 }
 
-priv fn send_watch(mut state: StreamState, id: u64, move message: StreamMessage) {
+// Remove a whole delivery's retired readers with one subscription rebuild.
+// Linear ownership requires every sender to finish while it holds the same
+// registry lock. Close queues immediately and keep each first terminal fault.
+priv linear struct DeliveryBatch { retired: Vec<u64> = [] }
+
+priv fn retire_watch(mut batch: DeliveryBatch, mut state: StreamState, i: u64, fault: Option<Error>) {
+    if state.outputs[i].ended { return }
+    state.outputs[i].ended = true
+    state.outputs[i].fault = fault.clone()
+    std.sync.Sink.close<StreamMessage>(state.outputs[i].sink)
+    if state.revision == std.u64.MAX {
+        end_pool(mut state, .Some(.Invalid("pool revision exhausted")))
+        return
+    }
+    state.revision += 1
+    batch.retired.push(state.outputs[i].id)
+}
+priv fn fail_watch(mut batch: DeliveryBatch, mut state: StreamState, id: u64, reason: Error) {
+    if watch_slot(state, id) is .Some(i) { retire_watch(mut batch, mut state, i, .Some(reason.clone())) }
+}
+priv fn send_watch(mut batch: DeliveryBatch, mut state: StreamState, id: u64, move message: StreamMessage) {
     let .Some(i) = watch_slot(state, id) else { return }
     if state.outputs[i].ended { return }
     if std.sync.Sink.try_send<StreamMessage>(state.outputs[i].sink, move message) is .Err(_) {
         let capacity = state.outputs[i].capacity
-        end_watch(mut state, i, .Some(.StreamOverflow(capacity)))
+        retire_watch(mut batch, mut state, i, .Some(.StreamOverflow(capacity)))
     }
+}
+priv fn finish_delivery(move batch: DeliveryBatch, mut state: StreamState) {
+    let DeliveryBatch { retired } = move batch
+    if retired.is_empty() { return }
+    let .Some(client) = state.client else { return }
+    if (try remove_watches(mut state.list, client, retired)) is .Err(err) {
+        end_pool(mut state, .Some(err.clone()))
+        return
+    }
+    wake_runner(state)
+}
+priv fn end_watch(mut state: StreamState, i: u64) {
+    let batch = DeliveryBatch {}
+    retire_watch(mut batch, mut state, i, .None)
+    finish_delivery(move batch, mut state)
 }
 
 pub fn Client.stream_pool(client: Client, price_limit: u64 = 64) -> StreamPool fails { Error } {
@@ -183,14 +203,14 @@ pub fn StreamWatch.poll(w: StreamWatch, timeout_ms: u64 = 0) -> Option<StreamMes
 pub fn StreamWatch.cancel(w: StreamWatch) {
     let id = w.id
     std.sync.Shared.with_mutex<StreamState, ()>(w.state, |mut s: StreamState| {
-        if watch_slot(s, id) is .Some(i) { end_watch(mut s, i, .None) }
+        if watch_slot(s, id) is .Some(i) { end_watch(mut s, i) }
     })
 }
 pub fn StreamWatch.close(move w: StreamWatch) {
     let StreamWatch { id, inbox, state } = move w
     std.sync.Shared.with_mutex<StreamState, ()>(state, |mut s: StreamState| {
         let .Some(i) = watch_slot(s, id) else { return }
-        end_watch(mut s, i, .None)
+        end_watch(mut s, i)
         let removed = try s.outputs.swap_remove(i)
         match move removed {
             .Ok(out) => {

@@ -23,9 +23,6 @@ priv fn route_index(state: StreamState, id: u64) -> Option<u64> {
     .None
 }
 
-priv fn fail_watch(mut state: StreamState, watch: u64, reason: Error) {
-    if watch_slot(state, watch) is .Some(i) { end_watch(mut state, i, .Some(reason.clone())) }
-}
 // The PolyBolt sequence and server drop counter cover one channel across
 // all its symbols. Other channels can share the same physical connection.
 priv fn follows_price_channel(owner: Audience, channel: str) -> bool {
@@ -39,14 +36,16 @@ priv fn follows_price_channel(owner: Audience, channel: str) -> bool {
 
 priv fn announce(mut state: StreamState, socket: u64, message: StreamMessage, price_channel: Option<str> = .None) {
     let .Some(index) = route_index(state, socket) else { return }
-    // A queue can overflow and remove a watch during delivery.
+    // A spent revision can terminate the whole pool during delivery.
     let watches: Vec<u64> = []
     let prices = state.list.routes[index].feed.channel() == .Realtime
     for owner in state.list.routes[index].owners {
         if prices && price_channel is .Some(name) && !follows_price_channel(owner, name) { continue }
         watches.push(owner.watch)
     }
-    for id in watches { send_watch(mut state, id, message.clone()) }
+    let batch = DeliveryBatch {}
+    for id in watches { send_watch(mut batch, mut state, id, message.clone()) }
+    finish_delivery(move batch, mut state)
 }
 
 @derive(Copy, Eq)
@@ -93,24 +92,26 @@ priv fn route_event(mut state: StreamState, socket: u64, through: u64, move even
         .Price(item) => cache_price(mut state, socket, item),
         _ => 0,
     }
-    // Routing can close a full queue and remove its owner. Resolve targets
+    // Overflow can end watches or exhaust the pool revision. Resolve targets
     // before delivery. A single recipient needs neither a heap list nor
     // a copy of the event. Give the last listener the original payload.
     let targets = event_targets(state.list.routes[index], event, max_watch)
+    let batch = DeliveryBatch {}
     for target in targets.previous {
         if event is .PriceRejected(item) {
-            fail_watch(mut state, target.id, .RealtimeRejected(item.reason.clone()))
+            fail_watch(mut batch, mut state, target.id, .RealtimeRejected(item.reason.clone()))
         } else {
-            send_watch(mut state, target.id, .Event { topic: target.index, event: event.clone() })
+            send_watch(mut batch, mut state, target.id, .Event { topic: target.index, event: event.clone() })
         }
     }
     if targets.last is .Some(target) {
         if event is .PriceRejected(item) {
-            fail_watch(mut state, target.id, .RealtimeRejected(item.reason.clone()))
+            fail_watch(mut batch, mut state, target.id, .RealtimeRejected(item.reason.clone()))
         } else {
-            send_watch(mut state, target.id, .Event { topic: target.index, event: move event })
+            send_watch(mut batch, mut state, target.id, .Event { topic: target.index, event: move event })
         }
     }
+    finish_delivery(move batch, mut state)
     .None
 }
 
