@@ -41,7 +41,13 @@ levels = pl.from_arrow(table)
 
 Use `polymarket_frames.history(page.items)` for a `polymarket.Page<polymarket.Point>`. Columns are `timestamp`, `price` and `resolution_seconds`. Inputs are epoch seconds. The output uses UTC microseconds, as in the multi-book projection. Zero resolution means an exact tick. Input order is preserved and a cursor never triggers another fetch. Run `build/frames history` for a three-point example.
 
+## Public trades
+
+`polymarket_frames.trades(page.items)` emits the 20 fields in Python model order. The deprecated `token_id` column aliases `asset_id`. Unknown sides remain text. Missing display details, including a suppressed outcome index, remain null. The `trade` and `trades` example modes exercise sparse and mixed columns respectively.
+
 ## Custom projections
+
+`strings(rows, select)`, `integers(rows, select)` and `seconds(rows, select)` let you select fields from any typed records without serializing them to JSON. Return an optional string for `strings` and an optional unsigned integer for the other two. Integers must fit in a signed Arrow Int64. Seconds are checked before conversion to UTC microseconds.
 
 `Table.new()` creates an empty projection. Use `table.add(name, array)` in column order. Each name must be unique and each array must match the first column's length. `table.finish()` consumes the builder and returns a validated `arrow.RecordBatch`. Use `table.finish(true)` if an explicit pagination depth cap stopped collection. This sets both `polymarket_truncated` and `polymarket_limit_reached` to `true`. A continuation cursor alone does not set either flag.
 

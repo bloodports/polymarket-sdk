@@ -1,0 +1,75 @@
+namespace polymarket_frames
+
+/// Map already-collected typed records to a nullable UTF-8 column.
+pub fn strings<T>(rows: [T], select: T -> Option<str>) -> arrow.Array fails { Error } {
+    let b = arrow.StringBuilder.new()
+    for row in rows {
+        b.append_option(select(row)) catch { e => fail .Arrow(e) }
+    }
+    b.finish()
+}
+
+/// Map unsigned counts to signed Arrow Int64, checking before conversion.
+pub fn integers<T>(rows: [T], select: T -> Option<u64>) -> arrow.Array fails { Error } {
+    let b = arrow.Int64Builder.new()
+    let present = false
+    for row in rows {
+        if select(row) is .Some(v) {
+            b.append(ordinal(v)?)
+            present = true
+        } else { b.append_null() }
+    }
+    if !present { return missing_column(rows.len()) }
+    b.finish()
+}
+
+/// Select optional epoch seconds for a UTC timestamp column with microsecond precision.
+pub fn seconds<T>(rows: [T], select: T -> Option<u64>) -> arrow.Array fails { Error } {
+    let values: Vec<Option<i64>> = []
+    for row in rows {
+        if select(row) is .Some(v) { values.push(.Some(epoch(v, 1000000)?)) }
+        else { values.push(.None) }
+    }
+    utc_column(values)?
+}
+
+// Use the SDK's validated numeric types for every extractor.
+priv fn decimal_values<T>(rows: [T], select: T -> Option<str>) -> arrow.Array fails { Error } {
+    let col = Decimals {}
+    for row in rows {
+        if select(row) is .Some(v) { append_decimal(mut col, v.clone())? }
+        else { col.cells.push(.None) }
+    }
+    finish_decimals(move col)?
+}
+priv fn direction(side: polymarket.TradeSide) -> str {
+    match side { .Buy => "BUY", .Sell => "SELL", .Unknown(name) => name.clone() }
+}
+
+/// Public trade rows in original order. Include the legacy token_id alias for
+/// compatibility with Python's model export. Both identifiers remain strings.
+pub fn trades(rows: [polymarket.Trade], limit_reached: bool = false) -> arrow.RecordBatch fails { Error } {
+    let t = Table.new()
+    if rows.is_empty() { return t.finish(limit_reached)? }
+    t.add("wallet", strings(rows, { r => .Some(r.wallet.text()) })?)?
+    t.add("asset_id", strings(rows, { r => .Some(r.asset_id.text()) })?)?
+    t.add("condition_id", strings(rows, { r => .Some(r.condition_id.text()) })?)?
+    t.add("side", strings(rows, { r => .Some(direction(r.side)) })?)?
+    t.add("size", decimal_values(rows, { r => .Some(r.size.text()) })?)?
+    t.add("price", decimal_values(rows, { r => .Some(r.price.text()) })?)?
+    t.add("timestamp", seconds(rows, { r => .Some(r.timestamp_s) })?)?
+    t.add("transaction_hash", strings(rows, { r => .Some(r.transaction_hash.clone()) })?)?
+    t.add("title", strings(rows, { r => r.market.title.clone() })?)?
+    t.add("slug", strings(rows, { r => r.market.slug.clone() })?)?
+    t.add("icon", strings(rows, { r => r.market.icon.clone() })?)?
+    t.add("event_slug", strings(rows, { r => r.market.event_slug.clone() })?)?
+    t.add("outcome", strings(rows, { r => r.market.outcome.clone() })?)?
+    t.add("outcome_index", integers(rows, { r => r.market.outcome_index })?)?
+    t.add("name", strings(rows, { r => r.profile.name.clone() })?)?
+    t.add("pseudonym", strings(rows, { r => r.profile.pseudonym.clone() })?)?
+    t.add("bio", strings(rows, { r => r.profile.bio.clone() })?)?
+    t.add("profile_image", strings(rows, { r => r.profile.profile_image.clone() })?)?
+    t.add("profile_image_optimized", strings(rows, { r => r.profile.profile_image_optimized.clone() })?)?
+    t.add("token_id", strings(rows, { r => .Some(r.asset_id.text()) })?)?
+    t.finish(limit_reached)?
+}

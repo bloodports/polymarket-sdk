@@ -9,7 +9,7 @@ import polars as pl
 from polars.testing import assert_frame_equal
 import pyarrow as pa
 from polymarket.frames import to_arrow, to_pandas, to_polars
-from polymarket.models import OrderBook, PriceHistoryPoint
+from polymarket.models import OrderBook, PriceHistoryPoint, Trade
 from polymarket.pagination import Page
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -29,6 +29,14 @@ def cases():
     yield "empty", []
     page = json.loads((ROOT / "fixtures/history.json").read_text())
     yield "history", [PriceHistoryPoint.model_validate(row) for row in page["data"]]
+    data = {r["operation"]: r["response"] for r in json.loads((ROOT / "fixtures/data.json").read_text())}
+    base = data["listTrades"]["data"][0]
+    trade = Trade.model_validate(base)
+    yield "trade", trade
+    yield "trades", [trade, Trade.model_validate({
+        **base, "size": "9007199254740993.000010", "price": "0.6000", "side": "SELL",
+        "outcome_index": 0, "slug": "yes-no", "bio": "Trader α",
+    })]
 
 
 def check(mode, models):

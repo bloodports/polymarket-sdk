@@ -1,7 +1,30 @@
 namespace discover.frames
 
+priv fn data_sample(op: str) -> discover.data.Sample needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let source = discover.replay.parse(std.sys.Fs.read_text("fixtures/data.json")?)?
+    let rows = source.root()
+    let it = rows.elems()
+    while it.next(rows) is .Some(row) {
+        if discover.replay.read(row, "operation")? == op {
+            return discover.data.sample(op, discover.replay.read(row, "target")?, discover.replay.raw(row, "response")?)?
+        }
+    }
+    fail .Schema("missing market data")
+}
 /// Export only a checked-in public fixture. stdout contains one Arrow IPC stream.
 priv fn project(mode: str) -> arrow.RecordBatch needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error, polymarket_frames.Error } {
+    if mode == "trades" || mode == "trade" {
+        let .Trade(t) = data_sample("listTrades")? else { fail polymarket.Error.Schema("trade") }
+        if mode == "trade" { return polymarket_frames.trades([t])? }
+        let other = t.clone()
+        other.size = polymarket.Decimal.parse("9007199254740993.000010")?
+        other.price = polymarket.Price.parse("0.6000")?
+        other.side = .Sell
+        other.market.outcome_index = .Some(0)
+        other.market.slug = .Some("yes-no")
+        other.profile.bio = .Some("Trader α")
+        return polymarket_frames.trades([t, other])?
+    }
     if mode == "history" {
         let page = polymarket.parse_history(std.sys.Fs.read_text("fixtures/history.json")?)?
         return polymarket_frames.history(page.items)?
@@ -21,7 +44,7 @@ priv fn project(mode: str) -> arrow.RecordBatch needs { std.sys.Fs } fails { std
     if mode == "books" || mode == "limited" {
         return polymarket_frames.books([b, next], mode == "limited")?
     }
-    fail polymarket.Error.Invalid("use book, books, limited, unattributed, empty or history")
+    fail polymarket.Error.Invalid("use book, books, limited, unattributed, empty, history, trade or trades")
 }
 pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error, polymarket_frames.Error, arrow.Error } {
     provide { std.sys.Host } {
@@ -67,5 +90,24 @@ test "Arrow order books reject overflowing timestamp conversion and handle empty
         b.asks = []
         assert polymarket_frames.book(b)?.num_rows() == 0
         assert polymarket_frames.books([b])?.num_columns() == 0
+    }
+}
+
+test "trade frames keep optional fields, aliases and future side labels" {
+    provide { std.sys.Host } {
+        let all = project("trades")?
+        assert all.num_columns() == 20 && all.num_rows() == 2
+        let .Binary(side) = all.column(3) else { fail arrow.Error.TypeMismatch }
+        assert side.get_str(0)? == .Some("BUY") && side.get_str(1)? == .Some("SELL")
+        assert all.column(13).data_type() == .Int64 && all.column(13).null_count() == 1
+        assert project("trade")?.column(13).data_type() == .Utf8
+        let .Trade(t) = data_sample("listTrades")? else { fail polymarket.Error.Schema("trade") }
+        t.side = .Unknown("AUCTION")
+        let one = polymarket_frames.trades([t])?
+        let .Binary(kind) = one.column(3) else { fail arrow.Error.TypeMismatch }
+        assert kind.get_str(0)? == .Some("AUCTION")
+        let .Binary(token) = one.column(19) else { fail arrow.Error.TypeMismatch }
+        assert token.get_str(0)? == .Some("7")
+        assert polymarket_frames.trades([])?.num_columns() == 0
     }
 }
