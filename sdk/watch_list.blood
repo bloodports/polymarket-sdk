@@ -4,13 +4,40 @@ namespace polymarket
 // frame from a connection still draining cannot reach its replacement.
 priv struct WatchSpec { id: u64, topics: Vec<Topic> }
 priv struct Audience { watch: u64, listeners: Vec<Listener> }
+// The earliest watch in an uninterrupted run of listeners for one key.
+// A transition through zero listeners starts a fresh registration even if
+// both changes occur before the next socket poll.
+priv struct PriceRegistration { key: PriceKey, since: u64 }
 priv struct WatchRoute {
     id: u64, feed: Feed, owners: Vec<Audience> = [],
+    registrations: Vec<PriceRegistration> = [],
     pressure: PriceCapacity = PriceCapacity {},
 }
 priv struct WatchList {
     entries: Vec<WatchSpec> = [], routes: Vec<WatchRoute> = [],
     last_watch: u64 = 0, last_route: u64 = 0, limit: u64 = 64,
+}
+
+priv fn registration_start(route: WatchRoute, key: PriceKey) -> Option<u64> {
+    for old in route.registrations {
+        if old.key.channel == key.channel && old.key.symbol == key.symbol { return .Some(old.since) }
+    }
+    .None
+}
+priv fn price_registrations(routes: Vec<WatchRoute>, next: WatchRoute, latest: u64) -> Vec<PriceRegistration> {
+    let .Prices(group, _) = next.feed.route else { return [] }
+    let registrations: Vec<PriceRegistration> = []
+    for key in group.keys {
+        let start = latest
+        for route in routes {
+            if route.id == next.id {
+                start = registration_start(route, key) ?? latest
+                break
+            }
+        }
+        registrations.push(PriceRegistration { key: key.clone(), since: start })
+    }
+    registrations
 }
 
 priv fn retained_keys(old: PriceGroup, wanted: Vec<Feed>) -> Vec<PriceKey> {
@@ -100,7 +127,10 @@ priv fn WatchList.install(mut list: WatchList, client: Client, move entries: Vec
     let wanted: Vec<Feed> = if topics.is_empty() { [] } else { plan_feeds(client, topics, list.limit)? }
     let last = list.last_route
     let routes = watch_routes(list.routes, wanted, list.limit, mut last)?
+    let latest = if entries.is_empty() { 0 } else { entries[entries.len() - 1].id }
     for i in 0..routes.len() {
+        let registrations = price_registrations(list.routes, routes[i], latest)
+        routes[i].registrations = move registrations
         let owners: Vec<Audience> = []
         for entry in entries {
             let listeners = index_interests(routes[i].feed, entry.topics)?

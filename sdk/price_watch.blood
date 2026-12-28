@@ -45,6 +45,16 @@ priv fn replace_price_group(mut d: FeedDriver, next: PriceGroup) fails { Error }
     d.prices.dirty = true
     d.feed.route = .Prices(next.clone(), credentials.clone())
 }
+// Keep the pending request for correlation, but retire every live key
+// that crossed zero listeners. Its removal must precede the new subscribe.
+priv fn retire_prices(mut state: PriceState, fresh: Vec<PriceKey>) {
+    if fresh.is_empty() || state.active.is_empty() { return }
+    for key in fresh {
+        if has_price_key(state.active, key) { state.cleanup.push(key.clone()) }
+    }
+    let keep = needed_prices(state.active, fresh, [])
+    state.active = keep
+}
 priv fn next_price_frame(mut state: PriceState, wanted: PriceGroup) -> Option<str> fails { Error } {
     if !state.authorized || state.pending.is_some() || !state.dirty { return .None }
     let remove = needed_prices(state.active, wanted.keys, [])
@@ -107,8 +117,14 @@ priv fn process_price(mut sequences: Vec<ChannelSequence>, mut state: PriceState
                     state.authorized = true
                     state.dirty = true
                 },
-                .Subscribed(key) => return FeedStep { events: [.PriceSubscribed(key.clone())] },
+                .Subscribed(key) => {
+                    for old in state.cleanup {
+                        if old.channel == key.channel && old.symbol == key.symbol { return FeedStep {} }
+                    }
+                    return FeedStep { events: [.PriceSubscribed(key.clone())] }
+                },
                 .FilterRejected(item) => {
+                    if has_price_key(state.cleanup, item.key) { return FeedStep {} }
                     let remaining = needed_prices(state.active, [item.key.clone()], [])
                     state.active = remaining
                     if !has_price_key(group.keys, item.key) { return FeedStep {} }

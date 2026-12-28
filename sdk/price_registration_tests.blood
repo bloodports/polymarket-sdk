@@ -1,0 +1,82 @@
+namespace polymarket
+
+priv fn require_btc_delta(mut stream: SharedFeed, action: str) needs { std.sys.Clock, std.sys.Clock.TestControl } fails { Error } {
+    std.sys.Clock.TestControl.advance(std.time.millis(110))
+    let .Some(batch) = stream.poll()? else { fail .Schema("price socket closed") }
+    assert batch.len() == 1
+    assert batch[0].expose().contains("\"op\":\"$action\"") && batch[0].expose().contains("btcusd")
+    assert !batch[0].expose().contains("ethusd")
+    stream.written()
+}
+
+test "a zero listener interval retires the old key even between two socket polls" {
+    provide { std.sys.Clock.Test } {
+        let pool = feed_client()?.stream_pool()?
+        defer pool.close()
+        let anchor = pool.subscribe([one_symbol("ethusd")])?
+        defer anchor.close()
+        let first = pool.subscribe([one_symbol("btcusd")])?
+        defer first.close()
+        let stream = open_shared_feed(pool, 1)?
+        defer release_shared_feed(move stream)
+        start_prices(mut stream)?
+        let _ = stream.receive(CRYPTO_ACK)?
+        let _ = stream.receive(CRYPTO_ACK)?
+        let _ = stream.receive(crypto_message(1, 1000))?
+        assert first.ready()? && anchor.ready()?
+        let shared = pool.subscribe([one_symbol("btcusd")])?
+        defer shared.close()
+        first.cancel()
+        join_prices(mut stream)?
+        assert shared.ready()? && replayed_prices(shared)?.sequence == 1
+        shared.cancel()
+        let fresh = pool.subscribe([one_symbol("btcusd")])?
+        defer fresh.close()
+        join_prices(mut stream)?
+        assert !fresh.ready()? && fresh.poll()?.is_none()
+        let _ = stream.receive(crypto_message(2, 2000))?
+        require_btc_delta(mut stream, "unsubscribe")?
+        let _ = stream.receive(r#"{"op":"unsubscribed","rid":"3","channel":"price.crypto"}"#)?
+        require_btc_delta(mut stream, "subscribe")?
+        assert anchor.ready()? && !fresh.ready()? && fresh.poll()?.is_none()
+        let _ = stream.receive(r#"{"op":"subscribed","rid":"4","channel":"price.crypto"}"#)?
+        assert fresh.ready()? && fresh.poll()? is .Some(.Event { event: .PriceSubscribed(_), .. })
+        assert fresh.poll()?.is_none()
+    }
+}
+
+priv fn replace_pending(ack: str, sync_first: bool) needs { std.sys.Clock, std.sys.Clock.TestControl } fails { Error } {
+    let pool = feed_client()?.stream_pool()?
+    defer pool.close()
+    let anchor = pool.subscribe([one_symbol("ethusd")])?
+    defer anchor.close()
+    let stream = open_shared_feed(pool, 1)?
+    defer release_shared_feed(move stream)
+    start_prices(mut stream)?
+    let _ = stream.receive(CRYPTO_ACK)?
+    let first = pool.subscribe([one_symbol("btcusd")])?
+    defer first.close()
+    require_btc_delta(mut stream, "subscribe")?
+    first.cancel()
+    let fresh = pool.subscribe([one_symbol("btcusd")])?
+    defer fresh.close()
+    if sync_first { join_prices(mut stream)? }
+    let _ = stream.receive(ack)?
+    assert !fresh.closed() && !fresh.ready()? && fresh.poll()?.is_none()
+    require_btc_delta(mut stream, "unsubscribe")?
+    let _ = stream.receive(r#"{"op":"unsubscribed","rid":"4","channel":"price.crypto"}"#)?
+    require_btc_delta(mut stream, "subscribe")?
+    assert !fresh.ready()? && fresh.poll()?.is_none()
+    let _ = stream.receive(r#"{"op":"subscribed","rid":"5","channel":"price.crypto"}"#)?
+    assert fresh.ready()? && anchor.ready()?
+}
+
+test "retired price confirmations and rejections never leak to replacement watchers" {
+    provide { std.sys.Clock.Test } {
+        for sync_first in [true, false] {
+            replace_pending(r#"{"op":"subscribed","rid":"3","channel":"price.crypto"}"#, sync_first)?
+            replace_pending(r#"{"op":"error","rid":"3","code":"bad_op"}"#, sync_first)?
+            replace_pending(r#"{"op":"error","rid":"3","channel":"price.crypto","code":"bad_filter"}"#, sync_first)?
+        }
+    }
+}

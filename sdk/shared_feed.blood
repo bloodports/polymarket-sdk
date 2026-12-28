@@ -41,13 +41,21 @@ priv fn announce(mut state: StreamState, socket: u64, message: StreamMessage) {
 
 @derive(Copy)
 priv struct WatchTarget { id: u64, index: u64 }
-priv fn route_event(mut state: StreamState, socket: u64, event: RealtimeEvent) {
+// Return a discarded refusal's key so the driver still honors the
+// unsubscribe ordered by the departed listener.
+priv fn route_event(mut state: StreamState, socket: u64, through: u64, event: RealtimeEvent) -> Option<PriceKey> {
     if event is .SequenceGap { channel, previous, current } {
         clear_price_history(mut state, socket, .Some(channel.clone()))
         announce(mut state, socket, .Gap { channel: channel.clone(), previous, current })
-        return
+        return .None
     }
-    let .Some(index) = route_index(state, socket) else { return }
+    let .Some(index) = route_index(state, socket) else { return .None }
+    if event is .PriceRejected(item) {
+        // A later registration is a different request. It cannot inherit
+        // a rejection of a key that no longer had a listener.
+        let since = registration_start(state.list.routes[index], item.key)
+        if since.is_none() || (since ?? 0) > through { return .Some(item.key.clone()) }
+    }
     // Apply each new watch at the write barrier. Otherwise a racing update
     // could reach it both live and inside its initial history snapshot.
     let max_watch = match event {
@@ -71,6 +79,7 @@ priv fn route_event(mut state: StreamState, socket: u64, event: RealtimeEvent) {
             send_watch(mut state, target.id, .Event { topic: target.index, event: event.clone() })
         }
     }
+    .None
 }
 
 /// One physical connection for a stream pool. Only the transport borrows it,
@@ -107,13 +116,16 @@ pub fn SharedFeed.closed(stream: SharedFeed) -> bool {
     std.sync.Shared.with_mutex<StreamState, bool>(stream.state, |mut s: StreamState| -> bool { route_index(s, id).is_none() })
 }
 
+priv struct RouteUpdate { feed: Feed, fresh: Vec<PriceKey> }
+
 // Return None if the last owner left. Never hold the registry lock across
 // network I/O, protocol parsing, or calls to transport and clock providers.
 priv fn sync_route(mut stream: SharedFeed) -> Option<Vec<str>> needs { std.sys.Clock } fails { Error } {
     let now = std.sys.Clock.now()
     let id = stream.socket
     let current = stream.revision
-    let changed = std.sync.Shared.with_mutex<StreamState, Option<(u64, u64, Option<Feed>)>>(stream.state, |mut s: StreamState| -> Option<(u64, u64, Option<Feed>)> {
+    let before = stream.through
+    let changed = std.sync.Shared.with_mutex<StreamState, Option<(u64, u64, Option<RouteUpdate>)>>(stream.state, |mut s: StreamState| -> Option<(u64, u64, Option<RouteUpdate>)> {
         let .Some(i) = route_index(s, id) else { return .None }
         // Quiet-time recovery changes placement of future subscriptions.
         // Leave existing filters in place even during a cooldown.
@@ -121,11 +133,17 @@ priv fn sync_route(mut stream: SharedFeed) -> Option<Vec<str>> needs { std.sys.C
             s.list.routes[i].pressure = PriceCapacity {}
         }
         if s.revision == current { return .Some((current, s.list.last_watch, .None)) }
-        .Some((s.revision, s.list.last_watch, .Some(s.list.routes[i].feed.clone())))
+        let fresh: Vec<PriceKey> = []
+        for registration in s.list.routes[i].registrations {
+            if registration.since > before { fresh.push(registration.key.clone()) }
+        }
+        let update = RouteUpdate { feed: s.list.routes[i].feed.clone(), fresh }
+        .Some((s.revision, s.list.last_watch, .Some(update)))
     })
     let .Some((revision, through, next)) = changed else { return .None }
-    let .Some(feed) = next else { return .Some([]) }
-    let frames = apply_route(mut stream.driver, feed)?
+    let .Some(update) = next else { return .Some([]) }
+    let frames = apply_route(mut stream.driver, update.feed)?
+    retire_prices(mut stream.driver.prices, update.fresh)
     stream.revision = revision
     stream.through = through
     .Some(frames)
@@ -181,13 +199,18 @@ pub fn SharedFeed.receive(mut stream: SharedFeed, raw: str) -> Option<std.Redact
     // frames invalidate local history but do not penalize the server.
     let when: Option<u64> = if stream.driver.prices.reported_loss { .Some(std.sys.Clock.now()) } else { .None }
     report_loss(stream, step.dropped, when)
+    let through = stream.through
     for event in step.events {
         // The rejected owners are removed below. A future, independently
         // registered watch may request the filter again.
         if event is .PriceRejected(_) { stream.driver.prices.rejected = [] }
-        std.sync.Shared.with_mutex<StreamState, ()>(stream.state, |mut s: StreamState| {
-            route_event(mut s, id, event)
+        let retired = std.sync.Shared.with_mutex<StreamState, Option<PriceKey>>(stream.state, |mut s: StreamState| -> Option<PriceKey> {
+            route_event(mut s, id, through, event)
         })
+        if retired is .Some(key) && !has_price_key(stream.driver.prices.cleanup, key) {
+            stream.driver.prices.cleanup.push(key.clone())
+            stream.driver.prices.dirty = true
+        }
     }
     step.send.clone()
 }
