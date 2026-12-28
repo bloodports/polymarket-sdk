@@ -11,6 +11,7 @@ class LookupTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.rows = list(LOOKUP["catalog"]())
+        cls.public = list(LOOKUP["declarations"](cls.rows))
 
     def find(self, term, group=None, effect=None):
         return LOOKUP["select"](self.rows, term, group, effect)
@@ -53,6 +54,48 @@ class LookupTests(unittest.TestCase):
                             ("./forkEnvironmentConfig", "extensions")):
             row, = self.find(term)
             self.assertTrue(all(case.startswith(suite + ":") for case in row["cases"]))
+
+    def test_all_declarations_resolve_to_compiler_sources(self):
+        entries = LOOKUP["with_source"](self.public)
+        expected = set(LOOKUP["symbols"]()[0])
+        self.assertEqual({row["name"] for row in entries}, expected)
+        self.assertEqual(len(entries), len(expected))
+        for row in entries:
+            with self.subTest(symbol=row["name"]):
+                self.assertIn("pub ", row["source"])
+                self.assertGreater(row["line"], 0)
+                self.assertTrue(set(row["members"]) <= expected)
+                self.assertIn(row["package"], ("polymarket", "polymarket_native", "polymarket_frames"))
+
+    def test_symbol_ambiguity_and_package_selection(self):
+        pick = LOOKUP["select_symbols"]
+        self.assertEqual([x["name"] for x in pick(self.public, "Error")],
+                         ["polymarket.Error", "polymarket_frames.Error"])
+        core, = pick(self.public, "Error", package="polymarket")
+        self.assertEqual(pick(self.public, "polymarket.Error"), [core])
+        self.assertEqual(core["kind"], "enum")
+        self.assertIn("polymarket.Error.retry_after", core["members"])
+        self.assertEqual(pick(self.public, "Error", kind="fn", exact=True), [])
+        book, = pick(self.public, "fetch_book", effect="Http", exact=True)
+        self.assertIn("data/fetchOrderBook", book["operations"])
+        self.assertFalse(pick(self.public, "fetch_book", effect="AccountCommands", exact=True))
+        self.assertTrue(pick(self.public, "LiveBook.app"))
+        self.assertFalse(pick(self.public, "LiveBook.app", exact=True))
+        self.assertFalse(LOOKUP["select"](self.rows, "fetchOrderB", None, None, strict=True))
+        self.assertFalse(LOOKUP["with_source"]([]))
+
+    def test_unmapped_native_calls_and_grouped_results(self):
+        pick = LOOKUP["select_symbols"]
+        for symbol in ("LiveBook.apply", "CatalogPages.next", "TradePages.collect", "polymarket_frames.history"):
+            row, = pick(self.public, symbol, kind="fn", exact=True)
+            self.assertEqual(row["fails"], ["Error"])
+        service, = pick(self.public, "Http", kind="service", exact=True)
+        self.assertIn("fn get(", LOOKUP["with_source"]([service])[0]["source"])
+        run, = pick(self.public, "StreamPool.run")
+        self.assertIn("SharedConnection", run["needs"])
+        self.assertIn("std.tasks.Tasks", run["needs"])
+        search, = self.find("discovery/search")
+        self.assertIn("discovery_walks:14:py", search["differences"])
 
     def test_unknown_method(self):
         self.assertEqual(self.find("does-not-exist"), [])

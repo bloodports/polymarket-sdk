@@ -42,6 +42,7 @@ def effects(sig, clause):
     return [s.strip() for s in match[1].split(",") if s.strip()] if match else []
 
 
+@lru_cache(maxsize=1)
 def symbols():
     try:
         result = subprocess.check_output(
@@ -53,15 +54,20 @@ def symbols():
     for entry in json.loads(result):
         if entry["kind"] == "test":
             tests.append(entry)
-        elif entry["sig"].startswith("pub ") and entry["file"].startswith(("sdk/", "native/", "frames/")):
-            # Frame projections are outside the method ledger. Retain their full
-            # namespace so a package-local name cannot shadow a core symbol.
-            key = entry["name"] if entry["file"].startswith("frames/") else entry["name"].split(".", 1)[1]
-            public[key].append(entry)
+        elif (entry["sig"].startswith("pub ") and entry["file"].startswith(("sdk/", "native/", "frames/"))
+              and not entry["file"].endswith("_tests.blood")):
+            public[entry["name"]].append(entry)
     return public, tests
 
 
 def declaration(index, name):
+    # The operation tables predate the optional frames package and use
+    # unqualified names for core and native functions only.
+    if name not in index:
+        names = [f"{ns}.{name}" for ns in ("polymarket", "polymarket_native") if f"{ns}.{name}" in index]
+        if len(names) != 1:
+            raise SystemExit(f"ambiguous or missing Blood symbol {name}")
+        name, = names
     if len(index[name]) != 1:
         raise SystemExit(f"ambiguous or missing Blood symbol {name}")
     entry = index[name][0]
@@ -127,12 +133,69 @@ def catalog():
         raise SystemExit(f"unresolved inventory keys: {sorted(unknown)}")
 
 
+def declarations(operations):
+    """Include public types and methods with no upstream action counterpart."""
+    public, _ = symbols()
+    uses, methods = defaultdict(set), defaultdict(list)
+    for row in operations:
+        for entry in row["blood"]:
+            uses[entry["name"]].add(row["id"])
+    for name in sorted(public):
+        owner = name.rsplit(".", 1)[0]
+        if owner in public:
+            methods[owner].append(name)
+    for name in sorted(public):
+        entry = declaration(public, name)
+        yield {**entry, "package": name.split(".", 1)[0],
+               "operations": sorted(uses[name]), "members": methods[name]}
+
+
+def select_symbols(rows, term=None, package=None, kind=None, effect=None, exact=False):
+    candidates = [r for r in rows if (not package or package == r["package"])
+                  and (not kind or kind == r["kind"]) and (not effect or effect in r["needs"])]
+    if not term:
+        return candidates
+    matched = [r for r in candidates if term in (r["name"], r["name"].split(".", 1)[1])]
+    if matched or exact:
+        return matched
+    return [r for r in candidates if term.casefold() in r["name"].casefold()]
+
+
+def with_source(matches):
+    if not matches:
+        return []
+    # Only feed names already reported by the compiler to blood show.
+    names = [row["name"] for row in matches]
+    raw = subprocess.check_output(["blood", "--frozen", "--json", "show", *names], cwd=ROOT)
+    response = json.loads(raw)
+    # Blood emits a single declaration directly and wraps multiple in items.
+    items = response.get("items", [response])
+    bodies = {v["name"]: v["text"] for v in items}
+    if set(names) != bodies.keys() or len(items) != len(names):
+        raise SystemExit("source list differs from the public compiler map")
+    return [{**row, "source": bodies[row["name"]]} for row in matches]
+
+
+def describe_symbol(row):
+    print(f'{row["name"]}  {row["file"]}:{row["line"]}')
+    if "source" in row:
+        print(row["source"])
+    else:
+        print("  " + row["signature"])
+        if row["doc"]:
+            print("  " + row["doc"].replace("\n", "\n  "))
+    if row["members"]:
+        print("  Members  " + " ".join(name.rsplit(".", 1)[1] for name in row["members"]))
+    if row["operations"]:
+        print("  Operations  " + " ".join(row["operations"]))
+
+
 def names(row):
     return {row["id"], row["typescript"], row["python"],
             *(item["name"] for item in row["blood"]), *(item["name"].split(".", 1)[1] for item in row["blood"])}
 
 
-def select(rows, term, group, effect):
+def select(rows, term, group, effect, strict=False):
     if group:
         rows = [r for r in rows if r["group"] == group]
     if effect:
@@ -140,7 +203,9 @@ def select(rows, term, group, effect):
     if not term:
         return rows
     exact = [r for r in rows if term in names(r)]
-    return exact or [r for r in rows if any(term.casefold() in n.casefold() for n in names(r))]
+    if exact or strict:
+        return exact
+    return [r for r in rows if any(term.casefold() in n.casefold() for n in names(r))]
 
 
 def describe(row):
@@ -165,19 +230,41 @@ def main():
     parser.add_argument("name", nargs="?", help="upstream spelling, Blood symbol, qualified ID or substring")
     parser.add_argument("--group", help="e.g. data, trading, perps-session or ./actions")
     parser.add_argument("--needs", help="filter by a direct provider in the public signature")
+    parser.add_argument("--exact", action="store_true", help="disable substring fallback")
+    parser.add_argument("--symbol", action="store_true", help="search the entire public Blood surface")
+    parser.add_argument("--package", choices=("polymarket", "polymarket_native", "polymarket_frames"),
+                        help="filter --symbol by Blood namespace")
+    parser.add_argument("--kind", help="filter --symbol by compiler kind, e.g. fn, struct, enum, service or layer")
+    parser.add_argument("--source", action="store_true", help="include compiler source for --symbol results")
     output = parser.add_mutually_exclusive_group()
     output.add_argument("--json", action="store_true", help="machine-readable array with all matching records")
     output.add_argument("--check", action="store_true", help="resolve the complete catalog and its source locations")
     args = parser.parse_args()
+    if args.symbol and args.group:
+        parser.error("--group filters operations. Use --package with --symbol.")
+    if not args.symbol and (args.package or args.kind or args.source):
+        parser.error("--package, --kind and --source require --symbol")
     rows = list(catalog())
     if args.check:
-        print(f'{len(rows)} SDK mappings | {sum(r["field_count"] for r in rows)} field paths | all signatures and tests resolved')
+        count = len(list(declarations(rows)))
+        print(f'{len(rows)} SDK mappings | {sum(r["field_count"] for r in rows)} field paths | {count} public declarations | all signatures and tests resolved')
         return
-    matches = select(rows, args.name, args.group, args.needs)
+    if args.symbol:
+        matches = select_symbols(declarations(rows), args.name, args.package, args.kind, args.needs, args.exact)
+        if args.source:
+            matches = with_source(matches)
+    else:
+        matches = select(rows, args.name, args.group, args.needs, args.exact)
     if args.json:
         print(json.dumps(matches, indent=2))
     elif not matches:
-        parser.error("no matching operation")
+        parser.error("no matching symbol" if args.symbol else "no matching operation")
+    elif args.symbol:
+        for row in matches:
+            if args.source or (args.name and len(matches) <= 5):
+                describe_symbol(row)
+            else:
+                print(row["name"], row["kind"], row["file"] + ":" + str(row["line"]))
     elif not args.name or len(matches) > 5:
         for row in matches:
             print(row["id"], " ".join(entry["name"] for entry in row["blood"]))

@@ -7,14 +7,19 @@ Use this file for code changes. For an integration, start with [README.md](READM
 Run these commands from a checkout with the pinned compiler and packages installed. All of them are read-only.
 
 ```bash
-scripts/lookup get_order_book --json
+scripts/lookup get_order_book --exact --json
 scripts/lookup trading/cancelOrder
 scripts/lookup --group data --needs Http
+scripts/lookup --symbol LiveBook.apply --exact --json
+scripts/lookup --symbol TagQuery --source
+scripts/lookup --symbol Error --package polymarket_frames --json
 scripts/fields data/fetchOrderBook --json
 scripts/differences market_failures:66 --json
 ```
 
 - `scripts/lookup` returns the compiler signature, direct effects, file and line, test, guide and one-based fixture references. Select by TypeScript, Python or Blood name. A JSON query always returns an array. Resolve an empty array or multiple matches before generating a call. For instance, `cancelOrder` names both a CLOB operation and a perpetuals session operation.
+- Search every library declaration with `--symbol`. A symbol record has a qualified `name`, `kind`, `signature`, `needs`, `fails`, `members`, source location and a list of linked `operations`. The latter can be empty for native utilities. Pass `--source` to see the compiler's declaration, including defaults, fields or enum variants. Respect private fields. Use `--package` to resolve `Error` or another shared short name.
+- Add `--exact` for automated use. It prevents partial matches from selecting the wrong method. Check the array length even on a successful exit. Chain `operations` back into ordinary lookup to see the associated test and known differences. For a service, inspect `--source` for the signatures of its operations.
 - `needs` lists only direct providers. Inspect the provider layers too. `AccountCommands`, `RelayCommands` and wallet execution are distinct capabilities. A signed GET may have side effects. Keep private workflows offline during development.
 - Use `scripts/fields GROUP/METHOD` for operations with a nonzero `field_count`. Look up `SUITE:ROW` in `scripts/differences` to see why a reference behaves differently. Fixture links represent test coverage. Only `scripts/evidence --require-current` checks for a completed run against this checkout.
 - To rerun a single contract, pass its exact test name as one argument to `blood --frozen test -k`. Check the picked and failed counts. When using JSON output in a subprocess, pass an argument vector without a shell.
@@ -22,12 +27,12 @@ scripts/differences market_failures:66 --json
 ## Find the operation
 
 - Search by either upstream method spelling in `docs/methods.csv`. The Blood symbol and test name identify the implementation and its contract. The status definitions and pinned references are in [docs/parity.md](docs/parity.md).
-- Read the actual signature with `blood --frozen --json map sdk native --kind fn --all`. In an editor, search for `pub fn` and the symbol. Check `needs` for providers and `fails` for recoverable errors.
+- Read the actual signature with `blood --frozen --json map sdk native frames --kind fn --all`. In an editor, search for `pub fn` and the symbol. Check `needs` for providers and `fails` for recoverable errors.
 - Follow the current unified TypeScript action and tests. Compare Python behavior and use the official API specification to resolve differences. Keep dated, pinned references when recording a discrepancy.
 
 ## Make the change
 
-- Put models, validation, serialization and protocols in `sdk/`. Keep network adapters in `native/`. Code in `examples/discover/` consumes the published surface. SDK runtime code is Blood.
+- Put models, validation, serialization and protocols in `sdk/`. Keep network adapters in `native/` and optional Arrow conversions in `frames/`. Code in `examples/discover/` consumes the published surface. SDK runtime code is Blood.
 - Preserve unknown enum strings when the protocol admits new values. Refuse ambiguous amounts and identifiers. Keep asset IDs opaque, distinguish seconds from milliseconds and retain precision in decimal strings.
 - Supply network, clock, randomness, signing and wallet operations through typed services. Avoid ambient credentials and global mutable clients. Keep retries bounded and limited to operations whose outcome is known to be safe to repeat.
 - Use only synthetic identities for private test cases. Never log credentials, signatures or authenticated payloads. Never submit live orders, create keys, initiate transactions, move funds, or use a funded wallet. Read [SECURITY.md](SECURITY.md).
