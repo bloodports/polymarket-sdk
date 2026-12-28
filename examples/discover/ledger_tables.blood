@@ -6,6 +6,8 @@ pub fn project(mode: str) -> arrow.RecordBatch needs { std.sys.Fs } fails { std.
         "ledger-transfers" => polymarket_frames.to_arrow<polymarket.InternalTransfer>(discover.session_pages.sample("listInternalTransfers")?.transfers)?,
         "ledger-pnl" => polymarket_frames.performance(discover.session_pages.sample("listPnlHistory")?.history, .Pnl)?,
         "ledger-equity" => polymarket_frames.performance(discover.session_pages.sample("listEquityHistory")?.history, .Equity)?,
+        "ledger-deposits" => polymarket_frames.to_arrow<polymarket.PerpsDeposit>(discover.session_pages.sample("listDeposits")?.deposits)?,
+        "ledger-withdrawals" => polymarket_frames.to_arrow<polymarket.PerpsWithdrawal>(discover.session_pages.sample("listWithdrawals")?.withdrawals)?,
         _ => fail polymarket.Error.Invalid("ledger table"),
     }
 }
@@ -23,5 +25,22 @@ test "ledger frames retain transfers, signed funding and explicit equity versus 
         let v = discover.session_pages.sample("listPnlHistory")?.history
         v[0].timestamp_ms = std.u64.MAX
         assert (try polymarket_frames.performance(v, .Pnl)) is .Err(.TimeRange)
+    }
+}
+
+test "transfer ledger frames preserve raw base units and fail closed beyond Decimal128" {
+    provide { std.sys.Host } {
+        let deposits = project("ledger-deposits")?
+        let withdrawals = project("ledger-withdrawals")?
+        assert deposits.num_rows() == 2 && deposits.num_columns() == 10
+        assert withdrawals.num_rows() == 2 && withdrawals.num_columns() == 11
+        let live = discover.session_pages.sample("listDeposits")?.deposits[0].clone()
+        live.progress = .None
+        live.from_address = .None
+        live.hash = .None
+        let single = polymarket_frames.to_arrow<polymarket.PerpsDeposit>([live.clone()])?
+        assert single.num_columns() == 10 && single.column_by_name("confirmations").is_some()
+        live.amount = polymarket.Units.maximum()
+        assert (try polymarket_frames.to_arrow<polymarket.PerpsDeposit>([live])) is .Err(.DecimalPrecision)
     }
 }

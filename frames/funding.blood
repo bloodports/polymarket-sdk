@@ -1,0 +1,62 @@
+namespace polymarket_frames
+
+priv fn timestamp_cell(v: Option<u64>) -> Cell {
+    if v is .Some(t) { .EpochMillis(t) } else { .Missing }
+}
+priv fn funding_status(mut r: Row, progress: Option<polymarket.FundingProgress>) fails { Error } {
+    if progress is .Some(p) {
+        r.add("confirmations", .Integer(ordinal(p.confirmations)?))?
+        r.add("required_confirmations", .Integer(ordinal(p.required_confirmations)?))?
+        r.add("created_at", .EpochMillis(p.created_ms))?
+        r.add("confirmed_at", timestamp_cell(p.confirmed_ms))?
+    } else {
+        r.add("confirmations", .Missing)?
+        r.add("required_confirmations", .Missing)?
+        r.add("created_at", .Missing)?
+        r.add("confirmed_at", .Missing)?
+    }
+}
+priv fn address_cell(v: Option<polymarket.Address>) -> Cell {
+    if v is .Some(a) { .Text(a.text()) } else { .Missing }
+}
+
+// The ledger expresses amounts in indivisible units. In particular these
+// columns must never apply a six-place shift or narrow the amount to i64.
+priv fn unit_cell(v: polymarket.Units) -> Cell fails { Error } {
+    let d = v.decimal(0) catch { _ => fail .DecimalPrecision }
+    .Quantity(d)
+}
+priv fn deposit_row(v: polymarket.PerpsDeposit) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("hash", text_cell(v.hash))?
+    r.add("asset", .Text(v.asset.clone()))?
+    r.add("amount", unit_cell(v.amount)?)?
+    r.add("status", .Text(v.status.clone()))?
+    r.add("from_address", address_cell(v.from_address))?
+    r.add("to", address_cell(v.destination))?
+    funding_status(mut r, v.progress)?
+    r
+}
+priv fn withdrawal_row(v: polymarket.PerpsWithdrawal) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("withdrawal_id", .Integer(ordinal(v.id)?))?
+    r.add("asset", .Text(v.asset.clone()))?
+    r.add("amount", unit_cell(v.amount)?)?
+    r.add("fee", .Quantity(v.fee.clone()))?
+    r.add("status", .Text(v.status.clone()))?
+    r.add("to", .Text(v.destination.text()))?
+    r.add("hash", text_cell(v.hash))?
+    funding_status(mut r, v.progress)?
+    r
+}
+
+impl FrameModel for polymarket.PerpsDeposit {
+    fn arrow_batch(rows: [polymarket.PerpsDeposit], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
+        try project_rows(rows, end, { item => try deposit_row(item) })
+    }
+}
+impl FrameModel for polymarket.PerpsWithdrawal {
+    fn arrow_batch(rows: [polymarket.PerpsWithdrawal], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
+        try project_rows(rows, end, { item => try withdrawal_row(item) })
+    }
+}

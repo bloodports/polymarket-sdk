@@ -99,6 +99,7 @@ def cases():
               if r["expected"] not in ("pagination", "invalid")}
     for label, method in (
         ("payments", "listFundingPayments"), ("transfers", "listInternalTransfers"),
+        ("deposits", "listDeposits"), ("withdrawals", "listWithdrawals"),
         ("pnl", "listPnlHistory"), ("equity", "listEquityHistory"),
     ):
         yield f"ledger-{label}", asyncio.run(session_pages.run(ledger[method], as_models=True))
