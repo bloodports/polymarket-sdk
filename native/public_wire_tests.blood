@@ -1,0 +1,131 @@
+namespace polymarket_native
+
+@derive(Copy, Eq)
+priv enum Ending { Local, Refused, Peer, Interrupted, Write, Truncated }
+priv struct WirePeer {
+    ending: Ending, reply: str = "", steps: u64 = 0, subscribed: bool = false,
+    pong: bool = false, closed: bool = false,
+}
+priv fn reply_header(bytes: [u8]) -> str fails { polymarket.Error } {
+    let request = std.bytes.to_str(bytes) catch { _ => fail .Schema("upgrade request") }
+    assert request.starts_with("GET /ws/market HTTP/1.1\r\n")
+    assert request.contains("ws-subscriptions-clob.polymarket.com")
+    for line in request.lines() {
+        if line.starts_with("Sec-WebSocket-Key:") {
+            let key = http.websocket_accept_key(line[18..].trim())
+            return "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: $key\r\n\r\n"
+        }
+    }
+    fail .Schema("missing nonce")
+}
+priv fn peer_write(mut s: WirePeer, bytes: [u8]) fails { polymarket.Error } {
+    if s.reply.is_empty() {
+        s.reply = reply_header(bytes)?
+        return
+    }
+    if s.ending == .Write { fail .Transport("write interrupted") }
+    let at = 0u64
+    while at < bytes.len() {
+        let .Frame { frame, consumed } = http.ws_decode_frame(bytes[at..], 8192) else { fail .Schema("client frame") }
+        assert frame.masked
+        match frame.opcode {
+            1 => {
+                let payload = frame.payload.to_str() catch { _ => fail .Schema("subscription") }
+                assert payload == r#"{"assets_ids":["7"],"custom_feature_enabled":false,"type":"market"}"#
+                s.subscribed = true
+            },
+            10 => { assert (frame.payload.to_str() ?? "") == "hello"
+                s.pong = true },
+            8 => { s.closed = true },
+            _ => fail .Schema("unexpected opcode"),
+        }
+        at += consumed
+    }
+}
+priv fn packet(mut out: std.bytes.Bytes, opcode: u8, data: [u8], fin: bool = true) {
+    let frame = http.ws_encode_frame(fin, opcode, data, .None)
+    out.push_bytes(frame.view_of())
+}
+impl SecureFeedStream for WirePeer {
+    fn write_feed(mut s: WirePeer, bytes: [u8]) -> Result<(), polymarket.Error> { try peer_write(mut s, bytes) }
+    fn read_feed(mut s: WirePeer, mut out: std.bytes.Bytes, timeout_ns: u64) -> Result<bool, polymarket.Error> {
+        assert timeout_ns <= 100000000 && !s.reply.is_empty() && out.is_empty()
+        s.steps += 1
+        if s.ending == .Refused {
+            out.push_str("HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n")
+            return .Ok(true)
+        }
+        if s.steps == 1 { return .Ok(false) }
+        if s.steps == 2 { out.push_str(s.reply[..15]); return .Ok(true) }
+        if s.steps == 3 { out.push_str(s.reply[15..]); return .Ok(true) }
+        assert s.subscribed
+        if s.ending == .Interrupted { return .Err(.Transport("interrupted")) }
+        if s.ending == .Truncated { return .Ok(true) }
+        if s.ending == .Peer {
+            packet(mut out, 8, [3u8, 233u8])
+            return .Ok(true)
+        }
+        if s.steps == 4 {
+            packet(mut out, 2, "unknown")
+            packet(mut out, 1, r#"{"event_type":"book","asset_id":"7","#, false)
+            packet(mut out, 9, "hello")
+            packet(mut out, 0, r#""market":"m","bids":[],"asks":[]}"#)
+            return .Ok(true)
+        }
+        let idle = std.sync.Channel.new<u8>(1)
+        let waited = std.sync.Channel.recv_timeout<u8>(idle, 1000000)
+        let _ = std.sync.Channel.into_vec<u8>(move idle)
+        assert waited is .Err(.Timeout)
+        .Ok(false)
+    }
+}
+priv layer TestByteStream(ending: Ending): polymarket.SharedConnection needs { std.sys.Random, std.sys.Clock } {
+    fn listen(mut stream: polymarket.SharedFeed) fails { polymarket.Error } {
+        let peer = WirePeer { ending }
+        let result = try run_public_feed(mut peer, mut stream)
+        if ending == .Local { assert peer.pong && peer.closed && peer.subscribed }
+        if ending == .Peer { assert peer.closed }
+        result?
+    }
+}
+
+@timeout(ms: 6000)
+test "host TLS feed frames a split upgrade, masked subscription, ping and close around fragmented data" {
+    provide { std.sys.Clock.Live, std.sys.Random.Fixed, std.tasks.PoolTasks, TestByteStream(.Local) } {
+        let pool = polymarket.Client.production()?.stream_pool()?
+        defer pool.close()
+        let watch = pool.subscribe([.Market(polymarket.Subscription.new([polymarket.AssetId.parse("7")?], false)?)])?
+        defer watch.close()
+        scope {
+            let runner = fork { try pool.run(0, true) }
+            let loss = try watch.poll(2000)
+            let message = try watch.poll(2000)
+            watch.cancel()
+            let stopped = std.tasks.Task.join_ok(move runner)
+            assert stopped.is_ok()
+            assert loss is .Ok(.Some(.Dropped { channel: .Market, count: 1 }))
+            assert message is .Ok(.Some(.Event { topic: 0, event: .Market(event) })) && event.update is .Snapshot { .. }
+        }
+    }
+}
+
+@timeout(ms: 6000)
+test "host TLS feed reports failed upgrades, partial sockets and rejected writes" {
+    provide { std.sys.Clock.Live, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        for ending in [Ending.Refused, .Peer, .Interrupted, .Write, .Truncated] {
+            provide { TestByteStream(ending) } {
+                let pool = polymarket.Client.production()?.stream_pool()?
+                defer pool.close()
+                let watch = pool.subscribe([.Market(polymarket.Subscription.new([polymarket.AssetId.parse("7")?], false)?)])?
+                defer watch.close()
+                pool.run(0, true)?
+                let result = try watch.next()
+                match ending {
+                    .Peer => assert result is .Err(.SocketClosed(1001)),
+                    .Truncated => assert result is .Err(.SocketClosed(1006)),
+                    _ => assert result is .Err(.Transport(_)),
+                }
+            }
+        }
+    }
+}

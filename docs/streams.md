@@ -112,6 +112,17 @@ The [two-reader example](../examples/discover/pool.blood) can opt into `HTTPS_PR
 blood --frozen run discover.pool.main -- "$ASSET_ID" --proxy
 ```
 
+### Supply your own TLS channel
+
+Implement [`SecureFeedStream`](../native/public_wire.blood) for the type that owns a verified TLS connection. Use a `SharedConnection` provider to do the following on every attempt.
+
+1. Get the server name from `polymarket_native.public_feed_host(stream)?`. This enforces the same public endpoint and header restrictions as the proxy provider.
+2. Open a new TLS connection to that host on port 443. Validate its identity and require HTTP/1.1. The host owns the deadline, trust store and socket lifetime.
+3. Defer closure, then call `polymarket_native.run_public_feed(mut wire, mut stream)?`. Blood's WebSocket client computes the upgrade request, handles framing and masks each outgoing frame with new random bytes.
+4. Implement `read_feed` to append available bytes and return `.Ok(true)`. Return `.Ok(false)` only on a timeout. On EOF or an interrupted write return an error. Bound each read and honor the requested timeout so control changes can proceed. `write_feed` must consume the whole slice or fail.
+
+Keep the byte transport local to one worker. On a clean local stop, Blood sends a normal close frame. The adapter closes the underlying channel on every exit. The pool controls the retry budget. See [the in-memory byte peer](../native/public_wire_tests.blood) for fragmented data, pings, remote close, truncation and rejected writes.
+
 ## Select interests
 
 | Topic | Selection | Access |

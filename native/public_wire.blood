@@ -1,0 +1,106 @@
+namespace polymarket_native
+
+/// One verified TLS connection to the host returned by public_feed_host.
+/// Reading appends bytes and returns true. A timeout returns false, EOF or
+/// a failed write returns an error. The caller owns closure on every exit.
+pub trait SecureFeedStream {
+    fn read_feed(mut wire: Self, mut bytes: std.bytes.Bytes, timeout_ns: u64) -> Result<bool, polymarket.Error>
+    fn write_feed(mut wire: Self, bytes: [u8]) -> Result<(), polymarket.Error>
+}
+
+/// Resolve the production host before opening a custom byte transport.
+/// This adapter only accepts header-free, public feeds.
+pub fn public_feed_host(stream: polymarket.SharedFeed) -> str fails { polymarket.Error } {
+    shared_origin(stream.channel(), stream.url(), !stream.headers().is_empty())?
+}
+
+priv fn random_octets(length: u64) -> Vec<u8> needs { std.sys.Random } fails { polymarket.Error } {
+    let v = std.sys.Random.bytes(length) catch { _ => fail .Transport("WebSocket randomness unavailable") }
+    if v.len() != length { fail .Transport("short WebSocket randomness") }
+    v
+}
+priv fn feed_mask() -> [u8; 4] needs { std.sys.Random } fails { polymarket.Error } {
+    let bytes = random_octets(4)?
+    [bytes[0], bytes[1], bytes[2], bytes[3]]
+}
+priv fn wire_handshake(host: str, url: str) -> http.WsClient needs { std.sys.Random } fails { polymarket.Error } {
+    let random = random_octets(16)?
+    let nonce = [0u8; 16]
+    for i in 0..16 { nonce[i] = random[i] }
+    let path = url[6 + host.len()..].clone()
+    http.WsClient.connect(host, path, nonce, [], .None, http.WsClientConfig {}) catch {
+        _ => fail .Transport("WebSocket upgrade request failed")
+    }
+}
+
+priv fn flush_frames<T: ?Discard + SecureFeedStream>(mut wire: T, mut client: http.WsClient) needs { std.sys.Random } fails { polymarket.Error } {
+    while client.has_pending_reply() {
+        let _ = client.encode_next_reply(feed_mask()?)
+    }
+    if client.has_tx() {
+        let n = client.tx_view().len()
+        T.write_feed(mut wire, client.tx_view())?
+        client.consume_tx(n)
+    }
+}
+priv fn write_message<T: ?Discard + SecureFeedStream>(mut wire: T, mut client: http.WsClient, frame: Option<std.Redacted<str>>) needs { std.sys.Random } fails { polymarket.Error } {
+    if frame is .Some(payload) {
+        client.send_text(payload.expose(), feed_mask()?) catch {
+            _ => fail .Transport("WebSocket text encoding failed")
+        }
+        flush_frames(mut wire, mut client)?
+    }
+}
+
+priv fn wire_pump<T: ?Discard + SecureFeedStream>(mut wire: T, mut client: http.WsClient, mut stream: polymarket.SharedFeed) needs { std.sys.Clock, std.sys.Random } fails { polymarket.Error } {
+    let deadline = http.read_deadline(std.sys.Clock.now(), 10000)
+    flush_frames(mut wire, mut client)?
+    let rx = std.bytes.Bytes.new()
+    let events: Vec<http.WsEvent> = []
+    while !stream.closed() {
+        if std.tasks.scope_cancelled() { fail .Cancelled }
+        if client.phase() is .Open {
+            let .Some(changes) = stream.poll()? else { return }
+            for frame in changes {
+                if stream.closed() { return }
+                write_message(mut wire, mut client, .Some(frame.clone()))?
+            }
+            stream.written()
+        } else if std.sys.Clock.now() >= deadline { fail .Timeout("WebSocket handshake") }
+        rx.clear()
+        if !T.read_feed(mut wire, mut rx, 100000000)? { continue }
+        if rx.is_empty() { fail .SocketClosed(1006) }
+        events.clear()
+        let received = try client.receive(rx.view_of(), mut events)
+        flush_frames(mut wire, mut client)?
+        for event in events {
+            if stream.closed() { return }
+            match event {
+                .Opened { .. } => {
+                    write_message(mut wire, mut client, stream.initial()?)?
+                    stream.written()
+                },
+                .Message(.Text(text)) => write_message(mut wire, mut client, stream.receive(text)?)?,
+                .Message(.Binary(_)) => stream.dropped(1),
+                .Closed(.Clean(.Status { code, .. })) => fail .SocketClosed(code),
+                .Closed(.Clean(.NoStatus)) => fail .SocketClosed(1005),
+                .Closed(.Abnormal) => fail .SocketClosed(1006),
+                .Ping(_) | .Pong(_) => (),
+            }
+        }
+        if received.is_err() { fail .Transport("invalid WebSocket frame or upgrade response") }
+    }
+}
+
+/// Drive one physical feed using Blood's RFC 6455 client on a TLS stream
+/// supplied by the host. Pair this call with a SharedConnection provider.
+/// The pool controls retries and opens a fresh transport per attempt.
+pub fn run_public_feed<T: ?Discard + SecureFeedStream>(mut wire: T, mut stream: polymarket.SharedFeed) needs { std.sys.Clock, std.sys.Random } fails { polymarket.Error } {
+    if stream.closed() || std.tasks.scope_cancelled() { fail .Cancelled }
+    let client = wire_handshake(public_feed_host(stream)?, stream.url())?
+    wire_pump(mut wire, mut client, mut stream)?
+    if client.phase() is .Open {
+        client.close(http.WsClose.normal(), feed_mask()?) catch { _ => fail .Transport("WebSocket close failed") }
+        flush_frames(mut wire, mut client)?
+    }
+}
