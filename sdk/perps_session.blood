@@ -30,6 +30,7 @@ pub struct PerpsSession {
     priv chain_id: u64, priv auth: PerpsCredentials, priv options: PerpsSessionOptions,
     priv builder: Option<PerpsBuilderTerms> = .None,
     priv socket: SessionLink, priv ended: bool = false,
+    priv initialized: bool = false,
     priv pod: Option<str> = .None,
     priv builder_request: Option<u64> = .None, priv builder_sent: u64 = 0,
     priv counter: u64 = 0, priv ping: u64 = 0, priv received: u64 = 0,
@@ -213,11 +214,19 @@ priv fn perps_ok(body: str) fails { Error } {
     PerpsCommandAck.session(body)?.check()?
 }
 
-priv fn open_private_socket(mut s: PerpsSession, resync: bool) needs { SessionSocket, std.sys.Clock } fails { Error } {
+priv fn open_private_socket(mut s: PerpsSession) needs { SessionSocket, std.sys.Clock } fails { Error } {
     ensure_perps(s)?
-    if s.socket.connected { return }
     let id = open_session_link(mut s.socket, .Perps)?
-    errdefer disconnect_perps(mut s)
+    // The peer can interleave events with either required acknowledgement.
+    // Keep them provisional until the handshake succeeds. In particular a
+    // refused login must never evict previously authenticated notifications.
+    let previous = std.mem.replace(mut s.queue, std.VecDeque.new<PerpsEvent>())
+    let dropped = s.dropped
+    errdefer {
+        disconnect_perps(mut s)
+        std.mem.swap(mut s.queue, mut previous)
+        s.dropped = dropped
+    }
     s.ping = std.sys.Clock.now()
     s.received = s.ping
     let a = next_request(mut s)?
@@ -247,11 +256,18 @@ priv fn open_private_socket(mut s: PerpsSession, resync: bool) needs { SessionSo
                 // command use that dead handle. A later read can reconnect.
                 disconnect_perps(mut s)
                 queue_event(mut s, .BuilderFillsUnavailable)
-                return
             }, _ => ?,
         }
     }
-    if resync { queue_event(mut s, .Reconnect) }
+    if s.initialized && s.socket.connected { queue_event(mut s, .Reconnect) }
+    s.initialized = true
+    // Manual reopen can have older unread events. Keep the newest capacity
+    // entries across both queues and preserve the order within each queue.
+    while !previous.is_empty() && s.queue.len() < s.options.capacity {
+        let item = previous.pop_back()
+        match move item { .Some(event) => s.queue.push_front(move event), .None => break }
+    }
+    s.dropped += previous.len()
 }
 pub fn PerpsSession.connect(mut s: PerpsSession) needs { SessionSocket, PerpsReads, std.sys.Clock } fails { Error } {
     ensure_perps(s)?
@@ -259,7 +275,7 @@ pub fn PerpsSession.connect(mut s: PerpsSession) needs { SessionSocket, PerpsRea
     if s.options.builder is .Resolve(addr) {
         if s.builder.is_none() { s.builder = resolve_builder(s, addr)? }
     }
-    open_private_socket(mut s, s.counter != 0)?
+    open_private_socket(mut s)?
 }
 pub fn connect_perps(chain_id: u64, credentials: PerpsCredentials, options: PerpsSessionOptions = PerpsSessionOptions {}) -> PerpsSession needs { SessionSocket, PerpsReads, std.sys.Clock } fails { Error } {
     let s = PerpsSession.new(chain_id, credentials, options)?
@@ -282,6 +298,9 @@ priv fn next_private_event(mut s: PerpsSession, timeout_ms: u64) -> Option<Perps
 /// cannot be automatically re-signed or replayed by this loop.
 pub fn PerpsSession.next(mut s: PerpsSession, timeout_ms: u64 = 30000) -> Option<PerpsEvent> needs { SessionSocket, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { Error } {
     ensure_perps(s)?
+    // Only connect has the PerpsReads capability required to resolve
+    // builder attribution. A read must not start a new session on its own.
+    if !s.initialized { fail .Transport("perps session not connected") }
     let attempt: u64 = 0
     scope {
         loop {
@@ -291,7 +310,7 @@ pub fn PerpsSession.next(mut s: PerpsSession, timeout_ms: u64 = 30000) -> Option
                 let delay = reconnect_ms(attempt)?
                 std.tasks.sleep(std.time.millis(delay.to_i64())) catch { _ => fail .Cancelled }
                 attempt += 1
-                open_private_socket(mut s, true) catch {
+                open_private_socket(mut s) catch {
                     Error.SocketClosed(1008) => fail .SocketClosed(1008),
                     Error.SocketClosed(code) => {
                         if attempt >= s.options.reconnect_attempts { fail .SocketClosed(code) }

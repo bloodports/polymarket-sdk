@@ -191,6 +191,10 @@ these methods with synthetic signatures, including unsuccessful responses.
    Use `defer session.close()` as soon as the session opens. The compiler
    prevents cloning the session. Move it to one owner or pass a mutable
    borrow to a function in the same scope.
+   `PerpsSession.new` creates a disconnected handle for REST reads and
+   explicit setup. Call `session.connect()` before the first `next()`. A
+   first read cannot resolve builder terms and returns `.Transport` without
+   sending any frames. Repeating `connect()` on a connected handle is safe.
 2. Drive the socket with `next(timeout_ms)` in a scoped task. Each command
    and read takes exclusive access to the session. A pending command also
    drives reads. Keep polling between commands so the SDK can send the
@@ -220,7 +224,14 @@ these methods with synthetic signatures, including unsuccessful responses.
    separately if required. Never log the full credential object.
 
 The session checks authentication and required channel acknowledgements
-before returning. Reads may reconnect within `reconnect_attempts`. A lost
+before returning. Events interleaved with those acknowledgements enter the
+reader queue only if both checks succeed. On failure, older unread events
+and the eviction count survive. The first successful connection after an
+initial setup failure does not emit a reconnect notice. A successful manual
+reopen retains the newest events across the old and new queues up to
+`capacity`, in arrival order.
+
+Reads may reconnect within `reconnect_attempts`. A lost
 command response leaves the outcome uncertain. Reconcile with the venue
 before deciding how to continue. A command in flight is never re-signed on
 a new socket. `Error.SocketClosed(code)` retains the peer status without

@@ -1,0 +1,120 @@
+namespace polymarket
+
+test "perps setup never treats a first read as an authenticated reconnect" {
+    let frames: Vec<str> = [AUTH_OK.clone(), SUB_OK.clone()]
+    let sent: Vec<str> = [AUTH_SENT.clone(), SUB_SENT.clone()]
+    provide { PerpsScript(frames, sent), std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.Tasks.Deterministic } {
+        let s = PerpsSession.new(137, synthetic_perps()?, builder: .Resolve(demo_account(2)?))?
+        defer s.close()
+        // No PerpsReads authority here. Only connect can resolve the builder.
+        assert (try s.next(0)) is .Err(.Transport("perps session not connected"))
+        assert !s.connected() && !s.closed() && SocketStats.sends() == 0
+    }
+}
+
+test "perps setup discards data from a refused handshake and retries without a spurious reconnect" {
+    let early = event_frame("balances", 70, FAKE_BALANCE)
+    let refused = r#"{"id":1,"data":{"status":"err","error":"not_enabled"}}"#
+    let frames: Vec<str> = [
+        "[$early,$refused]", r#"{"id":2,"data":{"status":"ok"}}"#,
+        event_frame("balances", 7, FAKE_BALANCE), r#"{"id":3,"data":{"status":"ok"}}"#,
+    ]
+    let sent: Vec<str> = [AUTH_SENT.clone(), AUTH_SENT.clone(), SUB_SENT.clone()]
+    provide { PerpsScript(frames, sent), PerpsAccountStub, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.Tasks.Deterministic } {
+        let s = PerpsSession.new(137, synthetic_perps()?)?
+        defer s.close()
+        assert (try s.connect()) is .Err(.PerpsRejected(.Other))
+        assert !s.connected() && SocketStats.closes() == 1
+        assert (try s.next(0)) is .Err(.Transport("perps session not connected"))
+        s.connect()?
+        s.connect()?
+        assert s.connected() && SocketStats.sends() == 3
+        let .Some(.Update(info, .Balance(_))) = s.next(0)? else { fail Error.Schema("missing balance") }
+        assert info.sequence == 7 && s.next(0)?.is_none()
+    }
+}
+
+test "perps setup rejects a failed resubscription batch before delivering any of its events" {
+    let frames: Vec<str> = [
+        AUTH_OK.clone(), SUB_OK.clone(), "eof",
+        r#"{"id":3,"data":{"status":"ok","pod":"unready"}}"#,
+        event_frame("balances", 98, FAKE_BALANCE), event_frame("balances", 99, FAKE_BALANCE),
+        r#"{"id":4,"data":{"status":"err","error":"auto_cancel_daily_limit_reached"}}"#,
+        r#"{"id":5,"data":{"status":"ok","pod":"ready"}}"#, r#"{"id":6,"data":{"status":"ok"}}"#,
+        event_frame("balances", 1, FAKE_BALANCE),
+    ]
+    let sent: Vec<str> = [AUTH_SENT.clone(), SUB_SENT.clone(), AUTH_SENT.clone(), SUB_SENT.clone(), AUTH_SENT.clone(), SUB_SENT.clone()]
+    provide { PerpsScript(frames, sent), PerpsAccountStub, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.Tasks.Deterministic } {
+        let s = connect_perps(137, synthetic_perps()?, capacity: 1, reconnect_attempts: 1)?
+        defer s.close()
+        assert (try s.next()) is .Err(.PerpsRejected(.AutoCancelDailyLimit))
+        assert !s.connected() && s.gateway_pod().is_none()
+        assert s.dropped_events() == 0 && SocketStats.closes() == 2
+        assert s.next()? is .Some(.Reconnect) && s.gateway_pod() == .Some("ready")
+        let .Some(.Update(info, .Balance(_))) = s.next()? else { fail Error.Schema("missing balance") }
+        assert info.sequence == 1 && SocketStats.sends() == 6
+    }
+}
+
+test "perps setup retains queued notices across an interrupted manual reopening" {
+    let frames: Vec<str> = [
+        AUTH_OK.clone(), SUB_OK.clone(), event_frame("balances", 30, FAKE_BALANCE),
+        r#"{"id":4,"data":{"status":"err","error":"rejected"}}"#,
+    ]
+    let sent: Vec<str> = [AUTH_SENT.clone(), SUB_SENT.clone(), "interrupt receipts", AUTH_SENT.clone()]
+    provide { PerpsScript(frames, sent), PerpsAccountStub, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.Tasks.Deterministic } {
+        let s = connect_perps(137, synthetic_perps()?, capacity: 1, builder_fills: true)?
+        defer s.close()
+        assert !s.connected()
+        assert (try s.connect()) is .Err(.PerpsRejected(.Other))
+        assert s.next(0)? is .Some(.BuilderFillsUnavailable) && s.dropped_events() == 0
+        assert SocketStats.sends() == 4 && SocketStats.closes() == 2
+    }
+}
+
+test "perps setup bounds repeated transport failures during reauthentication" {
+    let frames: Vec<str> = [AUTH_OK.clone(), SUB_OK.clone(), "eof", "eof", "eof"]
+    let sent: Vec<str> = [AUTH_SENT.clone(), SUB_SENT.clone(), AUTH_SENT.clone(), AUTH_SENT.clone()]
+    provide { PerpsScript(frames, sent), PerpsAccountStub, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.Tasks.Deterministic } {
+        let s = connect_perps(137, synthetic_perps()?, reconnect_attempts: 2)?
+        assert (try s.next()) is .Err(.Transport("perps reconnect limit"))
+        assert !s.connected() && SocketStats.sends() == 4 && SocketStats.closes() == 3
+        s.close()
+        s.close()
+        assert SocketStats.closes() == 3
+    }
+}
+
+test "perps setup cannot wrap an exhausted JSON request id or send a duplicate" {
+    provide { PerpsScript([], []), PerpsAccountStub, std.sys.Clock.Test } {
+        let s = PerpsSession.new(137, synthetic_perps()?)?
+        defer s.close()
+        s.counter = 9007199254740990
+        assert next_request(mut s)? == 9007199254740991
+        assert (try s.connect()) is .Err(.Transport("perps request id exhausted"))
+        assert SocketStats.sends() == 0 && SocketStats.closes() == 1 && !s.connected()
+    }
+}
+
+test "perps setup merges pending and new messages within the configured capacity" (seed: u64) {
+    let capacity = 1 + seed % 7
+    let frames: Vec<str> = [
+        AUTH_OK.clone(), event_frame("balances", 10, FAKE_BALANCE), SUB_OK.clone(),
+        r#"{"id":4,"data":{"status":"ok"}}"#, event_frame("balances", 20, FAKE_BALANCE),
+        r#"{"id":5,"data":{"status":"ok"}}"#,
+    ]
+    let sent: Vec<str> = [AUTH_SENT.clone(), SUB_SENT.clone(), "interrupt receipts", AUTH_SENT.clone(), SUB_SENT.clone(), "builderFills"]
+    provide { PerpsScript(frames, sent), PerpsAccountStub, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.Tasks.Deterministic } {
+        let s = connect_perps(137, synthetic_perps()?, capacity: capacity, builder_fills: true)?
+        defer s.close()
+        assert !s.connected()
+        s.connect()?
+        assert s.connected() && SocketStats.sends() == 6 && SocketStats.closes() == 1
+        assert s.dropped_events() == 4 - std.num.min(4u64, capacity)
+        if capacity >= 4 { assert s.next(0)? is .Some(.Update(first, _)) && first.sequence == 10 }
+        if capacity >= 3 { assert s.next(0)? is .Some(.BuilderFillsUnavailable) }
+        if capacity >= 2 { assert s.next(0)? is .Some(.Update(next, _)) && next.sequence == 20 }
+        assert s.next(0)? is .Some(.Reconnect)
+        assert s.next(0)?.is_none()
+    }
+}
