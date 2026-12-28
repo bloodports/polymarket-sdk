@@ -517,6 +517,7 @@ def check_model_evidence():
         (rewards_review(), ("reward-fields",)),
         (account_review(), ("account-fields",)),
         (perps_public_review(), ("perps-fields",)),
+        (session_read_review(), ("session-fields",)),
     ):
         expected = {(key.split("/")[1], leaf) for key in keys for leaf in result_leaves(fields[key])}
         values = set()
@@ -1008,6 +1009,43 @@ def perps_owner_review():
     return reviews
 
 
+def session_read_review():
+    """Require successful filter examples, full pagination and each error contract."""
+    requests, failures = defaultdict(set), defaultdict(set)
+    for row in read_cases("session_reads"):
+        op = row["operation"]
+        if not row["requests"] or not row["expected"]:
+            fail(f"{op} missing a successful session request")
+        requests[op].update(request_paths(row["params"]))
+        failures[op].update(row["failures"])
+    if len(requests) != 23:
+        fail("Review the perpetuals account read inventory")
+    paged = set()
+    for row in read_cases("session_pages"):
+        op = row["operation"]
+        if row["expected"] in ("pagination", "invalid"):
+            failures[op].add(row["expected"])
+            continue
+        requests[op].update(request_paths(row["params"]))
+        if len(row["requests"]) > 1 and "|" in row["expected"]:
+            paged.add(op)
+            requests[op].add("cursor")
+    if paged != {op for op in requests if op.startswith("list")}:
+        fail("Every session history must continue through its cursor")
+    reviews = {}
+    for op, paths in requests.items():
+        key = "perps-session/" + op
+        expected = {"schema", "api 422"}
+        if op in ("listInternalTransfers", "listBuilderEarnings"):
+            expected.add("pagination")
+        if op == "markNotificationsRead":
+            expected.update(("invalid", "rejected"))
+        if not expected <= failures[op]:
+            fail(f"{key} missing errors {expected - failures[op]}")
+        reviews[key] = review_slots(key, {"request": paths}, failures[op])
+    return reviews
+
+
 def check_reviews():
     reviews = {**discovery_review(), **market_review(), **portfolio_review(), **rewards_review(),
                **account_review(), **cancellation_review(), **settlement_review(), **posting_review(),
@@ -1017,7 +1055,8 @@ def check_reviews():
                **plan_review(),
                **rfq_review(),
                **perps_public_review(),
-               **perps_owner_review()}
+               **perps_owner_review(),
+               **session_read_review()}
     with (ROOT / "docs/methods.csv").open() as source:
         for row in csv.DictReader(source):
             name = row["group"] + "/" + (row["typescript"] or row["python"])

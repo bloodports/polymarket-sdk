@@ -70,3 +70,34 @@ The [owner fixtures](../fixtures/owner_keys.json) reference synthetic key slots
 and the [internal transfer fixtures](../fixtures/owner_transfer.json) cover
 the TypeScript-only operation. Native tests compare typed payloads, digests,
 request bodies and non-secret session state using intercepted transports.
+
+## Private account reads
+
+Provide `PerpsReads` for account queries. Position snapshots also use
+`PerpsSnapshotReads` to POST a read-only selection for the resolved owner.
+The native `polymarket_native.ProxyReads` layer implements both. Bind the
+proxy to the intended account. Never send these headers to a public data
+host. A notification receipt changes state and requires `PerpsWrites`.
+
+| Need | Start here | Keep on continuation |
+| --- | --- | --- |
+| Collateral and risk | `fetch_balances`, `fetch_portfolio`, `fetch_stats`, `fetch_account_config`, `fetch_position_snapshots` | Read monetary values with `.text()`. A missing risk snapshot is distinct from a zero-sized position. |
+| Working orders and schedules | `fetch_open_orders`, `fetch_orders`, `fetch_auto_cancel_status`, `fetch_twaps`, `fetch_chases` | The order lookup accepts order ID, client ID, instrument and time bounds. Keep status strings you do not recognize. |
+| Fills | `list_fills(query)` | Assign `page.next` to `query.cursor`, leaving the instrument, sort and window intact. A trade ID is an unsigned integer. Use `total_fee` once. It already includes the builder fee. |
+| Transfers and funding | `list_funding_payments`, `list_deposits`, `list_withdrawals`, `list_internal_transfers` | Pass the returned continuation back unchanged. Its private overlap keys prevent duplicates at inclusive boundaries. Internal transfers recheck a single millisecond when necessary. |
+| Performance | `list_pnl_history`, `list_equity_history` | Reuse the next `PerformanceQuery`. It advances by one chart interval. |
+| Builder reports | `fetch_builder_approvals`, `list_builder_earnings`, `fetch_builder_earnings_summary` | Pin `as_of_sequence` for the first page and summary. Pass the server cursor to the next earnings call. Only the cursor goes on the wire. |
+| Missed notifications | `list_notifications`, `fetch_unread_notifications_count` | Reuse the next `NoticeQuery`. Check `skipped_unknown`, persist the durable source sequence after processing, and opt into `mark_notifications_read` by IDs or through a timestamp and ID. |
+
+Stop on `.None`, even if the last page contained items. An empty page can
+still carry a continuation. A `.Pagination` failure can mean that one
+millisecond holds too many transfers for a lossless replay. Stop and
+reconcile before advancing the checkpoint. Cursor objects belong to the
+method and SDK instance that produced them.
+
+Run `blood --frozen run discover.session_pages.main` for a credential-free
+replay through the [consumer code](../examples/discover/session_pages.blood).
+The [account cases](../fixtures/session_reads.json) include HTTP refusals,
+schema errors and exact fee calculations. The Python SDK exposes the unread
+count on the notifications page. Blood also offers the TypeScript convenience
+method.
