@@ -21,9 +21,13 @@ pub fn first_tags() -> polymarket.Collected<polymarket.Tag> needs { polymarket.H
 
 - `Search.pages(text)?` keeps results grouped by page. `Search.limit` applies to each category in each request. `pages.collect(.Some(3))?` returns up to three `Results` objects. Each has separate event, profile and tag lists. An empty category, or even an entirely empty page with `has_more`, does not end the search.
 - `user_comment_pages(user, q, order, ascending)?` counts replies and top-level comments toward the page size. `CommentQuery.pages(parent)?` counts only top-level comments for offset pagination. Both expose the same `CommentPages` traversal and collect individual comments.
-- Search stops after page 100 and offset comments stop when the next offset would exceed 200. If a final accessible page still reports `has_more`, the SDK returns that page with `limit_reached` and no usable continuation. The next call yields `.None`. A collection reports `.DepthLimit`. Narrow the query to investigate more results. This follows the TypeScript cap for search even when the pinned Python client would request another page.
+- Search stops after page 100 and offset comments stop when the next offset would exceed 200. If a final accessible page still reports `has_more`, the SDK returns that page with `limit_reached` and no usable continuation. The next call yields `.None`. A collection reports `.DepthLimit`. A narrower search can help. The comments-by-address endpoint has no date range filter to go deeper. This follows the TypeScript cap for search even when the pinned Python client would request another page.
 
 Read [collection semantics](market-data.md#collect-a-bounded-sample) before choosing an item cap. Collecting an exact boundary can trigger one more request.
+
+### Compare page traversal
+
+The [14 walk cases](../fixtures/discovery_walks.json) exercise the TypeScript public client iterator, the Python async paginator's native dataframe drain and the imported Blood library. Each replay checks the request target and count, number of items, final identifier or category sizes, and stop condition. Cases 10 and 11 reach offset 200 with a full page of comments. Case 14 returns `hasMore` on search page 100. TypeScript and Blood stop there. [Python's result](../fixtures/discovery_walks-py.txt) includes page 101. The [Gamma specification](https://docs.polymarket.com/api-reference/search/search-markets-events-and-profiles) declares an integer page, so the SDK uses the TypeScript traversal limit.
 
 ## Trace a result
 

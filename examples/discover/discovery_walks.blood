@@ -1,0 +1,93 @@
+namespace discover.discovery_walks
+
+priv service Counter { fn requests() -> u64 }
+priv layer GammaPages(op: str, first: str, repeat: u64, tail: str): polymarket.Http, Counter {
+    let calls: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn requests() -> u64 { calls.load(.SeqCst) }
+    fn get(api: polymarket.Api, path: str) -> polymarket.Response fails { polymarket.Error } {
+        let i = calls.fetch_add(1, .SeqCst)
+        let route = match op {
+            "listTags" => "/tags",
+            "listTeams" => "/teams",
+            "listSeries" => "/series",
+            "listMarketClarifications" => "/market-clarifications",
+            "listCommentsByUserAddress" => "/comments/user_address/0x1111111111111111111111111111111111111111",
+            "search" => "/public-search",
+            _ => fail .Transport("unexpected operation"),
+        }
+        let params = if op == "search" { "q=sport&limit_per_type=2&page=${i + 1}" }
+            else { "limit=2&offset=${2 * i}" }
+        if i > repeat || api != .Gamma || path != "$route?$params" { fail .Transport(path.clone()) }
+        polymarket.Response { status: 200, body: if i < repeat { first.clone() } else { tail.clone() } }
+    }
+}
+
+priv fn summary<T>(sample: polymarket.Collected<T>, label: T -> str) -> str {
+    let n = sample.items.len()
+    let last = if n == 0 { "-" } else { label(sample.items[n - 1]) }
+    let status = match sample.end {
+        .Complete => "complete", .DepthLimit => "depth", .ItemLimit => "items", .NotRequested => "skipped",
+    }
+    "$n $last $status"
+}
+priv fn walk(op: str, limit: Option<u64>) -> str needs { polymarket.Http } fails { polymarket.Error } {
+    let page = polymarket.Offset { limit: 2 }
+    match op {
+        "listTags" => {
+            let pages = polymarket.TagQuery { page }.pages()?
+            summary(pages.collect(limit)?, { row => row.id.clone() })
+        },
+        "listSeries" => {
+            let pages = polymarket.SeriesQuery { page }.pages()?
+            summary(pages.collect(limit)?, { row => row.id.clone() })
+        },
+        "listTeams" => {
+            let pages = polymarket.TeamQuery { page }.pages()?
+            summary(pages.collect(limit)?, { row => row.id.clone() })
+        },
+        "listMarketClarifications" => {
+            let pages = polymarket.ClarificationQuery { page }.pages()?
+            summary(pages.collect(limit)?, { row => "${row.id}" })
+        },
+        "listCommentsByUserAddress" => {
+            let user = polymarket.Address.parse("0x1111111111111111111111111111111111111111")?
+            let pages = polymarket.user_comment_pages(user, page)?
+            summary(pages.collect(limit)?, { row => row.id.clone() })
+        },
+        "search" => {
+            let pages = polymarket.Search { limit: 2 }.pages("sport")?
+            summary(pages.collect(limit)?, { row => "${row.events.len()}/${row.tags.len()}/${row.profiles.len()}" })
+        },
+        _ => fail .Transport("unknown operation"),
+    }
+}
+
+priv fn replay(row: std.json.DocNode) -> str fails { polymarket.Error } {
+    let op = discover.replay.read(row, "operation")?
+    let first = discover.replay.raw(row, "first")?
+    let tail = discover.replay.raw(row, "tail")?
+    let repeat = discover.replay.number(row, "repeat")?
+    let limit: Option<u64> = if discover.replay.need(row.get("limit"))?.is_null() { .None }
+        else { .Some(discover.replay.number(row, "limit")?) }
+    provide { GammaPages(op, first, repeat, tail) } {
+        let value = walk(op, limit)?
+        let out = "${Counter.requests()} $value"
+        if out != discover.replay.read(row, "out")? { fail .Schema("$op returned $out") }
+        return "$op $out"
+    }
+}
+
+pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/discovery_walks.json")?)?
+    let rows = doc.root()
+    let it = rows.elems()
+    let lines = ""
+    while it.next(rows) is .Some(row) { lines.push("${replay(row)?}\n") }
+    lines
+}
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } { std.sys.Stdio.write_out(cases()?)? }
+}
+test "discovery walks preserve grouping truncation and request counts across six endpoint families" {
+    provide { std.sys.Host } { assert !cases()?.is_empty() }
+}

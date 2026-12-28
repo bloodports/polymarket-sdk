@@ -419,6 +419,12 @@ blood --frozen run discover.gamma_queries.main > build/blood-gamma_queries.txt
 diff -u fixtures/gamma_queries-ts.txt build/ts-gamma_queries.txt
 diff -u fixtures/gamma_queries-py.txt build/py-gamma_queries.txt
 
+node scripts/discovery_walks.mjs "$ts" > build/ts-discovery_walks.txt
+"$py/.venv/bin/python" -B scripts/discovery_walks.py > build/py-discovery_walks.txt
+blood --frozen run discover.discovery_walks.main > build/blood-discovery_walks.txt
+diff -u build/ts-discovery_walks.txt build/blood-discovery_walks.txt
+diff -u fixtures/discovery_walks-py.txt build/py-discovery_walks.txt
+
 node scripts/gamma_failures.mjs "$ts" > build/ts-gamma_failures.txt
 "$py/.venv/bin/python" -B scripts/gamma_failures.py > build/py-gamma_failures.txt
 blood --frozen run discover.gamma_failures.main > build/blood-gamma_failures.txt
