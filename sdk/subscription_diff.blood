@@ -76,7 +76,8 @@ pub struct MarketBatch { pub events: Vec<MarketEvent>, pub dropped: u64 }
 pub fn parse_market_batch(raw: str) -> MarketBatch fails { Error } {
     let doc = document(raw)?
     let root = doc.root()
-    let events: Vec<MarketEvent> = []
+    let count = if root.is_array() { std.num.min(root.len(), 128) } else { 1 }
+    let events = Vec.with_capacity<MarketEvent>(count)
     let dropped: u64 = 0
     if root.is_array() {
         let it = root.elems()

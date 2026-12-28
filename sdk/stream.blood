@@ -79,8 +79,7 @@ pub struct MarketEvent {
 priv fn market_event(n: std.json.DocNode) -> MarketEvent fails { Error } {
     let name = required(n, "event_type")?
     let market = optional(n, "market")?
-    let timestamp_ms: Option<u64> = .None
-    if optional(n, "timestamp")?.is_some() { timestamp_ms = .Some(integer(n, "timestamp")?) }
+    let timestamp_ms = optional_uint(n, "timestamp")?
     let update: Update = match name {
         "book" => .Snapshot {
             asset_id: exchange_asset(n)?, bids: levels(n, "bids")?, asks: levels(n, "asks")?, sequence: sequence(n), info: snapshot_info(n)?,

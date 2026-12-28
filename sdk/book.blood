@@ -19,7 +19,7 @@ pub struct Book {
 priv fn levels(n: std.json.DocNode, key: str) -> Vec<Level> fails { Error } {
     let a = field(n, key)?
     let it = array(a)?
-    let result: Vec<Level> = []
+    let result = Vec.with_capacity<Level>(std.num.min(a.len(), 1024))
     while it.next(a) is .Some(row) {
         result.push(Level {
             price: price(nonempty_string(row, "price")?)?,
@@ -34,7 +34,7 @@ priv fn book_node(n: std.json.DocNode) -> Book fails { Error } {
     let time: Option<u64> = .None
     if optional_string(n, "timestamp")? is .Some(v) {
         if !digits(v) { fail .Schema("timestamp") }
-        time = .Some(integer(n, "timestamp")?)
+        time = .Some(std.num.parse_u64(v) catch { _ => fail .Schema("timestamp") })
     }
     let raw = if n.get("asset_id").is_some() { nonempty_string(n, "asset_id")? }
         else { nonempty_string(n, "token_id")? }

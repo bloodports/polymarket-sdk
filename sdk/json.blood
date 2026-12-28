@@ -68,7 +68,9 @@ priv fn array(n: std.json.DocNode) -> std.json.DocElems fails { Error } {
 
 priv fn collect<T>(rows: std.json.DocNode, parse: std.json.DocNode -> Result<T, Error>) -> Vec<T> fails { Error } {
     let it = array(rows)?
-    let items: Vec<T> = []
+    // The tape already knows the count. Bound speculative space for a
+    // malformed array whose first item may fail validation.
+    let items = Vec.with_capacity<T>(std.num.min(rows.len(), 128))
     while it.next(rows) is .Some(row) { items.push(parse(row)?) }
     items
 }
@@ -80,7 +82,8 @@ priv fn at(n: std.json.DocNode, index: u64) -> std.json.DocNode from { n } fails
 priv fn optional_uint(n: std.json.DocNode, key: str) -> Option<u64> fails { Error } {
     let .Some(v) = n.get(key) else { return .None }
     if v.is_null() { return .None }
-    .Some(integer(n, key)?)
+    let text = scalar(v)?
+    .Some(std.num.parse_u64(text) catch { _ => fail .Schema(key.clone()) })
 }
 priv fn boolean(n: std.json.DocNode, key: str) -> bool fails { Error } {
     let .Some(b) = flag(n, key)? else { fail .Schema(key.clone()) }
