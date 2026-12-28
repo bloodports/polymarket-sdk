@@ -1,0 +1,30 @@
+namespace polymarket
+
+test "Gamma lifecycle and reaction accessors preserve future values and absent fields" {
+    let source = document(r#"{"id":"r","reactionType":"HEART"}"#)?
+    let r = reaction(source.root())?
+    assert r.reaction_kind() == .Some(.Heart) && ReactionKind.wire(.Heart) == "HEART"
+    r.kind = .Some("LAUGH")
+    assert r.reaction_kind() is .Some(.Unknown("LAUGH"))
+    assert ReactionKind.parse("LAUGH").wire() == "LAUGH"
+    r.kind = .None
+    assert r.reaction_kind().is_none()
+    let item = ResolutionInfo {}
+    assert item.uma_state().is_none()
+    for name in ["requested", "proposed", "disputed", "resolved", "settled", "future"] {
+        item.uma_status = .Some(name.clone())
+        let .Some(status) = item.uma_state() else { fail Error.Schema("missing UMA status") }
+        assert status.wire() == name
+        if name == "future" { assert status is .Unknown("future") }
+        else { assert !(status is .Unknown(_)) }
+    }
+    let c = Clarification { id: 1 }
+    assert c.known_state().is_none()
+    c.state = .Some("retracted")
+    assert c.known_state().is_none() && c.state == .Some("retracted")
+    for value in ["queued", "pending", "success", "failed", "cancelled"] {
+        c.state = .Some(value.clone())
+        let .Some(state) = c.known_state() else { fail Error.Schema("missing clarification") }
+        assert state.wire() == value
+    }
+}

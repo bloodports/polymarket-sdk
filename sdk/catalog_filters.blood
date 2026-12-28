@@ -114,6 +114,30 @@ pub fn TeamQuery.pages(q: TeamQuery) -> CatalogPages<Team> fails { Error } {
 
 @derive(Copy, Eq)
 pub enum ClarificationState { Pending, Queued, Success, Failed, Cancelled }
+pub fn ClarificationState.parse(value: str) -> Option<ClarificationState> {
+    match value {
+        "pending" => .Some(.Pending),
+        "queued" => .Some(.Queued),
+        "success" => .Some(.Success),
+        "failed" => .Some(.Failed),
+        "cancelled" => .Some(.Cancelled),
+        _ => .None,
+    }
+}
+pub fn ClarificationState.wire(s: ClarificationState) -> str {
+    match s {
+        .Pending => "pending",
+        .Queued => "queued",
+        .Success => "success",
+        .Failed => "failed",
+        .Cancelled => "cancelled",
+    }
+}
+/// Unknown states remain available as text on the original clarification.
+pub fn Clarification.known_state(c: Clarification) -> Option<ClarificationState> {
+    if c.state is .Some(value) { return ClarificationState.parse(value) }
+    .None
+}
 pub struct ClarificationQuery {
     pub page: Offset = Offset {}, pub market_ids: Vec<str> = [], pub event_ids: Vec<str> = [],
     pub question_ids: Vec<str> = [], pub states: Vec<ClarificationState> = [],
@@ -129,12 +153,7 @@ pub fn ClarificationQuery.pages(q: ClarificationQuery) -> CatalogPages<Clarifica
     p.many("market_id", q.market_ids)
     p.many("event_id", q.event_ids)
     p.many("question_id", q.question_ids)
-    for state in q.states {
-        p.add("state", match state {
-            .Pending => "pending", .Queued => "queued", .Success => "success",
-            .Failed => "failed", .Cancelled => "cancelled",
-        })
-    }
+    for state in q.states { p.add("state", state.wire()) }
     p.flag("show_in_frontend", q.show_in_frontend)
     p.maybe("tx_hash", q.tx_hash)
     p.maybe("order", q.order)

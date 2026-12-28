@@ -1,0 +1,50 @@
+namespace polymarket
+
+@derive(Eq, Show)
+pub enum ReactionKind { Heart, Unknown(str) }
+pub fn ReactionKind.parse(value: str) -> ReactionKind {
+    match value {
+        "HEART" => .Heart,
+        _ => .Unknown(value.clone()),
+    }
+}
+pub fn ReactionKind.wire(s: ReactionKind) -> str {
+    match s {
+        .Heart => "HEART",
+        .Unknown(value) => value.clone(),
+    }
+}
+
+pub fn Reaction.reaction_kind(r: Reaction) -> Option<ReactionKind> {
+    if r.kind is .Some(value) { return .Some(ReactionKind.parse(value)) }
+    .None
+}
+
+@derive(Eq, Show)
+pub enum UmaStatus { Disputed, Proposed, Requested, Resolved, Settled, Unknown(str) }
+pub fn UmaStatus.parse(value: str) -> UmaStatus {
+    match value {
+        "disputed" => .Disputed,
+        "proposed" => .Proposed,
+        "requested" => .Requested,
+        "resolved" => .Resolved,
+        "settled" => .Settled,
+        _ => .Unknown(value.clone()),
+    }
+}
+pub fn UmaStatus.wire(s: UmaStatus) -> str {
+    match s {
+        .Disputed => "disputed",
+        .Proposed => "proposed",
+        .Requested => "requested",
+        .Resolved => "resolved",
+        .Settled => "settled",
+        .Unknown(value) => value.clone(),
+    }
+}
+
+/// The legacy UMA lifecycle is independent of the V2 market status.
+pub fn ResolutionInfo.uma_state(r: ResolutionInfo) -> Option<UmaStatus> {
+    if r.uma_status is .Some(value) { return .Some(UmaStatus.parse(value)) }
+    .None
+}
