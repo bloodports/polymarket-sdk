@@ -778,12 +778,57 @@ def wallet_review():
     return reviews
 
 
+def camel_path(path):
+    def camel(key):
+        first, *rest = key.split("_")
+        return first + "".join(word[:1].upper() + word[1:] for word in rest)
+    return ".".join(camel(k) for k in path.split("."))
+
+
+def plan_review():
+    requests, failures, results = defaultdict(set), defaultdict(set), defaultdict(set)
+    fields = json.loads((ROOT / "docs/typescript-fields.json").read_text())
+    for row in read_cases("wallet_plans"):
+        key, out = row["key"], row["expected"].split()
+        if out[-1] in ("input", "schema"):
+            failures[key].add(out[-1])
+            continue
+        plan = row["steps"][0]["response"]
+        paths = {camel_path(p) for p in request_paths(plan)}
+        if row["operation"].startswith("plan"):
+            requests[key].update(row["params"])
+            if len(out) != 18 + len(plan["operations"]) or any(len(op.split("/")) != 15 for op in out[18:]):
+                fail(f"Incomplete plan projection for {key}")
+            results[key].update(paths)
+        else:
+            if len(out) != 3 or len(out[0]) != 66 or not out[1] or len(out[2]) != 66:
+                fail(f"Missing digest, ID or hash for {key}")
+            requests[key].add("plan")
+            requests[key].update("plan." + p for p in paths)
+            results[key].add(plan.get("scope", "combo"))
+    reviews = {}
+    for op in ("planCollateralReturn", "planDirectionalSplit", "executePlan", "executeCollateralReturnPlan"):
+        key = "wallet/" + op
+        options = set()
+        if op.startswith("plan"):
+            required = result_leaves(fields[key])
+            options = read_controls(op)
+        else:
+            required = {"combo", "directional", "directional_split"}
+        missing = required - results[key]
+        if missing or "schema" not in failures[key]:
+            fail(f"{key} missing plan fields or failure checks {sorted(missing)}")
+        reviews[key] = review_slots(key, {"request": requests[key], "options": options}, failures[key])
+    return reviews
+
+
 def check_reviews():
     reviews = {**discovery_review(), **market_review(), **portfolio_review(), **rewards_review(),
                **account_review(), **cancellation_review(), **settlement_review(), **posting_review(),
                **trading_review(), **client_review(), **subscription_review(),
                **session_key_review(),
-               **wallet_review()}
+               **wallet_review(),
+               **plan_review()}
     with (ROOT / "docs/methods.csv").open() as source:
         for row in csv.DictReader(source):
             name = row["group"] + "/" + (row["typescript"] or row["python"])

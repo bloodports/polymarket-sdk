@@ -364,6 +364,14 @@
       "request": "NegativeRiskOperation",
       "result": "TransactionHandle"
     },
+    "wallet/executeCollateralReturnPlan": {
+      "request": "@execute_plan",
+      "result": "TransactionHandle"
+    },
+    "wallet/executePlan": {
+      "request": "@execute_plan",
+      "result": "TransactionHandle"
+    },
     "wallet/fetchTradingApprovalsState": {
       "request": "@fetch_trading_approvals_state",
       "result": "TradingApprovals"
@@ -379,6 +387,14 @@
     "wallet/mergePositions": {
       "request": "PositionChange",
       "result": "TransactionHandle"
+    },
+    "wallet/planCollateralReturn": {
+      "request": "@plan_collateral_return",
+      "result": "PlanReport"
+    },
+    "wallet/planDirectionalSplit": {
+      "request": "@plan_directional_split",
+      "result": "PlanReport"
     },
     "wallet/prepareConvert": {
       "request": "NegativeRiskOperation",
@@ -546,6 +562,12 @@
     },
     "@orders_scoring": {
       "orderIds": "ids"
+    },
+    "@plan_collateral_return": {
+      "scope": "directional"
+    },
+    "@plan_directional_split": {
+      "conditionId": "market"
     },
     "@portfolio_snapshot": {
       "conditionIds": "conditions"
@@ -1078,6 +1100,10 @@
     "MarketVolume": {
       "takerVolume": "value"
     },
+    "MergeSource": {
+      "originalAmount": "original",
+      "outstandingAmount": "outstanding"
+    },
     "NegativeRiskOperation": {
       "conditionId": "condition"
     },
@@ -1204,6 +1230,28 @@
       "takingAmount": "Accepted.taking",
       "tradeIds": "Accepted.trade_ids",
       "transactionsHashes": "Accepted.transaction_hashes"
+    },
+    "Plan": {
+      "planHash": "hash",
+      "routerCall": "router_calls"
+    },
+    "PlanOperation": {
+      "conditionId": "condition",
+      "positionId": "position"
+    },
+    "PlanPosition": {
+      "positionId": "id"
+    },
+    "PlanReport": {
+      "blockNumber": "block",
+      "candidatePositionIds": "candidates",
+      "chainId": "plan.chain_id",
+      "planHash": "plan.hash",
+      "positionSummary": "~",
+      "routerCall": "plan.router_calls",
+      "routerCalls": "plan.router_calls",
+      "scope": "plan.scope",
+      "wallet": "plan.wallet"
     },
     "PnlPoint": {
       "economicPnl": "economic",

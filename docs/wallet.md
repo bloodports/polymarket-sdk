@@ -35,3 +35,19 @@ These suites use synthetic signer responses, intercepted HTTP and deterministic 
 | [Relays](../fixtures/wallet_relay.json) | Deposit, Safe and proxy envelopes, target routes, nonce reconciliation, refusal and failed confirmation |
 
 The relay tests verify the SDK's serialization and state transitions with mock services. They cannot establish current on-chain deployments or the availability of any specific wallet service.
+
+## Read a plan before executing it
+
+`plan_collateral_return(w)` requests a combo plan. The optional second argument selects directional collateral return. `plan_directional_split(w, max_spend, market)` requires an owner signer, a gasless wallet, a positive maximum spend no greater than one billion pUSD and at most six fractional digits. The optional market is a directional condition. The SDK derives its event ID.
+
+Use `PlanReport` to inspect the proposed wallet, chain, net collateral movement, consumed and created positions, source merges and ordered router calls. The block number is an exact integer. The API encodes operation and position amounts in millionths and the SDK decodes them to decimals. Use `operation_kind()` for matching known variants. Review unknown kinds and truncated results before deciding whether the plan is acceptable.
+
+| Capability | Behavior |
+| --- | --- |
+| `polymarket_native.PlanQueries` | One planning request with a 120-second deadline |
+| `RetryingPlanReads(.None)` with `polymarket_native.PlanTransport`, `ReadDelay.Scoped`, `RateUpdates.Ignore` and a gateway provider | Read retries with the endpoint deadline. Use `.Some(policy)` to override the read settings. Only the two planning paths are eligible. |
+| `execute_plan` | Separate opt-in execution of the reviewed `report.plan`. Also covers the deprecated `executeCollateralReturnPlan` spelling. No automatic execution on a planning response. |
+
+Execution checks the wallet, chain, call count, zero native currency value and, for directional plans, the configured router address. **Review the destination and calldata of each call independently**, particularly the single combo call. A plan hash is an identifier supplied by the service. It does not establish that the transaction is safe.
+
+[Plan comparisons](../fixtures/wallet_plans.json) cover successful combo, directional and directional split outputs, including individual merge sources and block numbers beyond JavaScript's safe integer range. They also cover invalid budgets, malformed responses, wrong chains and mismatched wallets. Cases 60–77 of [the read policy suite](../fixtures/read_policy.json) check both POST routes against the TypeScript client's request options and cancellations.
