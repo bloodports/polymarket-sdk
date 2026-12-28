@@ -1,5 +1,6 @@
 """Read the actual native IPC stream with the pinned Python SDK's optional readers."""
 import asyncio
+import csv
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -203,7 +204,6 @@ def export(mode, models, adapter):
 
 
 def align_decimal_metrics(mode, actual, expected):
-    # This is the only normalization before the exact reader comparisons.
     # Require the Blood output to be decimal and verify every value first.
     metrics = {
         "account-current": ["rewards_max_spread"],
@@ -237,6 +237,8 @@ def align_nested_metrics(mode, actual, expected):
 
     # Permit conversions only at explicitly named leaves. First compare
     # every such value in decimal, including nulls below nested structures.
+    seen = set()
+
     def compatible(here, left, right):
         if left.equals(right):
             return
@@ -253,6 +255,7 @@ def align_nested_metrics(mode, actual, expected):
             return
         if here not in paths or not pa.types.is_decimal128(left) or not pa.types.is_float64(right):
             raise AssertionError(f"{mode}/{here} expected {right}, got {left}")
+        seen.add(here)
 
     def numbers(value, keys):
         if value is None:
@@ -268,6 +271,8 @@ def align_nested_metrics(mode, actual, expected):
     if actual.schema.metadata != expected.schema.metadata:
         raise AssertionError(f"{mode} table metadata")
     compatible("", pa.struct(actual.schema), pa.struct(expected.schema))
+    if seen != paths:
+        raise AssertionError(f"{mode} decimal alignment changed: {sorted(seen ^ paths)}")
     for path in sorted(paths):
         ours = list(numbers(actual.to_pylist(), path.split(".")))
         theirs = list(numbers(expected.to_pylist(), path.split(".")))
@@ -305,5 +310,15 @@ def check(mode, models):
 
 
 if __name__ == "__main__":
+    with (ROOT / "docs/frame-models.csv").open(newline="") as stream:
+        projections = list(csv.DictReader(stream))
+    checked = set()
     for mode, models in cases():
+        if mode in checked:
+            raise AssertionError(f"duplicate Arrow comparison: {mode}")
         check(mode, models)
+        checked.add(mode)
+    missing = {row["operation"]: row["example"] for row in projections if row["example"] not in checked}
+    if missing:
+        raise AssertionError(f"missing paginator Arrow comparisons: {missing}")
+    print(f"{len(checked)} IPC cases covering {len(projections)} paginators")

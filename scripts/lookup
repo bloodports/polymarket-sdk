@@ -50,14 +50,17 @@ def symbols():
         )
     except FileNotFoundError:
         raise SystemExit("Install the pinned Blood release first. See CONTRIBUTING.md.") from None
-    tests, public = [], defaultdict(list)
+    tests, public, models = [], defaultdict(list), set()
     for entry in json.loads(result):
-        if entry["kind"] == "test":
+        if entry["kind"] == "impl" and entry["file"].startswith("frames/") and not entry["file"].endswith("_tests.blood"):
+            if entry["sig"].startswith("impl FrameModel for "):
+                models.add(entry["sig"].removeprefix("impl FrameModel for "))
+        elif entry["kind"] == "test":
             tests.append(entry)
         elif (entry["sig"].startswith("pub ") and entry["file"].startswith(("sdk/", "native/", "frames/"))
               and not entry["file"].endswith("_tests.blood")):
             public[entry["name"]].append(entry)
-    return public, tests
+    return public, tests, models
 
 
 def declaration(index, name):
@@ -119,7 +122,40 @@ PAGE_TYPES = {
 }
 
 
-def paginators(public):
+def projections(public, models, rows):
+    """Match the exact call to the compiler's trait implementations or typed schema."""
+    result, examples = {}, set()
+    for row in rows:
+        key, mode = row["operation"], row["example"]
+        if key in result or mode in examples or not re.fullmatch(r"[a-z0-9-]+", mode):
+            raise SystemExit(f"invalid or repeated frame mapping: {key} {mode}")
+        examples.add(mode)
+        item = declaration(public, "polymarket." + row["model"])
+        name = item["name"]
+        func = declaration(public, "polymarket_frames." + row["projector"])
+        variant = row["variant"]
+        if func["needs"] or "-> arrow.RecordBatch" not in func["signature"]:
+            raise SystemExit(f"expected a pure Arrow function for {key}")
+        if row["projector"] == "to_arrow":
+            if variant or name not in models:
+                raise SystemExit(f"missing FrameModel implementation for {key}: {name}")
+            call = f'{func["name"]}<{name}>(rows, end)?'
+        else:
+            sig = re.search(r"\(rows: \[" + re.escape(name) + r"\], \w+: (\w+)", func["signature"])
+            if not sig or not variant:
+                raise SystemExit(f"wrong item or missing Arrow schema for {key}")
+            enum = declaration(public, "polymarket_frames." + sig.group(1))
+            options = "\n".join(source(enum["file"])[enum["line"] - 1:]).split("}", 1)[0].split("{", 1)[1]
+            if variant not in {v.strip() for v in options.split(",")}:
+                raise SystemExit(f"invalid Arrow schema for {key}: {variant}")
+            call = f'{func["name"]}(rows, .{variant}, end)?'
+        result[key] = {"model": item, "projector": func, "call": call, "example": mode,
+                       "variant": variant or None, "guide": "docs/frames.md"}
+    return result
+
+
+def paginators(public, models):
+    frames = projections(public, models, table("frame-models.csv"))
     result = {}
     for row in table("paginators.csv"):
         key, kind, owner, variant = (row[k] for k in ("operation", "kind", "walk", "variant"))
@@ -140,6 +176,10 @@ def paginators(public):
         ts, py = PAGE_TYPES[kind]
         result[key] = {"owner": owner_decl["name"], "kind": kind, "variant": variant or None,
                        "typescript": ts, "python": py, "methods": methods, "guide": "docs/checkpoints.md"}
+    if result.keys() != frames.keys():
+        raise SystemExit(f"paginator and Arrow mappings differ: {sorted(result.keys() ^ frames.keys())}")
+    for key, page in result.items():
+        page["projection"] = frames[key]
     return result
 
 
@@ -160,8 +200,8 @@ def compare_paginators(rows, ts, py):
 
 
 def catalog():
-    public, tests = symbols()
-    pagination = paginators(public)
+    public, tests, models = symbols()
+    pagination = paginators(public, models)
     refs, differences = cases()
     fields = json.loads((ROOT / "docs/typescript-fields.json").read_text())
     seen = set()
@@ -191,13 +231,15 @@ def catalog():
 
 def declarations(operations):
     """Include public types and methods with no upstream action counterpart."""
-    public, _ = symbols()
+    public, _, _ = symbols()
     uses, methods = defaultdict(set), defaultdict(list)
     for row in operations:
         entries = list(row["blood"])
         if row["pagination"]:
             entries.extend(row["pagination"]["methods"].values())
             uses[row["pagination"]["owner"]].add(row["id"])
+            frame = row["pagination"]["projection"]
+            entries.extend((frame["model"], frame["projector"]))
         for entry in entries:
             uses[entry["name"]].add(row["id"])
     for name in sorted(public):
@@ -281,6 +323,8 @@ def describe(row):
         for method in page["methods"].values():
             if method not in row["blood"]:
                 print(f'  {method["file"]}:{method["line"]}  {method["signature"]}')
+        frame = page["projection"]
+        print(f'  Arrow  {frame["guide"]}  {frame["call"]}  build/frames {frame["example"]}')
     t = row["test"]
     print(f'  {t["file"]}:{t["line"]}  {t["name"]}')
     if row["field_count"]:
@@ -323,7 +367,7 @@ def main():
         count = len(list(declarations(rows)))
         if args.upstreams:
             total = compare_paginators(rows, *args.upstreams)
-            print(f"{total} shared paginators verified against TypeScript and Python return types")
+            print(f"{total} shared paginators with typed Arrow projections verified against TypeScript and Python return types")
         print(f'{len(rows)} SDK mappings | {sum(r["field_count"] for r in rows)} field paths | {count} public declarations | all signatures and tests resolved')
         return
     if args.symbol:

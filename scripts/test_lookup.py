@@ -97,6 +97,32 @@ class LookupTests(unittest.TestCase):
         search, = self.find("discovery/search")
         self.assertIn("discovery_walks:14:py", search["differences"])
 
+    def test_every_paginator_resolves_a_tested_arrow_call(self):
+        frames = {r["id"]: r["pagination"]["projection"] for r in self.rows if r["pagination"]}
+        self.assertEqual(len({f["example"] for f in frames.values()}), 41)
+        for key, frame in frames.items():
+            with self.subTest(operation=key):
+                self.assertFalse(frame["projector"]["needs"])
+                self.assertEqual(frame["projector"]["fails"], ["Error"])
+                self.assertTrue(frame["model"]["name"].startswith("polymarket."))
+        self.assertEqual(frames["discovery/listEvents"]["call"],
+                         "polymarket_frames.to_arrow<polymarket.Event>(rows, end)?")
+        self.assertIn(".Directory", frames["rewards/listRewardMarkets"]["call"])
+        self.assertIn(".Python", frames["discovery/listComboMarkets"]["call"])
+        pnl, = LOOKUP["select_symbols"](self.public, "polymarket_frames.performance", exact=True)
+        self.assertEqual(pnl["operations"], ["perps-session/listEquityHistory", "perps-session/listPnlHistory"])
+
+    def test_projection_checks_reject_missing_traits_mismatched_types_and_bad_schemas(self):
+        public, _, models = LOOKUP["symbols"]()
+        rows = {r["operation"]: r for r in LOOKUP["table"]("frame-models.csv")}
+        event = rows["discovery/listEvents"]
+        equity = rows["perps-session/listEquityHistory"]
+        invalid = [[event, event], [dict(event, model="Client")],
+                   [dict(equity, model="Trade")], [dict(equity, variant="Other")]]
+        for case in invalid:
+            with self.subTest(case=case), self.assertRaises(SystemExit):
+                LOOKUP["projections"](public, models, case)
+
     def test_paginated_operations_resolve_to_their_own_walk_and_methods(self):
         rows = [r for r in self.rows if r["pagination"]]
         self.assertEqual(len(rows), 41)
