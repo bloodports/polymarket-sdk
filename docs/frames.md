@@ -8,7 +8,48 @@ Use the same pinned revision as the core SDK with package path `frames` and name
 
 Use `polymarket_frames.to_arrow<polymarket.Trade>(page.items)?` for a materialized sequence. Use `polymarket_frames.collected<polymarket.Trade>(result)?` on the result of `pages.collect(.Some(200))?` to carry its truncation metadata into the schema automatically. Both operations are pure with respect to network access. Neither accepts a paginator directly.
 
-The `FrameModel` trait supports `Book`, `Point`, `Trade`, `Position`, `Activity` and `polymarket_frames.Row`. Implement it on a local type to provide a custom projection at compile time. See the [complete consumer example](../examples/discover/custom_frame_tests.blood). Use the specialized functions below when you need extra options, such as a single book without identifying columns.
+The [projection index](frame-models.csv) covers all 41 paginators shared by the pinned TypeScript and Python clients. Look up an operation by either spelling. The command prints a Blood call and a fixture name. With `--json`, read `pagination.projection` for the item type, signature, schema choice and example.
+
+```bash
+scripts/lookup list_events --paginators --exact
+scripts/lookup listRewardMarkets --paginators --exact --json
+mkdir -p build
+blood --frozen build --dev discover.frames.main -o build/frames
+build/frames gamma-events > build/events.arrow
+```
+
+In the returned call, `rows` is the materialized sequence and `end` is a `polymarket.CollectionEnd`. Use the collector's actual end reason when available. `.Complete` is the default for a sequence you already hold. It says nothing about whether more records exist at the venue.
+
+| Data | Input to `to_arrow<T>` or `collected<T>` |
+| --- | --- |
+| Discovery | `Market`, `Event`, `Series`, `Tag`, `Team`, `Clarification`, `Results`, `Comment` |
+| Market data | `Book`, `Trade`, `Point`, `Holders`, `Holder` |
+| Portfolios and rankings | `Activity`, `Position`, `Trader`, `Builder`, `BuilderTrade`, `Winner` |
+| Combos | `ComboMarket`, `ComboActivity`, `ComboPosition`, `ComboLeg` |
+| Trading and rewards | `OpenOrder`, `WalletOrder`, `AccountTrade`, `MakerOrder`, `DailyEarning`, `MarketEarnings` |
+| Perpetuals | `Candle`, `FundingRate`, `PerpsTrade`, `BuilderEarning`, `PerpsFill`, `PerpsDeposit`, `PerpsWithdrawal`, `FundingPayment`, `InternalTransfer`, `NoticeEntry` |
+
+All names in the table are in `polymarket`. You can also use `polymarket_frames.Row` or implement `FrameModel` on a local type. See the [complete consumer example](../examples/discover/custom_frame_tests.blood). Each search result keeps its three lists together. A comment with no media and a comment with an explicitly empty media list remain distinguishable. Use the same rule for optional series collections and tag templates.
+
+### Choose the schema when one model serves multiple routes
+
+| Source | Call in `polymarket_frames` |
+| --- | --- |
+| Current rewards | `rewards(rows, .Current, end)?` |
+| One market's rewards | `rewards(rows, .Market, end)?` |
+| Reward market directory | `rewards(rows, .Directory, end)?` |
+| Perpetuals account equity | `performance(rows, .Equity, end)?` |
+| Perpetuals P&L | `performance(rows, .Pnl, end)?` |
+| Combo listings with the venue's `pending` flag | `combo_markets(rows, .Native, end)?` |
+| Combo listings using Python's columns | `combo_markets(rows, .Python, end)?` |
+
+The default `ComboMarket` implementation uses `.Native`. Public and authenticated fixture conversions run offline. An export never opens a session or signs a request. Treat private account tables as sensitive data.
+
+### Compare without rounding the original data
+
+The fixture runner reads every mapped IPC stream and checks schema, field order, values, nulls and pagination metadata against Python. Blood keeps spread, competitiveness, earning percentage, combo volume, event fee basis points and sports lines as Decimal128 where Python emits Float64. The [comparison](../scripts/compare_frames.py) first checks these specific cells against the decimal spelling of the Python values. It casts only the comparison copy for the downstream pandas and Polars checks. The IPC stream retains the original decimals. Image sizes in kilobytes are nonmonetary measurements.
+
+All-null columns use nullable UTF-8. Inspect the inferred schema when combining sparse batches. UTC timestamps must fit signed microseconds. A finer timestamp fails conversion. Opaque identifiers remain text where the upstream model declares strings. Integer columns such as numeric team IDs require a representable Int64. Account transfers preserve base units and exact fees. Keep the unprojected records for byte-for-byte replay.
 
 ## Export order books
 
