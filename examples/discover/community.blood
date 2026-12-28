@@ -20,7 +20,12 @@ priv fn comment(c: polymarket.Comment) -> str fails { polymarket.Error } {
     let p = need(c.profile)?
     "${c.id} ${need(c.body)?} ${need(p.name)?} ${need(p.positions[0].base_units)?} ${need(c.reaction_count)?}"
 }
-priv fn call(op: str, style: str) -> str needs { polymarket.Http } fails { polymarket.Error } {
+pub enum Sample {
+    Comment(polymarket.Comment), BuilderTrade(polymarket.BuilderTrade), ComboMarket(polymarket.ComboMarket),
+    ComboActivity(polymarket.ComboActivity), ComboPosition(polymarket.ComboPosition),
+}
+
+priv fn call(op: str, style: str) -> Sample needs { polymarket.Http } fails { polymarket.Error } {
     let key = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     let owner = polymarket.Address.parse("0x0000000000000000000000000000000000000001")?
     let combo = polymarket.ComboId.parse("0x03001122334455667788990011223344556677889900112233445566778899")?
@@ -30,18 +35,18 @@ priv fn call(op: str, style: str) -> str needs { polymarket.Http } fails { polym
             if style == "keyset" {
                 let page = polymarket.comments(.Event(3), limit: 2)?
                 if !page.has_more || !(page.next is .Some(.Key("next"))) { fail .Schema("keyset") }
-                return comment(page.items[0])?
+                return .Comment(page.items[0].clone())
             }
             let page = polymarket.comments(.Event(3), limit: 2, positions: true, holders_only: true)?
             if page.has_more || page.next.is_some() { fail .Schema("root count") }
-            comment(page.items[0])?
+            .Comment(page.items[0].clone())
         },
         "listCommentsByUserAddress" => {
             let page = polymarket.user_comments(owner, polymarket.Offset { limit: 2, offset: 0 }, .Some("id"), .Some(false))?
             if !page.has_more || !(page.next is .Some(.Offset(2))) { fail .Schema("user comments offset") }
-            comment(page.items[0])?
+            .Comment(page.items[0].clone())
         },
-        "fetchCommentsById" => comment(polymarket.comments_by_id(7, .Some(true))?[0])?,
+        "fetchCommentsById" => .Comment(polymarket.comments_by_key("7", .Some(true))?[0].clone()),
         "listBuilderTrades" => {
             let q = polymarket.BuilderTrades {
                 code: polymarket.BuilderCode.parse(key)?, asset_id: .Some(polymarket.AssetId.parse("1")?),
@@ -49,20 +54,17 @@ priv fn call(op: str, style: str) -> str needs { polymarket.Http } fails { polym
             }
             let page = polymarket.builder_trades(q)?
             if page.next.is_some() { fail .Schema("builder page") }
-            let t = page.items[0]
-            "${t.id} ${t.asset_id.text()} ${t.size.text()} ${t.usdc_size.text()} ${t.fee_usdc.text()} ${t.matched_at.ns / 1000000000}"
+            .BuilderTrade(page.items[0].clone())
         },
         "listComboMarkets" => {
             let page = polymarket.combo_markets(limit: .Some(1), exclude: [polymarket.ConditionId.parse(key)?])?
             if page.next != .Some("MQ") { fail .Schema("combo cursor") }
-            let m = page.items[0]
-            "${m.id} ${need(m.yes.price)?.text()} ${need(m.no.price)?.text()} ${m.volume.text()}"
+            .ComboMarket(page.items[0].clone())
         },
         "listComboActivity" => {
             let page = polymarket.combo_activity(user)?
             if page.next.is_some() { fail .Schema("combo activity cursor") }
-            let a = page.items[0]
-            "${a.id} ${a.holding.condition_id.text()} ${a.holding.position_id.text()} ${a.block} ${need(a.payout)?.text()}"
+            .ComboActivity(page.items[0].clone())
         },
         "listComboPositions" => {
             let page = polymarket.combo_positions(
@@ -70,10 +72,26 @@ priv fn call(op: str, style: str) -> str needs { polymarket.Http } fails { polym
                 updated_after_s: .Some(40), updated_before_s: .Some(60),
             )?
             if page.next.is_some() { fail .Schema("combo positions cursor") }
-            let p = page.items[0]
-            "${p.holding.condition_id.text()} ${p.holding.position_id.text()} ${p.size.text()} ${p.fees.text()} ${p.status}"
+            .ComboPosition(page.items[0].clone())
         },
         _ => fail .Invalid("unexpected operation"),
+    }
+}
+
+pub fn sample(row: std.json.DocNode, body: str) -> Sample fails { polymarket.Error } {
+    let op = read(row, "operation")?
+    let style = read(row, "page")?
+    let api = read(row, "api")?
+    let target = read(row, "target")?
+    provide { CommunityHttp(api, target, body.clone()) } { return call(op, style)? }
+}
+priv fn project(s: Sample) -> str fails { polymarket.Error } {
+    match s {
+        .Comment(c) => comment(c)?,
+        .BuilderTrade(t) => "${t.id} ${t.asset_id.text()} ${t.size.text()} ${t.usdc_size.text()} ${t.fee_usdc.text()} ${t.matched_at.ns / 1000000000}",
+        .ComboMarket(m) => "${m.id} ${need(m.yes.price)?.text()} ${need(m.no.price)?.text()} ${m.volume.text()}",
+        .ComboActivity(a) => "${a.id} ${a.holding.condition_id.text()} ${a.holding.position_id.text()} ${a.block} ${need(a.payout)?.text()}",
+        .ComboPosition(p) => "${p.holding.condition_id.text()} ${p.holding.position_id.text()} ${p.size.text()} ${p.fees.text()} ${p.status}",
     }
 }
 
@@ -85,19 +103,12 @@ pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malforme
     let lines = ""
     while it.next(rows) is .Some(row) {
         let op = read(row, "operation")?
-        let target = read(row, "target")?
-        let api = read(row, "api")?
-        let style = read(row, "page")?
         let .Some(n) = row.get("response") else { fail .Schema("response") }
         let body = std.bytes.to_str(n.raw_bytes()) catch { _ => fail .Schema("response bytes") }
-        provide { CommunityHttp(api.clone(), target.clone(), body) } {
-            let result = call(op, style)?
-            if result != read(row, "expected")? { fail .Schema("mismatched $op: $result") }
-            lines.push("$op $result\n")
-        }
-        provide { CommunityHttp(api, target, "false") } {
-            if !((try call(op, style)) is .Err(.Schema(_))) { fail .Schema("malformed response") }
-        }
+        let result = project(sample(row, body)?)?
+        if result != read(row, "expected")? { fail .Schema("mismatched $op: $result") }
+        lines.push("$op $result\n")
+        if !((try sample(row, "false")) is .Err(.Schema(_))) { fail .Schema("malformed response") }
     }
     lines
 }

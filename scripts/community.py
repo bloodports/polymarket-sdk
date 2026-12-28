@@ -3,6 +3,7 @@ from calendar import timegm
 from pathlib import Path
 import json
 import re
+import sys
 from urllib.parse import parse_qs, urlsplit
 
 from polymarket._internal.actions import builders, data, gamma, rfq
@@ -85,4 +86,8 @@ for row in json.loads(Path("fixtures/community.json").read_text()):
         pass
     else:
         raise AssertionError(f"{op} accepted malformed data")
-    print(op, fields)
+    if "--fields" in sys.argv:
+        if row["api"] in ("gamma", "rfq"):
+            print(json.dumps({"operation": op, "value": result[0].model_dump(mode="json")}))
+    else:
+        print(op, fields)
