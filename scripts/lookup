@@ -336,6 +336,76 @@ def describe(row):
         print("  Review " + ", ".join(sorted({k.rsplit(":", 1)[0] for k in row["differences"]})))
 
 
+def native_variants(row, constants, declared):
+    family = row["typescript"]
+    mappings = [pair.split("=", 1) for pair in row["aliases"].split()]
+    aliases = dict(mappings)
+    if len(aliases) != len(mappings) or not aliases.keys() <= constants.keys():
+        raise SystemExit(f"stale or duplicate member aliases for {family}")
+    for member, wire in constants.items():
+        name = member.title().replace("_", "") if member.isupper() else member
+        variants = aliases.get(member, name).split("|")
+        if not set(variants) <= declared.keys():
+            raise SystemExit(f"missing variant for {family}.{member}: {variants}")
+        yield member, wire, variants
+
+
+def value_catalog():
+    public, tests, _ = symbols()
+    models = runpy.run_path(str(ROOT / "scripts/fields"))["declarations"]()
+    data = json.loads((ROOT / "fixtures/values.json").read_text())
+    rows = table("values.csv")
+    if [r["typescript"] for r in rows] != sorted(data):
+        raise SystemExit("docs/values.csv must cover every enum family exactly once, in sorted order")
+    path = "examples/discover/value_tests.blood"
+    for row in rows:
+        family, name = row["typescript"], row["blood"]
+        owner = declaration(public, name)
+        if owner["kind"] != "enum":
+            raise SystemExit(f"expected a Blood enum for {family}")
+        encoder = declaration(public, f'{name}.{row["encoder"]}')
+        parse = f'polymarket.{name}.parse'
+        decoder = declaration(public, parse) if parse in public else None
+        at = line(path, re.compile('"' + re.escape(family) + '"'))
+        title = next(s.split('"')[1] for s in reversed(source(path)[:at]) if s.startswith('test "'))
+        test = evidence(tests, title)
+        for member, wire, variants in native_variants(row, data[family], models[name]):
+            note = None
+            if (family, member) == ("RfqSide", "No"):
+                note = "Exported constant only. RFQ legs require YES in both unified request schemas."
+            yield {
+                "typescript": family, "member": member, "wire": wire, "blood": owner, "variants": variants,
+                "encoder": encoder, "parser": decoder, "test": test, "guide": "docs/values.md", "note": note,
+            }
+
+
+def select_values(rows, term=None, exact=False):
+    if not term:
+        return rows
+    target = term.casefold()
+    found, partial = [], []
+    for row in rows:
+        ts, member = row["typescript"], row["member"]
+        name = row["blood"]["name"]
+        names = {ts, member, ts + "." + member, str(row["wire"]), name, name.split(".")[-1]}
+        for v in row["variants"]:
+            names.update((v, name + "." + v, name.split(".")[-1] + "." + v))
+        normalized = {n.casefold() for n in names}
+        if target in normalized:
+            found.append(row)
+        elif not exact and any(target in n for n in normalized):
+            partial.append(row)
+    return found or partial
+
+
+def describe_value(row):
+    owner = row["blood"]
+    variants = " | ".join(f'{owner["name"]}.{v}' for v in row["variants"])
+    print(f'{row["typescript"]}.{row["member"]} = {json.dumps(row["wire"])}  {variants}  {owner["file"]}:{owner["line"]}')
+    if row["note"]:
+        print("  " + row["note"])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("name", nargs="?", help="upstream spelling, Blood symbol, qualified ID or substring")
@@ -345,6 +415,7 @@ def main():
     parser.add_argument("--upstreams", nargs=2, type=Path, metavar=("TS", "PY"),
                         help="with --check, verify paginators against pinned client return types")
     parser.add_argument("--exact", action="store_true", help="disable substring fallback")
+    parser.add_argument("--values", action="store_true", help="find wire values, known codes and matching Blood variants")
     parser.add_argument("--symbol", action="store_true", help="search the entire public Blood surface")
     parser.add_argument("--package", choices=("polymarket", "polymarket_native", "polymarket_frames"),
                         help="filter --symbol by Blood namespace")
@@ -362,8 +433,22 @@ def main():
         parser.error("--group filters operations. Use --package with --symbol.")
     if not args.symbol and (args.package or args.kind or args.source):
         parser.error("--package, --kind and --source require --symbol")
+    if args.values and (args.symbol or args.paginators or args.group or args.needs):
+        parser.error("--values accepts --exact, --json and a name, code or wire value")
+    if args.values and not args.check:
+        matches = select_values(list(value_catalog()), args.name, args.exact)
+        if args.json:
+            print(json.dumps(matches, indent=2))
+        elif not matches:
+            parser.error("no matching wire value")
+        else:
+            for row in matches:
+                describe_value(row)
+        return
     rows = list(catalog())
     if args.check:
+        values = list(value_catalog())
+        print(f'{len(values)} values | {len({r["typescript"] for r in values})} families | all Blood variants and encoders resolved')
         count = len(list(declarations(rows)))
         if args.upstreams:
             total = compare_paginators(rows, *args.upstreams)

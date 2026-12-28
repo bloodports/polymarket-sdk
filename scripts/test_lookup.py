@@ -11,6 +11,7 @@ class LookupTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.rows = list(LOOKUP["catalog"]())
+        cls.values = list(LOOKUP["value_catalog"]())
         cls.public = list(LOOKUP["declarations"](cls.rows))
 
     def find(self, term, group=None, effect=None):
@@ -150,6 +151,40 @@ class LookupTests(unittest.TestCase):
         wallet, = self.find("listWalletOpenOrders")
         ordinary, = self.find("listOpenOrders")
         self.assertNotEqual(wallet["pagination"]["python"], ordinary["pagination"]["python"])
+
+    def test_value_references_match_native_enum_variants(self):
+        self.assertEqual(len(self.values), 506)
+        self.assertEqual(len({r["typescript"] for r in self.values}), 80)
+        for r in self.values:
+            self.assertEqual(r["blood"]["kind"], "enum")
+            self.assertEqual(r["encoder"]["kind"], "fn")
+            self.assertTrue(r["variants"])
+            self.assertTrue(r["test"]["line"])
+        for term in ("1000", "SocketCloseCode.NormalClosure", "WebSocketKnownCloseCode.NormalClosure"):
+            row, = LOOKUP["select_values"](self.values, term, True)
+            self.assertEqual(row["wire"], 1000)
+            self.assertEqual(row["parser"]["name"], "polymarket.SocketCloseCode.parse")
+        error, = LOOKUP["select_values"](self.values, "price_e6_not_positive")
+        self.assertEqual(error["variants"], ["PriceE6NotPositive"])
+        self.assertEqual(error["wire"], "PRICE_E6_NOT_POSITIVE")
+
+    def test_values_retain_aliases_and_request_limits(self):
+        def match(term):
+            return LOOKUP["select_values"](self.values, term, True)
+        alert, = match("liquidation_warning")
+        self.assertEqual(alert["variants"], ["IsolatedWarning", "CrossWarning"])
+        self.assertEqual(len(match("polymarket.PerpsNotice.Changed")), 3)
+        no, = match("RfqSide.No")
+        self.assertIn("require YES", no["note"])
+        self.assertEqual(len(match("WalletKind.Safe")), 2)
+        self.assertEqual(match("price_e6"), [])
+        self.assertTrue(LOOKUP["select_values"](self.values, "price_e6"))
+
+    def test_stale_value_aliases_fail_the_catalog_check(self):
+        row = {"typescript": "Kind", "aliases": "A=Old"}
+        for constants in ({"A": 1}, {"B": 2}):
+            with self.assertRaises(SystemExit):
+                list(LOOKUP["native_variants"](row, constants, {"New": None}))
 
     def test_unknown_method(self):
         self.assertEqual(self.find("does-not-exist"), [])
