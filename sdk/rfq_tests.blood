@@ -174,3 +174,77 @@ test "RFQ lifecycle labels preserve known and future values with textual hashes"
     assert AcceptFailure.WindowExpired.wire() == "ACCEPTANCE_WINDOW_EXPIRED"
     assert AcceptFailure.ExecutionFailed.wire() == "EXECUTION_FAILED"
 }
+
+
+priv layer RfqFailure(status: u64, reply: str): RfqRequester {
+    fn request(path: str, body: str, timeout_ms: u64) -> Response fails { Error } {
+        Response { status, body: reply.clone() }
+    }
+}
+
+test "RFQ requester distinguishes typed codes transient failures and unprintable gateway bodies" {
+    let q = quote_query()?
+    let w = demo_wallet()?
+    provide { RfqFailure(400, r#"{"error":{"code":"NEW_RULE","message":"private"}}"#) } {
+        let .Err(e) = try request_combo_quote(w, q) else { fail Error.Schema("expected rejection") }
+        assert e == Error.RfqRejected { status: 400, code: "NEW_RULE" } && e.rfq_code().is_none()
+    }
+    for status in [403u64, 429u64, 500u64, 503u64] {
+        for body in [
+            "{", "503 private", "{}", r#"{"code":false}"#, r#"{"code":""}"#,
+            r#"{"code":"mixedCase_SECRET"}"#, r#"{"code":"TOKEN_0123"}"#,
+            r#"{"code":"FUTURE_RULE\nmessage"}"#, r#"{"error":{"code":"user@example.invalid"}}"#,
+        ] {
+            provide { RfqFailure(status, body.clone()) } {
+                let result = try request_combo_quote(w, q)
+                if status == 403 {
+                    assert result is .Err(.RfqRejected { status: 403, code: "REQUEST_FAILED" })
+                } else {
+                    assert result is .Err(.AccountStatus(code)) && code == status
+                }
+            }
+        }
+    }
+    assert (try q.decode(r#"{"rfq_id":"r","status":"FAILED"}"#)) is .Err(.RfqRejected { status: 200, code: "REQUEST_FAILED" })
+    assert (try q.decode(r#"{"rfq_id":"r","status":"FUTURE"}"#)) is .Err(.Schema("RFQ quote status"))
+    assert (try q.decode(r#"{"rfq_id":"","status":"FAILED"}"#)) is .Err(.Schema("rfq_id"))
+    assert (try q.decode(r#"{"code":"rfq_outcome_unknown"}"#)) is .Err(.CommandUncertain { status: 200, .. })
+}
+
+test "RFQ identity precision cancellation and entropy checks precede any acceptance" {
+    let c = Contracts.polygon()?
+    let w = demo_wallet()?
+    let q = quote_query()?
+    let .Ready(quote) = q.decode(ready_body(.Buy, false))? else { fail Error.Schema("quote") }
+    let hex = AssetId.parse(BUILDER_A)?
+    q.legs = [hex.clone(), AssetId.parse("1")?]
+    assert (try q.payload(w)) is .Err(.Invalid("RFQ requires numeric position ids"))
+    q.legs = []
+    assert (try q.payload(w)) is .Err(.Invalid("RFQ leg count"))
+    provide { std.sys.Clock.Test, std.tasks.Tasks.Deterministic, LastLook(0), BloodKeccak, BuilderQuotes } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        provide { NoFeedJitter } {
+            assert (try accept_combo_quote(c, w, quote)) is .Err(.Signing)
+        }
+        provide { std.sys.Random.Fixed } {
+            scope {
+                std.tasks.scope_token().cancel()
+                assert (try request_combo_quote(w, q)) is .Err(.Cancelled)
+            }
+            quote.position_id = hex
+            assert (try accept_combo_quote(c, w, quote)) is .Err(.Invalid("RFQ position id"))
+            quote.quote_id = ""
+            assert (try accept_combo_quote(c, w, quote)) is .Err(.Invalid("quote id"))
+        }
+        assert RelayCount.requests() == 0
+    }
+}
+test "RFQ unknown maker status cannot advance an acceptance to execution" {
+    let .Ready(quote) = quote_query()?.decode(ready_body(.Buy, false))? else { fail Error.Schema("quote") }
+    provide { std.sys.Clock.Test, std.tasks.Tasks.Deterministic, LastLook(3), BloodKeccak, std.sys.Random.Fixed } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        let outcome = try accept_combo_quote(Contracts.polygon()?, demo_wallet()?, quote)
+        assert outcome is .Err(.Schema("unknown RFQ acceptance state"))
+        assert RelayCount.requests() == 1
+    }
+}
