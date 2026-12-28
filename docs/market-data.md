@@ -75,9 +75,9 @@ Numbers refer to one-based rows in each fixture. The sample column uses **D** fo
 | `fetchTokenReferences` | D 11 | 36–38 | 21–22, 152–154, 179–183 | Condition selector or normalized decimal tokens, structural IDs and final prices. |
 | `listMarketHolders` | D 8 | 14–16, 62 | 15–16, 144–146 | Minimum balance, PnL limits, profiles and multi-market pages. |
 | `listPriceHistory` | D 10 | 41–60 | 19–20, 149–151 | Recent intervals, bounded and open ranges, one-point as-of reads, clock and buckets. |
-| `listTrades` | D 1 | 1–5, 63–64 | 1–2, 120–124, 186–187, 213–214, 239–264 | User or market inputs, events, side, minimum cash or tokens, cursor preservation. |
+| `listTrades` | D 1 | 1–5, 63–64 | 1–2, 120–124, 186–187, 213–214, 239–267 | User or market inputs, events, side, minimum cash or tokens, cursor preservation. |
 | `listActivity` | D 2 | 6–7 | 3–4, 125–127, 188–189, 215–216 | All 18 known kinds, combo and directional IDs, tip sides and evolving variants. |
-| `listPositions` | D 3 | 8–13, 61 | 5–6, 128–131, 190, 217–218 | Eligibility, filters, instrument details, status and exact PnL splits. |
+| `listPositions` | D 3 | 8–13, 61 | 5–6, 128–131, 190, 217–218, 268–270 | Eligibility, filters, instrument details, status and exact PnL splits. |
 | `fetchPortfolioValue` | D 4 | 29 | 7–8, 132–134 | Wallet and multiple canonical conditions. |
 | `fetchUserStats` | D 7 | 27 | 13–14, 141–143 | Join date, wins, views, volumes and lifetime PnL. |
 | `fetchUserVolume` | D 6 | 28 | 11–12, 138–140 | Full history and explicit epoch windows. |
@@ -104,6 +104,9 @@ The Data API describes the `user` filter in terms of the proxy wallet. For trade
 - [Cases 186–212](../fixtures/market_failures.json) exercise mixed-wallet pages, [combo records](../fixtures/community.json), malformed leg metadata and future activity kinds. Preserve unfamiliar status strings for inspection. Only a redemption carries a typed payout.
 - Cases 213–238 cover terminal pages, different valid cursors, empty collections and optional replies. These comparisons use the full SDK result, independently of the single-row examples.
 - Cases 239–264 check the [Data API pagination schema](https://data-api.polymarket.com/v2/openapi.json). Both `limit` and `offset` must be integers from 0 through 2,147,483,647. They describe the page and never determine the next request. A nonempty `next_cursor` must accompany `has_more: true`. A contradictory cursor raises `.Pagination`. Avoid retrying a broken cursor in a tight loop.
+- Cases 265–270 exercise single-condition trade and position filters. Both pinned clients accept a page with rows outside that filter. Blood returns `.Schema("unexpected condition")` before moving the cursor. The [resumption tests](../examples/discover/market_paging_tests.blood) cover multi-market queries with both cursor formats, including activity records with a typed condition.
+
+Condition comparison ignores hexadecimal letter case. A supported 31-byte market ID matches its 32-byte encoding with a final zero byte. Combo activity uses its own condition rules. An event can cover several markets, so an event filter cannot verify membership by itself. Cash, directional event summaries and opaque activity variants have no typed condition to verify.
 
 [The resume test](../examples/discover/market_paging_tests.blood) reuses a cursor after a mismatched second row. It checks both [checkpoint formats](checkpoints.md), accepts case normalization and stops after the corrected terminal page.
 

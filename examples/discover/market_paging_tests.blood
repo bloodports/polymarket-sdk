@@ -82,18 +82,84 @@ priv fn verify_user_resume(rows: WalletRows, format: polymarket.CursorFormat) fa
     }
 }
 
+priv fn page_rows() -> WalletRows needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let data = discover.replay.parse(std.sys.Fs.read_text("fixtures/data.json")?)?
+    let community = discover.replay.parse(std.sys.Fs.read_text("fixtures/community.json")?)?
+    WalletRows {
+        trades: wallet_row(data.root(), "listTrades")?,
+        positions: wallet_row(data.root(), "listPositions")?,
+        activity: wallet_row(data.root(), "listActivity")?,
+        holdings: wallet_row(community.root(), "listComboPositions")?,
+        events: wallet_row(community.root(), "listComboActivity")?,
+    }
+}
+
 test "resumed user pages reject a second wallet without consuming the cursor" {
     provide { std.sys.Host } {
-        let data = discover.replay.parse(std.sys.Fs.read_text("fixtures/data.json")?)?
-        let community = discover.replay.parse(std.sys.Fs.read_text("fixtures/community.json")?)?
-        let rows = WalletRows {
-            trades: wallet_row(data.root(), "listTrades")?,
-            positions: wallet_row(data.root(), "listPositions")?,
-            activity: wallet_row(data.root(), "listActivity")?,
-            holdings: wallet_row(community.root(), "listComboPositions")?,
-            events: wallet_row(community.root(), "listComboActivity")?,
-        }
+        let rows = page_rows()?
         verify_user_resume(rows, .TypeScript)?
         verify_user_resume(rows, .Python)?
+    }
+}
+
+priv const FIRST: str = "0x3333333333333333333333333333333333333333333333333333333333333333"
+priv const SECOND: str = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+priv const OUTSIDE: str = "0x4444444444444444444444444444444444444444444444444444444444444444"
+priv layer ConditionPage(rows: WalletRows, mixed: bool): polymarket.Http {
+    fn get(api: polymarket.Api, path: str) -> polymarket.Response fails { polymarket.Error } {
+        let u = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        let filters = "user=$u&condition=$SECOND%2C$FIRST"
+        let page = "limit=100&cursor=key%2B"
+        if api != .Data { fail .Transport("wrong endpoint") }
+        let row = if path == "/v2/trades?$filters&$page" {
+            rows.trades.clone()
+        } else if path == "/v2/positions?$filters&$page" {
+            rows.positions.clone()
+        } else if path == "/v2/activity?$filters&exclude_deposits_withdrawals=false&$page" {
+            rows.activity.clone()
+        } else { fail .Transport("unexpected market filters") }
+        let other = if mixed { OUTSIDE.clone() } else { "0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" }
+        let second = std.text.replace(row, FIRST, other)
+        polymarket.Response {
+            status: 200,
+            body: "{\"data\":[$row,$second],\"pagination\":{\"limit\":100,\"offset\":0,\"has_more\":false,\"next_cursor\":null}}",
+        }
+    }
+}
+
+priv fn verify_condition_resume(rows: WalletRows, format: polymarket.CursorFormat) fails { polymarket.Error } {
+    let user = polymarket.Address.parse("0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")?
+    let first = polymarket.ConditionId.parse(FIRST)?
+    let second = polymarket.ConditionId.parse(SECOND)?
+    let filter = polymarket.DataFilter {
+        conditions: [second, first.clone(), first], page: polymarket.Paging { cursor: .Some("key+") },
+    }
+    let a = polymarket.TradeQuery { user: .Some(user.clone()), filter: filter.clone() }.pages()?
+    let b = polymarket.ActivityQuery { user: user.clone(), filter: filter.clone() }.pages()?
+    let c = polymarket.PositionQuery { user: .Some(user), filter }.pages()?
+    let trades = a.resume(discover.replay.need(a.checkpoint(format)?)?, format)?
+    let activity = b.resume(discover.replay.need(b.checkpoint(format)?)?, format)?
+    let positions = c.resume(discover.replay.need(c.checkpoint(format)?)?, format)?
+    provide { ConditionPage(rows.clone(), true) } {
+        assert (try trades.next()) is .Err(.Schema("unexpected condition"))
+        assert (try activity.next()) is .Err(.Schema("unexpected condition"))
+        assert (try positions.next()) is .Err(.Schema("unexpected condition"))
+        assert (try a.collect(.Some(1))) is .Err(.Schema("unexpected condition"))
+    }
+    assert trades.checkpoint()? == .Some("key+") && activity.checkpoint()? == .Some("key+")
+    assert positions.checkpoint()? == .Some("key+")
+    provide { ConditionPage(rows.clone(), false) } {
+        assert trades.next()? is .Some(x) && x.items.len() == 2
+        assert activity.next()? is .Some(x) && x.items.len() == 2
+        assert positions.next()? is .Some(x) && x.items.len() == 2
+        assert trades.next()?.is_none() && activity.next()?.is_none() && positions.next()?.is_none()
+    }
+}
+
+test "resumed market pages check both the wallet and every returned condition" {
+    provide { std.sys.Host } {
+        let rows = page_rows()?
+        verify_condition_resume(rows, .TypeScript)?
+        verify_condition_resume(rows, .Python)?
     }
 }

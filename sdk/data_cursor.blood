@@ -51,21 +51,21 @@ pub fn TradePages.checkpoint(p: TradePages, format: CursorFormat = .TypeScript) 
     saved_data(p.pager, .Trades, format)?
 }
 pub fn TradePages.resume(p: TradePages, raw: str, format: CursorFormat = .TypeScript) -> TradePages fails { Error } {
-    TradePages { user: p.user.clone(), pager: resumed_data(p.pager, .Trades, format, raw)? }
+    TradePages { selected: p.selected.clone(), pager: resumed_data(p.pager, .Trades, format, raw)? }
 }
 
 pub fn ActivityPages.checkpoint(p: ActivityPages, format: CursorFormat = .TypeScript) -> Option<str> fails { Error } {
     saved_data(p.pager, .Activity, format)?
 }
 pub fn ActivityPages.resume(p: ActivityPages, raw: str, format: CursorFormat = .TypeScript) -> ActivityPages fails { Error } {
-    ActivityPages { user: p.user.clone(), pager: resumed_data(p.pager, .Activity, format, raw)? }
+    ActivityPages { selected: p.selected.clone(), pager: resumed_data(p.pager, .Activity, format, raw)? }
 }
 
 pub fn PositionPages.checkpoint(p: PositionPages, format: CursorFormat = .TypeScript) -> Option<str> fails { Error } {
     saved_data(p.pager, .Positions, format)?
 }
 pub fn PositionPages.resume(p: PositionPages, raw: str, format: CursorFormat = .TypeScript) -> PositionPages fails { Error } {
-    PositionPages { user: p.user.clone(), pager: resumed_data(p.pager, .Positions, format, raw)? }
+    PositionPages { selected: p.selected.clone(), pager: resumed_data(p.pager, .Positions, format, raw)? }
 }
 
 pub fn HolderPages.checkpoint(p: HolderPages, format: CursorFormat = .TypeScript) -> Option<str> fails { Error } {

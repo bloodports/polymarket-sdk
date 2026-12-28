@@ -76,11 +76,11 @@ pub struct Trade {
     pub market: MarketSummary,
     pub profile: DataProfile,
 }
-priv fn trade(n: std.json.DocNode, user: Option<Address> = .None) -> Trade fails { Error } {
+priv fn trade(n: std.json.DocNode, selected: DataScope = DataScope {}) -> Trade fails { Error } {
     Trade {
-        wallet: wallet(n, user)?,
+        wallet: wallet(n, selected.user)?,
         asset_id: asset(required(n, "token_id")?)?,
-        condition_id: condition(required(n, "condition_id")?)?,
+        condition_id: scoped_condition(selected, n)?,
         side: trade_side(required(n, "side")?),
         size: amount(required(n, "size")?)?,
         price: price(required(n, "price")?)?,
@@ -158,11 +158,11 @@ pub struct Position {
     pub profile_image: Option<str>,
     pub verified: bool,
 }
-priv fn position(n: std.json.DocNode, user: Option<Address> = .None) -> Position fails { Error } {
+priv fn position(n: std.json.DocNode, selected: DataScope = DataScope {}) -> Position fails { Error } {
     Position {
-        wallet: wallet(n, user)?,
+        wallet: wallet(n, selected.user)?,
         asset_id: asset(required(n, "token_id")?)?,
-        condition_id: condition(required(n, "condition_id")?)?,
+        condition_id: scoped_condition(selected, n)?,
         status: required(n, "status")?,
         size: amount(required(n, "current_size")?)?,
         average_price: price(required(n, "avg_price")?)?,

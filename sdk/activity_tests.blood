@@ -1,9 +1,9 @@
 namespace polymarket
 
-priv fn activity_case(kind: str, extra: str) -> Activity fails { Error } {
+priv fn activity_case(kind: str, extra: str, selected: DataScope = DataScope {}) -> Activity fails { Error } {
     let body = "{\"proxy_wallet\":\"$QUERY_WALLET\",\"transaction_hash\":\"$QUERY_PADDED\",\"timestamp\":7,\"size\":\"1.0\",\"usdc_size\":\"2.10\",\"type\":\"$kind\"$extra}"
     let doc = document(body)?
-    activity(doc.root())?
+    activity(doc.root(), selected)?
 }
 
 test "activity variants enforce trade, redemption, tip and directional fields" {
@@ -32,4 +32,33 @@ test "cash flow and opaque activity records do not invent market ids" {
     let future = activity_case("FUTURE", r#","new_field":"opaque""#)?
     let .Unknown { raw_json } = future.details else { fail Error.Schema("unknown") }
     assert raw_json.contains("opaque")
+}
+
+test "condition guards preserve valid market aliases and typed combo activity only" {
+    let short = DataScope { conditions: [QUERY_SHORT.clone()] }
+    let padded = DataScope { conditions: [QUERY_PADDED.clone()] }
+    let outcome = "${QUERY_SHORT}01"
+    let bad = DataScope { conditions: [outcome.clone()] }
+    let market = r#","title":"Test","slug":"test","event_slug":"event""#
+    let full = ",\"condition_id\":\"$QUERY_PADDED\""
+    let brief = ",\"condition_id\":\"$QUERY_SHORT\""
+    let wrong = ",\"condition_id\":\"$outcome\""
+    assert activity_case("THRESHOLD_COMPOSE", full, short)?.details is .Threshold { .. }
+    assert activity_case("MERGE", "$market$brief", padded)?.details is .Market { combo: false, .. }
+    assert (try activity_case("MERGE", "$market$brief", bad)) is .Err(.Schema("unexpected condition"))
+    assert (try activity_case("MERGE", "$market$wrong", short)) is .Err(.Schema("unexpected condition"))
+    assert (try activity_case("MERGE", "$market$full", bad)) is .Err(.Schema("unexpected condition"))
+    let combo = "0x03000000000000000000000000000000000000000000000000000000000000"
+    let redemption = ",\"condition_id\":\"$combo\",\"is_combo\":true"
+    let selected = DataScope { conditions: ["${combo}01"] }
+    assert activity_case("REDEEM", redemption, selected)?.details is .Market { combo: true, .. }
+    assert (try activity_case("REDEEM", redemption, short)) is .Err(.Schema("unexpected condition"))
+    assert (try activity_case("MERGE", "$market,\"condition_id\":\"$combo\"", selected)) is .Err(.Schema("unexpected condition"))
+    let unsupported = DataScope { conditions: ["${combo}00"] }
+    assert (try activity_case("MERGE", "$market,\"condition_id\":\"$combo\"", unsupported)) is .Err(.Schema("unexpected condition"))
+    // Cash, unknown records and directional event summaries have no
+    // comparable market key. Never infer one from the raw payload.
+    assert activity_case("DEPOSIT", "", padded)?.details is .Cash(_)
+    assert activity_case("FUTURE", wrong, padded)?.details is .Unknown { .. }
+    assert activity_case("DIRECTIONAL_MERGE", ",\"condition_id\":\"$DIR_EVENT\"", padded)?.details is .Directional { .. }
 }

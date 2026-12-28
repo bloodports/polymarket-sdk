@@ -126,7 +126,44 @@ pub struct DataFilter {
     pub window: DataWindow = .Default,
     pub page: Paging = Paging {},
 }
-priv fn DataFilter.query(f: DataFilter, user: Option<Address>, positions: bool) -> Query fails { Error } {
+
+// Keep exactly the bounded set of distinct selectors sent on the wire.
+// Event filters can span many conditions and cannot validate a row this way.
+priv struct DataScope {
+    user: Option<Address> = .None,
+    conditions: Vec<str> = [],
+}
+priv fn same_row_condition(actual: ConditionId, expected: str, combo: bool) -> bool {
+    if std.text.eq_ignore_ascii_case(actual.value, expected) { return true }
+    // Only a typed combo row admits an outcome byte of 01. Its decoder
+    // has already normalized the condition to the canonical 31 bytes.
+    if combo {
+        if (try ComboId.parse(expected)) is .Ok(id) { return id.value == actual.value }
+        return false
+    }
+    if actual.value.len() == expected.len() { return false }
+    let short = if actual.value.len() == 64 { actual.value.clone() } else { expected.clone() }
+    let long = if actual.value.len() == 66 { actual.value.clone() } else { expected.clone() }
+    if !long.ends_with("00") { return false }
+    let id = ConditionId { value: short }
+    if (try id.canonical_market()) is .Ok(canonical) {
+        return std.text.eq_ignore_ascii_case(canonical.value, long)
+    }
+    false
+}
+priv fn check_data_condition(q: DataScope, actual: ConditionId, combo: bool = false) fails { Error } {
+    if q.conditions.is_empty() { return }
+    for expected in q.conditions {
+        if same_row_condition(actual, expected, combo) { return }
+    }
+    fail .Schema("unexpected condition")
+}
+priv fn scoped_condition(q: DataScope, row: std.json.DocNode) -> ConditionId fails { Error } {
+    let actual = condition(required(row, "condition_id")?)?
+    check_data_condition(q, actual)?
+    actual
+}
+priv fn DataFilter.query(f: DataFilter, user: Option<Address>, positions: bool) -> (Query, DataScope) fails { Error } {
     if !f.conditions.is_empty() && !f.event_ids.is_empty() { fail .Invalid("choose conditions or events") }
     let ids = condition_list(f.conditions, positions)?
     if positions && user.is_none() && ids.len() != 1 { fail .Invalid("positions require a user or one condition") }
@@ -134,7 +171,7 @@ priv fn DataFilter.query(f: DataFilter, user: Option<Address>, positions: bool) 
     if user is .Some(address) { p.add("user", address.text()) }
     p.csv("condition", ids)
     p.csv("event_id", data_events(f.event_ids)?)
-    p
+    (p, DataScope { user: user.clone(), conditions: ids })
 }
 priv fn Query.minimum(mut p: Query, basis: Option<FilterBasis>, amount: Option<Decimal>) {
     if basis is .Some(kind) { p.add("filter_type", kind.wire()) }
@@ -146,22 +183,22 @@ pub struct TradeQuery {
     pub side: Option<Side> = .None, pub filter: DataFilter = DataFilter {},
     pub basis: Option<FilterBasis> = .None, pub minimum: Option<Decimal> = .None,
 }
-pub struct TradePages { priv pager: DataPager, priv user: Option<Address> }
+pub struct TradePages { priv pager: DataPager, priv selected: DataScope }
 pub fn TradePages.next(mut pages: TradePages) -> Option<Page<Trade>> needs { Http } fails { Error } {
-    let user = pages.user.clone()
-    next_data_page(mut pages.pager, { row => try trade(row, user) })?
+    let selected = pages.selected.clone()
+    next_data_page(mut pages.pager, { row => try trade(row, selected) })?
 }
 pub fn TradeQuery.fetch(q: TradeQuery) -> Page<Trade> needs { Http } fails { Error } {
     let pages = q.pages()?
     first_data_page(move pages.next()?)?
 }
 pub fn TradeQuery.pages(q: TradeQuery) -> TradePages fails { Error } {
-    let p = q.filter.query(q.user, false)?
+    let (p, selected) = q.filter.query(q.user, false)?
     p.flag("taker_only", q.taker_only)
     p.minimum(q.basis, q.minimum)
     if q.side is .Some(side) { p.add("side", side.wire()) }
     p.window(q.filter.window)?
-    TradePages { user: q.user.clone(), pager: data_pager("/v2/trades${p.suffix()}", q.filter.page)? }
+    TradePages { selected, pager: data_pager("/v2/trades${p.suffix()}", q.filter.page)? }
 }
 
 pub struct ActivityQuery {
@@ -169,17 +206,17 @@ pub struct ActivityQuery {
     pub side: Option<Side> = .None, pub direction: Option<Direction> = .None,
     pub filter: DataFilter = DataFilter {},
 }
-pub struct ActivityPages { priv pager: DataPager, priv user: Address }
+pub struct ActivityPages { priv pager: DataPager, priv selected: DataScope }
 pub fn ActivityPages.next(mut pages: ActivityPages) -> Option<Page<Activity>> needs { Http } fails { Error } {
-    let user: Option<Address> = .Some(pages.user.clone())
-    next_data_page(mut pages.pager, { row => try activity(row, user) })?
+    let selected = pages.selected.clone()
+    next_data_page(mut pages.pager, { row => try activity(row, selected) })?
 }
 pub fn ActivityQuery.fetch(q: ActivityQuery) -> Page<Activity> needs { Http } fails { Error } {
     let pages = q.pages()?
     first_data_page(move pages.next()?)?
 }
 pub fn ActivityQuery.pages(q: ActivityQuery) -> ActivityPages fails { Error } {
-    let p = q.filter.query(.Some(q.user.clone()), false)?
+    let (p, selected) = q.filter.query(.Some(q.user.clone()), false)?
     let kinds: Vec<str> = []
     for kind in q.types { kinds.push(kind.wire()) }
     p.csv("type", kinds)
@@ -187,7 +224,7 @@ pub fn ActivityQuery.pages(q: ActivityQuery) -> ActivityPages fails { Error } {
     if q.direction is .Some(d) { p.add("sort_direction", d.wire()) }
     p.window(q.filter.window)?
     p.add("exclude_deposits_withdrawals", "false")
-    ActivityPages { user: q.user.clone(), pager: data_pager("/v2/activity${p.suffix()}", q.filter.page)? }
+    ActivityPages { selected, pager: data_pager("/v2/activity${p.suffix()}", q.filter.page)? }
 }
 
 pub struct PositionQuery {
@@ -207,17 +244,17 @@ priv fn position_title(s: str) -> Option<str> fails { Error } {
     }
     .Some(s.clone())
 }
-pub struct PositionPages { priv pager: DataPager, priv user: Option<Address> }
+pub struct PositionPages { priv pager: DataPager, priv selected: DataScope }
 pub fn PositionPages.next(mut pages: PositionPages) -> Option<Page<Position>> needs { Http } fails { Error } {
-    let user = pages.user.clone()
-    next_data_page(mut pages.pager, { row => try position(row, user) })?
+    let selected = pages.selected.clone()
+    next_data_page(mut pages.pager, { row => try position(row, selected) })?
 }
 pub fn PositionQuery.fetch(q: PositionQuery) -> Page<Position> needs { Http } fails { Error } {
     let pages = q.pages()?
     first_data_page(move pages.next()?)?
 }
 pub fn PositionQuery.pages(q: PositionQuery) -> PositionPages fails { Error } {
-    let p = q.filter.query(q.user, true)?
+    let (p, selected) = q.filter.query(q.user, true)?
     if q.status is .Some(s) {
         if s == .Closed && q.include_archived == .Some(true) { fail .Invalid("closed and include_archived") }
         if s == .RedeemableLost && q.user.is_none() { fail .Invalid("redeemable lost requires user") }
@@ -229,7 +266,7 @@ pub fn PositionQuery.pages(q: PositionQuery) -> PositionPages fails { Error } {
     if q.sort is .Some(s) { p.add("sort_by", s.wire()) }
     if q.direction is .Some(d) { p.add("sort_direction", d.wire()) }
     p.window(q.filter.window)?
-    PositionPages { user: q.user.clone(), pager: data_pager("/v2/positions${p.suffix()}", q.filter.page)? }
+    PositionPages { selected, pager: data_pager("/v2/positions${p.suffix()}", q.filter.page)? }
 }
 
 pub struct HolderQuery {
