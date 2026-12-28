@@ -13,7 +13,7 @@ import tarfile
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-REVISION = "427981f4d5a53da52eaa1f70b75170bd23c2de46"
+REVISION = "5e39bf1df33b6f948a10ad29dc8060682bf0233d"
 
 
 def inputs():
@@ -80,7 +80,7 @@ def instrument(dest, spans):
 
 def run_tests(dest):
     with tempfile.TemporaryFile() as log:
-        proc = subprocess.run(["blood", "--frozen", "test", "--engine", "native", "--show-output"],
+        proc = subprocess.run(["blood", "--frozen", "test", "--show-output"],
                               cwd=dest, env={**os.environ, "BLOOD_NO_VERDICT_CACHE": "1"},
                               stdout=log, stderr=subprocess.STDOUT)
         log.seek(0)
@@ -126,11 +126,11 @@ def build_scanner(checkout, work):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("compiler", type=Path, help="Blood Git repository containing the v0.0.25 commit")
+    parser.add_argument("compiler", type=Path, help="Blood Git repository containing the v0.0.26 commit")
     args = parser.parse_args()
     version = subprocess.check_output(["blood", "--version"], text=True).strip()
-    if not version.startswith("blood 0.0.25 "):
-        raise SystemExit("Install Blood 0.0.25 first")
+    if not version.startswith("blood 0.0.26 "):
+        raise SystemExit("Install Blood 0.0.26 first")
     with tempfile.TemporaryDirectory(prefix="statements-", dir=ROOT.parent) as temp:
         work = Path(temp)
         scanner = build_scanner(args.compiler.resolve(), work)

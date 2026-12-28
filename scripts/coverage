@@ -70,7 +70,7 @@ with tempfile.TemporaryDirectory(prefix="coverage-", dir=ROOT.parent) as tmp:
     if actual != expected:
         raise SystemExit(f"Uninstrumented or extra functions: {expected - actual} / {actual - expected}")
     with tempfile.TemporaryFile() as log:
-        proc = subprocess.run(["blood", "--frozen", "test", "--engine", "native", "--show-output"],
+        proc = subprocess.run(["blood", "--frozen", "test", "--show-output"],
                               cwd=root, env={**os.environ, "BLOOD_NO_VERDICT_CACHE": "1"},
                               stdout=log, stderr=subprocess.STDOUT)
         log.seek(0)

@@ -4,7 +4,7 @@ Start with one observable behavior. Pick a row in [the operation inventory](docs
 
 ## Set up the compiler once
 
-Use Linux x86-64, Linux arm64 or macOS arm64 with a native C toolchain, Bash, Git, curl, tar, shasum and Python 3. Blood **0.0.25** is pinned in the workspace. The installer checks the official archive against the platform digest before extraction. It takes an unused destination.
+Use Linux x86-64, Linux arm64 or macOS arm64 with a native C toolchain, Bash, Git, curl, tar, shasum and Python 3. Blood **0.0.26** is pinned in the workspace. The installer checks the official archive against the platform digest before extraction. It takes an unused destination.
 
 ```bash
 toolchain="$(mktemp -d)/blood"
@@ -48,15 +48,13 @@ For statement and explicit branch coverage, see [coverage instrumentation and re
 
 ## Check a release build or sanitizer
 
-The optional [runtime check](scripts/check-runtime) uses `blood --frozen --json test --list` to partition the suite. Blood requires the VM for simulated fibers. The runner executes those tests on the VM and applies the selected mode to every native test. It checks the full list of names, environment and actual uncached verdicts. Any failure, refusal or omitted case fails the check. It requires the development dependencies above. The sanitizer modes also need matching Clang compiler-rt libraries for the target.
+The optional [runtime check](scripts/check-runtime) compares the names from `blood --frozen --json test --list` with an uncached default run. Since Blood 0.0.26 the listing omits engine choices. The actual execution identifies simulations that need the VM. Each requested mode runs those tests on the VM and the remaining tests on the native engine. The check fails on skipped, refused, cached, missing or duplicate results, a changed workspace or an unexpected engine or sanitizer.
 
 ```bash
-scripts/check-runtime release
-scripts/check-runtime asan
-scripts/check-runtime ubsan
+scripts/check-runtime release asan ubsan
 ```
 
-These modes are intended for local validation. Sanitizers cover the generated native code and runtime. They do not instrument interpreted test bodies or establish the safety of host signers, TLS or cryptography. Use unsanitized release builds for performance measurements.
+Use one mode to run it alone. The combined command shares the initial run. Blood's UBSan option checks C and Objective-C. The sanitizers leave interpreted test bodies outside their coverage. They cannot establish the safety of host signers, TLS or cryptography. Run benchmarks on an unsanitized release build.
 
 ## Replay a fixture
 

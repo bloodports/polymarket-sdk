@@ -9,7 +9,7 @@ priv fn epoch(value: u64, factor: u64) -> i64 fails { Error } {
 }
 priv fn utc_column(values: [Option<i64>]) -> arrow.Array fails { Error } {
     let present = false
-    let timestamps = arrow.Int64Builder.with_capacity(values.len())
+    let timestamps = arrow.PrimitiveBuilder.with_capacity<i64>(values.len())
     for v in values {
         if v.is_some() { present = true }
         timestamps.append_option(v)

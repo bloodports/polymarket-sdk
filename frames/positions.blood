@@ -59,7 +59,7 @@ priv fn metadata_column(rows: [polymarket.Position]) -> arrow.Array fails { Erro
 }
 
 priv fn end_dates(rows: [polymarket.Position]) -> arrow.Array fails { Error } {
-    let dates = arrow.Int32Builder.new()
+    let dates = arrow.PrimitiveBuilder.new<i32>()
     let present = false
     for row in rows {
         if row.end_date is .Some(s) && !s.is_empty() && s != "1970-01-01" {

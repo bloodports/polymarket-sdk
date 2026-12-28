@@ -9,7 +9,7 @@
 
 A native [Blood](https://github.com/anomalyco/blood) library for reading Polymarket markets, following order books and testing account workflows. Decimal quantities stay exact, network access is explicit, and the same public functions work with a live client or an offline fixture.
 
-**Pre-alpha · Blood 0.0.25 · MIT · unofficial**
+**Pre-alpha · Blood 0.0.26 · MIT · unofficial**
 Blood's TLS and crypto libraries are unaudited. Keep signing keys outside this library. Use synthetic account data for development and never use this build with funds. [Security policy](SECURITY.md)
 
 [Find an operation](docs/methods.csv) · [Compatibility and upstream pins](docs/parity.md) · [Agent guide](AGENTS.md) · [Local CI](CONTRIBUTING.md)

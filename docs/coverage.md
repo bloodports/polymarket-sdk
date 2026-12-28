@@ -10,14 +10,14 @@ The negative cases cover leaked groups, pools and readers, double close, consumi
 
 ## Inspect missed paths
 
-Blood 0.0.25 has no built-in source coverage command. For a more detailed local run, use Python 3.12 or newer and a sibling checkout containing Blood's official release. Dependency setup is described in [CONTRIBUTING](../CONTRIBUTING.md).
+Blood 0.0.26 has no built-in source coverage command. For a more detailed local run, use Python 3.12 or newer and a sibling checkout containing Blood's official release. Dependency setup is described in [CONTRIBUTING](../CONTRIBUTING.md).
 
 ```bash
-git clone --branch v0.0.25 --depth=1 https://github.com/anomalyco/blood.git ../blood
+git clone --branch v0.0.26 --depth=1 https://github.com/anomalyco/blood.git ../blood
 scripts/statement-coverage ../blood
 ```
 
-This optional command exports [the pinned Git object](https://github.com/anomalyco/blood/tree/427981f4d5a53da52eaa1f70b75170bd23c2de46) into a temporary directory. It builds [the scanner](../scripts/coverage_points.blood) there against the official parser. It runs the native test suite with verdict caching disabled in a separate disposable directory. The report goes under the SDK's ignored `build/` directory. After setup the run works offline.
+This optional command exports [the pinned Git object](https://github.com/anomalyco/blood/tree/5e39bf1df33b6f948a10ad29dc8060682bf0233d) into a temporary directory. It builds [the scanner](../scripts/coverage_points.blood) there against the official parser. It runs the native test suite with verdict caching disabled in a separate disposable directory. The report goes under the SDK's ignored `build/` directory. After setup the run works offline.
 
 | Counter | What earns a hit |
 | --- | --- |

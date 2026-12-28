@@ -247,7 +247,7 @@ In `offline_comparisons` mode the strict check also requires a current local com
 | [TypeScript](https://github.com/Polymarket/ts-sdk/tree/4e6c363532876956054865efe5648f4b5e4e2f93) | `4e6c363532876956054865efe5648f4b5e4e2f93` | Unified client, decorators, bindings, fixtures |
 | [Python](https://github.com/Polymarket/py-sdk/tree/8d7f6a75524375a5fcbf08cea9d137c0d262021a) | `8d7f6a75524375a5fcbf08cea9d137c0d262021a` | Precision, validation, serialized requests, pagination |
 | [Rust](https://github.com/Polymarket/rs-clob-client-v2/tree/2a608dbbc5884be7076e2b33635318ceec2c5975) | `2a608dbbc5884be7076e2b33635318ceec2c5975` | Domain types, capability separation, CLOB cross-checks |
-| [Blood v0.0.25](https://github.com/anomalyco/blood/tree/427981f4d5a53da52eaa1f70b75170bd23c2de46) | `427981f4d5a53da52eaa1f70b75170bd23c2de46` | Compiler, standard library and first-party packages |
+| [Blood v0.0.26](https://github.com/anomalyco/blood/tree/5e39bf1df33b6f948a10ad29dc8060682bf0233d) | `5e39bf1df33b6f948a10ad29dc8060682bf0233d` | Compiler, standard library and first-party packages |
 | [Blood skill](https://github.com/anomalyco/blood/blob/2cae2b6ab22a3710ff4e448bb35976c1530f93b4/skills/blood/SKILL.md) | `2cae2b6ab22a3710ff4e448bb35976c1530f93b4` | Authoring guide |
 
 Official API documentation takes precedence on wire behavior. The [migration guide](https://docs.polymarket.com/migrate/clob-sdk-to-unified-sdk) explains the change from legacy clients. For example, discovery uses Gamma keyset pagination and history uses the Data v2 envelope. Market WebSocket book ordering uses the per-asset cursor.

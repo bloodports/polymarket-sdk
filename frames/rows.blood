@@ -106,7 +106,7 @@ priv fn build_column(mut col: Column, count: u64, depth: u64, mut plan: DecimalP
         .Text => strings(col.cells, { v => if v is .Text(s) { .Some(s.clone()) } else { .None } })?,
         .Flag => flags(col.cells, { v => if v is .Flag(b) { .Some(b) } else { .None } }),
         .Integer => {
-            let b = arrow.Int64Builder.new()
+            let b = arrow.PrimitiveBuilder.new<i64>()
             for v in col.cells {
                 match v {
                     .Integer(i) => b.append(i),
@@ -117,7 +117,7 @@ priv fn build_column(mut col: Column, count: u64, depth: u64, mut plan: DecimalP
             b.finish()
         },
         .Float => {
-            let b = arrow.Float64Builder.new()
+            let b = arrow.PrimitiveBuilder.new<f64>()
             for v in col.cells {
                 match v {
                     .Integer(i) => {
@@ -156,7 +156,7 @@ priv fn build_column(mut col: Column, count: u64, depth: u64, mut plan: DecimalP
             utc_column(times)?
         },
         .Date => {
-            let b = arrow.Int32Builder.with_capacity(count)
+            let b = arrow.PrimitiveBuilder.with_capacity<i32>(count)
             for cell in col.cells {
                 if cell is .Date(d) {
                     if d.year < 1 || d.year > 9999 { fail .TimeRange }

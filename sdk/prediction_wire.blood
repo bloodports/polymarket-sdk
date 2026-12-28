@@ -115,6 +115,6 @@ priv fn prediction_request(s: Predictions, path: str, params: Vec<(str, str)>, o
     if body && !content {
         filtered.push(EndpointHeader { endpoint: .Rest(.Predictions), name: "content-type", value: std.Redacted.new("application/json") })
     }
-    filtered.push(EndpointHeader { endpoint: .Rest(.Predictions), name: "POLYMARKET_CLIENT", value: std.Redacted.new("polymarket-blood-sdk@0.1.0:blood@0.0.25") })
+    filtered.push(EndpointHeader { endpoint: .Rest(.Predictions), name: "POLYMARKET_CLIENT", value: std.Redacted.new("polymarket-blood-sdk@0.1.0:blood@0.0.26") })
     PredictionRequest { base: s.base.clone(), target, fields: move filtered, timeout: options.timeout_ms, rate_bucket: options.bucket }
 }

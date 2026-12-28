@@ -1,4 +1,4 @@
-"""Check the benchmark report parser on Blood 0.0.25's JSON schema."""
+"""Check the benchmark report parser on Blood 0.0.26's JSON schema."""
 from copy import deepcopy
 from pathlib import Path
 import runpy

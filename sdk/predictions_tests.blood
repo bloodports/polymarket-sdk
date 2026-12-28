@@ -38,7 +38,7 @@ priv layer PredictionFixture: PredictionReads, PredictionWrites, ReadDelay, Rate
             if path != "/v1/list?k=+%7E*%2B%2F&k=%C3%A9&=x" || request.root() != "https://fixture.invalid" ||
                 request.timeout_ms() != .None || request.bucket() != .Some(.Cancel) || request.headers().len() != 3 ||
                 prediction_field(request, "x-header") != .Some("override") || prediction_field(request, "extra") != .Some("ok") ||
-                prediction_field(request, "polymarket_client") != .Some("polymarket-blood-sdk@0.1.0:blood@0.0.25") ||
+                prediction_field(request, "polymarket_client") != .Some("polymarket-blood-sdk@0.1.0:blood@0.0.26") ||
                 prediction_field(request, "poly_api_key").is_some() { fail .Invalid("predictions context") }
         }
         PredictionReply { status: 200, body: std.bytes.of_str(r#"{"value":100000000000000000001}"#) }

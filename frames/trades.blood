@@ -11,7 +11,7 @@ pub fn strings<T>(rows: [T], select: T -> Option<str>) -> arrow.Array fails { Er
 
 /// Map unsigned counts to signed Arrow Int64, checking before conversion.
 pub fn integers<T>(rows: [T], select: T -> Option<u64>) -> arrow.Array fails { Error } {
-    let b = arrow.Int64Builder.new()
+    let b = arrow.PrimitiveBuilder.new<i64>()
     let present = false
     for row in rows {
         if select(row) is .Some(v) {
