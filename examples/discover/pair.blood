@@ -1,0 +1,97 @@
+namespace discover.pair
+
+/// A conservative policy for feeds where both outcomes share a cursor.
+/// Independent token counters cannot establish a common market revision.
+pub fn aligned_quotes(books: polymarket.LiveBooks, first: polymarket.AssetId,
+    second: polymarket.AssetId, now_ms: u64, max_age_ms: u64)
+    -> Option<(polymarket.TopOfBook, polymarket.TopOfBook)> {
+    if first == second { return .None }
+    let .Some(a) = books.get_view(first) else { return .None }
+    let .Some(b) = books.get_view(second) else { return .None }
+    if a.market() != b.market() || a.sequence() != b.sequence() { return .None }
+    let .Some(left) = a.fresh_top(now_ms, max_age_ms) else { return .None }
+    let .Some(right) = b.fresh_top(now_ms, max_age_ms) else { return .None }
+    .Some((left, right))
+}
+
+priv const MARKET: str = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+priv const OTHER: str = "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+priv fn snapshot(market: str, asset: str, epoch: str, seq: u64, time: u64, bid: str, ask: str) -> str {
+    let details = "\"market\":\"$market\",\"asset_id\":\"$asset\",\"epoch\":\"$epoch\",\"seq\":$seq"
+    let bids = "\"bids\":[{\"price\":\"$bid\",\"size\":\"12\"}]"
+    let asks = "\"asks\":[{\"price\":\"$ask\",\"size\":\"10\"}]"
+    "{\"event_type\":\"book\",\"timestamp\":\"$time\",$details,$bids,$asks}"
+}
+
+priv fn replay() -> Vec<str> fails { polymarket.Error } {
+    let market = polymarket.ConditionId.parse(MARKET)?
+    let a = polymarket.AssetId.parse("1")?
+    let b = polymarket.AssetId.parse("2")?
+    let books = polymarket.LiveBooks.new([(market.clone(), a.clone()), (market, b.clone())])?
+    let decoder = polymarket.MarketDecoder.new()
+    let inputs = [
+        snapshot(MARKET, "1", "a", 7, 100, "0.410", "0.430"),
+        snapshot(MARKET, "2", "a", 7, 100, "0.570", "0.590"),
+        snapshot(MARKET, "1", "a", 8, 102, "0.415", "0.430"),
+        snapshot(MARKET, "2", "a", 8, 103, "0.570", "0.585"),
+    ]
+    let lines: Vec<str> = []
+    for i in 0..inputs.len() {
+        let _ = books.ingest(inputs[i], mut decoder)?
+        if aligned_quotes(books, a, b, 100 + i, 5) is .Some(pair) {
+            let (left, right) = pair
+            lines.push("${left.midpoint()?.text()} / ${right.midpoint()?.text()}")
+        } else {
+            lines.push("waiting for both outcomes")
+        }
+    }
+    lines
+}
+
+pub fn main() fails { std.sys.IoError, polymarket.Error } {
+    provide { std.sys.Host } {
+        for line in replay()? { std.sys.Stdio.write_out("$line\n")? }
+    }
+}
+
+test "consumer pair requires the second outcome to catch up" {
+    let lines = replay()?
+    assert lines.len() == 4
+    assert lines[0] == "waiting for both outcomes"
+    assert lines[1] == "0.42 / 0.58"
+    assert lines[2] == "waiting for both outcomes"
+    assert lines[3] == "0.4225 / 0.5775"
+}
+
+test "consumer pair requires distinct fresh assets from one condition and epoch" {
+    let market = polymarket.ConditionId.parse(MARKET)?
+    let other = polymarket.ConditionId.parse(OTHER)?
+    let a = polymarket.AssetId.parse("1")?
+    let b = polymarket.AssetId.parse("2")?
+    let c = polymarket.AssetId.parse("3")?
+    let d = polymarket.AssetId.parse("4")?
+    let books = polymarket.LiveBooks.new([
+        (market.clone(), a.clone()), (market.clone(), b.clone()), (other, c.clone()), (market, d.clone()),
+    ])?
+    let decoder = polymarket.MarketDecoder.new()
+    let inputs = [
+        snapshot(MARKET, "1", "a", 7, 99, "0.41", "0.43"),
+        snapshot(MARKET, "2", "a", 7, 100, "0.57", "0.59"),
+        snapshot(OTHER, "3", "a", 7, 100, "0.57", "0.59"),
+        snapshot(MARKET, "4", "b", 7, 100, "0.57", "0.59"),
+    ]
+    for i in 0..inputs.len() { let _ = books.ingest(inputs[i], mut decoder)? }
+    assert aligned_quotes(books, a, a, 100, 1).is_none()
+    assert aligned_quotes(books, a, c, 100, 1).is_none()
+    assert aligned_quotes(books, a, d, 100, 1).is_none()
+    let missing = polymarket.AssetId.parse("5")?
+    assert aligned_quotes(books, missing, a, 100, 1).is_none()
+    assert aligned_quotes(books, a, missing, 100, 1).is_none()
+    assert aligned_quotes(books, a, b, 100, 0).is_none()
+    assert aligned_quotes(books, b, a, 100, 0).is_none()
+    assert aligned_quotes(books, a, b, 99, 10).is_none()
+    let saved = aligned_quotes(books, a, b, 100, 1)
+    books.disconnected()
+    assert aligned_quotes(books, a, b, 100, 1).is_none()
+    assert saved is .Some(_)
+}
