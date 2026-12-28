@@ -205,3 +205,41 @@ test "perps rejects swapped client references before awaiting an order update" {
     let swapped = document(r#"[{"status":"err","coid":"11111111111111111111111111111111","error":"risk"}]"#)?
     assert (try posted_orders(swapped.root(), [sample_entry()?])) is .Err(.Schema(_))
 }
+
+priv layer InterruptedJitter(short: bool, stop: std.tasks.CancelSource): std.sys.Random {
+    fn bytes(n: u64) -> Vec<u8> {
+        if n != 2 { return std.rand.stream_bytes(11, n) }
+        // Interrupt after the in-flight acknowledgement, before any repeat.
+        if short { return [0u8] }
+        stop.cancel()
+        [255u8, 255u8]
+    }
+}
+
+test "perps retry interruption keeps accepted cancellations and never resends the batch" {
+    for short in [true, false] {
+        let frames: Vec<str> = [
+            AUTH_OK.clone(), SUB_OK.clone(),
+            r#"{"id":3,"data":[{"status":"ok","oid":11},{"status":"err","oid":22,"error":"order_in_flight"}]}"#,
+        ]
+        let sent: Vec<str> = [AUTH_SENT.clone(), SUB_SENT.clone(), "[11,22]"]
+        let stop = std.tasks.CancelSource.new()
+        defer stop.close()
+        provide { PerpsScript(frames, sent), PerpsAccountStub, std.sys.Clock.Test, InterruptedJitter(short, stop), BloodKeccak, ProxySigner, std.tasks.Tasks.Deterministic } {
+            std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+            let s = connect_perps(137, synthetic_perps()?)?
+            defer s.close()
+            let report = s.cancel_orders([.Exchange(11), .Exchange(22)], signal: .Some(stop.token()))?
+            assert report.attempts == 1 && SocketStats.sends() == 3 && !s.closed()
+            assert report.results[0].order_id == .Some(11) && report.results[0].error.is_none()
+            assert report.results[1].cancel_code() == .Some(.OrderInFlight)
+            if short {
+                let .Some(fault) = report.interrupted else { fail Error.Schema("missing backoff failure") }
+                assert fault.cause is .Transport("cancellation jitter")
+                assert fault.pending_indexes.len() == 1 && fault.pending_indexes[0] == 1
+            } else {
+                assert stop.is_cancelled() && report.interrupted.is_none()
+            }
+        }
+    }
+}

@@ -7,7 +7,13 @@ priv layer Registry(mode: u64): AccountHttp, SessionKeyCommands {
         let i = count.fetch_add(1, .SeqCst)
         let id: u64 = if mode == 2 { 8 } else { 2 }
         let address = demo_account(10)?.text()
-        let scopes = if mode == 3 { r#"["FUTURE"]"# } else { r#"["COMBOSRFQ","CLOB"]"# }
+        let scopes = match mode {
+            3 => r#"["FUTURE"]"#,
+            4 => r#"["CLOB"]"#,
+            5 => r#"["CLOB",""]"#,
+            6 => r#"["CLOB",17]"#,
+            _ => r#"["COMBOSRFQ","CLOB"]"#,
+        }
         let key = "{\"address\":\"$address\",\"valid_until\":1715534000,\"scopes\":$scopes}"
         let rows = if mode != 0 || i == 1 || i == 2 { key } else { "" }
         Response { status: 200, body: "{\"wallet\":\"${demo_account(id)?.text()}\",\"signers\":[$rows]}" }
@@ -96,5 +102,28 @@ test "session revocation exposes a separate confirmation handle" {
         assert h.id is .Relayed("r/1") && h.hash.is_none()
         // This stub confirms without a transaction hash. A registry result must never supply it.
         assert (try wait_for_relay(h)) is .Err(.Schema(_))
+    }
+}
+
+test "session registry requires the whole grant and rejects malformed scope names" {
+    provide { RelayStub(0), RelaySigners, FixtureSigner, BloodKeccak, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.Tasks.Deterministic } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        let owner = demo_batch(.Deposit)?.wallet
+        let contracts = Contracts.polygon()?
+        let policy = RelayPolicy { max_polls: 2, poll_ms: 1 }
+        provide { Registry(4) } {
+            let grant = demo_grant()?
+            // The address and expiry match, but the RFQ venue is missing.
+            assert (try authorize_session_key(contracts, owner, grant, policy)) is .Err(.Timeout(_))
+            grant.scopes = []
+            assert (try authorize_session_key(contracts, owner, grant, policy)) is .Err(.Invalid("empty session scope"))
+            grant.scopes = [.Clob, .Other("")]
+            assert (try authorize_session_key(contracts, owner, grant, policy)) is .Err(.Invalid("empty session scope"))
+        }
+        for mode in [5u64, 6u64] {
+            provide { Registry(mode) } {
+                assert (try fetch_session_keys(owner)) is .Err(.Schema("session scope"))
+            }
+        }
     }
 }
