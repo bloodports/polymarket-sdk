@@ -25,6 +25,11 @@ pub fn TradeStatus.text(s: TradeStatus) -> str {
         .Failed => "FAILED", .Unknown(v) => v.clone(),
     }
 }
+/// CLOB REST spelling. The user stream can also send the plain text form.
+pub fn TradeStatus.wire(s: TradeStatus) -> str {
+    if s is .Unknown(value) { return value.clone() }
+    "TRADE_STATUS_${s.text()}"
+}
 pub fn TradeStatus.is_terminal(s: TradeStatus) -> bool { s == .Confirmed || s == .Failed }
 pub fn AccountTrade.trade_status(t: AccountTrade) -> TradeStatus { TradeStatus.parse(t.status) }
 pub fn BuilderTrade.trade_status(t: BuilderTrade) -> TradeStatus { TradeStatus.parse(t.status) }

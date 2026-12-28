@@ -22,12 +22,18 @@ priv fn checked_owner(w: Wallet) fails { Error } {
 pub fn SessionScope.text(s: SessionScope) -> str {
     match s { .All => "ALL", .Clob => "CLOB", .CombosRfq => "COMBOSRFQ", .Other(t) => t.clone() }
 }
+pub fn SessionScope.parse(value: str) -> SessionScope {
+    match value {
+        "ALL" => .All,
+        "CLOB" => .Clob,
+        "COMBOSRFQ" => .CombosRfq,
+        _ => .Other(value.clone()),
+    }
+}
 priv fn session_scope(n: std.json.DocNode) -> SessionScope fails { Error } {
     let .Some(s) = n.as_str() else { fail .Schema("session scope") }
-    match s {
-        "ALL" => .All, "CLOB" => .Clob, "COMBOSRFQ" => .CombosRfq,
-        "" => fail .Schema("session scope"), _ => .Other(s),
-    }
+    if s.is_empty() { fail .Schema("session scope") }
+    SessionScope.parse(s)
 }
 priv fn parse_session_key(n: std.json.DocNode) -> SessionKey fails { Error } {
     let scopes = collect(field(n, "scopes")?, { v => try session_scope(v) })?

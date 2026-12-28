@@ -2,6 +2,19 @@ namespace polymarket
 
 @derive(Copy, Eq, Show)
 pub enum Standard { Erc20, Erc1155 }
+pub fn Standard.parse(value: str) -> Option<Standard> {
+    match value {
+        "ERC20" => .Some(.Erc20),
+        "ERC1155" => .Some(.Erc1155),
+        _ => .None,
+    }
+}
+pub fn Standard.wire(s: Standard) -> str {
+    match s {
+        .Erc20 => "ERC20",
+        .Erc1155 => "ERC1155",
+    }
+}
 pub struct Approval { pub token: Address, pub spender: Address, pub standard: Standard }
 /// Required allowance, in token base units. ERC-1155 grants operator
 /// permission over all positions and has no numerical allowance.
@@ -47,11 +60,11 @@ priv fn indexed_approval(rows: std.json.DocNode, a: Approval) -> bool fails { Er
         if std.text.lower(token) != std.text.lower(a.token.value) || std.text.lower(spender) != std.text.lower(a.spender.value) { continue }
         if seen { fail .Schema("duplicate approval") }
         seen = true
-        let standard = required(row, "standard")?
+        let standard = Standard.parse(wire_string(row, "standard")?)
         approved = boolean(row, "approved")?
         match a.standard {
             .Erc20 => {
-                if standard != "ERC20" { fail .Schema("ERC20 approval") }
+                if standard != .Some(.Erc20) { fail .Schema("ERC20 approval") }
                 let s = wire_string(row, "amount")?
                 if s != "max" {
                     if s.len() > 1 && s.starts_with("0") { fail .Schema("approval amount") }
@@ -59,7 +72,7 @@ priv fn indexed_approval(rows: std.json.DocNode, a: Approval) -> bool fails { Er
                     approved = approved && value == Units.maximum()
                 }
             },
-            .Erc1155 => if standard != "ERC1155" { fail .Schema("ERC1155 approval") },
+            .Erc1155 => if standard != .Some(.Erc1155) { fail .Schema("ERC1155 approval") },
         }
     }
     if !seen { fail .Schema("missing approval row") }

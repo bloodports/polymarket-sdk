@@ -8,6 +8,17 @@ priv fn validate_relay_policy(p: RelayPolicy) fails { Error } {
     if p.max_polls == 0 || p.poll_ms > 86400000 || p.retries > 10 { fail .Invalid("relay policy") }
 }
 pub enum RelayState { New, Mined, Executed, Confirmed, Failed, Invalid, Unknown(str) }
+pub fn RelayState.parse(value: str) -> RelayState {
+    match value {
+        "STATE_NEW" => .New,
+        "STATE_EXECUTED" => .Executed,
+        "STATE_MINED" => .Mined,
+        "STATE_CONFIRMED" => .Confirmed,
+        "STATE_INVALID" => .Invalid,
+        "STATE_FAILED" => .Failed,
+        _ => .Unknown(value.clone()),
+    }
+}
 pub fn RelayState.wire(s: RelayState) -> str {
     match s {
         .New => "STATE_NEW", .Mined => "STATE_MINED", .Executed => "STATE_EXECUTED",
@@ -48,11 +59,9 @@ pub fn RelayTransaction.decode(body: str, id: str) -> RelayTransaction fails { E
     let doc = document(body)?
     let n = doc.root()
     if wire_string(n, "transaction_id")? != id { fail .Schema("unrelated relay transaction") }
-    let state: RelayState = match wire_string(n, "state")? {
-        "STATE_NEW" => .New, "STATE_MINED" => .Mined, "STATE_EXECUTED" => .Executed,
-        "STATE_CONFIRMED" => .Confirmed, "STATE_FAILED" => .Failed, "STATE_INVALID" => .Invalid,
-        "" => fail .Schema("relay state"), s => .Unknown(s.clone()),
-    }
+    let status = wire_string(n, "state")?
+    if status.is_empty() { fail .Schema("relay state") }
+    let state = RelayState.parse(status)
     let error_msg: Option<std.Redacted<str>> = match optional_string(n, "error_msg")? {
         .Some(s) => .Some(std.Redacted.new(s.clone())),
         .None => .None,

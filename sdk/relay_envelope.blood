@@ -21,6 +21,16 @@ pub fn RelayEnvelope.deadline_s(e: RelayEnvelope) -> Option<u64> { e.deadline }
 /// execute-parameters endpoint. Selecting a type never submits a transaction.
 @derive(Copy, Eq, Show)
 pub enum RelayType { Safe, Proxy, SafeCreate, Wallet, WalletCreate }
+pub fn RelayType.parse(value: str) -> Option<RelayType> {
+    match value {
+        "SAFE" => .Some(.Safe),
+        "PROXY" => .Some(.Proxy),
+        "SAFE-CREATE" => .Some(.SafeCreate),
+        "WALLET" => .Some(.Wallet),
+        "WALLET-CREATE" => .Some(.WalletCreate),
+        _ => .None,
+    }
+}
 pub fn RelayType.wire(kind: RelayType) -> str {
     match kind {
         .Safe => "SAFE", .Proxy => "PROXY", .SafeCreate => "SAFE-CREATE",

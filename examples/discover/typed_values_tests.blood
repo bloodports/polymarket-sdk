@@ -1,0 +1,29 @@
+namespace discover.typed_values
+
+test "public wire methods distinguish relay commands from response states and plain trade statuses" {
+    for name in ["SAFE", "PROXY", "SAFE-CREATE", "WALLET", "WALLET-CREATE"] {
+        let kind = discover.replay.need(polymarket.RelayType.parse(name))?
+        assert kind.wire() == name
+    }
+    assert polymarket.RelayType.parse("WALLET_CREATE").is_none()
+    for name in ["STATE_NEW", "STATE_MINED", "STATE_EXECUTED", "STATE_CONFIRMED", "STATE_FAILED", "STATE_INVALID"] {
+        let state = polymarket.RelayState.parse(name)
+        assert !(state is .Unknown(_)) && state.wire() == name
+    }
+    assert polymarket.RelayState.parse("WAITING").wire() == "WAITING"
+    assert polymarket.TradeStatus.parse("MINED").wire() == "TRADE_STATUS_MINED"
+    assert polymarket.TradeStatus.parse("TRADE_STATUS_CONFIRMED").text() == "CONFIRMED"
+    assert polymarket.TradeStatus.parse("TRADE_STATUS_FUTURE").wire() == "TRADE_STATUS_FUTURE"
+    assert polymarket.TradeStatus.parse("PAUSED").wire() == "PAUSED"
+}
+test "public wire methods keep new session scopes and reject unsupported approval standards" {
+    assert polymarket.SessionScope.parse("CLOB") == .Clob
+    assert polymarket.SessionScope.parse("COMBOSRFQ") == .CombosRfq
+    assert polymarket.SessionScope.parse("ALL") == .All
+    assert polymarket.SessionScope.parse("NEXT") is .Other("NEXT")
+    assert polymarket.Standard.parse("ERC20") == .Some(.Erc20)
+    assert polymarket.Standard.parse("ERC1155") == .Some(.Erc1155)
+    assert polymarket.Standard.wire(.Erc20) == "ERC20"
+    assert polymarket.Standard.wire(.Erc1155) == "ERC1155"
+    assert polymarket.Standard.parse("ERC721").is_none()
+}
