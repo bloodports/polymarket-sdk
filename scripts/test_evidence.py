@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from cursor_bridge import parse_checkpoint
 from frame_samples import ledger_samples
@@ -68,6 +69,34 @@ class EvidenceTests(unittest.TestCase):
             baseline = EVIDENCE["fingerprint"](root)
             (root / "docs/coverage.md").write_text("Notes")
             self.assertEqual(baseline, EVIDENCE["fingerprint"](root))
+
+    def test_projection_checks_do_not_rely_on_output_lengths_or_agreement(self):
+        results = EVIDENCE["results"]
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            (root / "build").mkdir()
+            (root / "fixtures").mkdir()
+            with patch.dict(results.__globals__, ROOT=root):
+                for suite, label in EVIDENCE["PROJECTIONS"].items():
+                    path = root / "fixtures" / f"{label}.txt"
+                    path.write_bytes(b"first\nsecond\n")
+                    if suite == "streams":
+                        (root / "fixtures/streams.json").write_text("[{}, {}]")
+                    suffix = "-" + suite if suite else ""
+                    for data in (path.read_bytes(), b"first\n", b"second\nfirst\n"):
+                        for lang in EVIDENCE["LANGUAGES"]:
+                            (root / "build" / f"{lang}{suffix}.txt").write_bytes(data)
+                        if data == path.read_bytes():
+                            self.assertEqual(results(suite)[0]["cases"], 2)
+                        else:
+                            with self.assertRaisesRegex(SystemExit, "projection"):
+                                results(suite)
+                (root / "fixtures/streams.json").write_text("[{}]")
+                with self.assertRaisesRegex(SystemExit, "one streams projection"):
+                    results("streams")
+                (root / "fixtures/streams.txt").write_bytes(b"\n")
+                with self.assertRaisesRegex(SystemExit, "empty row"):
+                    results("streams")
 
     def test_mislinked_cases_or_mismatched_environment(self):
         current = {"compiler": "one", "upstreams": {"typescript": "1", "python": "2"},

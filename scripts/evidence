@@ -20,8 +20,13 @@ ALIASES = {
 # One output row per case. Low-level ABI, typed-data and stream fixtures
 # support multiple workflows and are counted separately from named actions.
 SUITES = ("wire", "gamma", "discovery_walks", "data", "account", "depth", "community", "clob_stream", "perps_info", "session_reads", "session_rest", "session_ws", "session_consent", "client_auth", "extensions", "perps_overflow", "trading", "rfq_requests", "rfq_uncertain", "rfq_ws", "owner_keys", "owner_transfer", "wallet_calls", "wallet_batch", "negative_risk", "wallet_approvals", "wallet_positions", "wallet_merges", "session_keys", "wallet_ready", "wallet_plans", "wallet_relay", "builder_auth", "user_stream", "sports_stream", "price_stream", "price_socket", "perps_stream", "gamma_queries", "gamma_failures", "read_policy", "market_failures", "data_queries", "activity", "portfolio_queries", "reward_queries", "account_queries", "cancellations", "settlement", "order_records", "allowance", "mixed_feeds", "price_replays", "price_routing", "price_refusals", "price_rejoins", "account_limits", "perps_failures", "session_pages", "session_lifecycle", "session_events", "session_risk", "session_cancel", "session_orders")
-AUXILIARY = ("", "root_helpers", "order", "abi", "perps", "streams", "predictions", "metadata", "wallet_review", "key_exchange", "relay_inspection", "balance_refresh", "relay_preparation", "order_preparation")
+# Whole-protocol projections have no client-method owner. Keys follow the
+# comparison file suffix. The empty one is named discovery in the report.
+PROJECTIONS = {
+    "": "expected", "order": "order", "abi": "abi", "perps": "perps", "streams": "streams",
+}
 SUPPLEMENTS = ("metadata", "wallet_review", "key_exchange", "relay_inspection", "balance_refresh", "relay_preparation", "order_preparation",)
+AUXILIARY = (*PROJECTIONS, "root_helpers", "predictions", *SUPPLEMENTS)
 MODEL_SUITES = ("gamma-fields", "gamma-extras", "gamma-attributes", "combo-pending", "data-fields", "portfolio-fields", "reward-fields", "account-fields", "perps-fields", "session-fields", "event-fields", "risk-fields", "perps-cancel-fields", "perps-order-fields")
 LANGUAGES = ("ts", "py", "blood")
 # Only compare a platform-specific API to an SDK that exposes it.
@@ -1514,6 +1519,17 @@ def pinned_output(suite, lang):
     return pinned.read_bytes() if pinned.is_file() else None
 
 
+def projection_bytes(suite):
+    expected = ROOT / "fixtures" / f"{PROJECTIONS[suite]}.txt"
+    data = expected.read_bytes()
+    rows = data.decode().splitlines()
+    if not rows or not all(rows):
+        fail(f"empty row in {expected.name}")
+    if suite == "streams" and len(rows) != len(read_cases(suite)):
+        fail("expected one streams projection per fixture")
+    return data
+
+
 def results(suite):
     suffix = "-" + suite if suite else ""
     languages = LANGUAGES_BY_SUITE.get(suite, LANGUAGES)
@@ -1521,6 +1537,10 @@ def results(suite):
     lines = {lang: raw.decode().splitlines() for lang, raw in payloads.items()}
     if not lines["blood"] or len(set(map(len, lines.values()))) != 1:
         fail(f"missing or unequal output lengths for {suite}")
+    # The standalone shell comparison also checks these golden files. Keep
+    # the ledger correct on its own if every language skipped the same row.
+    if suite in PROJECTIONS and payloads["blood"] != projection_bytes(suite):
+        fail(f"unexpected {suite or 'discovery'} projection")
     if suite == "rfq_uncertain":
         expected = [f"acceptComboQuote {r['status']} 1 uncertain" for r in read_cases(suite)]
         if lines["blood"] != expected:
