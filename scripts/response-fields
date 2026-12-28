@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
 """Compare nested public model values from the same offline action replays."""
 import argparse
+from datetime import datetime, timezone
 from decimal import Decimal
 import json
 from pathlib import Path
 import runpy
 import shutil
 import subprocess
+import sys
 import tempfile
+
+sys.dont_write_bytecode = True
+import data_fields
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS = runpy.run_path(str(ROOT / "scripts/fields"))
@@ -19,9 +24,13 @@ MODELS = TOOLS["declarations"]()
 def render(typ, var, queue):
     if typ in ("bool", "str", "u64", "i64"):
         return f"std.json.encode({var})"
+    if typ == "std.time.Timestamp":
+        return f"std.json.encode(std.time.format_rfc3339({var}))"
+    if typ in ("TradeSide", "ActivityDetails", "WinningPosition"):
+        return f"{TOOLS['snake'](typ)}({var})"
     if typ == "Tick":
         return f"std.json.encode({var}.micros())"
-    if typ in ("Price", "Decimal", "SignedAmount", "ConditionId", "Address", "AssetId"):
+    if typ in ("Price", "Decimal", "SignedAmount", "ConditionId", "Address", "AssetId", "BuilderCode"):
         return f"std.json.encode({var}.text())"
     if typ.startswith("Option<"):
         inner = render(typ[7:-1], "item", queue)
@@ -39,7 +48,7 @@ def render(typ, var, queue):
 def program():
     # Build projections from declared public fields only, independently of
     # the path aliases being checked. No source modifications in the SDK.
-    queue = [*SAMPLES, 'Comment', 'ComboMarket']
+    queue = [*SAMPLES, *data_fields.SAMPLES, 'Comment', 'ComboMarket']
     functions = {}
     while queue:
         name = queue.pop()
@@ -52,7 +61,7 @@ def program():
         lines.extend(['    "{${std.text.join(pairs, ",")}}"', "}"])
         functions[name] = "\n".join(lines)
     arms = "\n".join(f"        .{n}(x) => encode_{n}(x)," for n in SAMPLES)
-    return "namespace discover.inspect\n" + "\n".join(functions.values()) + """
+    return "namespace discover.inspect\n" + "\n".join(functions.values()) + data_fields.program() + """
 priv fn value(item: discover.gamma.Sample) -> str {
     match item {
 """ + arms + r'''
@@ -91,6 +100,7 @@ pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
             std.sys.Stdio.write_out("{\"operation\":\"$op\",\"value\":${value(item)}}\n")?
         }
         community()?
+        data_samples()?
     }
 }
 '''
@@ -260,9 +270,92 @@ def compare(samples, paths):
           f"across {len(samples['blood'])} responses ({', '.join(languages)})")
 
 
+def normalized_data(value, route, kind, lang):
+    if route.endswith("_s"):
+        def epoch(x):
+            if lang == "py":
+                moment = datetime.fromisoformat(x.replace("Z", "+00:00"))
+                delta = moment - datetime(1970, 1, 1, tzinfo=timezone.utc)
+                return delta.days * 86400 + delta.seconds + Decimal(delta.microseconds) / 1_000_000
+            return Decimal(x) / (1000 if lang == "ts" else 1)
+
+        return nested(value, epoch)
+    if kind == "ResolutionPayouts" and value is not None:
+        if lang == "blood":
+            value = [value["first"], value["second"]]
+        return nested(value, Decimal)
+    return value
+
+
+def compare_data(samples, paths):
+    # A tag-specific projection may be absent from an individual response.
+    # Require witness values for every result leaf across all such responses.
+    if len(set(map(len, samples.values()))) != 1 or not samples["blood"]:
+        raise SystemExit("Unequal or missing Data model responses")
+    languages = list(samples)
+    operations = {r["operation"] for r in samples["blood"]}
+    rows = [r for r in paths if r["slot"] == "result" and r["operation"].split("/")[1] in operations]
+    pending = {(r["operation"].split("/")[1], r["source"]) for r in rows}
+    pending = {(op, name) for op, name in pending
+               if not any(other == op and longer.startswith(name + ".") for other, longer in pending)}
+    total = len(pending)
+    lines = {lang: [] for lang in languages}
+    for group in zip(*samples.values()):
+        op = group[0]["operation"]
+        if any(record["operation"] != op for record in group):
+            raise SystemExit("Data operation mismatch")
+        items = [r for r in rows if r["operation"].endswith("/" + op)]
+        if not items:
+            raise SystemExit(f"No mapped result for {op}")
+        for row in items:
+            field = row["source"]
+            if any(r["source"].startswith(field + ".") for r in items):
+                continue
+            fields = field.split(".")
+            dest = row["blood"].split(".")[1:]
+            model = group[0]["value"]
+            if op == "listBiggestWinners":
+                if field == "kind":
+                    dest.append("kind")
+                if field == "conditionId" and model["position"]["kind"] == "combo":
+                    dest = ["position", "Combo", "condition_id"]
+            if op == "listActivity":
+                # Shared wire token_id is the combo position *or* a CLOB asset.
+                trade = model["details"].get("Trade")
+                if trade is not None and trade["combo"] and field in ("tokenId", "assetId", "slug", "eventSlug"):
+                    continue
+                if field == "positionId" and (trade is None or not trade["combo"]):
+                    continue
+                if trade is None and field == "shares":
+                    continue
+            routes = dict(ts=fields, py=[python_key(f) for f in fields], blood=dest)
+            for lang, item in zip(languages, group):
+                raw = read(item["value"], routes[lang])
+                data = canonical(raw, row["type"], field, lang)
+                data = normalized_data(data, dest[-1], TOOLS["element"](row["type"]), lang)
+                if lang == "blood" and not empty(data):
+                    pending.discard((op, field))
+                value = json.dumps(data, sort_keys=True, default=number, separators=(",", ":"))
+                line = f"{op} {field} {value}"
+                if lang != "blood" and line != lines["blood"][-1]:
+                    raise SystemExit(f"{lang}: {line}\nBlood: {lines['blood'][-1]}")
+                lines[lang].append(line)
+            if empty(data):
+                # Compare missing values too, but do not count them as evidence.
+                for values in lines.values():
+                    values.pop()
+    if pending:
+        raise SystemExit(f"No populated fixture for {sorted(pending)}")
+    if len(languages) > 1:
+        for lang, values in lines.items():
+            (ROOT / "build" / f"{lang}-data-fields.txt").write_text("\n".join(values) + "\n")
+    print(f"{total} distinct result leaves populated in {len(samples['blood'])} Data responses")
+
+
 def prepare(work):
     # Exercise complete versions of repeated nested models without checking
     # in copies of the same sample in each list and parent response.
+    data_fields.populate_data(work)
     examples = json.loads((work / "fixtures/gamma.json").read_text())
     p = examples["payloads"]
     p["event"]["markets"] = p["markets"]["markets"] = [p["market"]]
@@ -310,6 +403,16 @@ def main():
                 "py": [py / ".venv/bin/python", "-B", ROOT / "scripts/community.py", "--fields"],
             }.items():
                 samples[lang].extend(load_records(subprocess.check_output(cmd, cwd=work, text=True)))
+        names = {r["operation"] for r in json.loads((work / "fixtures/data.json").read_text())}
+        data = {"blood": [r for r in samples["blood"] if r["operation"] in names]}
+        samples["blood"] = [r for r in samples["blood"] if r["operation"] not in names]
+        if args.upstreams:
+            for lang, cmd in {
+                "ts": ["node", ROOT / "scripts/data.mjs", ts, "--fields"],
+                "py": [py / ".venv/bin/python", "-B", ROOT / "scripts/data.py", "--fields"],
+            }.items():
+                data[lang] = load_records(subprocess.check_output(cmd, cwd=work, text=True))
+        compare_data(data, paths)
         compare(samples, paths)
         compare_python(samples, paths)
 
