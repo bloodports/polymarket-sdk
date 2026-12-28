@@ -72,3 +72,50 @@ test "fractional fee limits handle equality and sub-atomic thresholds exactly" {
         assert (try m.buy_amounts(p, amount, amount, builder)) is .Err(.Precision)
     }
 }
+
+// For these prices sqrt(p * (1 - p)) is exact in hundredths. The oracle
+// uses just a single small integer division and never invokes the SDK root
+// comparison. Spend is in millionths and the two fees are in basis points.
+test "fractional fee caps select the greatest affordable cent on exact square curves" (seed: u64) {
+    let prices: Vec<u64> = [10, 20, 36, 50, 64, 80, 90]
+    let roots: Vec<u64> = [30, 40, 48, 50, 48, 40, 30]
+    let i = seed % prices.len()
+    let p = prices[i]
+    let r = seed / 7 % 1001
+    let b = seed / 91 % 501
+    let spend = seed % 1000000000 + 50000
+    let input = seed / 113 % 1000000 + 1
+    let cube = seed % 2 == 0
+    let factor = if cube { p * (100 - p) } else { 10000 }
+    let denominator = (10000 + b) * p * 10000 + r * roots[i] * factor
+    let expected = std.num.min(input, spend * p * 10000 / denominator)
+    let m = OrderMetadata {
+        tick: .Cent, neg_risk: false, rate: Units.parse("$r")?.decimal(4)?,
+        exponent: Decimal.parse(if cube { "1.5" } else { "0.5" })?,
+    }
+    let price = Price.parse(Units.parse("$p")?.decimal(2)?.text())?
+    let amount = Units.parse("$input")?.decimal(2)?
+    let result = m.buy_amounts(price, amount, Units.parse("$spend")?.decimal()?, Units.parse("$b")?.decimal(4)?, false)?
+    assert result.offered.decimal()?.atoms(2)? == expected
+    assert result.requested.decimal()?.atoms(6)? == expected * 10000 / p * 100
+}
+
+test "fractional fee caps preserve wide amounts, reject excess work and enforce protection" {
+    let m = OrderMetadata { tick: .Tenth, neg_risk: false, rate: Decimal.parse("0.05")?, exponent: Decimal.parse("0.5")? }
+    let p = Price.parse("0.50")?
+    let zero = Decimal.parse("0")?
+    let one = Decimal.parse("1")?
+    let wide = Decimal.parse("10500000000000000000000000000000000000000000000000")?
+    let result = m.buy_amounts(p, wide, wide, zero)?
+    assert result.offered.decimal()?.normalized() == "10000000000000000000000000000000000000000000000000"
+    assert (try m.buy_amounts(p, wide, Decimal.parse("0.01049999999999")?, zero)) is .Err(.Invalid(_))
+    assert (try m.buy_amounts(Price.parse("0.7")?, one, wide, zero)) is .Err(.Invalid(_))
+    assert (try m.buy_amounts(Price.parse("0.55")?, one, one, zero)) is .Err(.Invalid(_))
+    let oversized = "0"
+    for _ in 0..78 { oversized.push("1") }
+    assert (try m.buy_amounts(p, one, Decimal.parse(oversized)?, zero)) is .Err(.Precision)
+    assert (try m.buy_amounts(p, one, Decimal.parse("0.$oversized")?, zero)) is .Err(.Precision)
+    m.exponent = Decimal.parse("0.00000001")?
+    m.rate = zero.clone()
+    assert m.buy_amounts(p, one, one, zero)?.offered.text() == "1000000"
+}
