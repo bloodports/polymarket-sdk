@@ -140,3 +140,37 @@ test "one recovery batch honors wire order up to the largest interoperable CLOB 
     assert b.apply(recovery_snapshot(0, 224, "next")?)? == .Tracking
     assert b.fresh(224, 0)
 }
+
+test "changes before the first snapshot cannot make older depth look fresh" (seed: u64) {
+    let last = 11 + seed % 200
+    let b = local_book()?
+    assert b.apply(delta(last, "0.4", "1", "BUY")?)? == .Missing
+    assert b.apply(delta(last - 2, "0.41", "1", "BUY")?)? == .Missing
+    assert b.sequence().is_none() && b.timestamp_ms().is_none()
+    assert b.apply(recovery_snapshot(last - 1, 600)?)? == .Missing
+    assert b.fresh_top(600, 0).is_none() && b.best_bid().is_none()
+    let cached = feed_event(r#""event_type":"book","asset_id":"1","bids":[],"asks":[]"#, 601)?
+    assert b.apply(cached)? == .Missing
+    let newest = last + seed % 2
+    assert b.apply(recovery_snapshot(newest, 602)?)? == .Tracking
+    assert b.sequence() is .Some(s) && s.value == newest && b.fresh(602, 0)
+}
+
+test "an early change on a replacement socket guards only the matching token" {
+    let books = LiveBooks.new(book_pairs()?)?
+    let a = AssetId.parse("1")?
+    let b = AssetId.parse("2")?
+    books.apply(recovery_snapshot(91, 100)?)?
+    books.disconnected()
+    books.apply(delta(8, "0.4", "2", "BUY")?)?
+    books.apply(snapshot()?)?
+    books.apply(second_snapshot()?)?
+    assert books.get_view(a) is .Some(x) && x.state() == .Missing && x.sequence().is_none()
+    assert books.get_view(b) is .Some(y) && y.fresh(100, 0)
+    books.apply(recovery_snapshot(8, 110)?)?
+    assert books.get_view(a) is .Some(x) && x.fresh(110, 0)
+    books.disconnected()
+    books.apply(delta(9, "0.4", "2", "BUY")?)?
+    books.apply(recovery_snapshot(1, 111, "b")?)?
+    assert books.get_view(a) is .Some(x) && x.fresh(111, 0)
+}

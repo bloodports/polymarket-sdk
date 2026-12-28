@@ -11,7 +11,7 @@ pub struct LiveBook {
     priv id: AssetId,
     priv market: ConditionId,
     priv state: BookState = .Missing,
-    // During Gap this is only the recovery threshold. No usable levels
+    // While Missing or in Gap this is a threshold only. No usable levels
     // or public cursor remain until a sufficiently recent snapshot arrives.
     priv cursor: Option<Sequence> = .None,
     priv bids: Vec<RankedLevel> = [],
@@ -32,7 +32,7 @@ pub fn LiveBook.state(b: LiveBook) -> BookState { b.state }
 /// Most recent cursor, including one learned from a change after an
 /// unsequenced snapshot. Check fresh before using the whole depth.
 pub fn LiveBook.sequence(b: LiveBook) -> Option<Sequence> {
-    if b.state == .Gap { .None } else { b.cursor.clone() }
+    if b.has_depth() { b.cursor.clone() } else { .None }
 }
 pub fn LiveBook.timestamp_ms(b: LiveBook) -> Option<u64> { b.updated }
 
@@ -90,9 +90,9 @@ priv fn replace_level(mut levels: Vec<RankedLevel>, change: Change, bid: bool) f
 
 priv fn apply_change(mut b: LiveBook, c: Change, time: Option<u64>) fails { Error } {
     if c.asset_id != b.id { return }
-    if b.state == .Gap {
-        // A later change can raise the minimum recovery sequence, but
-        // cannot restore levels lost earlier in the same stream.
+    if b.state is .Missing | .Gap {
+        // A change can beat the opening snapshot or arrive during a gap.
+        // Even without depth it sets a lower bound for this publisher.
         if c.sequence is .Some(next) {
             if b.cursor is .Some(prev) && prev.compare(next) == .Stale { return }
             b.cursor = .Some(next.clone())
@@ -180,9 +180,9 @@ pub fn LiveBook.apply(mut b: LiveBook, event: MarketEvent) -> BookState fails { 
             // the cursor explicitly when the transport reconnects.
             if b.cursor is .Some(previous) {
                 let .Some(next) = sequence else { return b.state }
-                // An equal counter fills in missing depth on a cached or
-                // interrupted book. An older one would lose observed changes.
-                let anchor = (b.state == .Unsequenced || b.state == .Gap) && previous == next
+                // An equal counter supplies missing or unverified depth.
+                // An older one would lose already observed changes.
+                let anchor = b.state != .Tracking && previous == next
                 if !anchor && previous.compare(next) == .Stale { return b.state }
             }
             b.cursor = sequence.clone()
