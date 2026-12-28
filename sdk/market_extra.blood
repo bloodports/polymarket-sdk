@@ -1,11 +1,5 @@
 namespace polymarket
 
-// Gamma exposes an array of unknown elements here. Retain the exact
-// JSON of each element, including large integer keys and null elements.
-priv fn gamma_category_json(n: std.json.DocNode) -> str fails { Error } {
-    std.bytes.to_str(n.raw_bytes()) catch { std.Malformed {} => fail .Schema("categories") }
-}
-
 /// A linked Gamma market can have more than two outcomes. The two embedded arrays are optional and independently encoded.
 pub struct RelatedMarket {
     pub id: str,
@@ -54,6 +48,7 @@ pub fn RelatedMarket.prices(m: RelatedMarket) -> Option<Vec<Price>> fails { Erro
 pub struct MarketExtra {
     pub related: Option<Vec<RelatedMarket>> = .None,
     pub internal_users: Option<Vec<DirectoryUser>> = .None,
+    /// Each untyped element retains its exact JSON representation.
     pub categories_json: Option<Vec<str>> = .None,
     pub image_optimized: Option<OptimizedImage> = .None,
     pub icon_optimized: Option<OptimizedImage> = .None,
@@ -67,7 +62,7 @@ priv fn market_extra(n: std.json.DocNode) -> MarketExtra fails { Error } {
     MarketExtra {
         related: references(n, "markets", { item => try related_market(item) })?,
         internal_users: references(n, "internalUsers", { item => try directory_user(item) })?,
-        categories_json: references(n, "categories", { item => try gamma_category_json(item) })?,
+        categories_json: references(n, "categories", { item => try gamma_json(item) })?,
         image_optimized: child(n, "imageOptimized", { item => try optimized_image(item) })?,
         icon_optimized: child(n, "iconOptimized", { item => try optimized_image(item) })?,
         lifecycle: market_lifecycle(n)?,

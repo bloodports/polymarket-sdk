@@ -1,0 +1,79 @@
+namespace polymarket
+
+// Retain the exact source only on explicit raw reads. The ordinary
+// Market and Event paths do not allocate another copy of each row.
+priv fn gamma_json(n: std.json.DocNode) -> str fails { Error } {
+    std.bytes.to_str(n.raw_bytes()) catch { std.Malformed {} => fail .Schema("Gamma JSON") }
+}
+priv fn gamma_field(source: str, key: str) -> Option<str> fails { Error } {
+    let doc = document(source)?
+    let .Some(value) = doc.root().get(key) else { return .None }
+    .Some(gamma_json(value)?)
+}
+
+/// A snapshot of one Gamma market, including non-binary or pending rows.
+/// The arrays are independent. Never infer a missing identifier or price.
+pub struct GammaMarket {
+    priv source: str,
+    pub id: str,
+    pub condition_id: Option<ConditionId>,
+    pub labels: Vec<str>,
+    pub prices: Vec<Price>,
+    pub token_ids: Vec<AssetId>,
+    pub position_ids: Vec<AssetId>,
+}
+priv fn gamma_market(n: std.json.DocNode) -> GammaMarket fails { Error } {
+    let prices: Vec<Price> = []
+    for value in strings(n, "outcomePrices")? { prices.push(price(value)?) }
+    GammaMarket {
+        source: gamma_json(n)?,
+        id: nonempty_string(n, "id")?,
+        condition_id: data_condition(n, "conditionId")?,
+        labels: strings(n, "outcomes", true)?,
+        prices,
+        token_ids: gamma_positions(strings(n, "clobTokenIds", true)?)?,
+        position_ids: gamma_positions(strings(n, "positionIds", true)?)?,
+    }
+}
+pub fn GammaMarket.parse(body: str) -> GammaMarket fails { Error } {
+    let doc = document(body)?
+    gamma_market(doc.root())?
+}
+/// Original object, independent of changes to the decoded fields.
+pub fn GammaMarket.json(m: GammaMarket) -> str { m.source.clone() }
+/// Absent keys return None. A supplied null returns Some("null").
+pub fn GammaMarket.field_json(m: GammaMarket, key: str) -> Option<str> fails { Error } {
+    gamma_field(m.source, key)?
+}
+/// Apply the same binary projection and validation as MarketQuery.fetch.
+pub fn GammaMarket.market(m: GammaMarket) -> Option<Market> fails { Error } {
+    let doc = document(m.source)?
+    market_node(doc.root())?
+}
+
+/// A Gamma event with its original row, before binary market selection.
+/// The nested market arrays are decoded on demand.
+pub struct GammaEvent {
+    priv source: str,
+    pub id: str,
+}
+priv fn gamma_event(n: std.json.DocNode) -> GammaEvent fails { Error } {
+    GammaEvent { source: gamma_json(n)?, id: nonempty_string(n, "id")? }
+}
+pub fn GammaEvent.parse(body: str) -> GammaEvent fails { Error } {
+    let doc = document(body)?
+    gamma_event(doc.root())?
+}
+pub fn GammaEvent.json(e: GammaEvent) -> str { e.source.clone() }
+pub fn GammaEvent.field_json(e: GammaEvent, key: str) -> Option<str> fails { Error } {
+    gamma_field(e.source, key)?
+}
+pub fn GammaEvent.markets(e: GammaEvent) -> Option<Vec<GammaMarket>> fails { Error } {
+    let doc = document(e.source)?
+    references(doc.root(), "markets", { item => try gamma_market(item) })?
+}
+/// Normalize this snapshot without fetching it again.
+pub fn GammaEvent.event(e: GammaEvent) -> Event fails { Error } {
+    let doc = document(e.source)?
+    event_node(doc.root())?
+}

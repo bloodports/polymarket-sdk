@@ -1,0 +1,40 @@
+namespace discover.gamma_raw
+
+test "raw Gamma market snapshots preserve arbitrary outcomes unknown keys and original precision" {
+    let body = r#"{"id":"007","outcomes":"[\"A\",\"B\",\"C\"]","outcomePrices":["0.1200","0.25"],"clobTokenIds":["7"],"positionIds":["9","10","11"],"conditionId":"","tradingEligible":false,"ticket":90071992547409931234,"nested":{"x": 1.0200},"other":null}"#
+    let row = polymarket.GammaMarket.parse(body)?
+    assert row.id == "007" && row.condition_id.is_none()
+    assert row.labels.len() == 3 && row.labels[2] == "C"
+    assert row.prices.len() == 2 && row.prices[0].text() == "0.1200"
+    assert row.token_ids.len() == 1 && row.token_ids[0].text() == "7"
+    assert row.position_ids[2].text() == "11" && row.market()?.is_none()
+    assert row.json() == body
+    assert row.field_json("tradingEligible")? == .Some("false")
+    assert row.field_json("ticket")? == .Some("90071992547409931234")
+    assert row.field_json("nested")? == .Some(r#"{"x": 1.0200}"#)
+    assert row.field_json("other")? == .Some("null")
+    assert row.field_json("missing")?.is_none()
+}
+test "raw Gamma event snapshots project the same binary markets as normal reads" {
+    let body = r#"{"id":"event","note":"abc","markets":[{"id":"1","outcomes":[]},{"id":"2","outcomes":["Y","N"],"clobTokenIds":"[\"7\",\"8\"]","rfqEnabled":true}]}"#
+    let row = polymarket.GammaEvent.parse(body)?
+    assert row.id == "event" && row.json() == body
+    assert row.field_json("note")? == .Some(r#""abc""#)
+    let markets = discover.replay.need(row.markets()?)?
+    assert markets.len() == 2 && markets[0].market()?.is_none()
+    let normal = row.event()?
+    assert normal.markets.len() == 1 && normal.markets[0].id == "2"
+    assert discover.replay.need(markets[1].market()?)?.extra.lifecycle.rfq_enabled == .Some(true)
+    assert polymarket.GammaEvent.parse(r#"{"id":"e","markets":null}"#)?.markets()?.is_none()
+    let empty = polymarket.GammaEvent.parse(r#"{"id":"e","markets":[]}"#)?
+    assert discover.replay.need(empty.markets()?)?.is_empty()
+}
+test "raw Gamma snapshots reject malformed arrays and defer validation of other fields" {
+    for invalid in [r#"{}"#, r#"{"id":2}"#, r#"{"id":"m","outcomes":"{}"}"#, r#"{"id":"m","clobTokenIds":[2]}"#, r#"{"id":"m","positionIds":["a"]}"#, r#"{"id":"m","outcomePrices":["-0.1"]}"#] {
+        assert (try polymarket.GammaMarket.parse(invalid)) is .Err(.Schema(_))
+    }
+    let malformed = polymarket.GammaEvent.parse(r#"{"id":"e","markets":"[]"}"#)?
+    assert (try malformed.markets()) is .Err(.Schema(_))
+    let source = polymarket.GammaMarket.parse(r#"{"id":"s","outcomes":["Y","N"],"active":"maybe"}"#)?
+    assert (try source.market()) is .Err(.Schema(_))
+}
