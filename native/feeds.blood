@@ -80,14 +80,19 @@ priv fn drive_controlled(feed: polymarket.Feed, url: str, stop: std.tasks.Cancel
             match read_stream_frame(mut socket)? {
                 .Text(text) => {
                     let step = driver.receive_reusing(text, mut decoder, require_all)?
-                    if step.dropped > 0 { polymarket.RealtimeControl.dropped(feed.channel(), step.dropped) }
+                    let initial = step.loss_before(0)
+                    if initial > 0 { polymarket.RealtimeControl.dropped(feed.channel(), initial) }
                     send_frame(mut socket, step.send)?
+                    let next = 0u64
                     for event in step.events {
                         if stop.is_cancelled() { return }
                         if !polymarket.RealtimeObserver.on_event(event) {
                             stop.cancel()
                             return
                         }
+                        next += 1
+                        let dropped = step.loss_before(next)
+                        if dropped > 0 { polymarket.RealtimeControl.dropped(feed.channel(), dropped) }
                     }
                     if step.finished { return }
                 },

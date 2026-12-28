@@ -72,7 +72,10 @@ pub fn FeedDriver.replace_user(mut d: FeedDriver, query: UserSubscription) -> Ve
 
 /// The loss-tolerant consumer API reports malformed siblings. parse_frame
 /// remains strict for callers that require the complete batch.
-pub struct MarketBatch { pub events: Vec<MarketEvent> = [], pub dropped: u64 = 0 }
+pub struct MarketBatch {
+    pub events: Vec<MarketEvent> = [], pub dropped: u64 = 0,
+    pub loss_positions: Vec<u64> = [],
+}
 
 priv fn read_market_rows(mut batch: MarketBatch, root: std.json.DocNode) {
     let count = if root.is_array() { std.num.min(root.len(), 128) } else { 1 }
@@ -83,7 +86,10 @@ priv fn read_market_rows(mut batch: MarketBatch, root: std.json.DocNode) {
             let result = try market_event(row)
             match move result {
                 .Ok(event) => batch.events.push(move event),
-                .Err(_) => { batch.dropped += 1 },
+                .Err(_) => {
+                    batch.dropped += 1
+                    note_loss(mut batch.loss_positions, batch.events.len(), 1)
+                },
             }
         }
     } else {
@@ -118,6 +124,7 @@ priv fn transient_decoder() -> MarketDecoder {
 pub fn MarketDecoder.decode_into(mut decoder: MarketDecoder, raw: str, mut batch: MarketBatch) fails { Error } {
     batch.events.clear()
     batch.dropped = 0
+    batch.loss_positions.clear()
     // Do not permanently grow the tape to fit an unusually large snapshot.
     if !decoder.reuse || raw.len() > 65536 {
         let doc = document(raw)?

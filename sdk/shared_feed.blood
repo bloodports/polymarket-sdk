@@ -218,9 +218,10 @@ pub fn SharedFeed.receive_reusing(mut stream: SharedFeed, raw: str, mut decoder:
     // Only an explicit Polybolt loss report is a load signal. Malformed
     // frames invalidate local history but do not penalize the server.
     let when: Option<u64> = if stream.driver.prices.reported_loss { .Some(std.sys.Clock.now()) } else { .None }
-    report_loss(stream, step.dropped, when)
+    report_loss(stream, step.loss_before(0), when)
     let through = stream.through
-    let FeedStep { events, send, .. } = move step
+    let FeedStep { events, send, dropped, loss_positions, .. } = move step
+    let next = 0u64
     for event in move events {
         // The rejected owners are removed below. A future, independently
         // registered watch may request the filter again.
@@ -232,6 +233,8 @@ pub fn SharedFeed.receive_reusing(mut stream: SharedFeed, raw: str, mut decoder:
             stream.driver.prices.cleanup.push(key.clone())
             stream.driver.prices.dirty = true
         }
+        next += 1
+        if dropped > 0 { report_loss(stream, loss_count(loss_positions, dropped, next), .None) }
     }
     if adding && stream.driver.prices.pending.is_none() && !stream.driver.prices.batch.is_empty() {
         let active = stream.driver.prices.active.clone()

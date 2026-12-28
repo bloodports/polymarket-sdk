@@ -10,6 +10,7 @@ pub struct FeedDriver {
 }
 pub struct FeedStep {
     pub dropped: u64 = 0, pub finished: bool = false,
+    pub loss_positions: Vec<u64> = [],
     pub send: Option<std.Redacted<str>> = .None, pub events: Vec<RealtimeEvent> = [],
 }
 pub fn FeedDriver.start(feed: Feed) -> FeedDriver needs { std.sys.Clock } {
@@ -121,11 +122,19 @@ priv fn receive_frame(mut d: FeedDriver, raw: str, mut decoder: MarketDecoder) -
             for event in move events { step.events.push(.User(move event)) }
         },
         .Market(_, queries) => {
-            let MarketBatch { events, dropped } = decoder.decode(raw)?
+            let MarketBatch { events, dropped, loss_positions } = decoder.decode(raw)?
             step.dropped = dropped
             step.events.reserve(events.len())
+            let next = 0u64
             for event in move events {
+                if dropped > 0 {
+                    note_loss(mut step.loss_positions, step.events.len(), loss_count(loss_positions, dropped, next))
+                }
                 if market_match(queries, event) { step.events.push(.Market(move event)) }
+                next += 1
+            }
+            if dropped > 0 {
+                note_loss(mut step.loss_positions, step.events.len(), loss_count(loss_positions, dropped, next))
             }
         },
         .Prices(group, _) => {

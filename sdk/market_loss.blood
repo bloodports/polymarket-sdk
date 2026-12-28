@@ -1,0 +1,41 @@
+namespace polymarket
+
+// Index by the number of preceding valid events. Omit trailing zeroes,
+// including the entire vector for a normal frame. Filtered events may
+// collapse several runs of dropped siblings into the same position.
+priv fn note_loss(mut positions: Vec<u64>, next: u64, count: u64) {
+    if count == 0 { return }
+    if positions.len() <= next {
+        positions.reserve(next + 1 - positions.len())
+        while positions.len() <= next { positions.push(0) }
+    }
+    positions[next] += count
+}
+priv fn loss_count(positions: Vec<u64>, total: u64, next: u64) -> u64 {
+    if total == 0 { return 0 }
+    if positions.is_empty() && next == 0 { return total }
+    if next < positions.len() { positions[next] } else { 0 }
+}
+
+/// Number of malformed siblings immediately before event i. Pass events.len()
+/// after the final event to include trailing losses, even for an empty batch.
+pub fn MarketBatch.loss_before(batch: MarketBatch, i: u64) -> u64 {
+    loss_count(batch.loss_positions, batch.dropped, i)
+}
+/// As for MarketBatch, with positions after subscription filtering. When
+/// only an aggregate loss is available, it precedes the first event.
+pub fn FeedStep.loss_before(step: FeedStep, i: u64) -> u64 {
+    loss_count(step.loss_positions, step.dropped, i)
+}
+
+/// Apply valid siblings and invalidate depth at the exact position of each
+/// loss. Only a snapshot after the last gap can restore a current book.
+pub fn LiveBook.apply_batch(mut book: LiveBook, batch: MarketBatch) -> BookState fails { Error } {
+    if book.state == .Resolved { return .Resolved }
+    if batch.loss_before(0) > 0 { invalidate(mut book, .Gap) }
+    for i in 0..batch.events.len() {
+        if book.apply(batch.events[i])? == .Resolved { return .Resolved }
+        if batch.loss_before(i + 1) > 0 { invalidate(mut book, .Gap) }
+    }
+    book.state
+}
