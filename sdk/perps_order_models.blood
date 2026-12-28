@@ -32,11 +32,14 @@ priv fn trigger_info(n: std.json.DocNode) -> Option<TriggerInfo> fails { Error }
     if v.is_null() { return .None }
     .Some(decode_trigger(v)?)
 }
-priv fn parse_perps_builder(n: std.json.DocNode) -> Option<PerpsBuilderTerms> fails { Error } {
+/// Builder attribution returned by the exchange. Its signed rate is a
+/// recorded value. Outgoing requests require separate PerpsBuilderTerms.
+pub struct ReportedBuilderTerms { pub address: Address, pub fee_rate: SignedAmount }
+priv fn parse_perps_builder(n: std.json.DocNode) -> Option<ReportedBuilderTerms> fails { Error } {
     let .Some(v) = n.get("builder") else { return .None }
     let rate = nonempty_string(v, "fee_rate")?
-    let fee_rate = Decimal.parse(rate) catch { _ => fail .Schema("builder fee rate") }
-    .Some(PerpsBuilderTerms { address: address_field(v, "address")?, fee_rate })
+    let fee_rate = SignedAmount.parse(rate) catch { _ => fail .Schema("builder fee rate") }
+    .Some(ReportedBuilderTerms { address: address_field(v, "address")?, fee_rate })
 }
 pub struct PerpsOrder {
     pub id: u64,
@@ -55,7 +58,7 @@ pub struct PerpsOrder {
     pub client_id: Option<str>,
     pub chase_id: Option<u64>,
     pub trigger: Option<TriggerInfo>,
-    pub builder: Option<PerpsBuilderTerms>,
+    pub builder: Option<ReportedBuilderTerms>,
 }
 priv fn perps_order(n: std.json.DocNode, stream: bool) -> PerpsOrder fails { Error } {
     PerpsOrder {
@@ -101,7 +104,7 @@ pub struct PerpsFill {
     pub trade_id: u64, pub order_id: u64, pub instrument_id: u64, pub side: PerpsSide,
     pub settlement: bool, pub price: Decimal, pub quantity: Decimal, pub taker: bool,
     pub fee: SignedAmount, pub builder_fee: SignedAmount, pub total_fee: SignedAmount,
-    pub builder: Option<PerpsBuilderTerms>, pub fee_asset: str, pub previous_size: SignedAmount,
+    pub builder: Option<ReportedBuilderTerms>, pub fee_asset: str, pub previous_size: SignedAmount,
     pub previous_entry_price: Decimal, pub pnl: SignedAmount, pub liquidation: bool, pub adl: bool,
     pub details: Option<LiquidationDetails>, pub timestamp_ms: u64, pub hash: Option<str>, pub client_id: Option<str>,
 }
@@ -134,7 +137,7 @@ priv fn perps_fill(n: std.json.DocNode, stream: bool) -> PerpsFill fails { Error
     }
 }
 pub struct OrderAck {
-    pub order_id: Option<u64>, pub client_id: Option<ClientOrderId>, pub builder: Option<PerpsBuilderTerms>,
+    pub order_id: Option<u64>, pub client_id: Option<ClientOrderId>, pub builder: Option<ReportedBuilderTerms>,
     pub error: Option<str>,
 }
 pub fn OrderAck.status(ack: OrderAck) -> str {
@@ -154,7 +157,7 @@ priv fn order_ack(n: std.json.DocNode, cancellation: bool) -> OrderAck fails { E
     if cancellation && error.is_some() {
         let _ = nonempty_string(n, "error")?
     }
-    let builder: Option<PerpsBuilderTerms> = if cancellation { .None } else { parse_perps_builder(n)? }
+    let builder: Option<ReportedBuilderTerms> = if cancellation { .None } else { parse_perps_builder(n)? }
     if !cancellation {
         // A post refusal retains the caller's correlation ID only. Validate
         // supplied attribution and identifiers even when they are discarded.

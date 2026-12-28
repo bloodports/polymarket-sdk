@@ -1,10 +1,10 @@
 namespace polymarket_frames
 
-priv fn builder_terms_cell(value: Option<polymarket.PerpsBuilderTerms>) -> Cell fails { Error } {
+priv fn builder_terms_cell(value: Option<polymarket.ReportedBuilderTerms>) -> Cell fails { Error } {
     let .Some(v) = value else { return .Missing }
     let r = Row.new()
     r.add("address", .Text(v.address.text()))?
-    r.add("fee_rate", .Quantity(v.fee_rate.clone()))?
+    r.add("fee_rate", .Signed(v.fee_rate.clone()))?
     .Struct(r)
 }
 

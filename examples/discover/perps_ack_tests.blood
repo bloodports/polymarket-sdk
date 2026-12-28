@@ -45,3 +45,11 @@ test "perps ack projections validate discarded properties before returning a ref
         assert (try polymarket.OrderAck.decode_cancel(bad)) is .Err(.Schema(_))
     }
 }
+
+test "perps ack recorded builder rate is independent of request consent" {
+    let saved = r#"{"status":"ok","oid":32,"builder":{"address":"0x0000000000000000000000000000000000000011","fee_rate":"-0.0100"}}"#
+    let row = polymarket.OrderAck.decode_post(saved)?
+    let terms = discover.replay.need(row.builder)?
+    assert terms.fee_rate.negative && terms.fee_rate.text() == "-0.0100"
+    assert (try polymarket.Decimal.parse("-0.0100")).is_err()
+}
