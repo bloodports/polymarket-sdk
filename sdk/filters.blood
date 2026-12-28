@@ -118,7 +118,7 @@ pub fn MarketQuery.path(q: MarketQuery) -> str fails { Error } {
     p.flag("decimalized", q.decimalized)
     p.flag("rfq_enabled", q.rfq_enabled)
     if q.resolution is .Some(v) {
-        p.add("resolution_status", match v { .Inactive => "inactive", .Active => "active", .Resolved => "resolved" })
+        p.add("resolution_status", v.wire())
     }
     p.maybe("uma_resolution_status", q.uma_resolution)
     p.amount("rewards_min_size", q.rewards_min_size)

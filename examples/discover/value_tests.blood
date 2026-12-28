@@ -355,3 +355,52 @@ test "resolution labels keep missing reports separate from new oracle states" {
         assert discover.replay.need(r.time_basis())?.wire() == "next_basis"
     }
 }
+
+test "typed discovery values distinguish market resolution from oracle state" {
+    provide { std.sys.Host } {
+        assert strings("ComboKnownStatus", { raw =>
+            let value = polymarket.ComboAvailability.parse(raw)
+            if value is .Unknown(_) { return false }
+            value.wire() == raw
+        })? == 3
+        assert strings("MarketInstrumentKind", { raw =>
+            let value = polymarket.InstrumentKind.parse(raw)
+            if value is .Unknown(_) { return false }
+            value.wire() == raw
+        })? == 3
+        assert strings("TeamOrdering", { raw =>
+            let value = polymarket.TeamOrdering.parse(raw)
+            if value is .Unknown(_) { return false }
+            value.wire() == raw
+        })? == 2
+        assert strings("MarketResolutionStatus", { raw =>
+            let .Some(value) = polymarket.ResolutionFilter.parse(raw) else { return false }
+            value.wire() == raw
+        })? == 3
+        let .Market(m) = discover.catalog_tables.sample("listMarkets")? else { fail polymarket.Error.Schema("market") }
+        assert m.known_resolution().is_none()
+        let .Market(detail) = discover.catalog_tables.sample("fetchMarket")? else { fail polymarket.Error.Schema("market detail") }
+        assert detail.known_resolution() == .Some(.Active)
+        assert m.combo_availability() == .Some(.Unknown("future"))
+        assert discover.replay.need(m.combo_availability())?.wire() == "future"
+        let instrument = discover.replay.need(m.instrument)?
+        assert instrument.instrument_kind() == .Threshold
+        instrument.kind = "adjacent"
+        assert instrument.instrument_kind().wire() == "adjacent"
+        m.combo_status = .None
+        m.resolution_status = .Some("arbitration")
+        assert m.combo_availability().is_none() && m.known_resolution().is_none()
+        assert m.resolution_status == .Some("arbitration")
+        m.resolution_status = .None
+        assert m.known_resolution().is_none()
+        let .Event(e) = discover.catalog_tables.sample("listEvents")? else { fail polymarket.Error.Schema("event") }
+        let sport = discover.replay.need(e.sports.sport)?
+        let team = e.sports.teams[0].clone()
+        assert team.team_ordering() == .Some(.Home) && sport.team_ordering() == .Some(.Home)
+        team.ordering = .Some("neutral")
+        assert discover.replay.need(team.team_ordering())?.wire() == "neutral"
+        team.ordering = .None
+        sport.ordering = .None
+        assert team.team_ordering().is_none() && sport.team_ordering().is_none()
+    }
+}

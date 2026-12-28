@@ -1,6 +1,6 @@
 namespace discover.catalog_tables
 
-priv fn sample(op: str) -> discover.gamma.Sample needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+pub fn sample(op: str) -> discover.gamma.Sample needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
     let source = discover.replay.parse(std.sys.Fs.read_text("fixtures/gamma.json")?)?
     let rows = discover.replay.need(source.root().get("cases"))?
     let payloads = discover.replay.need(source.root().get("payloads"))?

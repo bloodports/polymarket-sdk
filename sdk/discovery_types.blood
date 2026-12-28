@@ -1,0 +1,90 @@
+namespace polymarket
+
+/// Eligibility state on a discovered market. Unknown values never imply enabled.
+@derive(Eq, Show)
+pub enum ComboAvailability {
+    Pending, Enabled, Disabled, Unknown(str),
+}
+pub fn ComboAvailability.parse(raw: str) -> ComboAvailability {
+    match raw {
+        "pending" => .Pending, "enabled" => .Enabled,
+        "disabled" => .Disabled,
+        _ => .Unknown(raw.clone()),
+    }
+}
+pub fn ComboAvailability.wire(value: ComboAvailability) -> str {
+    match value {
+        .Pending => "pending", .Enabled => "enabled", .Disabled => "disabled",
+        .Unknown(s) => s.clone(),
+    }
+}
+
+/// Gamma instrument geometry. Separate from the derivative product type.
+@derive(Eq, Show)
+pub enum InstrumentKind {
+    Threshold, Bucket, Void, Unknown(str),
+}
+pub fn InstrumentKind.parse(raw: str) -> InstrumentKind {
+    match raw {
+        "threshold" => .Threshold, "bucket" => .Bucket,
+        "void" => .Void,
+        _ => .Unknown(raw.clone()),
+    }
+}
+pub fn InstrumentKind.wire(value: InstrumentKind) -> str {
+    match value {
+        .Threshold => "threshold", .Bucket => "bucket", .Void => "void",
+        .Unknown(s) => s.clone(),
+    }
+}
+
+/// Home and away ordering on Gamma sports records.
+@derive(Eq, Show)
+pub enum TeamOrdering {
+    Home, Away, Unknown(str),
+}
+pub fn TeamOrdering.parse(raw: str) -> TeamOrdering {
+    match raw {
+        "home" => .Home, "away" => .Away,
+        _ => .Unknown(raw.clone()),
+    }
+}
+pub fn TeamOrdering.wire(value: TeamOrdering) -> str {
+    match value {
+        .Home => "home", .Away => "away",
+        .Unknown(s) => s.clone(),
+    }
+}
+
+pub fn ResolutionFilter.parse(raw: str) -> Option<ResolutionFilter> {
+    match raw {
+        "inactive" => .Some(.Inactive), "active" => .Some(.Active),
+        "resolved" => .Some(.Resolved),
+        _ => .None,
+    }
+}
+pub fn ResolutionFilter.wire(value: ResolutionFilter) -> str {
+    match value {
+        .Inactive => "inactive", .Active => "active", .Resolved => "resolved",
+    }
+}
+
+pub fn Market.known_resolution(m: Market) -> Option<ResolutionFilter> {
+    let .Some(s) = m.resolution_status else { return .None }
+    ResolutionFilter.parse(s)
+}
+pub fn MarketInstrument.instrument_kind(i: MarketInstrument) -> InstrumentKind {
+    InstrumentKind.parse(i.kind)
+}
+pub fn Market.combo_availability(item: Market) -> Option<ComboAvailability> {
+    let .Some(s) = item.combo_status else { return .None }
+    .Some(ComboAvailability.parse(s))
+}
+pub fn Sport.team_ordering(item: Sport) -> Option<TeamOrdering> {
+    let .Some(s) = item.ordering else { return .None }
+    .Some(TeamOrdering.parse(s))
+}
+pub fn Team.team_ordering(item: Team) -> Option<TeamOrdering> {
+    let .Some(s) = item.ordering else { return .None }
+    .Some(TeamOrdering.parse(s))
+}
