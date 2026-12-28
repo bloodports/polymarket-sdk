@@ -11,7 +11,11 @@ const visited = new Set()
 for (const [scope, file] of [[".", "index.js"], ["./actions", "actions/index.js"]]) {
   const pkg = await import(resolve(process.argv[2], ".compare/standalone", file))
   for (const name of inventory[scope].values.split(" ")) {
-    if (name === "production" || name === "GaslessTransactionMetadataSchema") continue
+    if (name === "production") {
+      assert.deepEqual(pkg[name], read("fixtures/production.json"))
+      continue
+    }
+    if (name === "GaslessTransactionMetadataSchema") continue
     const values = pkg[name]
     const direct = {}
     for (const [key, value] of Object.entries(values)) {

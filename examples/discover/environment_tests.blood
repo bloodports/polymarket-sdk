@@ -1,0 +1,69 @@
+namespace discover.environment
+
+test "all production origins, contracts and polling defaults match the pinned official deployment" {
+    provide { std.sys.Host } {
+        let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/production.json")?)?
+        let root = doc.root()
+        let env = polymarket.Environment.production()?
+        assert env.name == discover.replay.read(root, "name")?
+        assert env.contracts.chain_id == discover.replay.number(root, "chainId")?
+        assert env.rpc == discover.replay.read(root, "rpc")?
+        let predictions = discover.replay.need(root.get("predictions"))?
+        assert env.predictions == discover.replay.read(predictions, "rest")?
+        let clob = discover.replay.need(root.get("clob"))?
+        assert env.clob == discover.replay.read(clob, "rest")?
+        let clob_market = discover.replay.need(clob.get("market"))?
+        assert env.market_socket == discover.replay.read(clob_market, "ws")?
+        let clob_user = discover.replay.need(clob.get("user"))?
+        assert env.user_socket == discover.replay.read(clob_user, "ws")?
+        let relayer = discover.replay.need(root.get("relayer"))?
+        assert env.relayer == discover.replay.read(relayer, "rest")?
+        let gamma = discover.replay.need(root.get("gamma"))?
+        assert env.gamma == discover.replay.read(gamma, "rest")?
+        let data = discover.replay.need(root.get("data"))?
+        assert env.data == discover.replay.read(data, "rest")?
+        let combos = discover.replay.need(root.get("combos"))?
+        assert env.combos == discover.replay.read(combos, "rest")?
+        assert env.quoter_socket == discover.replay.read(combos, "ws")?
+        let combos_builder_gateway = discover.replay.need(combos.get("builderGateway"))?
+        assert env.combo_builder == discover.replay.read(combos_builder_gateway, "rest")?
+        let combos_collateral_return = discover.replay.need(combos.get("collateralReturn"))?
+        assert env.collateral_return == discover.replay.read(combos_collateral_return, "rest")?
+        let perps = discover.replay.need(root.get("perps"))?
+        assert env.perps == discover.replay.read(perps, "rest")?
+        assert env.perps_socket == discover.replay.read(perps, "ws")?
+        let realtime = discover.replay.need(root.get("realtime"))?
+        assert env.realtime_socket == discover.replay.read(realtime, "ws")?
+        let sports = discover.replay.need(root.get("sports"))?
+        assert env.sports_socket == discover.replay.read(sports, "ws")?
+        assert env.relayer_max_polls == discover.replay.number(root, "relayerMaxPolls")?
+        assert env.relayer_poll_ms == discover.replay.number(root, "relayerPollFrequencyMs")?
+        let wallet_derivation = discover.replay.need(root.get("walletDerivation"))?
+        assert env.contracts.deposit_wallet_factory.text() == discover.replay.read(wallet_derivation, "depositWalletFactory")?
+        assert env.contracts.deposit_wallet_beacon.text() == discover.replay.read(wallet_derivation, "depositWalletBeacon")?
+        assert env.contracts.deposit_wallet_implementation.text() == discover.replay.read(wallet_derivation, "depositWalletImplementation")?
+        assert env.contracts.proxy_factory.text() == discover.replay.read(wallet_derivation, "proxyFactory")?
+        assert env.contracts.proxy_implementation.text() == discover.replay.read(wallet_derivation, "proxyImplementation")?
+        assert env.contracts.safe_factory.text() == discover.replay.read(wallet_derivation, "safeFactory")?
+        assert env.contracts.safe_init_code_hash == discover.replay.read(wallet_derivation, "safeInitCodeHash")?
+        let contracts = discover.replay.need(root.get("contracts"))?
+        assert env.contracts.collateral_token.text() == discover.replay.read(contracts, "collateralToken")?
+        assert env.contracts.conditional_tokens.text() == discover.replay.read(contracts, "conditionalTokens")?
+        assert env.contracts.neg_risk_adapter.text() == discover.replay.read(contracts, "negRiskAdapter")?
+        assert env.contracts.collateral_adapter.text() == discover.replay.read(contracts, "collateralAdapter")?
+        assert env.contracts.neg_risk_collateral_adapter.text() == discover.replay.read(contracts, "negRiskCollateralAdapter")?
+        assert env.contracts.standard_exchange.text() == discover.replay.read(contracts, "standardExchange")?
+        assert env.contracts.neg_risk_exchange.text() == discover.replay.read(contracts, "negRiskExchange")?
+        assert env.contracts.exchange_v3.text() == discover.replay.read(contracts, "exchangeV3")?
+        assert env.contracts.protocol_v2_router.text() == discover.replay.read(contracts, "protocolV2Router")?
+        assert env.contracts.binary_module.text() == discover.replay.read(contracts, "binaryModule")?
+        assert env.contracts.neg_risk_module.text() == discover.replay.read(contracts, "negRiskModule")?
+        assert env.contracts.combinatorial_module.text() == discover.replay.read(contracts, "combinatorialModule")?
+        assert env.contracts.position_manager.text() == discover.replay.read(contracts, "positionManager")?
+        assert env.contracts.auto_redeem_operator.text() == discover.replay.read(contracts, "autoRedeemOperator")?
+        assert env.contracts.safe_multisend.text() == discover.replay.read(contracts, "safeMultisend")?
+        assert env.contracts.safe_multisend_call_only.text() == discover.replay.read(contracts, "safeMultisendCallOnly")?
+        assert env.contracts.relay_hub.text() == discover.replay.read(contracts, "relayHub")?
+        assert env.contracts.perps_deposit_contract.text() == discover.replay.read(contracts, "perpsDepositContract")?
+    }
+}

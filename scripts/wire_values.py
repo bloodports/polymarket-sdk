@@ -1,10 +1,13 @@
 """Cross-check the subset defined by Python enums, Literals and tagged unions."""
+from dataclasses import asdict
 from enum import Enum
 from importlib import import_module
 import json
+import re
 from pathlib import Path
 from typing import get_args, get_origin, Literal
 
+from polymarket.environments import PRODUCTION
 from polymarket._internal.wallet import signature_type_for
 from polymarket.models.perps import position_snapshots as snapshots
 
@@ -92,7 +95,36 @@ def collect():
     return found
 
 
+def deployment():
+    """Python has no separate predictions URL. Check every other setting."""
+    env = json.loads((ROOT / "fixtures/production.json").read_text())
+    actual = asdict(PRODUCTION._config)
+    if env["name"] != PRODUCTION.name:
+        raise AssertionError("deployment name")
+
+    def snake(fields):
+        return {re.sub(r"(?<!^)([A-Z])", r"_\1", k).lower(): v for k, v in fields.items()}
+
+    expected = {
+        "chain_id": env["chainId"], "rpc_url": env["rpc"],
+        "wallet_derivation": snake(env["walletDerivation"]), **snake(env["contracts"]),
+        "gamma_url": env["gamma"]["rest"], "data_url": env["data"]["rest"],
+        "relayer_url": env["relayer"]["rest"], "clob_url": env["clob"]["rest"],
+        "clob_market_ws_url": env["clob"]["market"]["ws"], "clob_user_ws_url": env["clob"]["user"]["ws"],
+        "perps_url": env["perps"]["rest"], "perps_ws_url": env["perps"]["ws"],
+        "realtime_ws_url": env["realtime"]["ws"], "sports_ws_url": env["sports"]["ws"],
+        "rfq_url": env["combos"]["rest"], "rfq_quoter_ws_url": env["combos"]["ws"],
+        "builder_gateway_url": env["combos"]["builderGateway"]["rest"],
+        "collateral_return_url": env["combos"]["collateralReturn"]["rest"],
+        "rfq_quoter_ws_headers": None, "realtime_ws_headers": None,
+        "relayer_max_polls": env["relayerMaxPolls"], "relayer_poll_frequency_ms": env["relayerPollFrequencyMs"],
+    }
+    if actual != expected:
+        raise AssertionError(f"deployment drift: {sorted(k for k in actual.keys() | expected.keys() if k not in actual or k not in expected or actual[k] != expected[k])}")
+
+
 def compare():
+    deployment()
     fixture = json.loads((ROOT / "fixtures/values.json").read_text())
     actual = collect()
     # Python's wallet type is a string. Compare names first, then compare
