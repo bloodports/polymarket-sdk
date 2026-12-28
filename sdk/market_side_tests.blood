@@ -1,0 +1,27 @@
+namespace polymarket
+
+test "market sides preserve future names for inspection and signal loss on delivery" {
+    let market = local_book()?.market().text()
+    let prefix = "\"market\":\"$market\",\"timestamp\":\"100\""
+    let row = "\"asset_id\":\"1\",\"price\":\"0.30\",\"size\":\"1\",\"side\":\"cRoss\""
+    let change_frame = "{$prefix,\"event_type\":\"price_change\",\"price_changes\":[{$row}]}"
+    let trade = "{$prefix,\"event_type\":\"last_trade_price\",$row}"
+    let events = parse_frame("[$change_frame,$trade]")?
+    assert events[0].update is .Changes(cs) && cs[0].side == .Unknown("cRoss")
+    assert events[1].update is .Trade { side: .Unknown("cRoss"), .. }
+    let book = local_book()?
+    let decoder = MarketDecoder.new()
+    let frames = [change_frame, trade]
+    for i in 0..frames.len() {
+        let raw = frames[i].clone()
+        let after = "[$OPENING,$raw]"
+        let late = decoder.decode(after)?
+        assert late.dropped == 1 && late.loss_before(1) == 1
+        assert book.apply_batch(late)? == .Gap && book.best_bid().is_none()
+        let before = "[$raw,$OPENING]"
+        let early = parse_market_batch(before)?
+        assert early.dropped == 1 && early.loss_before(0) == 1
+        assert book.apply_batch(early)? == .Tracking && book.fresh(100, 0)
+    }
+    assert (try parse_frame(r#"{"event_type":4}"#)) is .Err(.Schema("event_type"))
+}

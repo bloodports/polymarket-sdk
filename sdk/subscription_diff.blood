@@ -83,7 +83,7 @@ priv fn read_market_rows(mut batch: MarketBatch, root: std.json.DocNode) {
     if root.is_array() {
         let it = root.elems()
         while it.next(root) is .Some(row) {
-            let result = try market_event(row)
+            let result = try market_event(row, true)
             match move result {
                 .Ok(event) => batch.events.push(move event),
                 .Err(_) => {
@@ -93,7 +93,7 @@ priv fn read_market_rows(mut batch: MarketBatch, root: std.json.DocNode) {
             }
         }
     } else {
-        let result = try market_event(root)
+        let result = try market_event(root, true)
         match move result {
             .Ok(event) => batch.events.push(move event),
             .Err(_) => { batch.dropped = 1 },
