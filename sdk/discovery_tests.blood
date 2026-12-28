@@ -71,3 +71,25 @@ test "single lookups reject categorical markets and preserve observation time" {
         else { assert false }
     }
 }
+
+
+test "Gamma cursors are absent or nonempty opaque strings" {
+    assert parse_events(r#"{"events":[]}"#)?.next.is_none()
+    assert parse_markets(r#"{"markets":[],"next_cursor":"0003"}"#)?.next == .Some("0003")
+    for value in ["null", "0", "false", "\"\"", "{}"] {
+        assert (try parse_markets("{\"markets\":[],\"next_cursor\":$value}")) is .Err(.Schema(_))
+        assert (try parse_events("{\"events\":[],\"next_cursor\":$value}")) is .Err(.Schema(_))
+    }
+}
+test "Gamma rejects nontext labels and identifiers without rounding decimal prices" {
+    let prefix = r#"{"markets":[{"id":"13","outcomes":["Y","N"],"#
+    for field in [r#""clobTokenIds":[1,2]"#, r#""positionIds":[1,2]"#, r#""question":3"#, r#""takerDelayMs":"1""#] {
+        assert (try parse_markets("$prefix$field}]}")) is .Err(.Schema(_))
+    }
+    assert (try parse_markets(r#"{"markets":[{"id":13,"outcomes":["Y","N"]}]}"#)) is .Err(.Schema(_))
+    assert (try parse_markets(r#"{"markets":[{"id":"13","outcomes":[1,0]}]}"#)) is .Err(.Schema(_))
+    let parsed = parse_markets(r#"{"markets":[{"id":"13","outcomes":["Y","N"],"version":"next","clobTokenIds":["1","2"],"positionIds":["3","4"],"outcomePrices":[0.200000000000000001,0.8]}]}"#)?
+    assert parsed.items[0].yes.price == .Some(Price.parse("0.200000000000000001")?)
+    assert parsed.items[0].version == .Some("next")
+    assert parsed.items[0].book_asset(true).is_none()
+}

@@ -76,21 +76,25 @@ pub struct Event {
 }
 
 // Gamma returns both arrays and JSON-encoded arrays.
-priv fn values(n: std.json.DocNode) -> Vec<str> fails { Error } {
+priv fn values(n: std.json.DocNode, text_only: bool = false) -> Vec<str> fails { Error } {
     let it = array(n)?
     let result: Vec<str> = []
-    while it.next(n) is .Some(v) { result.push(scalar(v)?) }
+    while it.next(n) is .Some(v) {
+        if text_only && v.as_str().is_none() { fail .Schema("expected string in array") }
+        result.push(scalar(v)?)
+    }
     result
 }
-priv fn strings(n: std.json.DocNode, key: str) -> Vec<str> fails { Error } {
+priv fn strings(n: std.json.DocNode, key: str, text_only: bool = false) -> Vec<str> fails { Error } {
     let .Some(v) = n.get(key) else { return [] }
     if v.is_null() { return [] }
     if v.as_str() is .Some(s) {
-        if s.is_empty() { return [] }
+        if !text_only && s.is_empty() { return [] }
         let doc = document(s)?
-        return values(doc.root())?
+        if doc.root().is_null() { return [] }
+        return values(doc.root(), text_only)?
     }
-    values(v)?
+    values(v, text_only)?
 }
 priv fn outcome(label: str, tokens: Vec<str>, positions: Vec<str>, prices: Vec<str>, i: u64) -> Outcome fails { Error } {
     Outcome {
@@ -101,21 +105,21 @@ priv fn outcome(label: str, tokens: Vec<str>, positions: Vec<str>, prices: Vec<s
     }
 }
 priv fn market_node(n: std.json.DocNode) -> Option<Market> fails { Error } {
-    let id = required(n, "id")?
-    let names = strings(n, "outcomes")?
+    let id = nonempty_string(n, "id")?
+    let names = strings(n, "outcomes", true)?
     if names.len() != 2 { return .None }
-    let tokens = strings(n, "clobTokenIds")?
-    let positions = strings(n, "positionIds")?
+    let tokens = strings(n, "clobTokenIds", true)?
+    let positions = strings(n, "positionIds", true)?
     let prices = strings(n, "outcomePrices")?
-    let cid = optional(n, "conditionId")?
+    let cid = optional_string(n, "conditionId")?
     let condition_id: Option<ConditionId> = .None
     if cid is .Some(s) && !s.is_empty() { condition_id = .Some(condition(s)?) }
     .Some(Market {
         id, condition_id,
-        version: optional(n, "version")?,
-        question: optional(n, "question")?,
-        slug: optional(n, "slug")?,
-        end_date: optional(n, "endDate")?,
+        version: optional_string(n, "version")?,
+        question: optional_string(n, "question")?,
+        slug: optional_string(n, "slug")?,
+        end_date: optional_string(n, "endDate")?,
         active: flag(n, "active")?,
         closed: flag(n, "closed")?,
         accepting_orders: flag(n, "acceptingOrders")?,
@@ -123,16 +127,16 @@ priv fn market_node(n: std.json.DocNode) -> Option<Market> fails { Error } {
         resolution_status: gamma_id(n, "resolutionStatus")?,
         instrument: gamma_instrument(n)?,
         position_ids: gamma_positions(positions)?,
-        group_item_title: optional(n, "groupItemTitle")?,
-        description: optional(n, "description")?,
-        category: optional(n, "category")?,
-        image: optional(n, "image")?,
-        icon: optional(n, "icon")?,
+        group_item_title: optional_string(n, "groupItemTitle")?,
+        description: optional_string(n, "description")?,
+        category: optional_string(n, "category")?,
+        image: optional_string(n, "image")?,
+        icon: optional_string(n, "icon")?,
         archived: flag(n, "archived")?,
-        combo_status: optional(n, "comboStatus")?,
+        combo_status: optional_string(n, "comboStatus")?,
         enable_order_book: flag(n, "enableOrderBook")?,
-        start_date: optional(n, "startDate")?,
-        closed_time: optional(n, "closedTime")?,
+        start_date: optional_string(n, "startDate")?,
+        closed_time: optional_string(n, "closedTime")?,
         events: children(n, "events", { item => try event_summary(item) })?,
         tags: children(n, "tags", { item => try tag_node(item) })?,
         metrics: gamma_metrics(n)?,
@@ -157,21 +161,21 @@ priv fn event_node(n: std.json.DocNode) -> Event fails { Error } {
     let markets: Vec<Market> = []
     if n.get("markets") is .Some(ms) && !ms.is_null() { markets = market_list(ms)? }
     Event {
-        id: required(n, "id")?, title: optional(n, "title")?, slug: optional(n, "slug")?, markets,
-        version: optional(n, "version")?,
+        id: required(n, "id")?, title: optional_string(n, "title")?, slug: optional_string(n, "slug")?, markets,
+        version: optional_string(n, "version")?,
         parent_id: optional(n, "parentEventId")?,
-        module_type: optional(n, "moduleType")?,
-        ticker: optional(n, "ticker")?,
-        subtitle: optional(n, "subtitle")?,
-        description: optional(n, "description")?,
-        category: optional(n, "category")?,
-        subcategory: optional(n, "subcategory")?,
-        image: optional(n, "image")?,
-        icon: optional(n, "icon")?,
-        featured_image: optional(n, "featuredImage")?,
-        created_at: optional(n, "createdAt")?,
-        updated_at: optional(n, "updatedAt")?,
-        published_at: optional(n, "published_at")?,
+        module_type: optional_string(n, "moduleType")?,
+        ticker: optional_string(n, "ticker")?,
+        subtitle: optional_string(n, "subtitle")?,
+        description: optional_string(n, "description")?,
+        category: optional_string(n, "category")?,
+        subcategory: optional_string(n, "subcategory")?,
+        image: optional_string(n, "image")?,
+        icon: optional_string(n, "icon")?,
+        featured_image: optional_string(n, "featuredImage")?,
+        created_at: optional_string(n, "createdAt")?,
+        updated_at: optional_string(n, "updatedAt")?,
+        published_at: optional_string(n, "published_at")?,
         metadata_json: event_metadata(n)?,
         tags: children(n, "tags", { item => try tag_node(item) })?,
         series: children(n, "series", { item => try series_summary(item) })?,
@@ -187,10 +191,16 @@ priv fn event_node(n: std.json.DocNode) -> Event fails { Error } {
         sports: event_sports(n)?,
     }
 }
+// Gamma omits the cursor on the last page. A present cursor must be an
+// opaque, non-empty string, including on an otherwise empty page.
+priv fn gamma_cursor(n: std.json.DocNode) -> Option<str> fails { Error } {
+    if n.get("next_cursor").is_none() { return .None }
+    .Some(nonempty_string(n, "next_cursor")?)
+}
 pub fn parse_markets(body: str) -> Page<Market> fails { Error } {
     let doc = document(body)?
     let n = doc.root()
-    Page { items: market_list(field(n, "markets")?)?, next: optional(n, "next_cursor")? }
+    Page { items: market_list(field(n, "markets")?)?, next: gamma_cursor(n)? }
 }
 pub fn parse_events(body: str) -> Page<Event> fails { Error } {
     let doc = document(body)?
@@ -199,7 +209,7 @@ pub fn parse_events(body: str) -> Page<Event> fails { Error } {
     let it = array(rows)?
     let items: Vec<Event> = []
     while it.next(rows) is .Some(row) { items.push(event_node(row)?) }
-    Page { items, next: optional(n, "next_cursor")? }
+    Page { items, next: gamma_cursor(n)? }
 }
 
 @derive(Copy, Eq)
