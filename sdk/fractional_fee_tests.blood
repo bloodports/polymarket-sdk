@@ -1,0 +1,34 @@
+namespace polymarket
+
+priv layer FractionalMarket: Http {
+    fn get(api: Api, path: str) -> Response fails { Error } {
+        if api != .Clob { fail .Transport("unexpected service") }
+        let body = if path == "/markets-by-token/1" {
+            r#"{"condition_id":"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}"#
+        } else if path == "/clob-markets/$BUILDER_A" {
+            r#"{"t":[{"t":"1","o":"Yes"},{"t":"2","o":"No"}],"mts":"0.01","nr":false,"fd":{"r":0.05,"e":1.50}}"#
+        } else if path == "/book?token_id=1" {
+            r#"{"market":"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","asset_id":"1","bids":[],"asks":[{"price":"0.5","size":"50"}],"min_order_size":"5","tick_size":"0.01","neg_risk":false}"#
+        } else { fail .Transport("unexpected order metadata") }
+        Response { status: 200, body }
+    }
+}
+
+test "fractional fee metadata stays exact for limit and uncapped protected orders" {
+    provide { FractionalMarket, std.sys.Random.Fixed, std.sys.Clock.Test } {
+        let c = Contracts.polygon()?
+        let w = demo_wallet()?
+        let cache = OrderCache.new()
+        let order = sample_limit()?
+        assert cache.prepare_limit(c, w, order)?.review().amounts.offered.text() == "5000000"
+        let metadata = cache.market(AssetId.parse("2")?)?
+        assert metadata.exponent.text() == "1.50" && metadata.rate.text() == "0.05"
+        let buy = MarketOrder {
+            asset_id: order.asset_id.clone(),
+            intent: .Buy { amount: order.size.clone(), max_price: .Some(order.price.clone()), max_spend: .None },
+        }
+        assert cache.prepare_market(c, w, buy)?.review().amounts.requested.text() == "20000000"
+        buy.intent = .Sell { shares: order.size.clone(), min_price: .Some(order.price.clone()) }
+        assert cache.prepare_market(c, w, buy)?.review().amounts.requested.text() == "5000000"
+    }
+}

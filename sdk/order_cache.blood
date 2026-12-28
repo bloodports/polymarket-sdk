@@ -19,13 +19,13 @@ priv fn current_metadata(fetched: u64) -> bool needs { std.sys.Clock } {
     let now = std.sys.Clock.now()
     now >= fetched && now - fetched < 600000000000
 }
-pub struct OrderMetadata { pub tick: Tick, pub neg_risk: bool, pub rate: Decimal, pub exponent: u64 }
+pub struct OrderMetadata { pub tick: Tick, pub neg_risk: bool, pub rate: Decimal, pub exponent: Decimal }
 priv fn order_metadata(info: MarketInfo, id: AssetId) -> OrderMetadata fails { Error } {
     for token in info.tokens {
         if token.id == id {
             return OrderMetadata {
                 tick: Tick.from_price(info.tick_size)?, neg_risk: info.neg_risk,
-                rate: info.fee_rate.clone(), exponent: info.fee_exponent.atoms(0)?,
+                rate: info.fee_rate.clone(), exponent: info.fee_exponent.clone(),
             }
         }
     }

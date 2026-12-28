@@ -93,7 +93,7 @@ priv fn market_terms(mut cache: OrderCache, order: MarketOrder) -> MarketTerms n
 priv fn sized(terms: MarketTerms, price: Price, m: OrderMetadata) -> OrderAmounts fails { Error } {
     let cap: Option<BuyCap> = match terms.cap {
         .Some(limit) => .Some(BuyCap {
-            max_spend: limit.clone(), platform_rate: m.rate.clone(), exponent: m.exponent, builder_rate: terms.builder_rate.clone(),
+            max_spend: limit.clone(), platform_rate: m.rate.clone(), exponent: m.exponent.atoms(0)?, builder_rate: terms.builder_rate.clone(),
         }),
         .None => .None,
     }
@@ -121,7 +121,7 @@ pub fn OrderCache.prepare_market(mut cache: OrderCache, c: Contracts, wallet: Wa
     let depth: Depth = if t.side == .Buy { .Buy(t.amount.clone()) } else { .Sell(t.amount.clone()) }
     let p = book.estimate(depth, order.fill)?
     let m = OrderMetadata {
-        tick: Tick.from_price(book.tick_size)?, neg_risk: book.neg_risk, rate: Decimal.parse("0")?, exponent: 0,
+        tick: Tick.from_price(book.tick_size)?, neg_risk: book.neg_risk, rate: Decimal.parse("0")?, exponent: Decimal.parse("0")?,
     }
     if t.cap.is_some() {
         let fees = cache.market(id)?
