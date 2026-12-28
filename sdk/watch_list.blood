@@ -146,13 +146,19 @@ priv fn WatchList.install(mut list: WatchList, client: Client, move entries: Vec
     list.routes = move routes
     list.last_route = last
 }
+
 priv fn register_watch(mut list: WatchList, client: Client, topics: Vec<Topic>) -> u64 fails { Error } {
     if topics.is_empty() { fail .Invalid("empty subscriptions") }
     if list.last_watch == std.u64.MAX { fail .Invalid("subscription identifier space exhausted") }
     let id = list.last_watch + 1
-    let entries = list.entries.clone()
-    entries.push(WatchSpec { id, topics: topics.clone() })
-    list.install(client, move entries)?
+    let entry = WatchSpec { id, topics: topics.clone() }
+    if list.routes.len() == 1 && append_market(mut list.routes[0], id, topics)? {
+        list.entries.push(move entry)
+    } else {
+        let entries = list.entries.clone()
+        entries.push(move entry)
+        list.install(client, move entries)?
+    }
     list.last_watch = id
     id
 }

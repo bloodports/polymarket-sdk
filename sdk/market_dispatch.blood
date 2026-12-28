@@ -2,18 +2,66 @@ namespace polymarket
 
 // Keep registration order within each token. Subscription.ids is a set,
 // so a topic naming one token twice still occupies exactly one position.
-priv fn market_index(owners: Vec<Audience>) -> Map<str, Vec<WatchTarget>> {
-    let targets = Map.new<str, Vec<WatchTarget>>()
-    for owner in owners {
-        for listener in owner.listeners {
-            let .Market(sub) = listener.interest else { continue }
-            for id in sub.ids.items_view() {
-                let slot = targets.ensure_str(id, [])
-                targets.push_at(slot, WatchTarget { id: owner.watch, index: listener.index })
-            }
+priv fn index_market_owner(mut targets: Map<str, Vec<WatchTarget>>, owner: Audience) {
+    for listener in owner.listeners {
+        let .Market(sub) = listener.interest else { continue }
+        for id in sub.ids.items_view() {
+            let slot = targets.ensure_str(id, [])
+            targets.push_at(slot, WatchTarget { id: owner.watch, index: listener.index })
         }
     }
+}
+priv fn market_index(owners: Vec<Audience>) -> Map<str, Vec<WatchTarget>> {
+    let targets = Map.new<str, Vec<WatchTarget>>()
+    for owner in owners { index_market_owner(mut targets, owner) }
     targets
+}
+
+// A single market pool can attach more market topics to its existing
+// socket. Only the joining watch needs new listener and token entries.
+// A change to the custom-event subset still goes through market_filters.
+priv fn append_market(mut route: WatchRoute, id: u64, topics: Vec<Topic>) -> bool fails { Error } {
+    let .Market(all, restricted) = route.feed.route else { return false }
+    let .Market(first) = topics[0] else { return false }
+    let uniform = restricted.is_none()
+    for topic in topics {
+        let .Market(q) = topic else { return false }
+        if q.custom != all.custom { uniform = false }
+    }
+    let owner = Audience { watch: id, listeners: index_interests(route.feed, topics)? }
+    if uniform {
+        // Move the current set out under the registry lock. No failure or
+        // provider call can intervene between replacement and restoration.
+        let saved = std.mem.replace(mut route.feed.route, .Market(first.clone(), .None))
+        match move saved {
+            .Market(previous, subset) => {
+                for topic in topics {
+                    if topic is .Market(q) {
+                        for key in q.ids.items_view() { let _ = previous.ids.insert_str_view(key) }
+                    }
+                }
+                route.feed.route = .Market(move previous, move subset)
+            },
+            other => {
+                route.feed.route = move other
+                return false
+            },
+        }
+    } else {
+        // Restore the old wire order first. On a mixed route the original
+        // union contributes no custom listeners, only its subset does.
+        let queries: Vec<Subscription> = []
+        queries.push(Subscription { ids: all.ids.clone(), custom: all.custom && restricted.is_none() })
+        if restricted is .Some(sub) { queries.push(sub.clone()) }
+        for topic in topics { if topic is .Market(q) { queries.push(q.clone()) } }
+        let (union, subset) = market_filters(queries)?
+        route.feed.route = .Market(move union, move subset)
+    }
+    // One single-topic reader uses the direct path until another joins.
+    if route.by_asset.is_empty() { route.by_asset = market_index(route.owners) }
+    index_market_owner(mut route.by_asset, owner)
+    route.owners.push(move owner)
+    true
 }
 
 priv fn retain_targets(mut out: WatchTargets, list: Vec<WatchTarget>) {
