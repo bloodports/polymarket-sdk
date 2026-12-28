@@ -39,3 +39,22 @@ test "retry after accepts all three HTTP dates and never shortens a delay" {
         assert retry_after_seconds(bad, now).is_none()
     }
 }
+
+test "whole second retry dates round up on either side of the Unix epoch" (seed: u64) {
+    // Limit both endpoints to the i64 nanosecond range and keep the
+    // obsolete two-digit format within the same year.
+    let year = 1800 + (seed % 400)
+    let jan = std.time.parse_rfc3339("${year}-01-01T00:00:00Z")?
+    let offset = (seed / 400 % 31536000).to_i64()
+    let target = std.time.Timestamp { ns: jan.ns + offset * 1000000000 }
+    let fraction = (seed % 999999999 + 1).to_i64()
+    let before = std.time.Timestamp { ns: target.ns - fraction }
+    let after = std.time.Timestamp { ns: target.ns + fraction }
+    let dt = std.time.utc(target)
+    for fmt in ["%a, %d %b %Y %T GMT", "%a %b %e %T %Y", "%A, %d-%b-%y %T GMT"] {
+        let header = std.time.format_civil(dt, fmt)
+        if offset != 0 { assert retry_after_seconds(header, before) == .Some(1) }
+        assert retry_after_seconds(header, target) == .Some(0)
+        assert retry_after_seconds(header, after) == .Some(0)
+    }
+}

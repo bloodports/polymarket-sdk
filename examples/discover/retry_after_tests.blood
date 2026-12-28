@@ -5,7 +5,7 @@ test "rate limit headers match unified client dates with exact wall clock roundi
         let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/retry_after.json")?)?
         let rows = doc.root()
         let it = rows.elems()
-        assert rows.len() == 40
+        assert rows.len() == 58
         while it.next(rows) is .Some(row) {
             let time = std.time.parse_rfc3339(discover.replay.read(row, "now")?)?
             let delay = polymarket.retry_after_seconds(discover.replay.read(row, "header")?, time)

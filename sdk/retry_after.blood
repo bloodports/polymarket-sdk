@@ -20,6 +20,14 @@ priv fn http_deadline(d: HttpDate) -> Option<std.time.Timestamp> {
     .Some(parsed)
 }
 
+// HTTP dates are on whole seconds. Floor the clock before subtraction
+// to round a positive delay up, including for times before the Unix epoch.
+// Splitting avoids overflowing with timestamps at opposite extremes.
+priv fn wall_seconds(t: std.time.Timestamp) -> i64 {
+    let seconds = t.ns / 1000000000
+    if t.ns < 0 && t.ns % 1000000000 != 0 { seconds - 1 } else { seconds }
+}
+
 priv fn http_date(s: str, now: std.time.Timestamp) -> Option<std.time.Timestamp> {
     if s.len() < 24 || s.len() > 33 { return .None }
     for i in 0..s.len() { if s.byte(i) >= 128 { return .None } }
@@ -46,7 +54,8 @@ priv fn http_date(s: str, now: std.time.Timestamp) -> Option<std.time.Timestamp>
     let .Some(yy) = parsed else { return .None }
     let year = std.time.utc(now).date.year.to_u64() / 100 * 100 + yy
     let .Some(t) = http_deadline(year: "$year", month: tail[3..6].clone(), day: tail[0..2].clone(), time: tail[10..18].clone()) else { return .None }
-    if (t.ns / 1000000000) - (now.ns / 1000000000) > 1577880000 {
+    // The pinned unified SDKs use 50 × 365.25 days as the RFC 850 cutoff.
+    if wall_seconds(t) - wall_seconds(now) > 1577880000 {
         return http_deadline(year: "${year - 100}", month: tail[3..6].clone(), day: tail[0..2].clone(), time: tail[10..18].clone())
     }
     .Some(t)
@@ -63,9 +72,5 @@ pub fn retry_after_seconds(header: str, now: std.time.Timestamp) -> Option<u64> 
     }
     let .Some(t) = http_date(s, now) else { return .None }
     if t.ns <= now.ns { return .Some(0) }
-    // HTTP dates are on whole seconds. Splitting the clock before the
-    // subtraction avoids overflowing on timestamps at opposite extremes.
-    let seconds = t.ns / 1000000000 - now.ns / 1000000000
-    if now.ns < 0 && now.ns % 1000000000 != 0 { return .Some((seconds + 1).to_u64()) }
-    .Some(seconds.to_u64())
+    .Some((wall_seconds(t) - wall_seconds(now)).to_u64())
 }
