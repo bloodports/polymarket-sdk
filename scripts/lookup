@@ -171,11 +171,15 @@ def paginators(public, models):
         if key in result or kind not in PAGE_TYPES or bool(variant) != (kind == "perps"):
             raise SystemExit(f"invalid pagination entry for {key}")
         owner_decl = declaration(public, owner)
+        cursor = declaration(public, "PerpsCursor") if variant else None
         if variant:
-            variants = "\n".join(source(owner_decl["file"])[owner_decl["line"] - 1:]).split("\n}", 1)[0]
+            variants = "\n".join(source(cursor["file"])[cursor["line"] - 1:]).split("\n}", 1)[0]
             if not re.search(r"\b" + re.escape(variant) + r"\(", variants):
                 raise SystemExit(f"invalid pagination variant for {key}")
         methods = {"open": declaration(public, row["open"])}
+        if kind in {"perps", "fills", "earnings"}:
+            for method in ("next", "cursor", "collect"):
+                methods[method] = declaration(public, f"{owner}.{method}")
         if kind == "perps":
             methods["checkpoint"] = declaration(public, "PerpsCursor.encode")
             methods["resume"] = declaration(public, "PerpsCursor.parse")
@@ -184,6 +188,7 @@ def paginators(public, models):
                 methods[method] = declaration(public, f"{owner}.{method}")
         ts, py = PAGE_TYPES[kind]
         result[key] = {"owner": owner_decl["name"], "kind": kind, "variant": variant or None,
+                       "cursor_type": cursor["name"] if cursor else None,
                        "typescript": ts, "python": py, "methods": methods, "guide": "docs/checkpoints.md"}
     if result.keys() != frames.keys():
         raise SystemExit(f"paginator and Arrow mappings differ: {sorted(result.keys() ^ frames.keys())}")
@@ -287,6 +292,8 @@ def declarations(operations):
         if row["pagination"]:
             entries.extend(row["pagination"]["methods"].values())
             uses[row["pagination"]["owner"]].add(row["id"])
+            if cursor := row["pagination"]["cursor_type"]:
+                uses[cursor].add(row["id"])
             frame = row["pagination"]["projection"]
             entries.extend((frame["model"], frame["projector"], frame["stream"]))
         for entry in entries:
@@ -370,7 +377,7 @@ def describe(row):
             print("  " + entry["doc"].replace("\n", "\n  "))
     if page := row["pagination"]:
         print(f'  Pagination  {page["guide"]}  {page["owner"]}' +
-              (f'.{page["variant"]}' if page["variant"] else ""))
+              (f'  {page["cursor_type"]}.{page["variant"]}' if page["variant"] else ""))
         print(f'  TypeScript  {page["typescript"]}    Python  {page["python"]}')
         for method in page["methods"].values():
             if method not in row["blood"]:

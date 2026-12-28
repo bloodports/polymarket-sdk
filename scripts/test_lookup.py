@@ -292,8 +292,18 @@ class LookupTests(unittest.TestCase):
                 details = row["pagination"]
                 methods = details["methods"]
                 self.assertEqual(methods["open"]["kind"], "fn")
-                if details["kind"] not in {"perps", "fills", "earnings"}:
-                    for action in ("next", "checkpoint", "resume", "collect"):
+                for action in ("next", "collect"):
+                    self.assertEqual(methods[action]["name"], f'{details["owner"]}.{action}')
+                if details["kind"] in {"perps", "fills", "earnings"}:
+                    self.assertEqual(methods["cursor"]["name"], f'{details["owner"]}.cursor')
+                    self.assertIn(details["owner"].split(".")[-1], methods["open"]["signature"])
+                    private = row["id"].startswith("perps-session/")
+                    for action in ("next", "collect"):
+                        self.assertIn("PerpsReads" if private else "Http", methods[action]["needs"])
+                    if details["kind"] == "perps":
+                        self.assertEqual(details["cursor_type"], "polymarket.PerpsCursor")
+                else:
+                    for action in ("checkpoint", "resume"):
                         self.assertEqual(methods[action]["name"], f'{details["owner"]}.{action}')
                     self.assertFalse(methods["resume"]["needs"])
         trades, = self.find("list_perps_trades")
