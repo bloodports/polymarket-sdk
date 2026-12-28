@@ -39,7 +39,7 @@ class LookupTests(unittest.TestCase):
 
     def test_operation_context_is_scoped_to_native_declarations(self):
         row, = self.find("get_order_book")
-        context = LOOKUP["with_context"](row, self.rows)["context"]
+        context = LOOKUP["contexts"](self.rows, ["get_order_book"])[0]["context"]
         types = {t["name"]: t for t in context["types"]}
         self.assertEqual(types.keys(), {"polymarket.AssetId", "polymarket.Book", "polymarket.Error", "polymarket.Http"})
         self.assertIn("polymarket.Book.best_ask", types["polymarket.Book"]["members"])
@@ -48,9 +48,46 @@ class LookupTests(unittest.TestCase):
         providers = {x["name"]: x for x in types["polymarket.Http"]["layers"]}
         self.assertIn("polymarket.RetryingReads", providers)
         self.assertEqual(providers["polymarket_native.Public"]["needs"], ["http.Client"])
-        self.assertEqual(context["argv"]["test"], ["blood", "--frozen", "test", "-k", row["test"]["name"]])
+        self.assertEqual(context["argv"]["test"], ["blood", "--frozen", "test", "--exact", "-k",
+                                                    row["test"]["qualified_name"]])
         for script in ("fields", "parameters"):
             self.assertEqual(context["argv"][script], ["scripts/" + script, row["id"], "--json"])
+
+    def test_contexts_preserve_order_aliases_and_type_scope(self):
+        records = LOOKUP["contexts"](self.rows, ["get_order_book", "listMarkets", "data/fetchOrderBook"])
+        self.assertEqual([r["id"] for r in records],
+                         ["data/fetchOrderBook", "discovery/listMarkets", "data/fetchOrderBook"])
+        self.assertEqual(records[0], records[2])
+        self.assertNotIn("polymarket.Book", {t["name"] for t in records[1]["context"]["types"]})
+        for row in self.rows:
+            test = row["test"]
+            self.assertTrue(test["qualified_name"].endswith("." + test["name"]))
+            self.assertEqual(LOOKUP["context_for"](row, [], {})["argv"]["test"],
+                             ["blood", "--frozen", "test", "--exact", "-k", test["qualified_name"]])
+
+    def test_contexts_require_every_name_to_resolve_once_after_filtering(self):
+        for query, error in (("cancelOrder", "exact matches"), ("fetchOrderBo", "No exact match"),
+                             (" ", "nonempty")):
+            with self.subTest(query=query), self.assertRaisesRegex(SystemExit, error):
+                LOOKUP["contexts"](self.rows, ["get_order_book", query])
+        with self.assertRaisesRegex(SystemExit, "listMarkets: No exact match"):
+            LOOKUP["contexts"](self.rows, ["get_order_book", "listMarkets"], group="data")
+
+    def test_public_http_requires_a_read_transport_on_every_target(self):
+        classify = LOOKUP["public_http_only"]
+        self.assertFalse(classify([]))
+        for extra in ([], ["std.tasks.Tasks"], ["Http", "TypedSigner"], ["BatchHttp", "AccountCommands"],
+                      ["Http", "Unknown"], ["AccountHttp"]):
+            with self.subTest(extra=extra):
+                self.assertFalse(classify([{"needs": ["Http"]}, {"needs": extra}]))
+        reads = [r for r in self.rows if r["public_http_only"]]
+        self.assertEqual(len(reads), 76)
+        for op in ("get_order_book", "fetchOrderBooks", "perps/fetchPerpsTickers", "listMarkets"):
+            self.assertEqual(len(LOOKUP["select"](reads, op, None, None, strict=True)), 1, op)
+        for op in ("trading/createLimitOrder", "trading/placeMarketOrder", "wallet/mergePositions"):
+            self.assertTrue(self.find(op, effect="Http"))
+            self.assertFalse(LOOKUP["select"](reads, op, None, None, strict=True))
+        self.assertFalse(LOOKUP["select"](reads, "subscriptions/subscribe", None, None, strict=True))
 
     def test_direct_types_on_every_operation_resolve_through_blood(self):
         index = {item["name"]: item for item in self.public}

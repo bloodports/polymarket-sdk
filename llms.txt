@@ -15,6 +15,7 @@ Run these commands from the repository root after installing the compiler and de
 
 ```bash
 scripts/lookup get_order_book --context
+scripts/lookup --public-http --context list_markets get_order_book fetchOrderBooks
 scripts/lookup --symbol Book --package polymarket --one --source --json
 scripts/lookup --ts-type ./actions/MarketEvent --one --json
 scripts/fields data/fetchOrderBook --json
@@ -22,7 +23,7 @@ scripts/fields --python OrderBook --json
 scripts/lookup market_failures:66:ts --exact --json
 ```
 
-`--context` requires one exact operation and returns a one-element JSON array. Read `context.types` for direct model fields and provider choices. `context.argv` contains the offline test command and any mapping lookups. Use a group-qualified ID for shared names. Verify the direct providers in `needs`, the recoverable errors in `fails` and the capabilities of each provider. Keep identifiers as strings, money exact and timestamps in their declared units. Use `blood --frozen check` and run the named test with `blood --frozen test -k`.
+`--context` resolves one or more exact operations in order. A missing or ambiguous name fails the whole request with empty stdout. With `--public-http`, each target must require a public GET or read-only batch transport, optionally with task scheduling. A match describes the signature. Verify provider behavior separately. Read `context.types` for direct model fields and provider choices. `context.argv` contains the offline test command and any mapping lookups. Use a group-qualified ID for shared names. Verify the direct providers in `needs`, the recoverable errors in `fails` and the capabilities of each provider. Keep identifiers as strings, money exact and timestamps in their declared units. Use `blood --frozen check` and pass `context.argv.test` as an argument vector to run exactly the linked offline case.
 
 ## Public data
 

@@ -89,7 +89,8 @@ def evidence(tests, title):
     if len(matched) != 1:
         raise SystemExit(f"ambiguous or missing Blood test: {title}")
     file = matched[0]["file"]
-    return {"name": title, "file": file, "line": line(file, re.compile(r'^test "' + re.escape(title) + '"'))}
+    return {"name": title, "qualified_name": matched[0]["name"], "file": file,
+            "line": line(file, re.compile(r'^test "' + re.escape(title) + '"'))}
 
 
 def cases():
@@ -251,6 +252,19 @@ def replay_calls(commands, refs):
         }
 
 
+def public_http_only(declarations):
+    # --needs Http also matches signed workflows which fetch public metadata.
+    # Require a public transport and exclude every other direct effect except
+    # the task scope used for parallel ticker reads. This describes signatures,
+    # never the behavior or authority of an injected provider.
+    reads = {"Http", "BatchHttp"}
+    allowed = reads | {"std.tasks.Tasks"}
+    return bool(declarations) and all(
+        reads.intersection(item["needs"]) and set(item["needs"]) <= allowed
+        for item in declarations
+    )
+
+
 def catalog():
     public, tests, models = symbols()
     pagination = paginators(public, models)
@@ -268,10 +282,11 @@ def catalog():
         guide = "docs/" + GUIDES.get(group, "parity") + ".md"
         if not (ROOT / guide).is_file():
             raise SystemExit(f"missing guide {guide}")
+        targets = [declaration(public, symbol) for symbol in row["blood"].split()]
         yield {
             "id": key, "group": group, "typescript": row["typescript"], "python": row.get("python", ""),
             "pagination": pagination.get(key),
-            "blood": [declaration(public, symbol) for symbol in row["blood"].split()],
+            "blood": targets, "public_http_only": public_http_only(targets),
             "status": row.get("status", row.get("coverage")),
             "guide": guide, "test": evidence(tests, row["evidence"]), "cases": refs.get(key, []),
             "differences": [item for ref in refs.get(key, []) for item in differences[ref]],
@@ -647,7 +662,7 @@ def implementations(index):
 
 
 def context_for(row, types, layers):
-    commands = {"test": ["blood", "--frozen", "test", "-k", row["test"]["name"]]}
+    commands = {"test": ["blood", "--frozen", "test", "--exact", "-k", row["test"]["qualified_name"]]}
     if row["field_count"]:
         commands["fields"] = ["scripts/fields", row["id"], "--json"]
     if row["python"]:
@@ -661,10 +676,29 @@ def context_for(row, types, layers):
     return {"types": details, "argv": commands}
 
 
-def with_context(row, rows):
+def contexts(rows, terms, group=None, effect=None):
+    # Resolve the complete request first. A miss or collision must produce
+    # no partial JSON, even when earlier operations were unambiguous.
+    chosen = []
+    for term in terms:
+        if not term.strip():
+            raise SystemExit("Expected a nonempty operation name")
+        matches = select(rows, term, group, effect, strict=True)
+        try:
+            require_single(matches)
+        except SystemExit as error:
+            raise SystemExit(f"{term}: {error}") from None
+        chosen.append(matches[0])
     index = {entry["name"]: entry for entry in declarations(rows)}
-    related = with_source(related_types(row, index))
-    return {**row, "context": context_for(row, related, implementations(index))}
+    layers = implementations(index)
+    related = [related_types(row, index) for row in chosen]
+    unique = {entry["name"]: entry for types in related for entry in types}
+    resolved = {entry["name"]: entry for entry in with_source(list(unique.values()))}
+    records = []
+    for row, types in zip(chosen, related, strict=True):
+        details = [resolved[entry["name"]] for entry in types]
+        records.append({**row, "context": context_for(row, details, layers)})
+    return records
 
 
 def require_single(matches):
@@ -689,16 +723,17 @@ def require_single(matches):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("name", nargs="?", help="upstream spelling, Blood symbol, SUITE:ROW, qualified ID or substring")
+    parser.add_argument("names", nargs="*", metavar="name", help="upstream spelling, Blood symbol, SUITE:ROW, qualified ID or substring")
     parser.add_argument("--group", help="e.g. data, trading, perps-session or ./actions")
     parser.add_argument("--needs", help="filter by a direct provider in the public signature")
+    parser.add_argument("--public-http", action="store_true", help="public HTTP reads with no additional effects except Tasks")
     parser.add_argument("--paginators", action="store_true", help="limit results to paginated operations")
     parser.add_argument("--upstreams", nargs=2, type=Path, metavar=("TS", "PY"),
                         help="with --check, verify paginators against pinned client return types")
     parser.add_argument("--exact", action="store_true", help="disable substring fallback")
     parser.add_argument("--ts-type", action="store_true", help="find TypeScript types by name or qualified entry point")
     parser.add_argument("--python-export", action="store_true", help="find Python root types, helpers, exceptions and migration notes")
-    parser.add_argument("--context", action="store_true", help="one exact operation as JSON with its direct types, provider layers and commands")
+    parser.add_argument("--context", action="store_true", help="resolve one or more exact operations as JSON, in input order")
     parser.add_argument("--one", action="store_true", help="require exactly one exact match or exit without output")
     parser.add_argument("--values", action="store_true", help="find wire values, known codes and matching Blood variants")
     parser.add_argument("--symbol", action="store_true", help="search the entire public Blood surface")
@@ -709,15 +744,20 @@ def main():
     output = parser.add_mutually_exclusive_group()
     output.add_argument("--json", action="store_true", help="machine-readable array with all matching records")
     output.add_argument("--check", action="store_true", help="resolve the complete catalog and its source locations")
-    args = parser.parse_args()
+    args = parser.parse_intermixed_args()
+    if len(args.names) > 1 and (not args.context or args.one):
+        parser.error("multiple names require --context without --one")
+    args.name = args.names[0] if args.names else None
+    if args.public_http and (args.check or args.symbol or args.values or args.ts_type or args.python_export):
+        parser.error("--public-http filters operation lookups")
     if args.ts_type and (args.python_export or args.symbol or args.context or args.values or args.group or args.paginators or args.needs):
         parser.error("--ts-type takes a TypeScript name and optional --one, --exact or --json")
     if args.python_export and (args.symbol or args.context or args.values or args.group or args.paginators or args.needs):
         parser.error("--python-export takes a Python name and optional --one, --exact or --json")
     if args.context:
-        if args.check or args.symbol or args.values:
-            parser.error("--context resolves a single operation. Omit --check, --symbol and --values.")
-        args.one = args.json = True
+        if not args.names or args.check or args.symbol or args.values:
+            parser.error("--context requires operation names. Omit --check, --symbol and --values.")
+        args.json = True
     if args.one:
         if not args.name or args.check:
             parser.error("--one requires a name and cannot be combined with --check")
@@ -789,11 +829,14 @@ def main():
     else:
         if args.paginators:
             rows = [r for r in rows if r["pagination"]]
-        matches = select(rows, args.name, args.group, args.needs, args.exact)
+        if args.public_http:
+            rows = [r for r in rows if r["public_http_only"]]
+        if args.context:
+            matches = contexts(rows, args.names, args.group, args.needs)
+        else:
+            matches = select(rows, args.name, args.group, args.needs, args.exact)
     if args.one:
         require_single(matches)
-    if args.context:
-        matches = [with_context(matches[0], rows)]
     if args.source:
         matches = with_source(matches)
     if args.json:
