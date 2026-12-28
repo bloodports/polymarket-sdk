@@ -134,3 +134,42 @@ test "idle stream pool runner responds to task scope cancellation" {
         }
     }
 }
+
+priv fn await_registration(pool: StreamPool, topics: Vec<Topic>, timeout: u64) needs { std.sys.Clock, std.tasks.Tasks } fails { Error } {
+    let watch = pool.subscribe_ready(topics, 8, timeout)?
+    defer watch.close()
+    assert watch.ready()?
+}
+
+test "subscribe ready unwinds only the timed out or invalid registration" {
+    provide { std.tasks.Tasks.Deterministic, std.sys.Clock.Test } {
+        let pool = Client.production()?.stream_pool()?
+        defer pool.close()
+        let survivor = pool.subscribe([.Sports])?
+        defer survivor.close()
+        assert (try await_registration(pool, [.Sports, market_interest("2")?], 0)) is .Err(.Timeout(_))
+        assert (try await_registration(pool, [], 0)) is .Err(.Invalid(_))
+        assert pool.active_subscriptions() == 1 && pool.connections() == 1 && !survivor.closed()
+        pool.cancel()
+        assert (try await_registration(pool, [.Sports], 0)) is .Err(.Cancelled)
+    }
+}
+
+@timeout(ms: 15000)
+test "subscribe ready owns the watch only on success and preserves the transport refusal" {
+    provide { std.tasks.PoolTasks, std.sys.Clock.Live, std.sys.Random.Fixed, MockStreamSockets(false, true) } {
+        let pool = Client.production()?.stream_pool()?
+        defer pool.close()
+        let topic = market_interest("2")?
+        scope {
+            let runner = fork { try pool.run(0) }
+            let ready = try await_registration(pool, [.Sports], 3000)
+            let refused = try await_registration(pool, [topic], 3000)
+            let remaining = pool.active_subscriptions()
+            pool.cancel()
+            let result = std.tasks.Task.join_ok(move runner)
+            assert result.is_ok() && ready.is_ok() && refused is .Err(.SocketClosed(1008))
+            assert remaining == 0 && PoolCounts.opened() == 2 && PoolCounts.released() == 2
+        }
+    }
+}

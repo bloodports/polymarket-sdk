@@ -77,6 +77,19 @@ pub fn StreamWatch.wait_ready(w: StreamWatch, timeout_ms: u64 = 10000) needs { s
         }
     }
 }
+/// Register with a running pool and return only after all filters are ready.
+/// On failure release this registration, keeping earlier listeners intact.
+/// For a nonblocking registration use subscribe() and wait_ready() separately.
+pub fn StreamPool.subscribe_ready(pool: StreamPool, topics: Vec<Topic>, capacity: u64 = 1024, timeout_ms: u64 = 30000) -> StreamWatch needs { std.sys.Clock, std.tasks.Tasks } fails { Error } {
+    let watch = pool.subscribe(topics, capacity)?
+    watch.wait_ready(timeout_ms) catch {
+        err => {
+            watch.close()
+            fail err
+        },
+    }
+    watch
+}
 priv fn forget_stream(mut state: StreamState, id: u64) {
     for i in 0..state.live.len() {
         if state.live[i].id == id {

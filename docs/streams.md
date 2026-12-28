@@ -31,6 +31,10 @@ The connection observer runs before the indexed callbacks. Returning false stops
 
 Use `client.stream_pool()?` with `polymarket_native.SharedFeeds`, `std.sys.Host`, `http.DnsLookup` and `std.tasks.PoolTasks`. The [two-reader example](../examples/discover/pool.blood) compiles and its [test](../examples/discover/pool_tests.blood) uses an offline peer. Run that test with `blood --frozen test -k "shared socket example"`.
 
+For a running pool, `pool.subscribe_ready(topics)?` returns the owned watch only after every requested filter is ready. This convenience method mirrors awaiting a unified client subscription. It releases its registration on timeout, cancellation or refusal. The default queue capacity is 1,024 and the default timeout is 30,000 ms. Pass capacity and timeout as the second and third arguments. Always consume a returned watch with `defer watch.close()`.
+
+To control registration and readiness separately, use the following sequence.
+
 1. Register with `pool.subscribe(topics, capacity)?`. Validation is synchronous. Call it before or during a run. One queue belongs to each watch. The default capacity is 1,024 messages, with a range of 1 through 65,536. A full queue ends only its own watch with `Error.StreamOverflow(capacity)`.
 2. Inside a task scope, start `let runner = fork { try pool.run(5) }`. Use one runner per pool. New watches wake an idle runner. `run(5, true)` also stops and closes the pool once the last watch leaves. `connections()` reports the number of desired sockets, including ones still connecting.
 3. For an acceptance barrier use `watch.wait_ready(10000)?` with a timeout in milliseconds. It leaves the watch active on timeout. `watch.ready()?` is false during a reconnect. Readiness means writes succeeded and Polybolt accepted every requested price key. A `PriceSubscribed` notification can arrive before the full batch settles. Wait for readiness to exclude a later rejection of the whole request. It gives no guarantee that a book snapshot has arrived.
