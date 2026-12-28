@@ -92,3 +92,56 @@ test "single reads retain gateway hints and rate rejection without replay" {
         assert http.ClientStubCtrl.request_count() == 2 && http.ClientStubCtrl.open_body_count() == 0
     }
 }
+
+// Keep the plain HTTP and loopback exceptions inside the test adapter.
+priv layer PendingTag(port: u16): polymarket.ReadTransport needs { http.Client, std.sys.Clock } {
+    fn attempt(request: polymarket.ReadRequest, timeout_ms: Option<u64>) -> polymarket.ReadReply fails { polymarket.Error } {
+        if !(request is .Get { api: .Gamma, path: "/tags/7" }) { fail .Invalid("expected a tag read") }
+        let raw = http.ClientRequest.get("http://127.0.0.1:$port/tags/7")
+        read_reply(move raw, timeout_ms)?
+    }
+}
+
+priv fn interrupt_request(listener: std.os.Fd, token: std.tasks.CancelToken, partial: bool) -> bool needs { std.sys.Net, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed } {
+    let fd = std.sys.Net.accept(listener)?
+    defer std.sys.Net.close_quiet(move fd)
+    let bytes = std.bytes.Bytes.new()
+    while !bytes.to_str()?.contains("\r\n\r\n") {
+        if std.sys.Net.recv(fd, mut bytes)? == 0 { return false }
+    }
+    if !bytes.to_str()?.starts_with("GET /tags/7 HTTP/1.1\r\n") { return false }
+    if partial {
+        std.sys.Net.send(fd, "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n{")?
+    }
+    // Withhold the rest of the response. A peer close must come from the client.
+    token.cancel()
+    bytes.clear()
+    std.sys.Net.recv(fd, mut bytes)? == 0
+}
+
+@timeout(ms: 15000)
+test "cancelling an in-flight read closes the socket and releases the body" {
+    let config = http.ClientReactorConfig { allow_http: true, allow_private_ips: true }
+    let policy = polymarket.ReadPolicy { retries: 5, timeout_ms: .Some(4000) }
+    provide {
+        std.sys.Host, http.LiteralLookup, std.tasks.PoolTasks, http.Client.Reactor(config),
+        polymarket.ReadDelay.Scoped, polymarket.RateUpdates.Ignore,
+    } {
+        for partial in [false, true] {
+            let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
+            defer std.sys.Net.close_quiet(move listener)
+            let port = std.sys.Net.local_port(listener)?
+            provide { PendingTag(port), polymarket.RetryingReads(policy) } {
+                scope {
+                    let token: std.tasks.CancelToken = std.tasks.scope_token()
+                    let request = fork { (try polymarket.fetch_tag(.Id(7))) is .Err(.Cancelled) }
+                    let closed = interrupt_request(listener, token, partial) ?? false
+                    let cancelled: bool = std.tasks.Task.join_ok(move request)
+                    assert cancelled && closed
+                }
+                assert http.ClientReactorCtrl.open_body_count() == 0
+                assert !std.tasks.scope_cancelled()
+            }
+        }
+    }
+}

@@ -14,7 +14,8 @@ MAP = ROOT / "docs" / "field-map.json"
 
 def declarations():
     """Check public fields, function parameters and typed service identities."""
-    models = {"@service": {}}
+    # The compiler type-checks this built-in in the native cancellation test.
+    models = {"@service": {}, "@std.tasks.scope_token": {"result": "std.tasks.CancelToken"}}
     for folder in ("sdk", "native"):
         for path in sorted((ROOT / folder).glob("*.blood")):
             if path.name.endswith("_tests.blood"):
@@ -126,6 +127,9 @@ def main():
     args = parser.parse_args()
     inventory = snapshot(args.upstream, args.record)
     mapping = json.loads(MAP.read_text())
+    missing = set(inventory) - set(mapping["operations"])
+    if missing:
+        raise SystemExit(f"Unmapped operations: {sorted(missing)}")
     models = declarations()
     used, rows = set(), []
     for operation, slots in mapping["operations"].items():
@@ -136,8 +140,6 @@ def main():
             if key not in source:
                 raise SystemExit(f"{operation} has no argument or result named {key}")
         for slot, paths in source.items():
-            if slot in ("options",) and slot not in slots:
-                continue  # Request-wide controls are reviewed separately.
             if paths and slot not in slots:
                 raise SystemExit(f"No mapping for {operation} {slot}")
             for name in paths.split():
