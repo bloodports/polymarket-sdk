@@ -53,3 +53,40 @@ test "earnings dates distinguish epoch milliseconds and precise calendar inputs"
     let invalid = document(r#"{"date":"not a date","asset_address":"a","asset_rate":1,"maker_address":"b","earnings":"4"}"#)?
     assert (try total_earning(invalid.root())) is .Err(.Schema(_))
 }
+
+priv layer EarningsCount(payload: str): AccountHttp {
+    fn get(target: str, timestamp_s: u64, auth: Authorization) -> Response fails { Error } {
+        if target != "/rewards/user/markets?date=2026-12-27&signature_type=0&page_size=100" {
+            fail .Transport("unexpected earnings route")
+        }
+        Response { status: 200, body: payload.clone() }
+    }
+}
+
+test "market earnings retain total count independently of page length and cursor" {
+    let date = std.time.date(2026, 12, 27)?
+    let body = r#"{"count":0,"limit":100,"next_cursor":"again","total_count":9007199254740993,"data":[]}"#
+    provide { std.sys.Clock.Test, FixtureSigner, EarningsCount(body) } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        let q = EarningsFilter {}
+        let pages = q.pages(.Eoa, date)?
+        let .Some(page) = pages.next()? else { fail Error.Schema("missing earnings page") }
+        assert page.items.is_empty() && page.total_count == .Some(9007199254740993)
+        assert page.has_more() && page.next == .Some("again")
+    }
+    for raw in ["null", "0", "42", "18446744073709551615", "true", "-1", "3.5", "\"2\"", "18446744073709551616"] {
+        let payload = "{\"count\":0,\"limit\":100,\"next_cursor\":\"LTE=\",\"total_count\":$raw,\"data\":[]}"
+        provide { std.sys.Clock.Test, FixtureSigner, EarningsCount(payload) } {
+            std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+            let parsed: Option<u64> = try std.num.parse_u64(raw)
+            let got = try market_earnings(.Eoa, date)
+            if raw == "null" {
+                assert got is .Ok(page) && page.total_count.is_none() && !page.has_more()
+            } else if parsed is .Some(value) {
+                assert got is .Ok(page) && page.total_count == .Some(value) && !page.has_more()
+            } else {
+                assert got is .Err(.Schema(_))
+            }
+        }
+    }
+}

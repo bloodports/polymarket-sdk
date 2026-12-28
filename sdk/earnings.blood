@@ -101,7 +101,7 @@ pub fn market_earnings(kind: WalletKind, date: std.time.Date, q: EarningsFilter 
     p.add("page_size", "$limit")
     p.maybe("position", q.position)
     p.maybe("next_cursor", q.cursor)
-    clob_page(account_read("/rewards/user/markets", p.suffix())?, q.cursor, { r => try market_payout(r) })?
+    clob_page(account_read("/rewards/user/markets", p.suffix())?, q.cursor, { r => try market_payout(r) }, true)?
 }
 
 pub struct RewardShare { pub condition_id: ConditionId, pub percentage: Decimal }

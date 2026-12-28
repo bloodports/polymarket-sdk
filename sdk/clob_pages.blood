@@ -9,14 +9,18 @@ priv fn clob_walk(cursor: Option<str>) -> Walk fails { Error } {
     walk
 }
 
-priv fn clob_page<T>(body: str, cursor: Option<str>, parse: std.json.DocNode -> Result<T, Error>) -> Page<T> fails { Error } {
+priv fn clob_page<T>(body: str, cursor: Option<str>, parse: std.json.DocNode -> Result<T, Error>, read_total: bool = false) -> Page<T> fails { Error } {
     let doc = document(body)?
     let n = doc.root()
     let _ = wire_uint(n, "count")?
     let _ = wire_uint(n, "limit")?
     let c = nonempty_string(n, "next_cursor")?
     if cursor == .Some(c.clone()) { fail .Pagination("stalled CLOB cursor") }
-    Page { items: collect(field(n, "data")?, parse)?, next: if c == "LTE=" { .None } else { .Some(c) } }
+    let total_count: Option<u64> = .None
+    if read_total && n.get("total_count") is .Some(value) && !value.is_null() {
+        total_count = .Some(wire_uint(n, "total_count")?)
+    }
+    Page { items: collect(field(n, "data")?, parse)?, next: if c == "LTE=" { .None } else { .Some(c) }, total_count }
 }
 priv fn clob_cursor(c: Option<str>) fails { Error } {
     check_cursor(c)?

@@ -83,7 +83,13 @@ pub fn component(value: str) -> str {
     bytes.to_str() ?? ""
 }
 
-pub struct Page<T> { pub items: Vec<T>, pub next: Option<str> }
+pub struct Page<T> {
+    pub items: Vec<T>, pub next: Option<str>,
+    /// Total across the query only when the server reports it.
+    pub total_count: Option<u64> = .None,
+}
+/// Follow the continuation even when the current page has no items.
+pub fn Page.has_more<T>(page: Page<T>) -> bool { page.next.is_some() }
 
 /// Per-walk state. Reject non-adjacent cycles as well as a stuck server.
 pub struct Walk {
