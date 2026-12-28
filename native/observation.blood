@@ -5,6 +5,7 @@ namespace polymarket_native
 @derive(Copy, Eq, Show)
 pub enum HttpOutcome {
     Status(u16), Timeout(http.TimeoutPhase), Cancelled, RequestFailed,
+    Dns, Connect, Tls(http.TlsErrorKind), Redirect, BodyRead,
     ResponseFailed(u16), MissingResult,
 }
 
@@ -36,11 +37,29 @@ priv fn sample_endpoint(env: polymarket.Environment, url: str) -> Option<polymar
     .None
 }
 
+// One classification for the public error and the optional observer. Never
+// forward a server name, redirect target, URL or provider-supplied detail.
+priv fn request_failure(kind: http.RequestError) -> (polymarket.Error, HttpOutcome) {
+    match kind {
+        .Timeout { phase } => (.Timeout("HTTP"), .Timeout(phase)),
+        .Cancelled => (.Cancelled, .Cancelled),
+        .InvalidUrl { .. } | .Insecure | .PrivateAddress { .. } => (.Invalid("HTTP destination"), .RequestFailed),
+        .InvalidHeader { .. } => (.Invalid("HTTP header"), .RequestFailed),
+        .Dns { .. } => (.Transport("DNS lookup failed"), .Dns),
+        .Connect { .. } => (.Transport("HTTP connection failed"), .Connect),
+        .Tls { kind: cause, .. } => (.Transport("TLS"), .Tls(cause)),
+        .Downgrade { .. } | .BadRedirect { .. } | .TooManyRedirects { .. } => (.Transport("HTTP redirect refused"), .Redirect),
+        .BodyRead { .. } => (.Transport("HTTP body read failed"), .BodyRead),
+        .Transport { .. } => (.Transport("HTTP request failed"), .RequestFailed),
+    }
+}
+
 priv fn outcome_of(err: http.ClientError) -> HttpOutcome {
     match err {
-        .Request { kind: .Timeout { phase }, .. } => .Timeout(phase),
-        .Request { kind: .Cancelled, .. } => .Cancelled,
-        .Request { .. } => .RequestFailed,
+        .Request { kind, .. } => {
+            let (_, outcome) = request_failure(kind)
+            outcome
+        },
         .Response { status, .. } => .ResponseFailed(status),
     }
 }

@@ -15,13 +15,9 @@ priv fn retry_hint(h: http.ClientHeaders) -> Option<u64> needs { std.sys.Clock }
 priv fn one_request(request: http.ClientRequest) -> http.ClientResponse needs { http.Client } fails { polymarket.Error } {
     if std.tasks.scope_cancelled() { fail .Cancelled }
     http.Client.execute(request) catch {
-        http.ClientError.Request { kind, .. } => match kind {
-            .Timeout { .. } => fail .Timeout("HTTP"),
-            .Cancelled => fail .Cancelled,
-            .InvalidUrl { .. } | .Insecure | .PrivateAddress { .. } => fail .Invalid("HTTP destination"),
-            .InvalidHeader { .. } => fail .Invalid("HTTP header"),
-            .Tls { .. } => fail .Transport("TLS"),
-            _ => fail .Transport("HTTP request failed"),
+        http.ClientError.Request { kind, .. } => {
+            let (failure, _) = request_failure(kind)
+            fail failure
         },
         http.ClientError.Response { .. } => fail .Transport("HTTP response failed"),
     }

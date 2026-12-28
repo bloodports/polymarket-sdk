@@ -91,3 +91,34 @@ test "HTTP samples do not invent a status or a reply for an incomplete host batc
         assert http.ClientStubCtrl.requests().is_empty()
     }
 }
+
+test "public HTTP distinguishes DNS connect TLS redirects and body read failures without reflecting provider details" {
+    let env = polymarket.Environment.production()?
+    let cases: Vec<(http.RequestError, HttpOutcome, str)> = [
+        (.Dns { host: "secret.invalid", detail: "secret" }, .Dns, "DNS lookup failed"),
+        (.Connect { detail: "secret" }, .Connect, "HTTP connection failed"),
+        (.Tls { kind: .BadCert, detail: "secret" }, .Tls(.BadCert), "TLS"),
+        (.Tls { kind: .UnknownCa, detail: "secret" }, .Tls(.UnknownCa), "TLS"),
+        (.Downgrade { target: "http://secret.invalid" }, .Redirect, "HTTP redirect refused"),
+        (.BadRedirect { detail: "secret" }, .Redirect, "HTTP redirect refused"),
+        (.TooManyRedirects { max: 1 }, .Redirect, "HTTP redirect refused"),
+        (.BodyRead { detail: "secret" }, .BodyRead, "HTTP body read failed"),
+        (.Transport { detail: "secret" }, .RequestFailed, "HTTP request failed"),
+    ]
+    for (problem, expected, description) in cases {
+        let config = http.ClientStubConfig.empty()
+        let samples: Vec<HttpSample> = [HttpSample {
+            endpoint: .Some(.Rest(.Clob)), method: .Get, phase: .Head,
+            outcome: expected, elapsed_ns: .Some(4000000),
+        }]
+        provide {
+            http.Client.Stub(move config), std.sys.Clock.Test, SlowStub, ExpectedSamples(samples), ObservedHttp(env), Public,
+        } {
+            http.ClientStubCtrl.on_error(.Get, .Url("${env.clob}/book?token_id=secret"), problem.clone())
+            let result = try polymarket.Http.get(.Clob, "/book?token_id=secret")
+            assert result is .Err(.Transport(reason)) && reason == description
+            assert SampleSequence.count() == 1 && http.ClientStubCtrl.request_count() == 1
+            assert http.ClientStubCtrl.open_body_count() == 0
+        }
+    }
+}

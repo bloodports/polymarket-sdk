@@ -216,7 +216,7 @@ test "native reads distinguish cancellation, invalid targets and transport error
             assert (try polymarket.ReadTransport.attempt(read, .None)) is .Err(.Transport("TLS"))
             http.ClientStubCtrl.clear_routes()
             http.ClientStubCtrl.on_error(.Get, target.clone(), .Connect { detail: "sensitive" })
-            assert (try polymarket.ReadTransport.attempt(read, .None)) is .Err(.Transport("HTTP request failed"))
+            assert (try polymarket.ReadTransport.attempt(read, .None)) is .Err(.Transport("HTTP connection failed"))
             http.ClientStubCtrl.clear_routes()
             http.ClientStubCtrl.on_error(.Get, move target, .Cancelled)
             assert (try polymarket.ReadTransport.attempt(read, .None)) is .Err(.Cancelled)

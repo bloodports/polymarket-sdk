@@ -10,6 +10,7 @@ Each `HttpSample` contains an optional endpoint group, method, phase, outcome an
 
 - `.Head` measures opening a response. Status includes 4xx and 5xx. Read and close operations stay with the underlying provider. An error reading the body after the head is outside this timing.
 - `.Batch` includes the zero-based request index and batch size. The transport buffers these responses together. Every item has the same batch elapsed time, including failed items.
+- A request can fail before there is a status. Separate `.Dns`, `.Connect`, `.Tls(kind)`, `.Redirect` and `.BodyRead` in metrics. `.Timeout(phase)` carries the phase and `.Cancelled` records cancellation. `.RequestFailed` covers invalid input and unclassified transport errors. These outcomes contain no host-provided error text. The SDK does not alter the retry policy in response to an observation.
 - A clock that moves backwards yields `.None` for elapsed time. The observer cannot return a failure. It may run concurrently, so keep it bounded and avoid blocking a reader on output.
 
 ## Interpret a retry delay
