@@ -56,7 +56,7 @@ Numbers refer to one-based rows in each fixture. The sample column uses **D** fo
 | `fetchPortfolioValue` | D 4 | 29 | 7–8 | Wallet and multiple canonical conditions. |
 | `fetchUserStats` | D 7 | 27 | 13–14 | Join date, wins, views, volumes and lifetime PnL. |
 | `fetchUserVolume` | D 6 | 28 | 11–12 | Full history and explicit epoch windows. |
-| `fetchUserPnl` | D 5 | 26 | 9–10 | Requested interval and fidelity, source granularity and all accounting components. |
+| `fetchUserPnl` | D 5 | 26, 65 | 9–10 | Requested interval (including the documented `all` alias) and fidelity, source granularity and all accounting components. |
 | `listTraderLeaderboard` | D 16 | 18, 21 | 31–32 | Sort, category, time period and page boundaries. |
 | `listBiggestWinners` | D 18 | 19–20 | 35–36 | Market versus combo payouts and identifier domains. |
 | `fetchBuilderVolume` | D 15 | 23–24 | 29–30 | Day buckets, default interval and history bounds. |

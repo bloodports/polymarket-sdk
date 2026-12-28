@@ -129,6 +129,9 @@ priv fn invoke(scenario: str) needs { discover.handoff.Checkpoints, polymarket.H
         "no category" => {
             let _ = polymarket.standing(user)?
         },
+        "all history pnl alias" => {
+            let _ = polymarket.PnlQuery { user, interval: .Some(.All), fidelity: .Some(.Day) }.fetch()?
+        },
         "custom fidelity" => {
             let _ = polymarket.PnlQuery {user, interval: .Some(.Max), fidelity: .Some(.Day) }.fetch()?
         },

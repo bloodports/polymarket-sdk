@@ -99,10 +99,11 @@ priv fn pnl_point(n: std.json.DocNode) -> PnlPoint fails { Error } {
 }
 
 @derive(Copy, Eq)
-pub enum PnlInterval { Max, Month, Week, Day, TwelveHours, SixHours }
+pub enum PnlInterval { Max, All, Month, Week, Day, TwelveHours, SixHours }
 pub fn PnlInterval.wire(value: PnlInterval) -> str {
     match value {
         .Max => "max",
+        .All => "all",
         .Month => "1m",
         .Week => "1w",
         .Day => "1d",
