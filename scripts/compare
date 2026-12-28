@@ -562,6 +562,7 @@ diff -u fixtures/perps_failures-ts.txt build/ts-perps_failures.txt
 diff -u fixtures/perps_failures-py.txt build/py-perps_failures.txt
 
 (cd "$ts" && node_modules/.bin/tsup packages/client/src/websockets/perps/session.ts --format esm --out-dir .compare/session_pages --no-dts)
+"$py/.venv/bin/python" -B scripts/earnings_cursor.py | node scripts/earnings_cursor.mjs "$ts"
 node scripts/session_pages.mjs "$ts" > build/ts-session_pages.txt
 "$py/.venv/bin/python" scripts/session_pages.py > build/py-session_pages.txt
 build/replays session_pages > build/blood-session_pages.txt
