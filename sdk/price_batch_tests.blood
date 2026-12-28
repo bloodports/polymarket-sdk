@@ -20,6 +20,8 @@ test "a batch price refusal isolates prior readers and cleans up before retrying
         stream.written()
         assert add[0].expose().contains("ethusd") && add[0].expose().contains("solusd")
         let _ = stream.receive(r#"{"op":"subscribed","rid":"3","channel":"price.crypto"}"#)?
+        assert first.poll()? is .Some(.Event { event: .PriceSubscribed(_), .. })
+        assert !first.ready()? && !second.ready()? && live.ready()?
         let _ = stream.receive(r#"{"op":"error","rid":"3","code":"bad_op"}"#)?
         assert (try first.poll()) is .Err(.RealtimeRejected(PriceRefusal { code: "bad_op", .. }))
         assert (try second.ready()) is .Err(.RealtimeRejected(PriceRefusal { code: "bad_op", .. }))
@@ -69,6 +71,38 @@ test "batch price refusals return one event per outstanding key or fail an all o
                 assert step.events[1] is .PriceRejected(item) && item.key.symbol == "ethusd"
                 assert d.receive(crypto_message(2, 200))?.events.is_empty()
             }
+        }
+    }
+}
+
+test "a filter acknowledgment becomes ready only when its whole batch settles" {
+    provide { std.sys.Clock.Test, std.tasks.Tasks.Deterministic } {
+        for accepted in [true, false] {
+            let pool = feed_client()?.stream_pool()?
+            defer pool.close()
+            let btc = pool.subscribe([one_symbol("btcusd")])?
+            defer btc.close()
+            let eth = pool.subscribe([one_symbol("ethusd")])?
+            defer eth.close()
+            let stream = open_shared_feed(pool, 1)?
+            defer release_shared_feed(move stream)
+            start_prices(mut stream)?
+            let _ = stream.receive(CRYPTO_ACK)?
+            assert btc.poll()? is .Some(.Event { event: .PriceSubscribed(ack), .. }) && ack.symbol == "btcusd"
+            assert (try btc.wait_ready(0)) is .Err(.Timeout(_))
+            let late = pool.subscribe([one_symbol("btcusd")])?
+            defer late.close()
+            join_prices(mut stream)?
+            assert !late.ready()? && !btc.ready()? && !eth.ready()?
+            if accepted {
+                let _ = stream.receive(CRYPTO_ACK)?
+                assert eth.ready()?
+            } else {
+                let _ = stream.receive(r#"{"op":"error","rid":"2","channel":"price.crypto","code":"bad_filter"}"#)?
+                assert (try eth.ready()) is .Err(.RealtimeRejected(_))
+            }
+            btc.wait_ready(0)?
+            late.wait_ready(0)?
         }
     }
 }

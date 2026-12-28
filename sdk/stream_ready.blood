@@ -5,14 +5,14 @@ namespace polymarket
 priv struct ActivePrice {
     key: PriceKey,
     confirmed: Option<PriceConfirmation> = .None,
-    history: PriceHistory = PriceHistory {},
+    history: PriceHistory = PriceHistory {}, accepted: bool = false,
 }
 priv struct ActiveStream {
     id: u64, through: u64 = 0, prices: Vec<ActivePrice> = [],
 }
 priv fn is_confirmed(active: ActiveStream, key: PriceKey) -> bool {
     for price in active.prices {
-        if price.key.channel == key.channel && price.key.symbol == key.symbol { return price.confirmed.is_some() }
+        if price.key.channel == key.channel && price.key.symbol == key.symbol { return price.accepted }
     }
     false
 }
@@ -56,7 +56,8 @@ priv fn watch_readiness(w: StreamWatch) -> WatchReadiness fails { Error } {
     snapshot?
 }
 /// True after the transport has applied the watch on every socket and each
-/// Polybolt filter has been positively acknowledged. False during reconnects.
+/// Polybolt filter has been acknowledged in a completed subscribe batch.
+/// False during reconnects.
 pub fn StreamWatch.ready(w: StreamWatch) -> bool fails { Error } {
     watch_readiness(w)? is .Ready
 }
@@ -101,6 +102,19 @@ priv fn cache_ack(mut state: StreamState, id: u64, ack: PriceConfirmation) -> u6
         return state.live[i].through
     }
     0
+}
+// A confirmation can trigger a callback immediately. The corresponding
+// subscribe call resolves only after its complete request has settled.
+priv fn settle_prices(mut state: StreamState, id: u64, active: Vec<PriceKey>) {
+    for i in 0..state.live.len() {
+        if state.live[i].id != id { continue }
+        for j in 0..state.live[i].prices.len() {
+            if state.live[i].prices[j].confirmed.is_some() && has_price_key(active, state.live[i].prices[j].key) {
+                state.live[i].prices[j].accepted = true
+            }
+        }
+        return
+    }
 }
 priv fn cache_price(mut state: StreamState, id: u64, event: PriceEvent) -> u64 {
     let symbol = std.text.lower(event.symbol)
