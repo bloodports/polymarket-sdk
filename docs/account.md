@@ -101,3 +101,24 @@ Restoration checks account identity, bounds, order type and deposit envelope con
 | `postOrders` | 26–35 | Mixed placements, zero to sixteen orders, result count and malformed inputs |
 
 Inspect each `Placement` even after HTTP success. A rejected item is a business result. A truncated batch produces a schema error. Never assume that a missing result means the order failed. Reconcile against open orders and trades.
+
+## Order preparation and placement
+
+Use `OrderCache.prepare_limit` or `prepare_market` for an unsigned review. Keep one cache per environment. Metadata and builder rates expire after ten minutes. Use `create_limit_order` or `create_market_order` with an external signer to obtain a portable record. These functions have no command authority. The corresponding `place_*` methods also require the account command, credential and allowance policies.
+
+The [trading fixtures](../fixtures/trading.json) adapt the pinned TypeScript SDK's `actions/orders/{limit,market,amounts,orders}.test.ts` cases to all three clients. They compare complete signed records, EIP-712 digests, request MACs and normalized outcomes. Where a row has no explicit `reads` list, the comma-separated prefix counts GETs in [context](../fixtures/trading_context.json) order or the row's own route order.
+
+| Operation | Cases | Checks |
+| --- | --- | --- |
+| `createLimitOrder` | 2–3, 13, 22–29, 45–46, 88–90 | GTC/GTD, 180-second boundary, post-only, legacy alias, tick refresh, exchange domains and zero lots |
+| `createMarketOrder` | 4–6, 14, 30–44, 47–48, 82–87, 91–93 | Six tick sizes, protected FAK/FOK, capped buys, sell depth and fees |
+| `placeLimitOrder` | 9, 19, 49–56, 72–76 | Posting, validation, rejection, delayed and canceled results |
+| `placeMarketOrder` | 10, 20, 57–71, 77–81 | Full and partial fills, execution bounds, allowance and rejection |
+
+A protected buy checks the final rounded amounts against the next executable price. Sizing stays in fixed point. Blood rejects an order when either amount rounds to zero. Use `MarketIntent.Buy` with an explicit price and spend cap when both limits matter. A partial fill can use the last available level when depth is insufficient. A full fill returns `InsufficientLiquidity` instead.
+
+### Allowance policy
+
+Prefer `AllowanceRecovery.Never`. The opt-in `AllowanceRecovery.Approve` layer can grant an **unlimited ERC-20 allowance or ERC-1155 operator approval**. It needs a separately supplied wallet execution capability. A qualifying 400 error, insufficient allowance for the exact exchange, confirmed approval and balance refresh permit one retry using the same signed order. A missing refresh endpoint is tolerated. Other refresh failures stop the retry.
+
+[Approval tests](../fixtures/allowance.json) intercept every operation. Cases 1–12 cover collateral buys, 13–24 cover position sells and 25–27 check the opposite sides and legacy conditional tokens. They include exact allowance, one unit short, different spenders, malformed balances, confirmation failure, an absent refresh endpoint and a second refusal. No real approval or submission is part of verification.

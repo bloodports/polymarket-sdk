@@ -435,6 +435,73 @@ def posting_review():
     return reviews
 
 
+def check_allowance():
+    cases = defaultdict(dict)
+    for row in read_cases("allowance"):
+        op, scenario = row["operation"], row["scenario"]
+        events = row["expected"].split()
+        proofs = [item for item in events if item.startswith("post#")]
+        if not 1 <= len(proofs) <= 2 or len(set(proofs)) != 1:
+            fail(f"{op} {scenario} changed proof or retried more than once")
+        if len(proofs) == 2:
+            approval = next((i for i, word in enumerate(events) if word.startswith("send/")), -1)
+            if approval < 2 or events[approval + 1] != "wait" or events[-2] != proofs[0]:
+                fail(f"{op} {scenario} missing approval confirmation")
+        cases[op][scenario] = (len(proofs), events[-1])
+    for op in ("placeLimitOrder", "placeMarketOrder"):
+        needed = {
+            "regular": (2, "live"), "one unit short": (2, "live"), "exact allowance": (1, "api400"),
+            "other spender": (2, "live"), "receipt failure": (1, "failed"), "retry refused": (2, "api400"),
+            "missing refresh": (2, "live"), "failed refresh": (1, "api422"), "other error": (1, "api400"),
+            "malformed allowance": (1, "schema"), "not bad request": (1, "api422"),
+        }
+        if not needed.items() <= cases[op].items():
+            fail(f"{op} incomplete approval recovery")
+
+
+def trading_review():
+    check_allowance()
+    fields = json.loads((ROOT / "docs/typescript-fields.json").read_text())
+    actions = ("createLimitOrder", "createMarketOrder", "placeLimitOrder", "placeMarketOrder")
+    inputs, results, errors, checks = (defaultdict(set) for _ in range(4))
+    ticks = set()
+    for row in read_cases("trading"):
+        name = row["operation"]
+        if name not in actions:
+            continue
+        result = row["expected"]
+        if row.get("failure"):
+            errors[name].add("http" if "422 unknown" in result else result.split()[-1])
+            continue
+        proof, data = result.split(" {", 1)
+        if name.startswith("create") and not proof.split()[-1].startswith("0x"):
+            fail("Missing typed digest")
+        model = json.loads("{" + data)
+        if name == "createMarketOrder":
+            if "postOnly" in model or model["orderType"] not in ("FOK", "FAK"):
+                fail("Market order must omit optional postOnly")
+            results[name].add("postOnly")  # Absence checked explicitly above.
+        inputs[name].update(request_paths(row["params"]))
+        results[name].update(model)
+        scenario = row.get("scenario", "")
+        checks[name].add(scenario)
+        if scenario.startswith("tick "):
+            ticks.add(scenario.split()[1])
+    if ticks != {"0.1", "0.01", "0.005", "0.0025", "0.001", "0.0001"}:
+        fail("Missing tick boundary")
+    reviews = {}
+    for name in actions:
+        key = "trading/" + name
+        if results[name] != result_leaves(fields[key]) or {"schema", "http", "input"} - errors[name]:
+            fail(f"Missing order models or negative tests: {name}")
+        if name.endswith("MarketOrder"):
+            required = {"protected FAK", "protected FOK", "protected sell", "capped buy", "capped with depth"}
+            if required - checks[name] or "depth" not in errors[name]:
+                fail(f"Missing market size or execution limit evidence: {name}")
+        reviews[key] = review_slots(key, {"request": inputs[name]}, errors[name])
+    return reviews
+
+
 def check_model_evidence():
     fields = json.loads((ROOT / "docs/typescript-fields.json").read_text())
     for keys, suites in (
@@ -457,7 +524,8 @@ def check_model_evidence():
 
 def check_reviews():
     reviews = {**discovery_review(), **market_review(), **portfolio_review(), **rewards_review(),
-               **account_review(), **cancellation_review(), **settlement_review(), **posting_review()}
+               **account_review(), **cancellation_review(), **settlement_review(), **posting_review(),
+               **trading_review()}
     with (ROOT / "docs/methods.csv").open() as source:
         for row in csv.DictReader(source):
             name = row["group"] + "/" + (row["typescript"] or row["python"])
