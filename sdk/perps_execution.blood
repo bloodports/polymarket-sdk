@@ -48,9 +48,26 @@ priv fn perps_acks(n: std.json.DocNode, count: u64, all_ok: bool) -> Vec<OrderAc
     if acks.len() != count { fail .Schema("perps order result count") }
     acks
 }
+priv fn entry_ack(ack: OrderAck, expected: Option<ClientOrderId>) fails { Error } {
+    if expected is .Some(id) {
+        if ack.client_id is .Some(got) {
+            if got != id { fail .Schema("order acknowledgement client id") }
+        }
+    }
+}
+priv fn posted_orders(n: std.json.DocNode, orders: Vec<PerpsOrderInput>) -> Vec<OrderAck> fails { Error } {
+    let acks = perps_acks(n, orders.len(), false)?
+    for i in 0..orders.len() { entry_ack(acks[i], orders[i].client_id)? }
+    acks
+}
+priv fn placed_orders(n: std.json.DocNode, count: u64, client_id: ClientOrderId) -> Vec<OrderAck> fails { Error } {
+    let acks = perps_acks(n, count, true)?
+    entry_ack(acks[0], .Some(client_id.clone()))?
+    acks
+}
 pub fn PerpsSession.post_orders(mut s: PerpsSession, orders: Vec<PerpsOrderInput>, expires_at_ms: Option<u64> = .None) -> Vec<OrderAck> needs { SessionSocket, EthereumHash, TypedSigner, std.sys.Clock, std.sys.Random } fails { Error } {
     let op = PerpsOp.create_orders(orders, s.builder)?
-    s.execute_command(op, { n => try perps_acks(n, orders.len(), false) }, expires_at_ms)?
+    s.execute_command(op, { n => try posted_orders(n, orders) }, expires_at_ms)?
 }
 @derive(Copy)
 pub struct PlacedExits { pub take_profit: Option<u64> = .None, pub stop_loss: Option<u64> = .None }
@@ -77,12 +94,13 @@ priv fn matches_order(event: PerpsEvent, client_id: ClientOrderId) -> bool {
     false
 }
 pub fn PerpsSession.place_order(mut s: PerpsSession, order: PerpsOrderInput, exits: Option<ExitOrders> = .None, expires_at_ms: Option<u64> = .None) -> PerpsPlacement needs { SessionSocket, EthereumHash, TypedSigner, std.sys.Clock, std.sys.Random } fails { Error } {
+    ensure_perps(s)?
     let entry = order.clone()
     let client = match entry.client_id { .Some(c) => c.clone(), .None => ClientOrderId.fresh()? }
     entry.client_id = .Some(client.clone())
     let op = PerpsOp.create_orders([entry], s.builder, exits)?
     let count: u64 = if exits is .Some(q) { 1 + exit_count(q) } else { 1 }
-    let result = s.execute_command_with_event(op, { n => try perps_acks(n, count, true) }, { e => matches_order(e, client) }, expires_at_ms)?
+    let result = s.execute_command_with_event(op, { n => try placed_orders(n, count, client) }, { e => matches_order(e, client) }, expires_at_ms)?
     let .Update(_, .Order(update)) = result.event else { fail .Schema("order event") }
     if result.response[0].order_id != .Some(update.id) || update.instrument_id != order.instrument_id { fail .Schema("order correlation") }
     let placed: Option<PlacedExits> = if exits is .Some(q) { .Some(placed_exits(q, result.response, 1)?) } else { .None }

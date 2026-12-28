@@ -191,3 +191,17 @@ test "cancel results require a nonempty error but ignore unrelated receipt field
     let ack = order_ack(refusal.root(), true)?
     assert ack.status() == "err" && ack.error == .Some("future_reason") && ack.builder.is_none()
 }
+
+test "perps rejects swapped client references before awaiting an order update" {
+    let wrong = document(r#"[{"status":"ok","oid":21,"coid":"11111111111111111111111111111111"}]"#)?
+    let right = document(r#"[{"status":"ok","oid":21,"coid":"0123456789abcdef0123456789abcdef"}]"#)?
+    let client = ClientOrderId.parse(SAMPLE_COID)?
+    assert (try placed_orders(wrong.root(), 1, client)) is .Err(.Schema(_))
+    assert placed_orders(right.root(), 1, client)?[0].order_id == .Some(21)
+    assert (try posted_orders(wrong.root(), [sample_entry()?])) is .Err(.Schema(_))
+    assert posted_orders(right.root(), [sample_entry()?])?[0].client_id == .Some(client)
+    let extra = document(r#"[{"status":"ok","oid":21},{"status":"ok","oid":22}]"#)?
+    assert (try posted_orders(extra.root(), [sample_entry()?])) is .Err(.Schema(_))
+    let swapped = document(r#"[{"status":"err","coid":"11111111111111111111111111111111","error":"risk"}]"#)?
+    assert (try posted_orders(swapped.root(), [sample_entry()?])) is .Err(.Schema(_))
+}
