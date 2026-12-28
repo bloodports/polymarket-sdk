@@ -519,6 +519,7 @@ def check_model_evidence():
         (perps_public_review(), ("perps-fields",)),
         (session_read_review(), ("session-fields",)),
         (command_review(), ("event-fields",)),
+        (risk_review(), ("risk-fields",)),
     ):
         expected = {(key.split("/")[1], leaf) for key in keys for leaf in result_leaves(fields[key])}
         values = set()
@@ -1179,6 +1180,39 @@ def command_review():
     return {key: review_slots(key, {"request": paths}, failures[key]) for key, paths in requests.items()}
 
 
+def risk_review():
+    cases, requests = defaultdict(dict), defaultdict(set)
+    for row in read_cases("session_risk"):
+        key, expected = row["key"], row["expected"]
+        cases[key][row["scenario"]] = expected
+        if expected == "invalid":
+            if "wire" in row or "hash" in row:
+                fail(f"Invalid {key} reached signing")
+            continue
+        if len(row["hash"]) != 66 or json.loads(row["wire"])["type"] != row["operation"]:
+            fail(f"{key} missing signed frame")
+        if expected not in ("schema", "rejected"):
+            requests[key].update(request_paths(row["params"]))
+    margin = cases["perps-session/updateMargin"]
+    single = cases["perps-session/updateLeverage"]
+    batch = cases["perps-session/updateLeverages"]
+    if not all(margin.get(i) == "ok" for i in ("zero", "credit", "debit", "precision", "beyond IEEE 754")):
+        fail("Missing signed margin amounts")
+    if single.get("wrong receipt") != "schema" or single.get("isolated") != "ok 0 1 false":
+        fail("Missing instrument matching and margin modes")
+    if (batch.get("partial") != "ok 7 5 true | err 8 limit" or batch.get("reordered") != "schema"
+            or batch.get("duplicate") != "invalid" or batch.get("request failure") != "rejected"
+            or batch.get("indeterminate") != "err 8 internal_error"):
+        fail("Missing ordered batch or leverage rejection cases")
+    reviews = {}
+    for key, scenarios in cases.items():
+        failures = set(scenarios.values()) & {"schema", "rejected", "invalid"}
+        if not {"schema", "rejected"} <= failures:
+            fail(f"{key} missing malformed or rejected response checks")
+        reviews[key] = review_slots(key, {"request": requests[key]}, failures)
+    return reviews
+
+
 def check_reviews():
     reviews = {**discovery_review(), **market_review(), **portfolio_review(), **rewards_review(),
                **account_review(), **cancellation_review(), **settlement_review(), **posting_review(),
@@ -1193,7 +1227,8 @@ def check_reviews():
                **builder_consent_review(),
                **session_rest_review(),
                **session_lifecycle_review(),
-               **command_review()}
+               **command_review(),
+               **risk_review()}
     with (ROOT / "docs/methods.csv").open() as source:
         for row in csv.DictReader(source):
             name = row["group"] + "/" + (row["typescript"] or row["python"])

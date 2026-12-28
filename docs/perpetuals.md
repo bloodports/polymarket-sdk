@@ -214,3 +214,20 @@ Use `event_type()` for routing and `resync_reason()` for recovery. The
 [correlation tests](../examples/discover/session_events.blood) use synthetic
 keys, a fixed clock and a scripted socket. They exercise every private update
 variant, server resync and a local sequence gap.
+
+### Margin and leverage
+
+- `update_margin(instrument_id, amount)` takes a `SignedAmount`. Preserve
+  the sign and supplied decimal places. They are part of the signed bytes.
+- `update_leverage(q)` returns a typed `Leverage` on success. Its fields
+  are `instrument_id`, `value` and `cross`. A mismatched response is a schema
+  failure. Re-read the configuration before assuming any change.
+- `update_leverages(updates)` accepts one to 100 distinct instruments with
+  unsigned 32-bit IDs and positive 32-bit leverage. Results follow request
+  order. Match every `LeverageUpdate` as `.Applied(q)` or
+  `.Rejected { instrument_id, reason }`. The reason `internal_error` leaves
+  the outcome uncertain. A request-wide rejection fails the whole call.
+
+The [replay](../fixtures/session_risk.json) includes a fractional debit of
+one quintillionth, a credit beyond the precise integer range of binary64,
+a partial batch and a reordered response.
