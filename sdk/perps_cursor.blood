@@ -4,6 +4,9 @@ namespace polymarket
 /// A cursor is local state. Never send this envelope to the venue.
 pub enum PerpsCursor {
     Candles(CandleCursor), FundingHistory(PerpsRange), Trades(PerpsTradeCursor),
+    FundingPayments(PaymentsQuery), Deposits(DepositsQuery), Withdrawals(WithdrawalsQuery),
+    InternalTransfers(LedgerWindow), EquityHistory(PerformanceQuery), PnlHistory(PerformanceQuery),
+    Notifications(NoticeQuery),
 }
 
 priv struct PerpsCursorFields { start: str, end: str, instrument: str, trades: str }
@@ -41,6 +44,9 @@ priv fn saved_trades(n: std.json.DocNode, keys: PerpsCursorFields, format: Curso
 priv fn perps_cursor(n: std.json.DocNode, format: CursorFormat) -> PerpsCursor fails { Error } {
     let keys = perps_cursor_fields(format)
     let kind = nonempty_string(n, "kind")?
+    if kind != "perpsCandles" && kind != "perpsFundingHistory" && kind != "perpsTrades" {
+        return account_continuation(n, kind, keys, format)?
+    }
     let allowed: Vec<str> = ["kind", keys.start.clone(), keys.end.clone(), keys.instrument.clone()]
     if kind == "perpsCandles" { allowed.push("interval") }
     if kind == "perpsTrades" { allowed.push(keys.trades.clone()) }
@@ -49,8 +55,7 @@ priv fn perps_cursor(n: std.json.DocNode, format: CursorFormat) -> PerpsCursor f
     match kind {
         "perpsCandles" => .Candles(CandleCursor { window, interval: saved_interval(n)? }),
         "perpsFundingHistory" => .FundingHistory(window),
-        "perpsTrades" => .Trades(PerpsTradeCursor { window, seen: saved_trades(n, keys, format)? }),
-        _ => fail .Pagination("cursor kind"),
+        _ => .Trades(PerpsTradeCursor { window, seen: saved_trades(n, keys, format)? }),
     }
 }
 pub fn PerpsCursor.parse(raw: str, format: CursorFormat = .TypeScript) -> PerpsCursor fails { Error } {
@@ -62,7 +67,7 @@ pub fn PerpsCursor.parse(raw: str, format: CursorFormat = .TypeScript) -> PerpsC
 priv fn saved_window(kind: str, r: PerpsRange, keys: PerpsCursorFields) -> str {
     "\"kind\":\"$kind\",\"${keys.instrument}\":${r.instrument_id},\"${keys.start}\":${r.start_ms},\"${keys.end}\":${r.end_ms}"
 }
-priv fn perps_state(c: PerpsCursor, format: CursorFormat) -> str {
+priv fn perps_state(c: PerpsCursor, format: CursorFormat) -> str fails { Error } {
     let keys = perps_cursor_fields(format)
     match c {
         .Candles(q) => {
@@ -77,12 +82,39 @@ priv fn perps_state(c: PerpsCursor, format: CursorFormat) -> str {
             let state = saved_window("perpsTrades", q.window, keys)
             "{$state,\"${keys.trades}\":${std.json.encode(q.seen)}}"
         },
+        .FundingPayments(q) => {
+            let state = ledger_state("perpsFundingPayments", q.window, keys, format)?
+            if q.instrument_id is .Some(id) { state.push(",\"${keys.instrument}\":$id") }
+            "{$state}"
+        },
+        .Deposits(q) => {
+            let state = ledger_state("perpsDeposits", q.window, keys, format)?
+            if q.status is .Some(value) {
+                let name = match value { .Pending => "pending", .Confirmed => "confirmed", .Removed => "removed" }
+                cursor_string(mut state, cursor_name(format, "depositStatus", "deposit_status"), name)
+            }
+            if q.hash is .Some(hash) { cursor_string(mut state, "hash", hash) }
+            "{$state}"
+        },
+        .Withdrawals(q) => {
+            let state = ledger_state("perpsWithdrawals", q.window, keys, format)?
+            if q.status is .Some(value) { cursor_string(mut state, cursor_name(format, "withdrawalStatus", "withdrawal_status"), value) }
+            if q.hash is .Some(hash) { cursor_string(mut state, "hash", hash) }
+            "{$state}"
+        },
+        .InternalTransfers(w) => {
+            let state = ledger_state("perpsInternalTransfers", w, keys, format)?
+            "{$state}"
+        },
+        .EquityHistory(q) => performance_state("perpsEquityHistory", q, keys)?,
+        .PnlHistory(q) => performance_state("perpsPnlHistory", q, keys)?,
+        .Notifications(q) => notification_state(q, format)?,
     }
 }
 
 /// Encode only complete states that can be read back without narrowing.
 pub fn PerpsCursor.encode(c: PerpsCursor, format: CursorFormat = .TypeScript) -> str fails { Error } {
-    let raw = std.enc.base64_str(perps_state(c, format), .Standard)
+    let raw = std.enc.base64_str(perps_state(c, format)?, .Standard)
     let _ = PerpsCursor.parse(raw, format)?
     raw
 }

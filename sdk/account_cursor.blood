@@ -1,0 +1,119 @@
+namespace polymarket
+
+priv fn optional_cursor_number(n: std.json.DocNode, key: str, format: CursorFormat) -> Option<u64> fails { Error } {
+    let .Some(v) = n.get(key) else { return .None }
+    if v.is_null() && format == .Python { return .None }
+    .Some(cursor_uint(n, key, format)?)
+}
+priv fn optional_cursor_string(n: std.json.DocNode, key: str, format: CursorFormat) -> Option<str> fails { Error } {
+    let .Some(v) = n.get(key) else { return .None }
+    if v.is_null() && format == .Python { return .None }
+    .Some(wire_string(n, key)?)
+}
+
+priv fn saved_notices(n: std.json.DocNode, format: CursorFormat) -> NoticeQuery fails { Error } {
+    let since = cursor_name(format, "sinceSeq", "since_seq")
+    cursor_fields(n, ["kind", "cursor", "limit", since.clone()])?
+    let limit = optional_cursor_number(n, "limit", format)?
+    if limit == .Some(0) { fail .Pagination("notification limit") }
+    NoticeQuery {
+        cursor: .Some(nonempty_string(n, "cursor")?), limit,
+        since_seq: optional_cursor_number(n, since, format)?,
+    }
+}
+
+priv fn saved_hash(n: std.json.DocNode, format: CursorFormat) -> Option<str> fails { Error } {
+    let hash = optional_cursor_string(n, "hash", format)?
+    if hash is .Some(v) && (v.len() != 66 || !valid_hex(v)) { fail .Pagination("invalid transaction hash") }
+    hash
+}
+priv fn saved_ledger(n: std.json.DocNode, key: str, start: u64, end: u64) -> LedgerWindow fails { Error } {
+    let seen = collect(field(n, key)?, { row => try cursor_key(row) })?
+    LedgerWindow { start_ms: .Some(start), end_ms: .Some(end), seen }
+}
+priv fn cursor_key(n: std.json.DocNode) -> str fails { Error } {
+    let .Some(s) = n.as_str() else { fail .Pagination("invalid boundary key") }
+    s
+}
+priv fn account_continuation(n: std.json.DocNode, kind: str, keys: PerpsCursorFields, format: CursorFormat) -> PerpsCursor fails { Error } {
+    if kind == "perpsNotifications" { return .Notifications(saved_notices(n, format)?) }
+    let start = cursor_uint(n, keys.start, format)?
+    let end = cursor_uint(n, keys.end, format)?
+    if start > end { fail .Pagination("inverted account window") }
+    let fields: Vec<str> = ["kind", keys.start.clone(), keys.end.clone()]
+    if kind == "perpsEquityHistory" || kind == "perpsPnlHistory" {
+        fields.push("interval")
+        cursor_fields(n, fields)?
+        let interval = saved_interval(n)?
+        if interval.step_ms() < 3600000 { fail .Pagination("invalid account interval") }
+        let query = PerformanceQuery { start_ms: start, end_ms: .Some(end), interval }
+        return if kind == "perpsEquityHistory" { .EquityHistory(query) } else { .PnlHistory(query) }
+    }
+    let seen = cursor_name(format, "seenKeys", "seen_keys")
+    fields.push(seen.clone())
+    let deposit = cursor_name(format, "depositStatus", "deposit_status")
+    let withdrawal = cursor_name(format, "withdrawalStatus", "withdrawal_status")
+    match kind {
+        "perpsFundingPayments" => fields.push(keys.instrument.clone()),
+        "perpsDeposits" => {
+            fields.push(deposit.clone())
+            fields.push("hash")
+        },
+        "perpsWithdrawals" => {
+            fields.push(withdrawal.clone())
+            fields.push("hash")
+        },
+        "perpsInternalTransfers" => (),
+        _ => fail .Pagination("unknown ledger kind"),
+    }
+    cursor_fields(n, fields)?
+    let window = saved_ledger(n, seen, start, end)?
+    match kind {
+        "perpsFundingPayments" => .FundingPayments(PaymentsQuery {
+            window, instrument_id: optional_cursor_number(n, keys.instrument, format)?,
+        }),
+        "perpsDeposits" => {
+            let status: Option<DepositStatus> = match optional_cursor_string(n, deposit, format)? {
+                .None => .None,
+                .Some("pending") => .Some(.Pending),
+                .Some("confirmed") => .Some(.Confirmed),
+                .Some("removed") => .Some(.Removed),
+                _ => fail .Pagination("deposit status"),
+            }
+            .Deposits(DepositsQuery { window, status, hash: saved_hash(n, format)? })
+        },
+        "perpsWithdrawals" => {
+            let status = optional_cursor_string(n, withdrawal, format)?
+            if format == .Python && status is .Some(v) && v != "pending" && v != "confirmed" && v != "removed" && v != "failed" {
+                fail .Pagination("withdrawal status")
+            }
+            .Withdrawals(WithdrawalsQuery { window, status, hash: saved_hash(n, format)? })
+        },
+        _ => .InternalTransfers(window),
+    }
+}
+
+priv fn cursor_string(mut text: str, key: str, value: str) {
+    text.push(",\"$key\":${std.json.encode(value)}")
+}
+priv fn ledger_state(kind: str, w: LedgerWindow, keys: PerpsCursorFields, format: CursorFormat) -> str fails { Error } {
+    let .Some(start) = w.start_ms else { fail .Pagination("missing start") }
+    let .Some(end) = w.end_ms else { fail .Pagination("missing end") }
+    let seen = cursor_name(format, "seenKeys", "seen_keys")
+    "\"kind\":\"$kind\",\"${keys.start}\":$start,\"${keys.end}\":$end,\"$seen\":${std.json.encode(w.seen)}"
+}
+priv fn performance_state(kind: str, q: PerformanceQuery, keys: PerpsCursorFields) -> str fails { Error } {
+    let .Some(end) = q.end_ms else { fail .Pagination("missing end") }
+    "{\"kind\":\"$kind\",\"${keys.start}\":${q.start_ms},\"${keys.end}\":$end,\"interval\":\"${q.interval.wire()}\"}"
+}
+priv fn notification_state(q: NoticeQuery, format: CursorFormat) -> str fails { Error } {
+    let .Some(cursor) = q.cursor else { fail .Pagination("missing notification cursor") }
+    let state = "\"kind\":\"perpsNotifications\""
+    cursor_string(mut state, "cursor", cursor)
+    if q.limit is .Some(limit) { state.push(",\"limit\":$limit") }
+    if q.since_seq is .Some(value) {
+        let key = cursor_name(format, "sinceSeq", "since_seq")
+        state.push(",\"$key\":$value")
+    }
+    "{$state}"
+}

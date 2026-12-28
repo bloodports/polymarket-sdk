@@ -1,0 +1,75 @@
+namespace polymarket
+
+test "ledger cursor restores inclusive and exclusive boundaries without replaying IDs" {
+    provide { LedgerStub(false), std.sys.Clock.Test } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        let s = PerpsSession.new(137, synthetic_perps()?)?
+        let .Some(p) = s.list_funding_payments(window: history_window(), instrument_id: .Some(7))?.next else { fail Error.Pagination("funding") }
+        let .Some(d) = s.list_deposits(window: history_window(), status: .Some(.Confirmed), hash: .Some(BUILDER_A.clone()))?.next else { fail Error.Pagination("deposit") }
+        let .Some(w) = s.list_withdrawals(window: history_window(), status: .Some("future"))?.next else { fail Error.Pagination("withdrawal") }
+        let .Some(t) = s.list_internal_transfers(history_window())?.next else { fail Error.Pagination("transfer") }
+        let .Some(e) = s.list_equity_history(start_ms: 0, end_ms: .Some(7200000), interval: .Hour)?.next else { fail Error.Pagination("equity") }
+        let .Some(n) = s.list_pnl_history(start_ms: 0, interval: .FourHours)?.next else { fail Error.Pagination("pnl") }
+        for f in [CursorFormat.TypeScript, CursorFormat.Python] {
+            let .FundingPayments(filter) = PerpsCursor.parse(PerpsCursor.FundingPayments(p.clone()).encode(f)?, f)? else { fail Error.Pagination("funding") }
+            let overlap = s.list_funding_payments(filter)?
+            assert overlap.items.is_empty()
+            let .Some(retry) = overlap.next else { fail Error.Pagination("overlap") }
+            assert s.list_funding_payments(retry)?.items[0].id == 80
+            let .Deposits(deposit) = PerpsCursor.parse(PerpsCursor.Deposits(d.clone()).encode(f)?, f)? else { fail Error.Pagination("deposit") }
+            assert deposit.hash == d.hash && deposit.status == d.status && deposit.window.seen == d.window.seen
+            assert deposit.window.end_ms == .Some(35)
+            let .InternalTransfers(transfers) = PerpsCursor.parse(PerpsCursor.InternalTransfers(t.clone()).encode(f)?, f)? else { fail Error.Pagination("transfer") }
+            let page = s.list_internal_transfers(transfers)?
+            assert page.items.len() == 1 && page.items[0].id == 2
+            let .EquityHistory(equity) = PerpsCursor.parse(PerpsCursor.EquityHistory(e).encode(f)?, f)? else { fail Error.Pagination("equity") }
+            assert s.list_equity_history(equity)?.items[0].value.text() == "10001"
+            let pnl = PerpsCursor.parse(PerpsCursor.PnlHistory(n).encode(f)?, f)?
+            assert pnl is .PnlHistory(v) && v.interval == .FourHours && v.start_ms == 14400000 && v.end_ms == .Some(1700000000000)
+        }
+        let cursor = PerpsCursor.Withdrawals(w.clone())
+        let restored = PerpsCursor.parse(cursor.encode()?)?
+        assert restored is .Withdrawals(v) && v.status == w.status && v.window.seen == w.window.seen
+        assert (try cursor.encode(.Python)) is .Err(.Pagination(_))
+    }
+}
+
+test "notification cursor retains server bytes and does not conflate zero with missing" (seed: u64) {
+    for f in [CursorFormat.TypeScript, CursorFormat.Python] {
+        let q = NoticeQuery { cursor: .Some("节/\\\"$seed+=="), limit: .Some(1 + seed % 500), since_seq: .Some(seed % 9007199254740992) }
+        let restored = PerpsCursor.parse(PerpsCursor.Notifications(q.clone()).encode(f)?, f)?
+        assert restored is .Notifications(value) && value.since_seq == q.since_seq && value.limit == q.limit && value.cursor == q.cursor
+        let tiny = NoticeQuery { cursor: .Some("x"), since_seq: .Some(0) }
+        let saved = PerpsCursor.parse(PerpsCursor.Notifications(tiny).encode(f)?, f)?
+        assert saved is .Notifications(v) && v.since_seq == .Some(0) && v.limit.is_none()
+        let w = LedgerWindow { start_ms: .Some(0), end_ms: .Some(1), seen: ["a\\b", "$seed"] }
+        let filter = WithdrawalsQuery { window: w.clone(), hash: .Some(BUILDER_A.clone()), status: .Some("failed") }
+        let step = PerpsCursor.parse(PerpsCursor.Withdrawals(filter).encode(f)?, f)?
+        assert step is .Withdrawals(r) && r.status == .Some("failed") && r.hash == .Some(BUILDER_A.clone()) && r.window.seen == w.seen
+    }
+}
+
+test "account cursor rejects missing bounds unsupported filters and invalid shape" {
+    let bad = LedgerWindow { start_ms: .Some(100), end_ms: .Some(10) }
+    for cursor in [
+        PerpsCursor.FundingPayments(PaymentsQuery {}), .Deposits(DepositsQuery { window: LedgerWindow { start_ms: .Some(0) } }),
+        .Notifications(NoticeQuery {}), .Notifications(NoticeQuery { cursor: .Some("a"), limit: .Some(0) }),
+        .Notifications(NoticeQuery { cursor: .Some("") }), .InternalTransfers(bad),
+        .PnlHistory(PerformanceQuery { start_ms: 1, interval: .Hour }),
+        .EquityHistory(PerformanceQuery { start_ms: 1, end_ms: .Some(1), interval: .Minute }),
+        .Withdrawals(WithdrawalsQuery { window: history_window(), hash: .Some("0x00") }),
+    ] {
+        assert (try cursor.encode()) is .Err(.Pagination(_))
+    }
+    for text in [
+        r#"{"kind":"perpsNotifications","cursor":"a","sinceSeq":-1}"#,
+        r#"{"kind":"perpsFundingPayments","startTimestamp":0,"endTimestamp":10,"seenKeys":[1]}"#,
+        r#"{"kind":"perpsInternalTransfers","startTimestamp":0,"endTimestamp":10,"seenKeys":[],"hash":"x"}"#,
+        r#"{"kind":"perpsDeposits","startTimestamp":0,"endTimestamp":10,"seenKeys":[],"depositStatus":"failed"}"#,
+        r#"{"kind":"perpsWithdrawals","startTimestamp":0,"endTimestamp":10,"seenKeys":[],"withdrawalStatus":null}"#,
+    ] {
+        assert (try PerpsCursor.parse(std.enc.base64_str(text, .Standard))) is .Err(.Pagination(_))
+    }
+    let raw = std.enc.base64_str(r#"{"kind":"perpsDeposits","start_timestamp":0,"end_timestamp":1,"seen_keys":[],"hash":null,"deposit_status":null}"#, .Standard)
+    assert PerpsCursor.parse(raw, .Python)? is .Deposits(v) && v.status.is_none() && v.hash.is_none()
+}
