@@ -1,0 +1,174 @@
+namespace discover.bench
+
+// Synthetic public messages. Construction, decimal parsing for fixed inputs,
+// and initial snapshots are outside the timed loop unless named in the case.
+priv const MARKET: str = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+priv const ASSET: str = "32338220190071351435772801779725302244575775216413325951443816017994629993401"
+priv const PRICE: str = r#"{"v":1,"seq":8,"ts":1700000000001,"channel":"price.crypto","payload":{"symbol":"btcusd","source":"pyth","timestamp":1700000000000,"value":65321.004,"full_accuracy_value":"65321.00400000000000001"}}"#
+
+priv fn levels(n: u64) -> str {
+    let rows = ""
+    for i in 0..n {
+        if i != 0 { rows.push(",") }
+        rows.push("{\"price\":\"0.${1000 + i}\",\"size\":\"100.000000\"}")
+    }
+    rows
+}
+priv fn initial(n: u64, cursor: bool) -> str {
+    let seq = if cursor { r#""epoch":"session","seq":1,"# } else { "" }
+    "{\"event_type\":\"book\",\"market\":\"$MARKET\",\"asset_id\":\"$ASSET\",${seq}\"timestamp\":\"1700000000000\",\"min_order_size\":\"5\",\"tick_size\":\"0.0001\",\"neg_risk\":false,\"bids\":[${levels(n)}],\"asks\":[]}"
+}
+priv fn change(seq: u64, key: u64) -> str {
+    let cursor = if seq == 0 { "" } else { "\"epoch\":\"session\",\"seq\":$seq," }
+    let quantity = if seq % 2 == 0 { "103.000001" } else { "107.100009" }
+    "{\"event_type\":\"price_change\",\"market\":\"$MARKET\",\"timestamp\":\"${1700000000000 + seq}\",\"price_changes\":[{${cursor}\"asset_id\":\"$ASSET\",\"side\":\"BUY\",\"price\":\"0.$key\",\"size\":\"$quantity\",\"best_bid\":\"0.1127\",\"best_ask\":\"0.1200\"}]}"
+}
+priv fn fresh_book() -> polymarket.LiveBook fails { polymarket.Error } {
+    polymarket.LiveBook.new(polymarket.ConditionId.parse(MARKET)?, polymarket.AssetId.parse(ASSET)?)
+}
+priv fn decode_one(text: str) -> polymarket.MarketEvent fails { polymarket.Error } {
+    let batch = polymarket.parse_market_batch(text)?
+    if batch.events.len() != 1 || batch.dropped != 0 { fail .Schema("benchmark message") }
+    batch.events[0].clone()
+}
+priv fn populated(n: u64, cursor: bool) -> polymarket.LiveBook fails { polymarket.Error } {
+    let book = fresh_book()?
+    let _ = book.apply(decode_one(initial(n, cursor))?)?
+    book
+}
+priv fn unexpected() -> u64 {
+    assert false
+    0
+}
+
+priv fn failed(e: polymarket.Error) -> u64 {
+    let _ = dbg(e.clone())
+    unexpected()
+}
+
+pub fn bench_clob_delta_decode(mut b: std.perf.Bencher) -> u64 {
+    let wire = change(2, 1127)
+    let sum: u64 = 0
+    while b.step() {
+        let batch = polymarket.parse_market_batch(wire) catch { e => return failed(e) }
+        sum = sum.wrapping_add(batch.events[0].timestamp_ms ?? 0)
+    }
+    sum
+}
+
+pub fn bench_clob_snapshot_128_decode(mut b: std.perf.Bencher) -> u64 {
+    let wire = initial(128, true)
+    let sum: u64 = 0
+    while b.step() {
+        let batch = polymarket.parse_market_batch(wire) catch { e => return failed(e) }
+        if batch.events[0].update is .Snapshot { bids, .. } {
+            sum = sum.wrapping_add(bids.len())
+        } else { return unexpected() }
+    }
+    sum
+}
+
+pub fn bench_polybolt_crypto_decode(mut b: std.perf.Bencher) -> u64 {
+    let sum: u64 = 0
+    while b.step() {
+        let tick = polymarket.PriceEvent.decode(PRICE) catch { e => return failed(e) }
+        if tick is .Some(price) { sum = sum.wrapping_add(price.sequence) }
+        else { return unexpected() }
+    }
+    sum
+}
+
+priv fn replace_level(mut b: std.perf.Bencher, n: u64) -> u64 fails { polymarket.Error } {
+    let book = populated(n, false)?
+    let event = decode_one(change(0, 1000 + n / 2))?
+    let sum: u64 = 0
+    while b.step() {
+        if book.apply(event)? != .Unsequenced { return unexpected() }
+        sum = sum.wrapping_add(book.level_count(.Buy))
+    }
+    sum
+}
+pub fn bench_clob_replace_8(mut b: std.perf.Bencher) -> u64 {
+    replace_level(mut b, 8) catch { e => failed(e) }
+}
+pub fn bench_clob_replace_512(mut b: std.perf.Bencher) -> u64 {
+    replace_level(mut b, 512) catch { e => failed(e) }
+}
+
+priv fn replay_messages() -> Vec<str> {
+    let messages = [initial(128, true)]
+    for i in 2..65 { messages.push(change(i, 1127 - (i % 16))) }
+    messages
+}
+priv fn replay(mut book: polymarket.LiveBook, wires: Vec<str>) -> u64 fails { polymarket.Error } {
+    book.reset()
+    for wire in wires {
+        let batch = polymarket.parse_market_batch(wire)?
+        if batch.dropped != 0 || book.apply(batch.events[0])? != .Tracking {
+            fail .Schema("interrupted benchmark stream")
+        }
+    }
+    let .Some(seq) = book.sequence() else { fail .Schema("missing cursor") }
+    seq.value
+}
+/// One iteration contains a 128-level snapshot and 63 contiguous deltas.
+pub fn bench_clob_stream_64(mut b: std.perf.Bencher) -> u64 {
+    let wires = replay_messages()
+    let book = fresh_book() catch { e => return failed(e) }
+    let sum: u64 = 0
+    while b.step() {
+        let seq = replay(mut book, wires) catch { e => return failed(e) }
+        sum = sum.wrapping_add(seq)
+    }
+    sum
+}
+
+priv fn estimate(mut b: std.perf.Bencher, amount: str) -> u64 fails { polymarket.Error } {
+    let book = populated(128, true)?
+    let depth = polymarket.Depth.Sell(polymarket.Decimal.parse(amount)?)
+    let sum: u64 = 0
+    while b.step() {
+        let price = book.estimate(depth)?
+        sum = sum.wrapping_add(price.atoms(4)?)
+    }
+    sum
+}
+pub fn bench_sell_1_level(mut b: std.perf.Bencher) -> u64 {
+    estimate(mut b, "50") catch { e => failed(e) }
+}
+pub fn bench_sell_100_levels(mut b: std.perf.Bencher) -> u64 {
+    estimate(mut b, "10000") catch { e => failed(e) }
+}
+
+pub fn bench_limit_amounts(mut b: std.perf.Bencher) -> u64 {
+    let price = polymarket.Price.parse("0.335") catch { e => return failed(e) }
+    let shares = polymarket.Decimal.parse("32.87") catch { e => return failed(e) }
+    let sum: u64 = 0
+    while b.step() {
+        let result = polymarket.limit_amounts(.HalfCent, .Buy, price, shares) catch { e => return failed(e) }
+        if result.requested.is_zero() { return unexpected() }
+        sum = sum.wrapping_add(1)
+    }
+    sum
+}
+
+test "benchmark feed, depth and conversion inputs are valid through the public SDK" {
+    let wires = replay_messages()
+    let book = fresh_book()?
+    assert wires.len() == 64 && replay(mut book, wires)? == 64
+    assert book.fresh(1700000000064, 0) && book.level_count(.Buy) == 128
+    assert book.best_bid() is .Some(top) && top.size.text() == "103.000001"
+    for count in [8u64, 512u64] {
+        let local = populated(count, false)?
+        let event = decode_one(change(0, 1000 + count / 2))?
+        assert local.apply(event)? == .Unsequenced
+        assert local.level_count(.Buy) == count
+        assert local.level(.Buy, count / 2 - 1) is .Some(level) && level.size.text() == "103.000001"
+    }
+    let clean = populated(128, true)?
+    assert clean.estimate(.Sell(polymarket.Decimal.parse("50")?))?.text() == "0.1127"
+    assert clean.estimate(.Sell(polymarket.Decimal.parse("10000")?))?.text() == "0.1028"
+    assert polymarket.PriceEvent.decode(PRICE)? is .Some(price) && price.sequence == 8
+    let amount = polymarket.limit_amounts(.HalfCent, .Buy, polymarket.Price.parse("0.335")?, polymarket.Decimal.parse("32.87")?)?
+    assert amount.requested.text() == "32870000"
+}
