@@ -129,3 +129,36 @@ test "host TLS feed reports failed upgrades, partial sockets and rejected writes
         }
     }
 }
+
+priv layer ShortMask: std.sys.Random {
+    fn bytes(length: u64) -> Vec<u8> { [0, 1, 2] }
+}
+priv layer AdvanceOnSample: std.sys.Clock {
+    let ticks: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn now() -> u64 { ticks.fetch_add(11000000000, .SeqCst) }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 0 } }
+    fn zone_offset(t: std.time.Timestamp) -> i64 { 0 }
+    fn sleep(d: std.time.Duration) {}
+}
+priv fn expect_open_failure(expected: polymarket.Error) needs { std.sys.Random, std.sys.Clock, std.tasks.Tasks } fails { polymarket.Error } {
+    provide { TestByteStream(.Refused) } {
+        let pool = polymarket.Client.production()?.stream_pool()?
+        defer pool.close()
+        let watch = pool.subscribe([.Market(polymarket.Subscription.new([polymarket.AssetId.parse("7")?], false)?)])?
+        defer watch.close()
+        pool.run(0, true)?
+        let result = try watch.next()
+        assert result is .Err(err) && err == expected
+    }
+}
+test "host TLS feed fails before sending a weak mask and bounds an incomplete upgrade" {
+    provide { std.tasks.PoolTasks } {
+        provide { std.sys.Clock.Live, ShortMask } {
+            assert (try feed_mask()) is .Err(.Transport("short WebSocket randomness"))
+            expect_open_failure(.Transport("short WebSocket randomness"))?
+        }
+        provide { AdvanceOnSample, std.sys.Random.Fixed } {
+            expect_open_failure(.Timeout("WebSocket handshake"))?
+        }
+    }
+}

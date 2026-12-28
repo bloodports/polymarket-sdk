@@ -54,7 +54,7 @@ priv fn take_entry(mut state: Connections, id: u64) -> Entry fails { polymarket.
 
 priv fn session_send(mut state: Connections, id: u64, payload: std.Redacted<str>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { polymarket.Error } {
     let entry = take_entry(mut state, id)?
-    let result = try entry.socket.send_text(payload.expose(), std.sys.Clock.now() + 5000000000)
+    let result = try entry.socket.send_text(payload.expose(), http.read_deadline(std.sys.Clock.now(), 5000))
     if result is .Err(err) {
         finish_entry(move entry)
         if err is .Transport(http.FetchError.Cancelled {}) { fail .Cancelled }
