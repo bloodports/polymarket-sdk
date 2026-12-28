@@ -1,0 +1,11 @@
+namespace polymarket
+
+test "builder checkpoints reject terminal tokens and isolate the resumed walk" {
+    let q = BuilderTrades { code: BuilderCode.parse(BUILDER_A)? }
+    let p = q.pages()?
+    assert p.checkpoint().is_none()
+    assert p.resume("AB+")?.checkpoint() == .Some("AB+")
+    assert (try p.resume("LTE=")) is .Err(.Invalid(_))
+    assert (try p.resume("")) is .Err(.Invalid(_))
+    assert p.checkpoint().is_none()
+}

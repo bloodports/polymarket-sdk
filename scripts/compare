@@ -451,9 +451,8 @@ blood --frozen run discover.activity.main > build/blood-activity.txt
 diff -u fixtures/activity-ts.txt build/ts-activity.txt
 diff -u fixtures/activity-py.txt build/py-activity.txt
 
-node scripts/portfolio_queries.mjs "$ts" > build/ts-portfolio_queries.txt
-"$py/.venv/bin/python" -B scripts/portfolio_queries.py > build/py-portfolio_queries.txt
-blood --frozen run discover.portfolio_queries.main > build/blood-portfolio_queries.txt
+"$py/.venv/bin/python" -B scripts/compare_listing.py "$ts" portfolio_queries
+blood --frozen run discover.portfolio_queries.main -- build/portfolio_queries-cursors.json > build/blood-portfolio_queries.txt
 diff -u fixtures/portfolio_queries-ts.txt build/ts-portfolio_queries.txt
 diff -u build/py-portfolio_queries.txt build/blood-portfolio_queries.txt
 

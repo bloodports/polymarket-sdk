@@ -1,0 +1,11 @@
+namespace polymarket
+
+/// Builder trades use the service cursor as-is on both upstream clients.
+pub fn BuilderTradePages.checkpoint(pages: BuilderTradePages) -> Option<str> {
+    pages.query.cursor.clone()
+}
+pub fn BuilderTradePages.resume(pages: BuilderTradePages, raw: str) -> BuilderTradePages fails { Error } {
+    let q = pages.query.clone()
+    q.cursor = .Some(raw.clone())
+    q.pages()?
+}

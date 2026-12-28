@@ -1,5 +1,6 @@
 // Compare combo positions, activity and builder trades from createPublicClient.
 import assert from "node:assert/strict"
+import { checkpoint } from "./cursor_bridge.mjs"
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 
@@ -39,7 +40,7 @@ for (const { operation: op, params, resume, status = 200, body } of cases) {
     const page = await action.firstPage()
     if (resume) {
       assert.equal(page.nextCursor, "new+")
-      const last = await action.from(page.nextCursor).firstPage()
+      const last = await action.from(checkpoint(op, page.nextCursor)).firstPage()
       assert.equal(last.hasMore, false)
     }
     assert.equal(requests.length, resume ? 2 : 1)

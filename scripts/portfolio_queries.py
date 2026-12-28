@@ -7,6 +7,7 @@ from unittest.mock import patch
 from urllib.parse import quote, urlencode
 
 import httpx
+import cursor_bridge
 from polymarket.clients.async_public import AsyncPublicClient
 from polymarket.errors import RequestRejectedError, UnexpectedResponseError, UserInputError
 
@@ -47,7 +48,7 @@ async def replay(client, row):
             first = await (action.from_cursor(cursor) if cursor else action).first_page()
             if row.get("resume"):
                 assert first.next_cursor
-                last = await action.from_cursor(first.next_cursor).first_page()
+                last = await action.from_cursor(cursor_bridge.checkpoint(op, first.next_cursor)).first_page()
                 assert not last.has_more
         assert len(requests) == (2 if row.get("resume") else 1)
         return " ".join(requests)
