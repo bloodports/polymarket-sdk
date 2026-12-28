@@ -698,3 +698,57 @@ test "market filter benchmarks measure one hit, one miss and exactly eight repla
     let remove = polymarket.Subscription.new(watch_assets(0, 8)?, true)?
     assert before.changes(after) == [add.update(true), remove.update(false)]
 }
+
+// Time a full decode and eligibility decision on one shared connection.
+// Even topics request ordinary events, odd topics also request best quotes.
+priv fn driver_cases(n: u64) -> (polymarket.FeedDriver, str) needs { std.sys.Clock } fails { polymarket.Error } {
+    let topics = Vec.with_capacity<polymarket.Topic>(n)
+    let ids = watch_assets(0, n)?
+    for i in 0..n {
+        topics.push(.Market(polymarket.Subscription.new([ids[i].clone()], i % 2 == 1)?))
+    }
+    let group = polymarket.Client.production()?.subscribe(topics)?
+    defer group.close()
+    let first = ids[0].text()
+    let last = ids[n - 1].text()
+    let included = "{\"event_type\":\"tick_size_change\",\"market\":\"$MARKET\",\"asset_id\":\"$first\",\"old_tick_size\":\"0.1\",\"new_tick_size\":\"0.01\"}"
+    let missed = std.text.replace(included, first, ASSET)
+    let filtered = "{\"event_type\":\"best_bid_ask\",\"market\":\"$MARKET\",\"asset_id\":\"$first\",\"best_bid\":\"0.47\"}"
+    let best = std.text.replace(filtered, first, last)
+    (group.driver(0)?, "[$included,$filtered,$best,$missed]")
+}
+
+test "shared market driver benchmarks preserve custom eligibility and delivery order" {
+    provide { std.sys.Clock.Test } {
+        for n in [2u64, 64u64, 512u64] {
+            let (driver, wire) = driver_cases(n)?
+            let ids = watch_assets(0, n)?
+            let decoder = polymarket.MarketDecoder.new()
+            for _ in 0..3 {
+                let step = driver.receive_reusing(wire, mut decoder)?
+                assert step.dropped == 0 && step.events.len() == 2
+                let .Market(a) = step.events[0] else { fail polymarket.Error.Schema("tick") }
+                let .Market(b) = step.events[1] else { fail polymarket.Error.Schema("quote") }
+                assert a.update is .Tick { asset_id, .. } && asset_id == ids[0]
+                assert b.update is .Best { asset_id, .. } && asset_id == ids[n - 1]
+            }
+        }
+    }
+}
+
+priv fn driver_timing(mut b: std.perf.Bencher, n: u64) -> u64 {
+    provide { std.sys.Clock.Test } {
+        let (driver, wire) = driver_cases(n) catch { e => return failed(e) }
+        let decoder = polymarket.MarketDecoder.new()
+        let count: u64 = 0
+        while b.step() {
+            let step = driver.receive_reusing(wire, mut decoder) catch { e => return failed(e) }
+            if step.dropped != 0 || step.events.len() != 2 { return unexpected() }
+            count += step.events.len()
+        }
+        return count
+    }
+}
+pub fn bench_clob_driver_2(mut b: std.perf.Bencher) -> u64 { driver_timing(mut b, 2) }
+pub fn bench_clob_driver_64(mut b: std.perf.Bencher) -> u64 { driver_timing(mut b, 64) }
+pub fn bench_clob_driver_512(mut b: std.perf.Bencher) -> u64 { driver_timing(mut b, 512) }
