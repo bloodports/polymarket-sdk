@@ -25,7 +25,7 @@ test "builder trade cursor, exact basis points and legacy trade time" {
         let page = builder_trades(code: c.clone(), asset_id: .Some(AssetId.parse("1")?), after: .Some("1"), before: .Some("2"), id: .Some("x+y"), cursor: .Some("QQ=="))?
         assert page.items[0].trade_status() == .Confirmed
         assert page.items[0].matched_at.ns == 1777996829000000000
-        assert page.items[0].created_at == .Some("2026-05-05T16:00:30.00756Z")
+        assert page.items[0].created_at == .Some(std.time.parse_rfc3339("2026-05-05T16:00:30.00756Z")?)
         assert page.next.is_none()
         let rates = builder_rates(c)?
         assert rates.maker.text() == "0.0003" && rates.taker.text() == "0.001500"
@@ -51,5 +51,19 @@ test "perps builder admission and registration are independent" {
         let builder = perps_builder(a)?
         assert !builder.enabled && builder.admission_enabled
         assert builder.max_fee_rate.text() == "0.001"
+    }
+}
+
+test "builder and market clocks respect explicit units and PostgreSQL offsets" {
+    let stamp = clob_time("2026-05-05T16:00:30.007560001Z")?
+    assert clob_time("2026-05-05 18:00:30.007560001+02")? == stamp
+    assert clob_time("2026-05-05T12:30:30.007560001-0330")? == stamp
+    assert clob_time("2026-05-05")? == clob_time("2026-05-05T00:00:00Z")?
+    let doc = document(r#"{"createdAt":1000,"updatedAt":"1777996829123","far":9223372036855}"#)?
+    assert optional_millisecond_date(doc.root(), "createdAt")? == .Some(clob_time("1")?)
+    assert optional_millisecond_date(doc.root(), "updatedAt")? == .Some(clob_time("1777996829123")?)
+    assert (try optional_millisecond_date(doc.root(), "far")) is .Err(.Schema(_))
+    for raw in ["2026-02-31", "2026-02-28 25:30:00+00", "2026-02-28 10:30:00+30", "2026-02-28T00:00:00.1234567890Z"] {
+        assert (try clob_time(raw)) is .Err(.Schema(_))
     }
 }

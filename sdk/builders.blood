@@ -37,11 +37,44 @@ pub fn builder_rates(code: BuilderCode) -> BuilderRates needs { Http } fails { E
     }
 }
 
+// Accept PostgreSQL's space separator, short and compact offsets and calendar
+// dates. Blood owns validation of the actual date, offset and time of day.
+priv fn wire_calendar(raw: str) -> std.time.Timestamp fails { Error } {
+    let n = raw.len()
+    let wire = raw.clone()
+    if n == 10 { wire.push("T00:00:00Z") }
+    if n >= 19 {
+        if raw.byte(10) == 32 { wire = "${raw[0..10]}T${raw[11..n]}" }
+        let sign = n - 3
+        let compact = n - 5
+        if raw.byte(sign) == 43 || raw.byte(sign) == 45 {
+            wire.push(":00")
+        } else if raw.byte(compact) == 43 || raw.byte(compact) == 45 {
+            // Validate both two-digit fields before splitting the UTF-8 string.
+            if !digits(raw[compact + 1..n].clone()) { fail .Schema("timestamp offset") }
+            wire = "${wire[0..n - 2]}:${wire[n - 2..n]}"
+        }
+        // The standard parser otherwise truncates excess fractional digits.
+        if n > 29 && raw.byte(19) == 46 {
+            let at = 20u64
+            while at < n && raw.byte(at) >= 48 && raw.byte(at) <= 57 { at += 1 }
+            if at > 29 { fail .Schema("timestamp precision") }
+        }
+    }
+    std.time.parse_rfc3339(wire) catch { _ => fail .Schema("timestamp") }
+}
+
+priv fn optional_millisecond_date(n: std.json.DocNode, key: str) -> Option<std.time.Timestamp> fails { Error } {
+    let .Some(s) = optional(n, key)? else { return .None }
+    if !digits(s) { return .Some(wire_calendar(s)?) }
+    let ms = std.num.parse_u64(s) catch { _ => fail .Schema(key.clone()) }
+    if ms > 9223372036854 { fail .Schema("timestamp range") }
+    .Some(std.time.Timestamp { ns: (ms * 1000000).to_i64() })
+}
+
 /// CLOB legacy matches can be seconds, milliseconds, microseconds or RFC 3339.
 pub fn clob_time(raw: str) -> std.time.Timestamp fails { Error } {
-    if !digits(raw) {
-        return std.time.parse_rfc3339(raw) catch { _ => fail .Schema("timestamp") }
-    }
+    if !digits(raw) { return wire_calendar(raw)? }
     let value = std.num.parse_u64(raw) catch { _ => fail .Schema("timestamp") }
     let scale: u64 = if value < 1000000000000 { 1000000000 } else if value < 1000000000000000 { 1000000 } else { 1000 }
     if value > 9223372036854775807 / scale { fail .Schema("timestamp range") }
@@ -59,19 +92,27 @@ pub struct BuilderTrade {
     pub size: Decimal, pub usdc_size: Decimal, pub price: Price, pub status: str, pub outcome: str,
     pub outcome_index: u64, pub owner: str, pub maker: str, pub transaction_hash: str,
     pub matched_at: std.time.Timestamp, pub bucket: u64, pub fee: Decimal, pub fee_usdc: Decimal,
-    pub message: Option<str>, pub created_at: Option<str>, pub updated_at: Option<str>,
+    pub message: Option<str>, pub created_at: Option<std.time.Timestamp>, pub updated_at: Option<std.time.Timestamp>,
 }
 priv fn builder_trade(n: std.json.DocNode) -> BuilderTrade fails { Error } {
+    let token: Option<str> = .None
+    for key in ["assetId", "asset_id", "token_id"] {
+        if optional_string(n, key)? is .Some(value) {
+            if token is .Some(other) && other != value { fail .Schema("builder asset conflict") }
+            token = .Some(value.clone())
+        }
+    }
+    let .Some(raw) = token else { fail .Schema("assetId") }
     BuilderTrade {
-        id: required(n, "id")?, trade_type: required(n, "tradeType")?, taker_order_hash: required(n, "takerOrderHash")?,
-        builder: required(n, "builder")?, condition_id: condition(required(n, "market")?)?,
-        asset_id: asset(required(n, "assetId")?)?, side: trade_side(required(n, "side")?),
-        size: amount(required(n, "size")?)?, usdc_size: amount(required(n, "sizeUsdc")?)?,
-        price: price(required(n, "price")?)?, status: required(n, "status")?, outcome: scalar(field(n, "outcome")?)?,
-        outcome_index: integer(n, "outcomeIndex")?, owner: required(n, "owner")?, maker: required(n, "maker")?,
+        id: nonempty_string(n, "id")?, trade_type: nonempty_string(n, "tradeType")?, taker_order_hash: nonempty_string(n, "takerOrderHash")?,
+        builder: nonempty_string(n, "builder")?, condition_id: condition(nonempty_string(n, "market")?)?,
+        asset_id: asset(raw)?, side: trade_side(nonempty_string(n, "side")?),
+        size: amount(nonempty_string(n, "size")?)?, usdc_size: amount(nonempty_string(n, "sizeUsdc")?)?,
+        price: price(nonempty_string(n, "price")?)?, status: nonempty_string(n, "status")?, outcome: scalar(field(n, "outcome")?)?,
+        outcome_index: integer(n, "outcomeIndex")?, owner: nonempty_string(n, "owner")?, maker: nonempty_string(n, "maker")?,
         transaction_hash: scalar(field(n, "transactionHash")?)?, matched_at: clob_time(required(n, "matchTime")?)?,
-        bucket: integer(n, "bucketIndex")?, fee: amount(required(n, "fee")?)?, fee_usdc: amount(required(n, "feeUsdc")?)?,
-        message: optional(n, "err_msg")?, created_at: optional(n, "createdAt")?, updated_at: optional(n, "updatedAt")?,
+        bucket: integer(n, "bucketIndex")?, fee: amount(nonempty_string(n, "fee")?)?, fee_usdc: amount(nonempty_string(n, "feeUsdc")?)?,
+        message: optional_string(n, "err_msg")?, created_at: optional_millisecond_date(n, "createdAt")?, updated_at: optional_millisecond_date(n, "updatedAt")?,
     }
 }
 priv fn clob_page<T>(body: str, cursor: Option<str>, parse: std.json.DocNode -> Result<T, Error>) -> Page<T> fails { Error } {

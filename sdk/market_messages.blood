@@ -47,13 +47,6 @@ pub struct Listing {
 
 priv fn game_start(n: std.json.DocNode) -> Option<std.time.Timestamp> fails { Error } {
     let .Some(s) = nonempty(n, "game_start_time")? else { return .None }
-    // Gamma also sends PostgreSQL dates such as 2026-10-17 23:30:00+00.
-    if s.len() >= 19 && s.byte(10) == 32 {
-        let wire = "${s[0..10]}T${s[11..s.len()]}"
-        let i = s.len() - 3
-        if s.byte(i) == 43 || s.byte(i) == 45 { wire.push(":00") }
-        return .Some(clob_time(wire)?)
-    }
     .Some(clob_time(s)?)
 }
 priv fn listing(n: std.json.DocNode) -> Listing fails { Error } {
