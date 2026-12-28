@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+"""Find the public Blood paths corresponding to a unified TypeScript operation."""
+import argparse
+import csv
+import json
+from pathlib import Path
+import re
+import subprocess
+
+ROOT = Path(__file__).resolve().parents[1]
+SNAPSHOT = ROOT / "docs" / "typescript-fields.json"
+MAP = ROOT / "docs" / "field-map.json"
+
+
+def declarations():
+    """Only public fields and function parameters count. Blood checks actual types."""
+    models = {}
+    for folder in ("sdk", "native"):
+        for path in sorted((ROOT / folder).glob("*.blood")):
+            if path.name.endswith("_tests.blood"):
+                continue
+            src = re.sub(r"//[^\n]*", "", path.read_text())
+            for name, body in re.findall(
+                r"pub (?:linear )?struct (\w+)(?:<[^>]+>)?\s*\{([^{}]*(?:\{[^{}]*\}[^{}]*)*)\}", src
+            ):
+                models[name] = dict(re.findall(r"pub (\w+):\s*([\w.<>]+)", body))
+            for name, params, result in re.findall(
+                r"pub fn ([\w.]+)(?:<[^>]+>)?\((.*?)\)(?: -> ([\w.<>]+))?(?= (?:needs|fails|requires|\{)|\n)", src
+            ):
+                fields = dict(re.findall(r"(?:^|, )(?:mut |move )?(\w+):\s*([\w.<>]+)", params))
+                if result:
+                    fields["result"] = result
+                models["@" + name] = fields
+    return models
+
+
+def element(t):
+    while t.endswith(">") and t.partition("<")[0] in ("Vec", "Option", "std.Redacted"):
+        t = t.partition("<")[2][:-1]
+    return t
+
+
+def snake(value):
+    first = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", value)
+    return re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", first).lower()
+
+
+def resolve(models, aliases, used, root, source):
+    path = [root]
+    model = root
+    remaining = source.split(".")
+    while remaining:
+        rules = aliases.get(model, {})
+        for take in range(len(remaining), 0, -1):
+            key = ".".join(remaining[:take])
+            if key in rules:
+                used.add((model, key))
+                mapping = rules[key]
+                remaining = remaining[take:]
+                break
+        else:
+            mapping = snake(remaining.pop(0))
+        if mapping == "~":  # Flattened container, such as Market.outcomes.
+            continue
+        for field in mapping.split("."):
+            if field not in models.get(model, {}):
+                raise SystemExit(f"{root}.{source} has no public target {model}.{field}")
+            path.append(field)
+            target = models[model][field]
+            model = element(target)
+    return ".".join(path), target if len(path) > 1 else root
+
+
+def snapshot(upstream, record):
+    if record and not upstream:
+        raise SystemExit("--record needs --upstream <ts-sdk>")
+    if upstream:
+        pin = re.search(r"^TS = '([a-f0-9]{40})'", (ROOT / "scripts/parity").read_text(), re.M)[1]
+        actual = subprocess.check_output(["git", "-C", upstream, "rev-parse", "HEAD"], text=True).strip()
+        if pin != actual:
+            raise SystemExit(f"TypeScript reference must be at {pin}")
+        data = json.loads(subprocess.check_output(
+            ["node", ROOT / "scripts/client-methods.mjs", upstream, "--fields"], text=True
+        ))
+        paths = {op: {key: " ".join(values) for key, values in fields.items()} for op, fields in data.items()}
+        if record:
+            SNAPSHOT.write_text(json.dumps(paths, sort_keys=True, indent=2) + "\n")
+        if paths != json.loads(SNAPSHOT.read_text()):
+            raise SystemExit("TypeScript request or response fields changed. Review before recording.")
+    data = json.loads(SNAPSHOT.read_text())
+    with (ROOT / "docs/methods.csv").open() as stream:
+        expected = {r["group"] + "/" + r["typescript"] for r in csv.DictReader(stream) if r["typescript"]}
+    if expected != set(data):
+        raise SystemExit(f"TypeScript field snapshot differs from operation list: {sorted(expected ^ set(data))}")
+    return data
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("operation", nargs="?", help="e.g. discovery/fetchMarket")
+    parser.add_argument("path", nargs="?", default="", help="field or path fragment")
+    parser.add_argument("--json", action="store_true", help="emit the selected bindings as JSON")
+    parser.add_argument("--upstream", type=Path, help="verify the snapshot against the built TypeScript checkout")
+    parser.add_argument("--record", action="store_true", help="replace the property inventory after a pin change")
+    args = parser.parse_args()
+    inventory = snapshot(args.upstream, args.record)
+    mapping = json.loads(MAP.read_text())
+    models = declarations()
+    used, rows = set(), []
+    for operation, slots in mapping["operations"].items():
+        if operation not in inventory:
+            raise SystemExit(f"Unknown operation {operation}")
+        source = inventory[operation]
+        for key in slots:
+            if key not in source:
+                raise SystemExit(f"{operation} has no argument or result named {key}")
+        for slot, paths in source.items():
+            if slot in ("options",) and slot not in slots:
+                continue  # Request-wide controls are reviewed separately.
+            if paths and slot not in slots:
+                raise SystemExit(f"No mapping for {operation} {slot}")
+            for name in paths.split():
+                path, kind = resolve(models, mapping["aliases"], used, slots[slot], name)
+                rows.append(dict(operation=operation, slot=slot, source=name, blood=path, type=kind))
+    defined = {(model, key) for model, rules in mapping["aliases"].items() for key in rules}
+    if used != defined:
+        raise SystemExit(f"Stale field aliases: {sorted(defined - used)}")
+    if args.operation:
+        rows = [r for r in rows if r["operation"] == args.operation and
+                (args.path in r["source"] or args.path in r["blood"])]
+        if not rows:
+            raise SystemExit("No mapped field matches that operation and path.")
+    if args.json:
+        print(json.dumps(rows, indent=2))
+    elif args.operation:
+        for row in rows:
+            print("{slot}.{source} -> {blood} ({type})".format(**row))
+    else:
+        print(f"{len(rows)} mapped property paths across {len(mapping['operations'])} TypeScript operations")
+
+
+if __name__ == "__main__":
+    main()

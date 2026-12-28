@@ -11,11 +11,23 @@ Use [methods.csv](methods.csv) for the operation-by-operation inventory. Each ro
 
 Run `scripts/parity` offline to validate mappings. Run `scripts/parity --upstreams ../ts-sdk ../py-sdk` after [installing the pinned development dependencies](../CONTRIBUTING.md). It inspects both TypeScript client factories and their session classes using the upstream type checker. It also walks the Python client and session classes with the Python AST. Add `--require-complete` for the release gate. It fails if any entry remains below verified. Test names are references, so run the tests too. The script cannot prove semantic equivalence by inspecting source text.
 
+## Find a field
+
+Use the offline map for the operations already reviewed. Output includes the original request or result path, its Blood name and the declared type.
+
+```bash
+scripts/fields discovery/listMarkets conditionIds
+scripts/fields discovery/fetchMarket oneDayPriceChange
+scripts/fields discovery/listEvents --json
+```
+
+[The field inventory](typescript-fields.json) records the property names extracted from the pinned public TypeScript factories and session types. [The mapping](field-map.json) lists public Blood roots and spelling changes. A root starting with `@` refers to function parameters or a return value. The `~` marker flattens a container. Arrays share their element paths. Union members are combined. The checker verifies that each mapped path exists in the source declarations. Every upstream comparison also re-extracts the names with TypeScript's compiler API. Shared transport options, opaque values, callbacks and type constraints require separate review. Path counts include repeated models and containers. Fixture comparisons track actual values and behavior separately.
+
 ## Capability matrix
 
 | Area | Scope and remaining work |
 | --- | --- |
-| Gamma discovery | Binary market and event lists, ID and slug, keyset cursors, version selection, search, tags, teams, sports, series, profiles, comments and clarifications. The strongly typed projections retain selected fields. Nested response coverage is still being checked. |
+| Gamma discovery | Binary market and event lists, ID and slug, keyset cursors, version selection, search, tags, teams, sports, series, profiles, comments and clarifications. The field map covers 22 discovery operations. Nested response values and schema failures are still being checked. |
 | Market data | Single and batch CLOB books, prices, spreads, midpoints, last trades, tick sizes, negative risk, condition resolution, market info, marginal prices. Depth calculations refuse unrepresentable scales. |
 | Data v2 | History and as-of lookups, open interest, live volume, traders, winners, builders, activity, positions, public trades, holders, token references, portfolio value, stats, PnL, standing and resolutions. Extra projections and filters remain. |
 | Rewards | Current, condition and market directories and daily maker rebates. Authenticated earnings and scoring are tracked separately. |

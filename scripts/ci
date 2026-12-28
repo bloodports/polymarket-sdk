@@ -9,6 +9,11 @@ fi
 export BLOOD_NO_VERDICT_CACHE=1
 scripts/parity "$@"
 scripts/evidence
+if [[ $# == 3 ]]; then
+    scripts/fields --upstream "$2"
+else
+    scripts/fields
+fi
 scripts/check
 scripts/coverage
 if [[ $# == 3 ]]; then

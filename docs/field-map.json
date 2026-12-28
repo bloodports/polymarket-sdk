@@ -1,0 +1,409 @@
+{
+  "operations": {
+    "discovery/fetchCommentsById": {
+      "request": "@comments_by_id",
+      "result": "Comment"
+    },
+    "discovery/fetchEvent": {
+      "request": "EventDetail",
+      "result": "Event"
+    },
+    "discovery/fetchEventTags": {
+      "request": "@tags_for",
+      "result": "Tag"
+    },
+    "discovery/fetchMarket": {
+      "request": "MarketDetail",
+      "result": "Market"
+    },
+    "discovery/fetchMarketTags": {
+      "request": "@tags_for",
+      "result": "Tag"
+    },
+    "discovery/fetchPublicProfile": {
+      "request": "@public_profile",
+      "result": "Profile"
+    },
+    "discovery/fetchRelatedTagResources": {
+      "request": "@Relations.tags",
+      "result": "Tag"
+    },
+    "discovery/fetchRelatedTags": {
+      "request": "Relations",
+      "result": "RelatedTag"
+    },
+    "discovery/fetchSeries": {
+      "request": "@series_by_id",
+      "result": "Series"
+    },
+    "discovery/fetchSportsMarketTypes": {
+      "result": "@sports_market_types"
+    },
+    "discovery/fetchTag": {
+      "request": "TagDetail",
+      "result": "Tag"
+    },
+    "discovery/listComboMarkets": {
+      "request": "ComboMarkets",
+      "result": "ComboMarket"
+    },
+    "discovery/listComments": {
+      "request": "@comments",
+      "result": "Comment"
+    },
+    "discovery/listCommentsByUserAddress": {
+      "request": "@user_comments",
+      "result": "Comment"
+    },
+    "discovery/listEvents": {
+      "request": "EventQuery",
+      "result": "Event"
+    },
+    "discovery/listMarketClarifications": {
+      "request": "ClarificationQuery",
+      "result": "Clarification"
+    },
+    "discovery/listMarkets": {
+      "request": "MarketQuery",
+      "result": "Market"
+    },
+    "discovery/listSeries": {
+      "request": "SeriesQuery",
+      "result": "Series"
+    },
+    "discovery/listSports": {
+      "result": "Sport"
+    },
+    "discovery/listTags": {
+      "request": "TagQuery",
+      "result": "Tag"
+    },
+    "discovery/listTeams": {
+      "request": "TeamQuery",
+      "result": "Team"
+    },
+    "discovery/search": {
+      "request": "@search",
+      "result": "Results"
+    }
+  },
+  "aliases": {
+    "@Relations.tags": {
+      "id": "q.key",
+      "omitEmpty": "q.omit_empty",
+      "slug": "q.key",
+      "status": "q.status"
+    },
+    "@comments": {
+      "ascending": "q.ascending",
+      "cursor": "q.cursor",
+      "getPositions": "q.positions",
+      "holdersOnly": "q.holders_only",
+      "order": "q.order",
+      "pageSize": "q.limit",
+      "parentEntityId": "parent",
+      "parentEntityType": "parent"
+    },
+    "@comments_by_id": {
+      "getPositions": "positions"
+    },
+    "@public_profile": {
+      "address": "user"
+    },
+    "@search": {
+      "ascending": "q.ascending",
+      "cache": "q.cache",
+      "cursor": "q.page",
+      "eventsStatus": "q.events_status",
+      "eventsTag": "q.event_tags",
+      "excludeTagIds": "q.exclude_tag_ids",
+      "keepClosedMarkets": "q.keep_closed_markets",
+      "optimized": "q.optimized",
+      "pageSize": "q.limit",
+      "presets": "q.presets",
+      "q": "text",
+      "recurrence": "q.recurrence",
+      "searchProfiles": "q.search_profiles",
+      "searchTags": "q.search_tags",
+      "sort": "q.sort"
+    },
+    "@sports_market_types": {
+      "marketTypes": "result"
+    },
+    "@tags_for": {
+      "id": "source"
+    },
+    "@user_comments": {
+      "address": "user",
+      "cursor": "q.offset",
+      "pageSize": "q.limit"
+    },
+    "Clarification": {
+      "adapterAddress": "adapter",
+      "txHash": "transaction_hash",
+      "txTimestamp": "transaction_at"
+    },
+    "ClarificationQuery": {
+      "cursor": "page.offset",
+      "eventId": "event_ids",
+      "marketId": "market_ids",
+      "pageSize": "page.limit",
+      "questionId": "question_ids",
+      "state": "states"
+    },
+    "Collection": {
+      "disqusThread": "thread",
+      "new": "is_new",
+      "templateVariables": "variables"
+    },
+    "ComboMarket": {
+      "outcomes": "~"
+    },
+    "ComboMarkets": {
+      "pageSize": "limit"
+    },
+    "Comment": {
+      "parentCommentID": "parent_comment",
+      "parentEntityID": "entity_id",
+      "parentEntityType": "entity_type",
+      "replyAddress": "reply_to",
+      "reportCount": "reports",
+      "userAddress": "author"
+    },
+    "CommentMedia": {
+      "altText": "alt",
+      "mediaType": "kind",
+      "providerMediaId": "provider_id"
+    },
+    "CommentPosition": {
+      "positionSize": "base_units",
+      "tokenId": "token"
+    },
+    "CommentProfile": {
+      "displayUsernamePublic": "public_name",
+      "isCreator": "creator",
+      "isMod": "moderator",
+      "profileImage": "image",
+      "profileImageOptimized": "optimized"
+    },
+    "Event": {
+      "metadata": "metadata_json",
+      "parentEventId": "parent_id"
+    },
+    "EventDetail": {
+      "id": "key",
+      "slug": "key",
+      "url": "key"
+    },
+    "EventDisplay": {
+      "countryName": "country",
+      "featuredImageOptimized": "optimized_featured_image",
+      "gmpChartMode": "chart_mode",
+      "iconOptimized": "optimized_icon",
+      "imageOptimized": "optimized_image"
+    },
+    "EventMetrics": {
+      "liquidityClob": "clob_liquidity",
+      "volume1mo": "volume_1m",
+      "volume1wk": "volume_1w",
+      "volume1yr": "volume_1y",
+      "volume24hr": "volume_24h"
+    },
+    "EventQuery": {
+      "ascending": "common.page.ascending",
+      "closed": "common.page.closed",
+      "cursor": "common.page.cursor",
+      "cyom": "common.cyom",
+      "endDateMax": "common.end_date_max",
+      "endDateMin": "common.end_date_min",
+      "ids": "common.ids",
+      "liquidityMax": "common.liquidity_max",
+      "liquidityMin": "common.liquidity_min",
+      "locale": "common.locale",
+      "order": "common.page.order",
+      "pageSize": "common.page.limit",
+      "relatedTags": "common.related_tags",
+      "slug": "common.slugs",
+      "startDateMax": "common.start_date_max",
+      "startDateMin": "common.start_date_min",
+      "tagMatch": "common.tag_match",
+      "version": "common.page.protocol",
+      "volumeMax": "common.volume_max",
+      "volumeMin": "common.volume_min"
+    },
+    "EventSports": {
+      "awayTeamName": "away_team",
+      "homeTeamName": "home_team",
+      "rescheduledFromGameId": "rescheduled_from"
+    },
+    "EventState": {
+      "new": "is_new"
+    },
+    "ImageInfo": {
+      "field": "field_name",
+      "imageOptimizedComplete": "complete",
+      "imageOptimizedLastUpdated": "updated_at",
+      "imageSizeKbOptimized": "optimized_kb",
+      "imageSizeKbSource": "source_kb",
+      "imageUrlOptimized": "optimized",
+      "imageUrlSource": "source",
+      "relID": "relation_id",
+      "relname": "relation"
+    },
+    "Incentive": {
+      "rewardsAmount": "amount",
+      "rewardsDailyRate": "daily_rate"
+    },
+    "Market": {
+      "outcomes": "~",
+      "resolution.resolutionStatus": "resolution_status",
+      "state": "~"
+    },
+    "MarketDetail": {
+      "id": "key",
+      "slug": "key",
+      "url": "key"
+    },
+    "MarketMetrics": {
+      "liquidityClob": "clob_liquidity",
+      "volume1mo": "volume_1m",
+      "volume1wk": "volume_1w",
+      "volume1yr": "volume_1y",
+      "volume24hr": "volume_24h",
+      "volumeClob": "clob_volume"
+    },
+    "MarketPrices": {
+      "lastTradePrice": "last_trade",
+      "oneDayPriceChange": "change_1d",
+      "oneHourPriceChange": "change_1h",
+      "oneMonthPriceChange": "change_1m",
+      "oneWeekPriceChange": "change_1w",
+      "oneYearPriceChange": "change_1y"
+    },
+    "MarketQuery": {
+      "ascending": "common.page.ascending",
+      "clobTokenIds": "tokens",
+      "closed": "common.page.closed",
+      "conditionIds": "conditions",
+      "cursor": "common.page.cursor",
+      "cyom": "common.cyom",
+      "endDateMax": "common.end_date_max",
+      "endDateMin": "common.end_date_min",
+      "ids": "common.ids",
+      "liquidityNumMax": "common.liquidity_max",
+      "liquidityNumMin": "common.liquidity_min",
+      "locale": "common.locale",
+      "order": "common.page.order",
+      "pageSize": "common.page.limit",
+      "positionIds": "positions",
+      "relatedTags": "common.related_tags",
+      "resolutionStatus": "resolution",
+      "slug": "common.slugs",
+      "startDateMax": "common.start_date_max",
+      "startDateMin": "common.start_date_min",
+      "tagId": "common.page.tag_id",
+      "tagMatch": "common.tag_match",
+      "umaResolutionStatus": "uma_resolution",
+      "version": "common.page.protocol",
+      "volumeNumMax": "common.volume_max",
+      "volumeNumMin": "common.volume_min"
+    },
+    "MarketRewards": {
+      "clobRewards": "incentives",
+      "holdingRewardsEnabled": "holding_enabled",
+      "rewardsMaxSpread": "max_spread",
+      "rewardsMinSize": "min_size"
+    },
+    "MarketSports": {
+      "sportsMarketType": "market_type"
+    },
+    "OptimizedImage": {
+      "field": "field_name",
+      "imageOptimizedComplete": "complete",
+      "imageOptimizedLastUpdated": "last_updated",
+      "imageSizeKbOptimized": "optimized_kb",
+      "imageSizeKbSource": "source_kb",
+      "imageUrlOptimized": "optimized",
+      "imageUrlSource": "source",
+      "relID": "relation_id",
+      "relname": "relation"
+    },
+    "Outcome": {
+      "positionId": "position",
+      "tokenId": "token"
+    },
+    "Profile": {
+      "certReqDate": "certification_date",
+      "discordUsername": "discord",
+      "dubPartnerId": "partner_id",
+      "isCertReq": "certification_required",
+      "isReferralRestricted": "referral_restricted",
+      "profileImage": "image",
+      "profileImageOptimized": "optimized_image",
+      "termsAcceptedAt": "terms_accepted",
+      "user": "user_id",
+      "verifiedBadge": "verified",
+      "viewOnlyAcknowledgedAt": "acknowledged",
+      "wallet": "proxy_wallet"
+    },
+    "ProfileUser": {
+      "mod": "moderator"
+    },
+    "Reaction": {
+      "reactionType": "kind",
+      "userAddress": "user"
+    },
+    "RelatedTag": {
+      "relatedTagId": "related_id"
+    },
+    "Relations": {
+      "id": "key",
+      "slug": "key"
+    },
+    "ResolutionInfo": {
+      "umaResolutionStatus": "uma_status"
+    },
+    "Series": {
+      "new": "is_new",
+      "volume24hr": "volume_24h"
+    },
+    "SeriesQuery": {
+      "cursor": "page.offset",
+      "pageSize": "page.limit",
+      "slug": "slugs"
+    },
+    "Tag": {
+      "activeEventsCount": "active_count",
+      "isCarousel": "carousel"
+    },
+    "TagDetail": {
+      "id": "key",
+      "slug": "key"
+    },
+    "TagQuery": {
+      "cursor": "page.offset",
+      "isCarousel": "carousel",
+      "pageSize": "page.limit"
+    },
+    "TagTemplate": {
+      "creatorUserId": "creator_id",
+      "marketsAugmentedNegRisk": "augmented",
+      "marketsNegRisk": "neg_risk",
+      "marketsOrder": "order",
+      "marketsShowImages": "show_images",
+      "userVariables": "variables"
+    },
+    "TeamQuery": {
+      "abbreviation": "abbreviations",
+      "cursor": "page.offset",
+      "league": "leagues",
+      "name": "names",
+      "pageSize": "page.limit",
+      "providerId": "provider_ids"
+    },
+    "TradingRules": {
+      "minimumOrderSize": "minimum_size",
+      "minimumTickSize": "tick_size"
+    }
+  }
+}

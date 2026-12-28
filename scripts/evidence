@@ -41,7 +41,7 @@ def fingerprint():
         for path in sorted((ROOT / folder).rglob("*")):
             if not path.is_file() or "__pycache__" in path.parts or path.suffix == ".pyc":
                 continue
-            if folder == "docs" and path.name != "methods.csv":
+            if folder == "docs" and path.name not in ("methods.csv", "field-map.json", "typescript-fields.json"):
                 continue
             digest.update(str(path.relative_to(ROOT)).encode() + b"\0")
             digest.update(sha256(path.read_bytes()).digest())
