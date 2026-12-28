@@ -20,11 +20,13 @@ pub fn list_tags(q: Offset = Offset {}) -> Slice<Tag> needs { Http } fails { Err
 pub fn fetch_tag(key: Lookup) -> Tag needs { Http } fails { Error } {
     TagDetail { key: key.clone() }.fetch()?
 }
-pub enum TagSource { Market(u64), Event(u64), Related(Lookup) }
+pub enum TagSource { Market(u64), Event(u64), MarketKey(str), EventKey(str), Related(Lookup) }
 pub fn tags_for(source: TagSource) -> Vec<Tag> needs { Http } fails { Error } {
     let path = match source {
         .Market(id) => "/markets/$id/tags",
         .Event(id) => "/events/$id/tags",
+        .MarketKey(id) => "/markets/${lookup(.Key(id.clone()))?}/tags",
+        .EventKey(id) => "/events/${lookup(.Key(id.clone()))?}/tags",
         .Related(key) => return Relations { key: key.clone() }.tags()?,
     }
     let doc = document(fetch(.Gamma, path)?)?

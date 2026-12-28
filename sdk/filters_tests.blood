@@ -54,3 +54,40 @@ test "event keyset pages preserve repeated filters on empty pages" {
         assert q.path()?.contains("recurrence=weekly") && q.path()?.contains("tag_match=all")
     }
 }
+
+test "market identifier limits include combined slugs and allow request and event lookups" {
+    let q = MarketQuery {}
+    q.common.any_state = true
+    q.request_ids = ["r"]
+    assert q.path()? == "/markets/keyset?limit=20&closed=any&request_ids=r"
+    q.request_ids = []
+    q.onchain_event_ids = ["e"]
+    assert q.path()? == "/markets/keyset?limit=20&closed=any&onchain_event_ids=e"
+    for i in 0..100 {
+        q.common.ids.push(i)
+        q.common.slugs.push("$i")
+        q.question_ids.push("$i")
+    }
+    assert q.path()?.contains("question_ids=99")
+    q.common.page.slug = .Some("extra")
+    assert (try q.path()).is_err()
+    q.common.page.slug = .None
+    q.common.ids.push(100)
+    assert (try q.path()).is_err()
+    q.common.ids = []
+    q.question_ids.push("extra")
+    assert (try q.path()).is_err()
+}
+
+test "market ranking uses numeric fields and preserves explicit raw order and event names" {
+    let q = MarketQuery {}
+    q.common.page.order = .Some("volume, liquidity,id,volume24hr")
+    let maker = "0x1111111111111111111111111111111111111111"
+    q.market_maker_addresses = [Address.parse(maker)?]
+    assert q.path()? == "/markets/keyset?limit=20&closed=false&order=volumeNum%2CliquidityNum%2Cid%2Cvolume24hr&market_maker_address=$maker"
+    assert market_order("volume_num,liquidity_num,") == "volumeNum,liquidityNum,"
+    q.raw_order = true
+    assert q.path()?.contains("order=volume%2C%20liquidity")
+    let events = EventQuery { common: q.common.clone(), created_by: ["alpha", "beta"] }
+    assert events.path()?.contains("order=volume%2C%20liquidity%2Cid%2Cvolume24hr&created_by=alpha&created_by=beta")
+}

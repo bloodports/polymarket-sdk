@@ -23,6 +23,9 @@ pub struct GammaFilters {
 pub struct MarketQuery {
     pub common: GammaFilters = GammaFilters {},
     pub conditions: Vec<ConditionId> = [], pub positions: Vec<AssetId> = [], pub tokens: Vec<AssetId> = [],
+    pub market_maker_addresses: Vec<Address> = [],
+    /// Disable numeric aliases to send the literal order tokens, as in TypeScript.
+    pub raw_order: bool = false,
     pub question_ids: Vec<str> = [], pub onchain_event_ids: Vec<str> = [], pub request_ids: Vec<str> = [],
     pub game_id: Option<str> = .None, pub include_tag: Option<bool> = .None,
     pub decimalized: Option<bool> = .None, pub rfq_enabled: Option<bool> = .None,
@@ -32,6 +35,7 @@ pub struct MarketQuery {
 pub struct EventQuery {
     pub common: GammaFilters = GammaFilters {},
     pub ended: Option<bool> = .None, pub event_date: Option<std.time.Date> = .None, pub event_week: Option<u64> = .None,
+    pub created_by: Vec<str> = [],
     pub exclude_tag_ids: Vec<u64> = [], pub featured: Option<bool> = .None, pub featured_order: Option<bool> = .None,
     pub game_ids: Vec<u64> = [], pub include_best_lines: Option<bool> = .None, pub include_chat: Option<bool> = .None,
     pub include_children: Option<bool> = .None, pub include_template: Option<bool> = .None, pub live: Option<bool> = .None,
@@ -76,16 +80,35 @@ priv fn gamma_query(q: GammaFilters, events: bool) -> Query fails { Error } {
     p.amount("volume${infix}_max", q.volume_max)
     p
 }
+// Gamma stores market volume as text. Use the numeric fields for ranking,
+// as in the unified Python SDK. Event fields are already numeric.
+priv fn market_order(order: str) -> str {
+    let fields: Vec<str> = []
+    for token in std.text.split(order, ",") {
+        let name = token.trim()
+        fields.push(match name {
+            "volume" => "volumeNum", "volume_num" => "volumeNum",
+            "liquidity" => "liquidityNum", "liquidity_num" => "liquidityNum",
+            _ => name.clone(),
+        })
+    }
+    std.text.join(fields, ",")
+}
 pub fn MarketQuery.path(q: MarketQuery) -> str fails { Error } {
     let f = q.common.clone()
-    if f.any_state && f.ids.is_empty() && f.slugs.is_empty() && f.page.slug.is_none() && q.tokens.is_empty() && q.positions.is_empty() && q.conditions.is_empty() && q.question_ids.is_empty() {
-        fail .Invalid("closed=any requires an identifier")
+    let slugs = f.slugs.len() + if f.page.slug.is_some() { 1 } else { 0 }
+    let identified = false
+    for count in [f.ids.len(), slugs, q.tokens.len(), q.positions.len(), q.conditions.len(), q.question_ids.len(), q.request_ids.len(), q.onchain_event_ids.len()] {
+        if count > 100 { fail .Invalid("at most 100 values per market identifier") }
+        if count > 0 { identified = true }
     }
-    if q.onchain_event_ids.len() > 100 || q.request_ids.len() > 100 { fail .Invalid("at most 100 event or request ids") }
+    if f.any_state && !identified { fail .Invalid("closed=any requires an identifier") }
+    if !q.raw_order && f.page.order is .Some(order) { f.page.order = .Some(market_order(order)) }
     let p = gamma_query(f, false)?
     for id in q.conditions { p.add("condition_ids", id.text()) }
     for id in q.tokens { p.add("clob_token_ids", id.text()) }
     for id in q.positions { p.add("position_ids", id.text()) }
+    for maker in q.market_maker_addresses { p.add("market_maker_address", maker.text()) }
     p.many("onchain_event_ids", q.onchain_event_ids)
     p.many("question_ids", q.question_ids)
     p.many("request_ids", q.request_ids)
@@ -103,6 +126,7 @@ pub fn MarketQuery.path(q: MarketQuery) -> str fails { Error } {
 }
 pub fn EventQuery.path(q: EventQuery) -> str fails { Error } {
     let p = gamma_query(q.common, true)?
+    p.many("created_by", q.created_by)
     p.flag("ended", q.ended)
     if q.event_date is .Some(d) { p.add("event_date", std.time.format_date(d)) }
     p.number("event_week", q.event_week)

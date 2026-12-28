@@ -44,6 +44,12 @@ Run `scripts/response-fields` to check populated Gamma results through Blood. `s
 
 The method count excludes model-only exports, generated accessors, internal helpers and platform-specific third-party wallet adapters. It cannot certify field coverage. In particular, single-method subscription overloads represent multiple independent protocols. The lower-level experimental TypeScript `predictions` getter is an internal UI surface. Treat it as unstable. Track deprecated aliases separately from current behavior, including legacy token identifiers, obsolete order book hash usage and `executeCollateralReturnPlan`.
 
+## Ranking markets
+
+Use `MarketQuery` with `common.page.order = .Some("volume,liquidity")` and `common.page.ascending = .Some(false)` for the largest markets first. Gamma has both text and numeric columns. Blood follows the Python SDK and emits `volumeNum` and `liquidityNum` for these names. A read-only check on 2026-12-28 returned HTTP 200 for both numeric fields, lexicographic results for `volume` and HTTP 422 for the spec's `volume_num` and `liquidity_num` examples. Blood also accepts those two snake-case aliases. Set `raw_order = true` to send the literal order string like the TypeScript action. Event orders pass through unchanged.
+
+For market lookups with `common.any_state = true`, Gamma accepts an identifier from any of the eight documented groups, including request IDs and on-chain event IDs. Each group can contain up to 100 values. The pinned TypeScript validation omits those two groups when testing for an identifier. Event lookups have no such requirement. The Python-specific `market_maker_addresses` filter is available on `MarketQuery`. Confirm that your service supports it before relying on server-side filtering.
+
 ## Reading the comparison results
 
 Run `scripts/ci --upstreams ../ts-sdk ../py-sdk` after the setup in [CONTRIBUTING.md](../CONTRIBUTING.md). The optional gate checks pinned revisions, executes both official clients or their bindings on the same fixtures, compares the Blood output and writes `build/comparisons.json`. The report links operation names to fixture rows and fingerprints the inputs and results. `scripts/evidence --require-current` rejects stale results. Use `scripts/parity --require-complete` to check the stronger, deliberately unfinished parity requirement.
@@ -102,5 +108,6 @@ The following mutable pages were read on 2026-12-27. SHA-256 identifies the exac
 | [Matching engine](https://docs.polymarket.com/trading/matching-engine.md) | `72f5449339d078e30199caa91808ccc89b87a0be96e876f0357d36174133b0c2` |
 | [Order book](https://docs.polymarket.com/api-reference/market-data/get-order-book.md) | `32b3ed6299f4147178367fb687e83d0d34a54248b19662e6310a3201f91897fa` |
 | [Price history](https://docs.polymarket.com/api-reference/markets/get-a-tokens-price-history.md) | `a23112a6e07f987bd4dd265cb806d12effe3d898c19f3b83a8a260110328a4b1` |
+| [Gamma OpenAPI](https://docs.polymarket.com/api-spec/gamma-openapi.yaml) | `c4effb587b47f7c34ed63c7433e586289bddd5afd4999fc59831eba50be65680` |
 | [Market pagination](https://docs.polymarket.com/api-reference/markets/list-markets-keyset-pagination.md) | `c45e7c2a744fb96842583231540eabc224083748262f04f69bdc3f48eee38b6d` |
 | [Data API v2 OpenAPI](https://data-api.polymarket.com/v2/openapi.json) | `e904923f771956bc8e8e8c688279f999d1d7b7ffee04acdeb47e5f81faaf4c01` |
