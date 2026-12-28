@@ -20,9 +20,10 @@ Dependency setup needs network access. The ordinary local checks run offline onc
 
 ```bash
 scripts/ci
+python3 -B benchmarks/test_reports.py
 ```
 
-This runs the operation inventory, frozen check, lint, tests, 64-seed property cases, example builds and library function coverage. Test verdict caching is disabled. To iterate on one change use `blood --frozen check` and `blood --frozen test`. Use `scripts/check` for the same checks and builds as the ARM runners.
+This runs the operation inventory, frozen check, lint, tests, 64-seed property cases, example builds and library function coverage. Test verdict caching is disabled. The second command checks the recorded [five-SDK results](benchmarks/README.md) and their source digests with the standard library. It performs no timing and needs no other SDK. To iterate on one change use `blood --frozen check` and `blood --frozen test`. Use `scripts/check` for the same checks and builds as the ARM runners.
 
 On Linux, use `scripts/ci --isolated` to run with a loopback-only network namespace. Install [Bubblewrap](https://github.com/containers/bubblewrap) and populate the package cache first. The namespace keeps native tests on local peers working. The command stops if isolation cannot be established. It leaves access to the checkout, home directory and local sockets unchanged. Run only trusted source.
 
@@ -30,7 +31,10 @@ For the comparison run, set up the [reference SDKs](#compare-against-upstream) b
 
 ```bash
 scripts/ci --isolated --upstreams ../ts-sdk ../py-sdk
+scripts/parity --require-complete --json
 ```
+
+The second command validates the local outputs again and emits a [compact summary](docs/parity.md#use-a-parity-report-from-an-agent) on success. A fresh checkout can run `scripts/parity --json` for the inventory without the upstream packages.
 
 Run `scripts/check-consumer` in a Git checkout to test installation and the README example from an independent project. The default uses the current committed revision and redirects the two Git dependencies to the local repository. It will ignore uncommitted library changes. Blood can contact its package sources to resolve a first installation. After populating the cache for the selected revision, use `scripts/check-consumer --offline` to prohibit fetching. This standalone installation test is separate from the offline CI suite. Use `scripts/check-consumer --remote` to test the exact README pin with your existing GitHub access. Add `--frames` to check the optional Arrow dependency, wide exports and a custom consumer model. Use `--frames --print-manifest` to print the complete pinned manifest without invoking Git or Blood. Add `--public` to read Gamma and a CLOB order book. The default test suite uses an HTTP stub and recorded fixtures.
 
@@ -40,7 +44,7 @@ Batch small local commits before pushing. The hosted matrix checks the main bran
 
 ### Hosted runners
 
-[GitHub Actions](.github/workflows/ci.yml) schedules all three jobs on [Blacksmith](https://docs.blacksmith.sh/blacksmith-runners/overview). Ubuntu 24.04 x86-64 runs `scripts/ci`. Ubuntu 24.04 ARM64 and macOS 15 on Apple Silicon run `scripts/check`. Each job installs the pinned compiler, fetches the locked packages and disables test verdict caching. No Polymarket account or API key is needed. The larger cross-SDK comparison stays local.
+[GitHub Actions](.github/workflows/ci.yml) schedules all three jobs on [Blacksmith](https://docs.blacksmith.sh/blacksmith-runners/overview). Ubuntu 24.04 x86-64 runs the offline report check and `scripts/ci`. Ubuntu 24.04 ARM64 and macOS 15 on Apple Silicon run `scripts/check`. Each job installs the pinned compiler, fetches the locked packages and disables test verdict caching. No Polymarket account or API key is needed. The larger cross-SDK comparison stays local.
 
 Run [actionlint](https://github.com/rhysd/actionlint) from the repository root after editing the workflow. The [runner labels](.github/actionlint.yaml) allow it to check for typos. If a job stays queued, check that the [Blacksmith GitHub App](https://docs.blacksmith.sh/introduction/quickstart) has access to this repository and that the requested runner label is available. Check the platform name before changing a job name, since branch rules can refer to it.
 
@@ -57,6 +61,8 @@ scripts/check-runtime release asan ubsan
 Use one mode to run it alone. The combined command shares the initial run. Blood's UBSan option checks C and Objective-C. The sanitizers leave interpreted test bodies outside their coverage. They cannot establish the safety of host signers, TLS or cryptography. Run benchmarks on an unsanitized release build.
 
 ## Replay a fixture
+
+Resolve any [comparison row](docs/parity.md#trace-a-comparison-row) without a compiler using `scripts/lookup --fixture streams:11:ts --one --json`. The `standalone_argv` field runs the entire suite through Blood. Use the one-based row number to select the output.
 
 For one suite, use `blood --frozen run discover.market_failures.main`. For several suites, build the [offline entry point](examples/discover/replays.blood) once. A fresh process per suite keeps the clock, stub queues and scheduler state independent.
 
@@ -93,6 +99,19 @@ scripts/ci --upstreams ../ts-sdk ../py-sdk
 
 The optional comparison reads local fixtures and runs the reference implementations in their own environments. The package has no runtime dependency on Node, Python or Rust. Run `scripts/parity --require-complete` to check the release criterion. It intentionally fails while any operation lacks verification.
 
+### Optional Python coverage
+
+Run these checks on Linux after the `uv sync` step above. They require Python 3.12 or newer for the harness, Bubblewrap with user and network namespaces and the Python SDK's own locked environment.
+
+```bash
+scripts/coverage-python ../py-sdk --wallet-only
+scripts/coverage-python ../py-sdk
+```
+
+The harness extracts the pinned Git object to a temporary directory. It runs `tests/unit` with the integration and metered markers excluded, branch coverage enabled and only loopback networking. Two upstream tests for the default deposit wallet make an implicit public relayer lookup. The [fixture provider](scripts/python_deployment_fixture.py) accepts one unsigned `GET /deployed` in each test and supplies the [recorded response shape](fixtures/relay_inspection.json). It checks the host, method, query, body and absence of authentication headers. It fails on unexpected, missing or duplicate lookups. No upstream source file changes. The short command runs just those two cases.
+
+A successful full run writes `build/python-coverage.json`. Compare [the coverage counters](docs/coverage.md#reference-runs) separately from operation checks. Use an idle CPU for the reference suite's short real-time deadlines. Only run trusted local checkouts. The namespace limits networking, and the test process can still read the host filesystem.
+
 ### Optional Rust CLOB cross-check
 
 The Blood tests replay a recorded Rust transcript of HTTP books and all seven public CLOB event types. To regenerate the reference in a temporary directory, install Rust 1.88.0 and Python 3.12 and populate Cargo's cache once. The comparison uses the exact Git object even if the working tree is on a different revision.
@@ -108,7 +127,7 @@ The comparison runs offline. It checks ordered levels, decimal strings, all six 
 
 ## Change a protocol
 
-1. Locate the unified TypeScript action, binding and tests. Cross-check the corresponding Python cases. Resolve disagreements against the official API and record your decision. Preserve applicable attribution in [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES).
+1. Resolve the [pinned declarations](docs/parity.md#locate-an-upstream-declaration) with `scripts/lookup --context`. Locate the unified TypeScript action, binding and tests. Cross-check the corresponding Python cases. Resolve disagreements against the official API and record your decision. Preserve applicable attribution in [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES).
 2. Add the smallest synthetic or redacted public fixture that shows the behavior. Include an error path. For money, compare exact strings or integer units. For pagination include the terminal page and a repeated cursor. For streaming include a disconnect or a time advance under the test clock.
 3. Keep request construction and decoding in `sdk/`. Put platform I/O in `native/`. Prefer a typed service when a platform primitive is missing. Update the inventory and the relevant consumer example.
 4. Run the gate and inspect the staged diff. Include lockfile updates only for intentional dependency changes. Leave visibility, publishing and releases to the repository owner.
@@ -121,7 +140,7 @@ Report security problems privately. For ordinary bugs include a small offline re
 
 ## Run local benchmarks
 
-Use `scripts/bench` on an idle machine after the correctness checks pass. It runs the native `blood --frozen bench` harness three times. Each run uses 41 timed batches per case with a 200 ms warmup and a 1,000 ms minimum target. The runner reports medians of the three run-level counters and keeps the raw Blood JSON under `build/bench.json`. Use `--save PATH` to preserve a baseline, `-k SUBSTRING` to filter benchmarks and `--cpu N` to pin a logical CPU on Linux.
+See the [measured workloads and tradeoffs](docs/performance.md) for an example report. Use `scripts/bench` on an idle machine after the correctness checks pass. It runs the native `blood --frozen bench` harness three times. Each run uses 41 timed batches per case with a 200 ms warmup and a 1,000 ms minimum target. The runner reports medians of the three run-level counters and keeps the raw Blood JSON under `build/bench.json`. Use `--save PATH` to preserve a baseline, `-k SUBSTRING` to filter benchmarks and `--cpu N` to pin a logical CPU on Linux.
 
 The [benchmark source](examples/discover/bench.blood) exercises public, offline operations on synthetic messages. The 64-frame replay includes a 128-level snapshot and 63 ordered updates. Its iteration time covers the entire group. The p95 is calculated from batch averages. It is unsuitable for estimating individual-message latency or network round trips.
 
@@ -132,6 +151,8 @@ For a short run that skips the wrapper, use `blood --frozen bench examples/disco
 ```bash
 blood --frozen build discover.bench.main -o build/delivery
 BLOOD_THREADS=2 build/delivery
+scripts/bench-delivery --runs 9
+scripts/bench-delivery --runs 9 --reuse
 ```
 
 [The delivery benchmark](examples/discover/delivery.blood) uses one pool, a synthetic public source in a worker and a reader maintaining a 128-level live book. It waits for the reader to acknowledge each burst. It warms with 1,024 messages including a snapshot, then measures 32,768 deltas. It fails on loss, timeout or wrong sequence. Neither network I/O nor signing is involved.
@@ -144,6 +165,7 @@ Each output line is a JSON object. `burst` is the number of messages per timed i
 scripts/bench-delivery --fanout --runs 9
 scripts/bench-delivery --fanout --changes 2 --runs 9
 scripts/bench-delivery --fanout --changes 6 --runs 9
+scripts/bench-delivery --pressure --runs 9
 ```
 
 [The fan-out benchmark](examples/discover/fanout.blood) uses one market socket and 1, 16, 128 or 512 independent watches. Each queue has one slot. In the `all` cases every watch matches the frame. In the `last` cases only the newest watch matches it. The other watches follow an unrelated token.
@@ -152,4 +174,10 @@ The default sends one price change per message. Use `--changes 2` for one edit o
 
 Timing starts immediately before `SharedFeed.receive_reusing` and stops on return. For each frame the consumer checks every token, side and sequence at each matching watch and verifies that the others are open and empty. The next frame waits for all checks. These checks and the subscription setup fall outside the interval. Each case warms up with 64 updates and measures 1,024 more. A run at one width checks 675,840 deliveries across 7,168 measured frames. The p50, p95 and p99 use nearest rank. On Linux, add `--cpus A B` to limit the run to two logical CPUs.
 
+The [pressure test](examples/discover/pressure.blood) first retires a previous watch. It times subscription of 16, 128 or 512 readers with prebuilt topics, then two separate paired updates. Every watch follows both sides. The `distinct` case adds a different third token to each filter. The first update fills every one-slot queue. The last reader has two slots. On the next update every other reader must close with its own `StreamOverflow(1)` and the last must retain both complete revisions in order. This stress case measures one simultaneous loss of readers per run. It cannot estimate a normal per-frame p99.
+
 Use the same Blood version and benchmark source on both sides of a comparison. Alternate the order of runs, include the single-reader case, and record any regressions alongside gains.
+
+### Compare five SDKs
+
+Follow the [benchmark guide](benchmarks/README.md) to reproduce CLOB decoding, process startup and native development builds. Pin the workload and SDKs before changing either code or hardware. Keep the original reports alongside any new results. The workflow checks the stored samples and never runs a speed contest on shared CI workers.

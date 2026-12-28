@@ -1,35 +1,60 @@
-<picture>
-  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/readme/header-dark.png">
-  <source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/header-light.png">
-  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/header-dark.svg">
-  <img src="assets/readme/header-light.svg" width="100%" alt="polymarket sdk — Native Polymarket SDK for Blood. bloodports.org">
-</picture>
+<h1 align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/readme/header-dark.png">
+    <source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/header-light.png">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/readme/header-dark.svg">
+    <img src="assets/readme/header-light.svg" width="100%" alt="polymarket sdk — Native Polymarket SDK for Blood. bloodports.org">
+  </picture>
+</h1>
 
-# Polymarket SDK for Blood
+<p align="center">
+  <a href="#run-an-offline-replay">Quick start</a> ·
+  <a href="#add-the-package">Install</a> ·
+  <a href="docs/streams.md">WebSockets</a> ·
+  <a href="#five-sdks-on-one-cpu">Benchmarks</a> ·
+  <a href="docs/parity.md">Compatibility</a> ·
+  <a href="llms.txt">Agent index</a>
+</p>
 
-A native [Blood](https://github.com/anomalyco/blood) library for reading Polymarket markets, following order books and testing account workflows. Decimal quantities stay exact, network access is explicit, and the same public functions work with a live client or an offline fixture.
+Discover a prediction market, stream both outcomes and compute an exact midpoint in [Blood](https://github.com/anomalyco/blood). A book that misses an update stops quoting until it recovers. Typed effects let the same code run against a live feed, a recorded response or a deterministic test.
 
-**Pre-alpha · Blood 0.0.26 · MIT · unofficial**
-Blood's TLS and crypto libraries are unaudited. Keep signing keys outside this library. Use synthetic account data for development and never use this build with funds. [Security policy](SECURITY.md)
+> [!WARNING]
+> **Independent · pre-alpha · Blood 0.0.26**
+> Built by [bloodports](https://bloodports.org). Unaffiliated with Polymarket and the Blood language project. Blood's TLS and cryptography are unaudited. Keep keys in the host, use synthetic account fixtures and never use this build with funds. [Security policy](SECURITY.md)
 
-[Find an operation](docs/methods.csv) · [Compatibility and upstream pins](docs/parity.md) · [Agent guide](AGENTS.md) · [Local CI](CONTRIBUTING.md)
+## Run an offline replay
 
-## Read your first book
-
-Run these commands from a checkout. The installer verifies the release archive. The first setup needs a native C toolchain and network access.
+Start in this checkout on Linux x86-64, Linux arm64 or Apple silicon. The first setup downloads the [pinned compiler and packages](CONTRIBUTING.md#set-up-the-compiler-once). The replay itself needs no network or account.
 
 ```bash
 toolchain="$(mktemp -d)/blood"
 scripts/install-blood "$toolchain"
 export PATH="$toolchain:$PATH"
 blood pkg fetch
-blood --frozen test
-blood --frozen run discover.main
+blood --frozen run discover.quote.main
 ```
 
-[The discovery example](examples/discover/main.blood) fetches a keyset page from Gamma, chooses a book using the market's protocol version, checks the condition and prints the best bid and ask. It needs no account. With an HTTPS proxy it uses the example's read-only curl provider. Pass `-- --native` or `-- --curl` to choose explicitly.
+```text
+0.4950 / 0.5000  mid 0.4975  spread 0.005
+0.4975 / 0.5000  mid 0.49875  spread 0.0025
+BookState.Gap  waiting for a fresh book
+0.4910 / 0.4980  mid 0.4945  spread 0.007
+```
 
-Use the SDK from a function whose effects describe what it can do.
+[The four input frames](examples/discover/quote.blood) start with a snapshot, improve the bid, skip sequence 9 and recover on snapshot 11. The half-tick midpoint stays exact. The skipped update makes both sides unavailable. [Stream recovery](docs/streams.md#follow-clob-depth) also covers a change that arrives before the initial snapshot.
+
+## Read your first book
+
+```bash
+blood --frozen run discover.main
+blood --frozen run discover.pool.main -- --pair
+```
+
+[Discovery](examples/discover/main.blood) selects an open market from Gamma and checks that the returned CLOB book matches its condition. [The paired reader](examples/discover/pool.blood) follows two outcome tokens on a shared socket. It waits for a common sequence and rejects books older than 30 seconds. [`LiveBooks.checked_pair`](docs/streams.md#find-out-why-a-pair-is-unavailable) reports which condition failed.
+
+Both commands use read-only public data. Behind an HTTPS proxy, discovery can use curl. On a trusted HTTP CONNECT network, the example also offers `blood --frozen run discover.pool.main -- --pair --system-proxy`. That option uses the host’s OpenSSL with certificate and hostname verification. Review the [WebSocket proxy options](docs/streams.md#public-feeds-over-a-proxy) first.
+
+The function below needs only the HTTP read capability. A market can disappear between discovery and the book request, so handle `polymarket.Error` at the call site.
 
 ```blood
 pub fn first_book() -> polymarket.Book needs { polymarket.Http } fails { polymarket.Error } {
@@ -50,14 +75,14 @@ Provide `std.sys.Host`, `http.DnsLookup`, `std.tasks.PoolTasks`, `http.Client.Li
 
 ## Add the package
 
-The repository is private. Git must already have read access. Pin both packages to the same revision in your application's `package.blood`. The client and HTTP transport can be used without any JavaScript, Python or Rust runtime.
+This repository is private. Git needs read access to fetch it. Pin the SDK and its native transport to the same commit in your application's `package.blood`. Both run entirely in Blood.
 
 ```blood
 Package {
     name: "quotes"
     deps: [
-        Dep { name: "polymarket", source: .Git { url: "https://github.com/bloodports/polymarket-sdk.git", rev: "bd5de6593d737f3b7ddf6869b515fceb6ed22979", path: "sdk" }, caps: [.Clock, .Random, .Scheduler] }
-        Dep { name: "polymarket_native", source: .Git { url: "https://github.com/bloodports/polymarket-sdk.git", rev: "bd5de6593d737f3b7ddf6869b515fceb6ed22979", path: "native" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "polymarket", source: .Git { url: "https://github.com/bloodports/polymarket-sdk.git", rev: "956a2adf489f793e4c75bb4e33d855701c595d55", path: "sdk" }, caps: [.Clock, .Random, .Scheduler] }
+        Dep { name: "polymarket_native", source: .Git { url: "https://github.com/bloodports/polymarket-sdk.git", rev: "956a2adf489f793e4c75bb4e33d855701c595d55", path: "native" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
     ]
     grants: [
@@ -70,26 +95,61 @@ Package {
 
 Run `blood pkg lock`, commit the generated `package.lock` and use `blood --frozen check`. If you provide your own transports, keep only the `polymarket` dependency and omit the HTTP grants.
 
-## Find the right entry point
+## Choose an entry point
 
-| Task | Start with | Contract |
+| Goal | Start here | What to check |
 | --- | --- | --- |
-| Discover instruments | [MarketQuery](sdk/filters.blood) and [MarketPages](sdk/discovery.blood) | Advance on demand. A failed request leaves its cursor retryable. |
-| Read prices and depth | [fetch_book](sdk/book.blood), [fetch_books](sdk/batch.blood), [Book.estimate](sdk/estimate.blood) | Buy by collateral, sell by shares. Check the marginal price and choose FOK or FAK explicitly. |
-| Maintain a book | [LiveBook](sdk/live_book.blood) and [FeedDriver](sdk/feed_driver.blood) | Track epoch and sequence per asset. Discard invalid depth after a gap, reset on disconnect and wait for a fresh snapshot. |
-| Subscribe to several feeds | [Client.subscribe](sdk/subscription_set.blood) and [ControlledFeeds](native/feeds.blood) | Scope concurrent sockets, replay desired interests on reconnect and close the linear handle on every exit. |
-| Handle quotas | [RetryingReads](sdk/retry.blood) and [RateUpdates](sdk/quota.blood) | Bound read retries. A timeout after an authenticated write is an ambiguous outcome. Reconcile before resubmitting. |
-| Inspect account protocols | [Account fixtures](examples/discover/account.blood) and [experimental perps sessions](examples/discover/session_reads.blood) | External signer and transport capabilities. All account examples are offline. |
+| Find markets and events | [Discovery](docs/discovery.md) · [Cursors](docs/checkpoints.md) | Keep the last successful checkpoint. Preserve filters when resuming. |
+| Calculate quotes | [Books and price history](docs/market-data.md) · [Two outcomes](examples/discover/pair.blood) | Check age, condition and sequence before comparing two prices. Inspect depth before using a marginal price. |
+| Keep a socket open | [Feed selection](docs/streams.md#choose-a-delivery-model) · [Loss and recovery](docs/streams.md#track-readiness-and-loss) | Close handles with `defer`. Wait for a new snapshot after a gap or disconnect. Handle [sports scores without a slug](docs/streams.md#read-sports-updates) separately from full results. |
+| Export data | [Arrow and IPC](docs/frames.md) | Inspect scale, nullable values and the collection stop reason. |
+| Test account flows | [Account](docs/account.md) · [Wallet](docs/wallet.md) · [RFQ](docs/rfq.md) · [Experimental perpetuals](docs/perpetuals.md) | Inject external signing. Reconcile an uncertain command before deciding what to do next. |
 
-For a one-event smoke test run `blood --frozen run discover.watch.main -- "$ASSET_ID"` with an open book's asset ID. The native WebSocket provider needs direct access to the secure origin. It has no HTTP proxy tunnel.
+## For coding agents
+
+Read [AGENTS.md](AGENTS.md) for the offline workflow. Run these from the repository root.
+
+```bash
+scripts/lookup --public-http --context list_markets get_order_book fetchOrderBooks
+scripts/lookup --symbol LiveBook --package polymarket --one --source --json
+scripts/differences market_failures:134 --json
+scripts/lookup --fixture streams:11:ts --one --json
+```
+
+The first command accepts Python, TypeScript and Blood names in order. Each JSON record gives the signature, effects, providers and exact offline test. `--public-http` limits matches to public reads. Check the provider before granting network access. An ambiguous or missing operation fails the whole request with empty stdout. Qualify shared names as `./actions/cancelOrder` or `PerpsSession.cancelOrder`. Each result includes [pinned declarations and stability tags](docs/parity.md#locate-an-upstream-declaration) in `origins`.
+
+Use the second command to inspect a type and the third to explain a wallet mismatch. The last command retrieves a [protocol replay](docs/parity.md#trace-a-comparison-row) and explains why Blood rejects a nonnumeric best bid. See [the agent index](llms.txt) for more queries.
+
+## Five SDKs on one CPU
+
+How many complete WebSocket frames can each SDK decode per second? These medians come from 15 fresh processes per SDK on one logical CPU of a shared AMD EPYC 9V74. All five produced the same prices, sizes and identifiers on 128 synthetic fixtures.
+
+| Workload | Blood | Go* | Rust | TypeScript | Python |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Best bid and ask | 840,705 | 596,210 | 663,865 | 225,345 | 97,517 |
+| Last trade | 735,222 | 512,723 | 581,957 | 202,563 | 86,231 |
+| Paired price change | 352,484 | 191,642 | 353,748 | 102,453 | 52,379 |
+| 128-level book | 41,678 | 18,297 | 23,961 | 13,538 | 3,230 |
+
+\* The Go SDK is a community project. Each SDK performs different validation. A price change contains two edits. A book contains 64 bids and 64 asks. Network, signing and order submission are outside this test.
+
+<p align="center">
+  <a href="assets/campaign/polymarket-benchmarks.png"><img src="assets/campaign/polymarket-benchmarks.png" width="32%" alt="JSON decoding throughput for four kinds of CLOB messages"></a>
+  <a href="assets/campaign/polymarket-memory-startup.png"><img src="assets/campaign/polymarket-memory-startup.png" width="32%" alt="Peak resident memory and process startup"></a>
+  <a href="assets/campaign/polymarket-builds.png"><img src="assets/campaign/polymarket-builds.png" width="32%" alt="Clean builds, rebuilds and cache sizes on two logical CPUs"></a>
+</p>
+
+[Methods, ranges and raw results](benchmarks/README.md) · [Time from frame to book](docs/performance.md#from-frame-to-applied-book) · [Delivery to 1–512 readers](docs/performance.md#dispatch-to-many-readers)
 
 ## Verify changes
 
 ```bash
-scripts/ci                        # offline after package setup
-scripts/parity                    # check mapped symbols and named tests
-scripts/evidence                  # list comparison coverage
-blood --frozen --json map sdk native --kind fn --all
+scripts/ci
+python3 -B benchmarks/test_reports.py
+scripts/parity --json
+scripts/evidence
 ```
 
-The [operation inventory](docs/methods.csv) maps 206 unified client and session operations. A passing test for each operation leaves field coverage, failure behavior and platform support to verify. Full parity remains unproven. See [the comparison workflow](CONTRIBUTING.md#compare-against-upstream) for the optional cross-SDK run and [third-party notices](THIRD_PARTY_NOTICES) for provenance.
+Run [local CI](CONTRIBUTING.md#run-ci-locally) after fetching packages. [The matrix](docs/methods.csv) covers 206 operations from the unified clients and their sessions. Each row links to tests against [pinned revisions](docs/parity.md#reference-pins). [Differences](docs/differences.csv) include stricter data checks and explicit support for future enum values. The [inventory report](docs/parity.md#use-a-parity-report-from-an-agent) shows what is mapped. After running the upstream comparison, use `scripts/parity --require-complete --json` to require fresh results. A passing comparison covers the tested cases. Private operations are exercised offline only.
+
+[Coverage](docs/coverage.md) · [Cross-SDK checks](CONTRIBUTING.md#compare-against-upstream) · [Visual identity](assets/README.md) · [Contributing](CONTRIBUTING.md) · [MIT](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES)

@@ -4,7 +4,7 @@
 
 ## Start here
 
-- [Installation](README.md) includes a tested dependency manifest and book query.
+- [Installation](README.md#add-the-package) includes a pinned dependency manifest. [Offline replay](README.md#run-an-offline-replay) demonstrates a gap and recovery.
 - [Agent workflow](AGENTS.md) explains offline operation, type, effect and fixture lookup.
 - [Development](CONTRIBUTING.md) covers the pinned compiler, package cache and local CI.
 - [Security](SECURITY.md) describes the host boundary and failure handling.
@@ -32,7 +32,7 @@ Use [qualified names](docs/parity.md#locate-an-upstream-declaration) such as `Pu
 
 - [Discovery](docs/discovery.md) covers market selection, versions, event search and pagination.
 - [Market data](docs/market-data.md) covers order books, depth estimates, history and public analytics.
-- [Live feeds](docs/streams.md) covers pooled readers, sequence gaps, resubscription, cancellation and ownership.
+- [Live feeds](docs/streams.md) covers pooled readers, sequence gaps, resubscription, cancellation and ownership. Match [full sports results, patches and scores](docs/streams.md#read-sports-updates) separately.
 - [TypeScript migration](docs/typescript.md) maps public types by import path, including experimental and deprecated names.
 - [Python migration](docs/python.md) maps public types, aliases, exceptions, helper functions and client lifetimes.
 - [Checkpoints](docs/checkpoints.md) describes cursors for moving between Blood, TypeScript and Python.
@@ -52,6 +52,8 @@ Use [qualified names](docs/parity.md#locate-an-upstream-declaration) such as `Pu
 - `scripts/lookup --fixture streams:11:ts --one --json` resolves a single output row, including protocol checks without a client-method owner. [Trace a comparison row](docs/parity.md#trace-a-comparison-row).
 
 - [Inventory](docs/methods.csv) maps upstream names to Blood operations and tests.
-- [Parity](docs/parity.md) defines the offline scope and pins the upstream revisions.
+- [Parity](docs/parity.md) defines the offline scope and pins the upstream revisions. `scripts/parity --json` reports the inventory. For [checked results](docs/parity.md#use-a-parity-report-from-an-agent), require a successful exit from `scripts/parity --require-complete --json` and `mode` equal to `offline_comparisons`.
 - [Differences](docs/differences.csv) records the reasons for unequal reference results.
 - [Coverage](docs/coverage.md) explains the test counters and how to reproduce them.
+- [Performance](docs/performance.md) distinguishes frame decoding, filtering and delivery to a live book.
+- [Five-SDK benchmark](benchmarks/README.md) links the [runtime samples](benchmarks/runtime.json) and [build trials](benchmarks/builds.json). Run `python3 -B benchmarks/run.py verify benchmarks/runtime.json benchmarks/builds.json` to recompute the summaries. Match `pins`, inputs, CPU affinity and units before comparing runs. The measured Go dependency is a community SDK.

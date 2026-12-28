@@ -17,7 +17,7 @@ git clone --branch v0.0.26 --depth=1 https://github.com/anomalyco/blood.git ../b
 scripts/statement-coverage ../blood
 ```
 
-This optional command exports [the pinned Git object](https://github.com/anomalyco/blood/tree/5e39bf1df33b6f948a10ad29dc8060682bf0233d) into a temporary directory. It builds [the scanner](../scripts/coverage_points.blood) there against the official parser. It runs the native test suite with verdict caching disabled in a separate disposable directory. The report goes under the SDK's ignored `build/` directory. After setup the run works offline.
+This optional command exports [the pinned Git object](https://github.com/anomalyco/blood/tree/5e39bf1df33b6f948a10ad29dc8060682bf0233d) into a temporary directory. It builds [the scanner](../scripts/coverage_points.blood) there against the official parser. It runs the suite in a separate disposable directory with the compiler's default engine selection and cached verdicts disabled. Empty blocks contribute no implicit unit expression to the statement count. The report goes under the SDK's ignored `build/` directory. After setup the run works offline.
 
 | Counter | What earns a hit |
 | --- | --- |
@@ -38,19 +38,23 @@ for site in sites:
 PY
 ```
 
-Instrumentation adds diagnostic output and changes scheduling. In a repeat of the baseline run below, teardown raced a final write notification. That run reached one additional statement and branch body. Always run the ordinary uninstrumented tests too. Use uninstrumented builds for timing. Report implementation coverage independently of the [operation inventory](methods.csv) and [fixture comparisons](parity.md).
+Instrumentation adds diagnostic output and changes scheduling. In a previous run, teardown raced a final write notification and reached one additional statement and branch body. Concurrent paths can change these counts slightly between runs. Always run the ordinary uninstrumented tests too. Use uninstrumented builds for timing. Report implementation coverage independently of the [operation inventory](methods.csv) and [fixture comparisons](parity.md).
 
 ## Reference runs
 
-The following local baselines use the [pinned revisions](parity.md) and their own offline suites on x86-64 Linux. The projects expose different public surfaces. Their coverage tools count different units. Percentages are useful for identifying coverage gaps within each project. No comparison of these counters proves equivalent behavior.
+These local baselines use the [pinned revisions](parity.md) and each SDK's own test suite on x86-64 Linux. The projects expose different public surfaces. Their coverage tools count different units. Percentages are useful for identifying coverage gaps within each project. Use the [cross-SDK comparisons](parity.md#verify-the-results) to inspect behavioral differences. Coverage alone cannot establish equivalence.
 
 | Code | Passing tests | Function coverage | Additional counters |
 | --- | ---: | ---: | --- |
 | TypeScript unified SDK | 1,473 | 1,415 / 2,232 (63.39%) | V8 statements 5,701 / 7,906 (72.10%), branches 2,158 / 3,531 (61.11%), lines 5,557 / 7,689 (72.27%) |
-| Python unified SDK | 3,531 | 1,945 / 2,350 (82.77%, proxy) | coverage.py statements 18,293 / 20,553 (89.00%) |
-| Rust CLOB v2 | 570 | 764 / 918 (83.22%, approximate) | LLVM lines 5,519 / 6,557 (84.17%) |
-| Blood at [faa02e3](https://github.com/bloodports/polymarket-sdk/commit/faa02e3) | 466 | 1,492 / 1,492 (100%) | Block statements 8,586 / 9,015 (95.24%), written arms 2,782 / 3,420 (81.35%) |
+| Python unified SDK | 3,531 | 1,945 / 2,350 (82.77%, proxy) | coverage.py statements 18,294 / 20,553 (89.01%), branches 3,445 / 4,552 (75.68%) |
+| Rust CLOB v2 | 570 | 764 / 918 (83.22%) | LLVM lines 5,519 / 6,557 (84.17%) |
+| Blood at [956a2ad](https://github.com/bloodports/polymarket-sdk/commit/956a2adf489f793e4c75bb4e33d855701c595d55) | 896 | 2,417 / 2,417 (100.00%) | Block statements 13,591 / 13,908 (97.72%), written arms 4,875 / 5,356 (91.02%) |
 
-The TypeScript run used the `types`, `bindings` and `client` Vitest projects and coverage-v8 4.1.2. It included `packages/*/src/**/*.ts` and excluded `**/*.test*.ts` and `**/*.d.ts`. Python used 3.11.18 with `pytest -m 'not integration and not metered' tests/unit --cov=polymarket --cov-report=json`. Its function proxy counts named functions with a nonempty statement set and at least one covered statement. Rust used rustc 1.88.0 with `-C instrument-coverage` and `cargo test --locked --offline --all-features --lib --tests`. LLVM reported three functions with mismatched profile data in the merged report restricted to `src/`. The Rust SDK is an architecture and interoperability reference for the CLOB subset.
+The TypeScript run used the `types`, `bindings` and `client` Vitest projects and coverage-v8 4.1.2. It included `packages/*/src/**/*.ts` and excluded `**/*.test*.ts` and `**/*.d.ts`.
+
+Python ran 3.11.18 with coverage.py 7.13.5. The [isolated Python run](../CONTRIBUTING.md#optional-python-coverage) used `pytest -m 'not integration and not metered' tests/unit --cov=polymarket --cov-branch` in a loopback-only network namespace. It provided two unsigned relayer discovery responses for the default-wallet tests. The function proxy counts named functions with a nonempty statement set and at least one covered statement. A separate run without the substitutions passed 3,531 tests with 18,293 covered statements. It allowed external networking. Do not assume that every upstream unit test runs offline.
+
+Rust used rustc 1.88.0 with `-C instrument-coverage` and `cargo test --locked --offline --all-features --lib --tests`. A second report from the ten individual test executable profiles confirmed the same counts over 33 SDK source files. `llvm-cov report --dump` named three mismatched functions. All three belong to dependencies outside the measured `src/` directory, one in `dashmap` and two in `hashbrown`. The Rust SDK is an architecture and interoperability reference for the CLOB subset.
 
 The Blood counts include the examples and offline fixture replays as tests. Each property test counts once even though it runs multiple cases. The separate 64-seed pass expands the property suite. The operation-by-operation comparison uses additional pinned upstream tooling and synthetic peers. No private API call or wallet transaction is required.

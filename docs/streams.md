@@ -60,6 +60,16 @@ To control registration and readiness separately, use the following sequence.
 
 Each pool belongs to one fixed client and credential scope. Provider and Chainlink key boundaries are preserved. Removing a filter leaves unrelated price keys on their original sockets. Reconnects reset both sequence and acceptance state. The [comparative replay](../examples/discover/shared_feeds.blood) exercises wire changes and listener delivery with a separate registration and removal.
 
+### Share a market socket safely
+
+A watch owns one bounded queue, even when it has several topics. An update for both outcomes produces **one** event for a topic that follows both. If two different topics match, the same watch receives two events in topic order. Each event retains the entire update. Size the queue for matching topics per frame and for the longest expected pause in your reader.
+
+For example, to maintain both sides with one consumer, register a single `.Market` topic containing both tokens. Feed the event to [`LiveBooks`](#follow-both-outcomes-on-one-watch) once. To isolate a slow analytics reader from a quote reader, register two separate watches on the same pool. Each can fail or stop independently.
+
+The shared pool looks up token listeners for ordinary books, trades, tick sizes and price changes. For changes covering two tokens, it merges the listener lists in registration order. It evaluates the full topic predicates for larger sets and custom events. Retiring multiple readers in a single delivery closes each queue and removes their subscriptions in one pass. A consumer that receives `StreamOverflow` must discard its state and start a fresh watch. Calling `poll` on the old watch cannot restore a missing update.
+
+See the [delivery and overflow measurements](performance.md#dispatch-to-many-readers) and [how to reproduce them](../CONTRIBUTING.md#time-the-subscription-pool-and-reader).
+
 ### Follow CLOB depth
 
 Use `parse_frame` to inspect a whole frame. A future textual trade side is returned as `.Unknown(original)`. For delivery, `parse_market_batch`, `MarketDecoder` and the pool count an unsupported side as a dropped event, matching the unified protocols. This invalidates depth at that point in the frame. A later snapshot can restore it. A numeric side always fails the schema.

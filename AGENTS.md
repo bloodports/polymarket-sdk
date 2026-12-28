@@ -70,8 +70,11 @@ blood --version
 blood --frozen check
 blood --frozen test
 scripts/ci
+python3 -B benchmarks/test_reports.py
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) to populate the package cache and prepare the optional pinned upstream comparisons. A passing inventory checks names and evidence links. Full parity requires the strict gate and executed differential tests.
+
+[Benchmark reports](benchmarks/README.md) record synthetic input and specific SDK commits. Run the offline verification above before quoting them. Use the documented command with a new output path for different code or hardware.
 
 Keep local commits small. Batch pushes. Never change repository visibility, transfer ownership, publish packages or create releases without explicit approval.
