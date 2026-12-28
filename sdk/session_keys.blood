@@ -90,22 +90,7 @@ priv fn change_session(c: Contracts, owner: Wallet, key: SessionKey, idempotency
     body.push("\"signature\":\"${sig.expose()}\",\"walletAddress\":\"${owner.funder.text()}\"$extra}")
     let path = if revoke { "/v1/session-signers/revocations" } else { "/v1/session-signers/authorizations" }
     let r = SessionKeyCommands.send(path, std.Redacted.new(move body), id, 300000)?
-    let doc = document(account_body(move r)?)?
-    let n = doc.root()
-    let status = wire_string(n, "status")?
-    let transaction = wire_string(n, "transactionId")?
-    if transaction.is_empty() { fail .Schema("session transaction") }
-    if status == "FAILED" || (!revoke && (status == "REPAIR_REQUIRED" || status == "SUPERSEDED")) { fail .TransactionFailed(transaction) }
-    // A new status is not evidence that access was granted or revoked.
-    let allowed: Vec<str> = if revoke { ["PENDING", "FENCED", "SWEPT", "CHAIN_SUBMITTED", "CONFIRMED"] }
-        else { ["SUBMITTED", "REGISTRY_PENDING", "REGISTERED"] }
-    if !allowed.contains(status) { fail .Schema("session operation status") }
-    let hash: Option<str> = if revoke { .None } else {
-        let raw = optional(n, "transactionHash")?
-        if raw is .Some("") { fail .Schema("session transaction hash") }
-        relay_hash(raw ?? "")?
-    }
-    TransactionHandle { id: .Relayed(transaction), chain_id: c.chain_id, hash }
+    session_submission(account_body(move r)?, revoke, c.chain_id)?
 }
 priv fn wait_registry(owner: Wallet, key: SessionKey, revoke: bool, policy: RelayPolicy) -> Option<SessionKey> needs { AccountSigner, AccountHttp, std.sys.Clock, std.tasks.Tasks } fails { Error } {
     scope {

@@ -1,0 +1,49 @@
+namespace polymarket
+
+test "session relayer responses preserve unfamiliar states without confirming the operation" {
+    let raw = r#"{"transactionId":"r/1","transactionHash":null,"status":"BRIDGING"}"#
+    let grant = AuthorizationReply.decode(raw)?
+    assert grant.transaction_id == "r/1" && grant.transaction_hash.is_none()
+    assert grant.status is .Unknown("BRIDGING") && grant.status.wire() == "BRIDGING"
+    let revoke = RevocationReply.decode(raw)?
+    assert revoke.status is .Unknown("BRIDGING") && revoke.status.wire() == "BRIDGING"
+    for is_revoke in [true, false] {
+        assert (try session_submission(raw, is_revoke, 137)) is .Err(.Schema(_))
+        for bad in [r#"{"status":"FAILED"}"#, r#"{"transactionId":"..","status":"PENDING"}"#, r#"{"transactionId":"id","status":""}"#] {
+            assert (try session_submission(bad, is_revoke, 137)) is .Err(.Schema(_))
+        }
+    }
+    for hash in ["null", "\"\"", "\"0xabcd\"", "123"] {
+        let body = "{\"transactionId\":\"r/2\",\"status\":\"REGISTERED\",\"transactionHash\":$hash}"
+        if hash == "null" { assert AuthorizationReply.decode(body)?.transaction_hash.is_none() }
+        else { assert (try AuthorizationReply.decode(body)) is .Err(.Schema(_)) }
+    }
+}
+test "session relayer status whitelists are specific to grant or revocation and refuse every terminal failure" {
+    for state in ["SUBMITTED", "REGISTRY_PENDING", "REGISTERED", "FAILED", "REPAIR_REQUIRED", "SUPERSEDED",
+                  "PENDING", "FENCED", "SWEPT", "CHAIN_SUBMITTED", "CONFIRMED"] {
+        let raw = "{\"status\":\"$state\",\"transactionId\":\"123\"}"
+        assert AuthorizationReply.decode(raw)?.status.wire() == state
+        assert RevocationReply.decode(raw)?.status.wire() == state
+        let grant = try session_submission(raw, false, 137)
+        let revoke = try session_submission(raw, true, 137)
+        match state {
+            "FAILED" => {
+                assert grant is .Err(.TransactionFailed("123"))
+                assert revoke is .Err(.TransactionFailed("123"))
+            },
+            "REPAIR_REQUIRED" | "SUPERSEDED" => {
+                assert grant is .Err(.TransactionFailed("123"))
+                assert revoke is .Err(.Schema(_))
+            },
+            "SUBMITTED" | "REGISTRY_PENDING" | "REGISTERED" => {
+                assert grant is .Ok(handle) && handle.id is .Relayed("123")
+                assert revoke is .Err(.Schema(_))
+            },
+            _ => {
+                assert grant is .Err(.Schema(_))
+                assert revoke is .Ok(handle) && handle.id is .Relayed("123") && handle.hash.is_none()
+            },
+        }
+    }
+}

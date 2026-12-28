@@ -1,0 +1,106 @@
+namespace polymarket
+
+@derive(Eq, Show)
+pub enum AuthorizationStatus { Submitted, RegistryPending, Registered, Failed, Superseded, RepairRequired, Unknown(str) }
+pub fn AuthorizationStatus.parse(value: str) -> AuthorizationStatus {
+    match value {
+        "SUBMITTED" => .Submitted,
+        "REGISTRY_PENDING" => .RegistryPending,
+        "REGISTERED" => .Registered,
+        "FAILED" => .Failed,
+        "SUPERSEDED" => .Superseded,
+        "REPAIR_REQUIRED" => .RepairRequired,
+        _ => .Unknown(value.clone()),
+    }
+}
+pub fn AuthorizationStatus.wire(s: AuthorizationStatus) -> str {
+    match s {
+        .Submitted => "SUBMITTED",
+        .RegistryPending => "REGISTRY_PENDING",
+        .Registered => "REGISTERED",
+        .Failed => "FAILED",
+        .Superseded => "SUPERSEDED",
+        .RepairRequired => "REPAIR_REQUIRED",
+        .Unknown(value) => value.clone(),
+    }
+}
+
+@derive(Eq, Show)
+pub enum RevocationStatus { Pending, Fenced, Swept, ChainSubmitted, Confirmed, Failed, Unknown(str) }
+pub fn RevocationStatus.parse(value: str) -> RevocationStatus {
+    match value {
+        "PENDING" => .Pending,
+        "FENCED" => .Fenced,
+        "SWEPT" => .Swept,
+        "CHAIN_SUBMITTED" => .ChainSubmitted,
+        "CONFIRMED" => .Confirmed,
+        "FAILED" => .Failed,
+        _ => .Unknown(value.clone()),
+    }
+}
+pub fn RevocationStatus.wire(s: RevocationStatus) -> str {
+    match s {
+        .Pending => "PENDING",
+        .Fenced => "FENCED",
+        .Swept => "SWEPT",
+        .ChainSubmitted => "CHAIN_SUBMITTED",
+        .Confirmed => "CONFIRMED",
+        .Failed => "FAILED",
+        .Unknown(value) => value.clone(),
+    }
+}
+
+/// Submission status alone cannot prove a grant. The workflow also
+/// verifies the transaction receipt, authority, scopes and expiry.
+pub struct AuthorizationReply {
+    pub transaction_id: str,
+    pub status: AuthorizationStatus,
+    pub transaction_hash: Option<str>,
+}
+pub struct RevocationReply { pub transaction_id: str, pub status: RevocationStatus }
+
+priv fn session_transaction(n: std.json.DocNode) -> str fails { Error } {
+    let transaction = wire_string(n, "transactionId")?
+    if !relay_id(transaction) { fail .Schema("session transaction") }
+    transaction
+}
+pub fn AuthorizationReply.decode(body: str) -> AuthorizationReply fails { Error } {
+    let doc = document(body)?
+    let n = doc.root()
+    let raw = optional_string(n, "transactionHash")?
+    if raw is .Some("") { fail .Schema("session transaction hash") }
+    AuthorizationReply {
+        transaction_id: session_transaction(n)?,
+        status: AuthorizationStatus.parse(nonempty_string(n, "status")?),
+        transaction_hash: relay_hash(raw ?? "")?,
+    }
+}
+pub fn RevocationReply.decode(body: str) -> RevocationReply fails { Error } {
+    let doc = document(body)?
+    let n = doc.root()
+    RevocationReply {
+        transaction_id: session_transaction(n)?,
+        status: RevocationStatus.parse(nonempty_string(n, "status")?),
+    }
+}
+
+// Unknown states are useful when inspecting saved responses. Never take
+// them as permission to advance a live workflow to its confirmation step.
+priv fn session_submission(body: str, revoke: bool, chain_id: u64) -> TransactionHandle fails { Error } {
+    if revoke {
+        let reply = RevocationReply.decode(body)?
+        match reply.status {
+            .Failed => fail .TransactionFailed(reply.transaction_id),
+            .Unknown(_) => fail .Schema("session operation status"),
+            .Pending | .Fenced | .Swept | .ChainSubmitted | .Confirmed => {},
+        }
+        return TransactionHandle { id: .Relayed(reply.transaction_id), chain_id, hash: .None }
+    }
+    let reply = AuthorizationReply.decode(body)?
+    match reply.status {
+        .Failed | .RepairRequired | .Superseded => fail .TransactionFailed(reply.transaction_id),
+        .Unknown(_) => fail .Schema("session operation status"),
+        .Submitted | .RegistryPending | .Registered => {},
+    }
+    TransactionHandle { id: .Relayed(reply.transaction_id), chain_id, hash: reply.transaction_hash }
+}
