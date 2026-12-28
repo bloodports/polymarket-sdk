@@ -310,3 +310,49 @@ test "ingestion benchmark agrees with a separate parse and apply on every level"
     assert a.timestamp_ms() == b.timestamp_ms()
     assert a.sequence() == b.sequence() && b.fresh(1700000000064, 0)
 }
+
+// Feed both saved REST bodies to the same parser as the concurrent client.
+// The statistics rows run in reverse order. Time parsing and matching only.
+priv fn quote_bodies(n: u64) -> (str, str) {
+    let ticks = "["
+    let stats = "["
+    for i in 0..n {
+        if i != 0 {
+            ticks.push(",")
+            stats.push(",")
+        }
+        let id = i + 1
+        let reversed = n - i
+        ticks.push("{\"instrument_id\":$id,\"symbol\":\"ABC-$id\",\"index_price\":\"2.000\",\"mark_price\":\"2.000\",\"last_price\":\"2.000\",\"mid_price\":\"2.000\",\"open_interest\":\"20\",\"funding_rate\":\"-0.01\",\"next_funding\":1700000000000}")
+        stats.push("{\"instrument_id\":$reversed,\"volume\":\"${reversed}.00\",\"open_price\":\"2.5000\",\"klines\":[]}")
+    }
+    ticks.push("]")
+    stats.push("]")
+    (ticks, stats)
+}
+priv fn quote_join(mut b: std.perf.Bencher, n: u64) -> u64 {
+    let (ticks, stats) = quote_bodies(n)
+    let sum: u64 = 0
+    while b.step() {
+        let rows = polymarket.parse_perps_tickers(ticks, stats) catch { e => return failed(e) }
+        if rows.len() != n || rows[n - 1].volume_24h.is_none() { return unexpected() }
+        sum = sum.wrapping_add(rows[n - 1].instrument_id)
+    }
+    sum
+}
+pub fn bench_perps_join_1(mut b: std.perf.Bencher) -> u64 { quote_join(mut b, 1) }
+pub fn bench_perps_join_32(mut b: std.perf.Bencher) -> u64 { quote_join(mut b, 32) }
+pub fn bench_perps_join_512(mut b: std.perf.Bencher) -> u64 { quote_join(mut b, 512) }
+pub fn bench_perps_join_2048(mut b: std.perf.Bencher) -> u64 { quote_join(mut b, 2048) }
+
+test "perps ticker benchmark data matches every reversed statistic by ID" {
+    for n in [1u64, 32u64, 512u64, 2048u64] {
+        let (ticks, stats) = quote_bodies(n)
+        let rows = polymarket.parse_perps_tickers(ticks, stats)?
+        assert rows.len() == n
+        for i in 0..n {
+            assert rows[i].instrument_id == i + 1 && rows[i].symbol == "ABC-${i + 1}"
+            assert rows[i].volume_24h is .Some(volume) && volume.text() == "${i + 1}.00"
+        }
+    }
+}
