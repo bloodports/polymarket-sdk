@@ -228,3 +228,59 @@ test "perpetual instruments and fees retain their category and liquidity role" {
         assert earning.liquidity_role().wire() == earning.role
     }
 }
+
+test "perpetual notices distinguish isolated and cross margin and preserve unknown order sources" {
+    provide { std.sys.Host } {
+        assert strings("PerpsNotificationOrderType", { raw =>
+            let value = polymarket.NoticeOrderType.parse(raw)
+            if value is .Unknown(_) { return false }
+            value.wire() == raw
+        })? == 4
+        assert strings("PerpsMarginType", { raw =>
+            let value = polymarket.MarginType.parse(raw)
+            if value is .Unknown(_) { return false }
+            value.wire() == raw
+        })? == 2
+        assert strings("PerpsPositionSnapshotMarkerKind", { raw =>
+            let value = polymarket.MarkerKind.parse(raw)
+            if value is .Unknown(_) { return false }
+            value.wire() == raw
+        })? == 2
+        let .Notifications(items) = account_sample("listNotifications")? else { fail polymarket.Error.Schema("notices") }
+        let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/values.json")?)?
+        let family = discover.replay.need(doc.root().get("PerpsNotificationType"))?
+        let it = family.fields()
+        let count: u64 = 0
+        while it.next(family) is .Some(member) {
+            let code = discover.replay.need(member.value.as_str())?
+            let seen = false
+            for entry in items {
+                if entry.notification.notice.kind() == code { seen = true }
+            }
+            assert seen
+            count += 1
+        }
+        assert count == 8 && items.len() == 9
+        assert items[0].notification.notice.margin_type() == .Some(.Cross)
+        assert items[0].notification.notice.order_kind().is_none()
+        assert items[1].notification.notice.order_kind() == .Some(.Market)
+        assert items[4].notification.notice.order_kind() == .Some(.TakeProfit)
+        assert items[5].notification.notice.margin_type().is_none()
+        assert items[6].notification.notice.margin_type() == .Some(.Isolated)
+        assert items[7].notification.notice.margin_type() == .Some(.Cross)
+        assert items[8].notification.notice.margin_type() == .Some(.Isolated)
+        let .PerpsAccountConfig(c) = account_sample("fetchAccountConfig")? else { fail polymarket.Error.Schema("config") }
+        assert c.margin_type() == .Cross
+        c.cross = false
+        assert c.margin_type() == .Isolated
+        let .PerpsPortfolio(p) = account_sample("fetchPortfolio")? else { fail polymarket.Error.Schema("portfolio") }
+        p.positions[0].cross = true
+        assert p.positions[0].margin_type() == .Cross
+        p.positions[0].cross = false
+        assert p.positions[0].margin_type() == .Isolated
+    }
+    let marker = polymarket.ChartMarker { position: polymarket.SignedAmount.parse("0.25")?, kind: "future" }
+    assert marker.change().wire() == marker.kind
+    assert polymarket.MarginType.parse("portfolio").wire() == "portfolio"
+    assert polymarket.NoticeOrderType.parse("next_order").wire() == "next_order"
+}

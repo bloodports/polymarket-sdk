@@ -1,0 +1,81 @@
+namespace polymarket
+
+/// Order source on position changes and closures.
+@derive(Eq, Show)
+pub enum NoticeOrderType {
+    Market, Limit, TakeProfit, StopLoss, Unknown(str),
+}
+pub fn NoticeOrderType.parse(raw: str) -> NoticeOrderType {
+    match raw {
+        "market" => .Market, "limit" => .Limit,
+        "take_profit" => .TakeProfit, "stop_loss" => .StopLoss,
+        _ => .Unknown(raw.clone()),
+    }
+}
+pub fn NoticeOrderType.wire(value: NoticeOrderType) -> str {
+    match value {
+        .Market => "market", .Limit => "limit", .TakeProfit => "take_profit",
+        .StopLoss => "stop_loss",
+        .Unknown(s) => s.clone(),
+    }
+}
+
+/// Margin mode recorded on balances and liquidation notices.
+@derive(Eq, Show)
+pub enum MarginType {
+    Cross, Isolated, Unknown(str),
+}
+pub fn MarginType.parse(raw: str) -> MarginType {
+    match raw {
+        "cross" => .Cross, "isolated" => .Isolated,
+        _ => .Unknown(raw.clone()),
+    }
+}
+pub fn MarginType.wire(value: MarginType) -> str {
+    match value {
+        .Cross => "cross", .Isolated => "isolated",
+        .Unknown(s) => s.clone(),
+    }
+}
+
+/// Direction of a position-size change on a snapshot chart.
+@derive(Eq, Show)
+pub enum MarkerKind {
+    Increase, Decrease, Unknown(str),
+}
+pub fn MarkerKind.parse(raw: str) -> MarkerKind {
+    match raw {
+        "increase" => .Increase, "decrease" => .Decrease,
+        _ => .Unknown(raw.clone()),
+    }
+}
+pub fn MarkerKind.wire(value: MarkerKind) -> str {
+    match value {
+        .Increase => "increase", .Decrease => "decrease",
+        .Unknown(s) => s.clone(),
+    }
+}
+
+pub fn PerpsNotice.order_kind(n: PerpsNotice) -> Option<NoticeOrderType> {
+    match n {
+        .Changed { order_type: .Some(raw), .. } | .Closed { order_type: .Some(raw), .. } => .Some(NoticeOrderType.parse(raw)),
+        _ => .None,
+    }
+}
+pub fn PerpsNotice.margin_type(n: PerpsNotice) -> Option<MarginType> {
+    match n {
+        .IsolatedWarning { .. } => .Some(.Isolated),
+        .CrossWarning { .. } => .Some(.Cross),
+        .Liquidated { margin, .. } | .Deleveraged { margin, .. } => .Some(MarginType.parse(margin)),
+        _ => .None,
+    }
+}
+pub fn PerpsAccountConfig.margin_type(account: PerpsAccountConfig) -> MarginType {
+    if account.cross { .Cross } else { .Isolated }
+}
+pub fn PerpsPosition.margin_type(position: PerpsPosition) -> MarginType {
+    if position.cross { .Cross } else { .Isolated }
+}
+pub fn ChartMarker.change(m: ChartMarker) -> MarkerKind {
+    MarkerKind.parse(m.kind)
+}
