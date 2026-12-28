@@ -1,5 +1,14 @@
 {
   "operations": {
+    "account/dropNotifications": {
+      "request": "@drop_notifications"
+    },
+    "account/fetchClosedOnlyMode": {
+      "result": "@closed_only"
+    },
+    "account/fetchNotifications": {
+      "result": "Notification"
+    },
     "account/fetchPortfolioValue": {
       "request": "@portfolio_snapshot",
       "result": "PortfolioValue"
@@ -19,6 +28,10 @@
     "account/fetchUserVolume": {
       "request": "@user_volume_in",
       "result": "UserVolume"
+    },
+    "account/listAccountTrades": {
+      "request": "TradeFilter",
+      "result": "AccountTrade"
     },
     "account/listActivity": {
       "request": "ActivityQuery",
@@ -243,6 +256,18 @@
     "rewards/listUserEarningsForDay": {
       "request": "@earnings_for_day",
       "result": "DailyEarning"
+    },
+    "trading/fetchOrder": {
+      "request": "@require_order",
+      "result": "OpenOrder"
+    },
+    "trading/listOpenOrders": {
+      "request": "OrderFilter",
+      "result": "OpenOrder"
+    },
+    "trading/listWalletOpenOrders": {
+      "request": "WalletOrders",
+      "result": "WalletOrder"
     }
   },
   "aliases": {
@@ -376,6 +401,9 @@
     "@rebates": {
       "makerAddress": "maker"
     },
+    "@require_order": {
+      "orderId": "id"
+    },
     "@rewards": {
       "conditionId": "source.Market"
     },
@@ -406,6 +434,12 @@
       "address": "user",
       "cursor": "q.offset",
       "pageSize": "q.limit"
+    },
+    "AccountTrade": {
+      "bucketIndex": "bucket",
+      "feeRateBps": "fee_bps",
+      "makerAddress": "maker",
+      "tokenId": "asset_id"
     },
     "Activity": {
       "amount": "usdc_size",
@@ -671,6 +705,12 @@
       "marketId": "id",
       "sportsMarketType": "sports_type"
     },
+    "MakerOrder": {
+      "feeRateBps": "fee_bps",
+      "makerAddress": "maker",
+      "matchedAmount": "matched",
+      "tokenId": "asset_id"
+    },
     "Market": {
       "outcomes": "~",
       "resolution.resolutionStatus": "resolution_status",
@@ -751,6 +791,93 @@
     "MarketVolume": {
       "takerVolume": "value"
     },
+    "Notice": {
+      "acceptingOrders": "Registration.accepting_orders",
+      "acceptingOrdersTimestamp": "Registration.accepting_at",
+      "active": "Registration.active",
+      "amount": "Yield.amount",
+      "archived": "Registration.archived",
+      "assetId": "Fill.asset_id",
+      "body": "Reply.body",
+      "closed": "Registration.closed",
+      "conditionId": "Fill.condition_id",
+      "createdAt": "Reply.created_at",
+      "description": "Registration.description",
+      "enableOrderBook": "Registration.order_book",
+      "endDate": "Registration.end_date",
+      "eventSlug": "Fill.event_slug",
+      "eventTitle": "Reply.event_title",
+      "fpmm": "Registration.fpmm",
+      "gameStartTime": "Registration.game_start",
+      "icon": "Fill.icon",
+      "id": "Reply.id",
+      "image": "Fill.image",
+      "is5050Outcome": "Registration.even_split",
+      "legs": "ComboRedemption.legs",
+      "makerBaseFee": "Registration.maker_fee",
+      "marketSlug": "Fill.market_slug",
+      "marketUrl": "Redemption.market_url",
+      "matchedSize": "Fill.matched",
+      "minimumOrderSize": "Registration.minimum_order_size",
+      "minimumTickSize": "Registration.tick_size",
+      "negRisk": "Registration.neg_risk",
+      "negRiskMarketId": "Registration.neg_risk_market",
+      "negRiskRequestId": "Registration.neg_risk_request",
+      "notificationsEnabled": "Registration.notifications",
+      "orderId": "Fill.order_id",
+      "orderType": "Fill.order_type",
+      "originalSize": "Fill.original",
+      "outcome": "Fill.outcome",
+      "outcomeIndex": "Fill.outcome_index",
+      "parentCommentID": "Reply.parent_comment",
+      "parentEntityID": "Reply.entity_id",
+      "parentEntityType": "Reply.entity_type",
+      "portfolioUrl": "Redemption.portfolio_url",
+      "position": "Redemption.position",
+      "positionId": "ComboRedemption.position_id",
+      "previousTier": "Upgrade.previous",
+      "price": "Fill.price",
+      "profile": "Reply.profile",
+      "proxyWallet": "Reward.wallet",
+      "question": "Fill.question",
+      "questionId": "Registration.question_id",
+      "rebateBps": "Upgrade.rebate_bps",
+      "remainingSize": "Fill.remaining",
+      "reward": "Reward.amount",
+      "rewards": "Registration.rewards",
+      "secondsDelay": "Registration.delay_s",
+      "seriesSlug": "Fill.series_slug",
+      "seriesTitle": "Reply.series_title",
+      "side": "Fill.side",
+      "snapshotDate": "Upgrade.date",
+      "tags": "Registration.tags",
+      "takerBaseFee": "Registration.taker_fee",
+      "tier": "Upgrade.tier",
+      "tokenId": "Fill.asset_id",
+      "tokens": "Registration.tokens",
+      "tradeId": "Fill.trade_id",
+      "transactionHash": "Fill.transaction_hash",
+      "userAddress": "Reply.author"
+    },
+    "NoticeRate": {
+      "assetAddress": "asset",
+      "dailyRate": "daily"
+    },
+    "NoticeToken": {
+      "assetId": "id",
+      "tokenId": "id"
+    },
+    "Notification": {
+      "payload": "detail",
+      "timestamp": "timestamp_ms",
+      "type": "@Notice.kind:result"
+    },
+    "OpenOrder": {
+      "associateTrades": "trades",
+      "expiresAt": "expiration",
+      "makerAddress": "maker",
+      "tokenId": "asset_id"
+    },
     "OptimizedImage": {
       "field": "field_name",
       "imageOptimizedComplete": "complete",
@@ -761,6 +888,10 @@
       "imageUrlSource": "source",
       "relID": "relation_id",
       "relname": "relation"
+    },
+    "OrderFilter": {
+      "market": "condition_id",
+      "tokenId": "asset_id"
     },
     "Outcome": {
       "positionId": "position",
@@ -964,6 +1095,11 @@
       "title": "market.title",
       "tokenId": "asset_id"
     },
+    "TradeFilter": {
+      "makerAddress": "maker",
+      "market": "condition_id",
+      "tokenId": "asset_id"
+    },
     "TradeQuery": {
       "conditionId": "filter.conditions",
       "cursor": "filter.page.cursor",
@@ -988,6 +1124,27 @@
     "Volume": {
       "markets": "conditions",
       "takerVolumeTotal": "total"
+    },
+    "WalletOrder": {
+      "assetId": "order.asset_id",
+      "conditionId": "order.condition_id",
+      "createdAt": "order.created_at",
+      "expiresAt": "order.expiration",
+      "id": "order.id",
+      "makerAddress": "maker",
+      "orderType": "order.order_type",
+      "originalSize": "order.original_size",
+      "outcome": "order.outcome",
+      "owner": "order.owner",
+      "price": "order.price",
+      "side": "order.side",
+      "signerAddress": "signer",
+      "sizeMatched": "order.size_matched",
+      "status": "order.status"
+    },
+    "WalletOrders": {
+      "market": "condition_id",
+      "signerAddresses": "session_keys"
     },
     "Winner": {
       "assetId": "position.Market.asset_id",

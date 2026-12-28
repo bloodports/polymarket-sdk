@@ -26,6 +26,11 @@ MODELS = TOOLS["declarations"]()
 def render(typ, var, queue):
     if typ in ("bool", "str", "u64", "i64"):
         return f"std.json.encode({var})"
+    if typ == "std.Redacted<str>":
+        # Owner is the synthetic API key in the offline notification fixture.
+        return f'std.json.encode({var}.eq_str("sample"))'
+    if typ == "Notice":
+        return f"notice({var})"
     if typ == "std.time.Date":
         return f"std.json.encode(std.time.format_date({var}))"
     if typ == "std.time.Timestamp":
@@ -289,7 +294,7 @@ def normalized_data(value, route, kind, lang):
             return delta.days * 86400 + delta.seconds + (Decimal(fraction[0]) if fraction else Decimal(0))
 
         return nested(value, timestamp)
-    if route.endswith("_s") or route.endswith("_ms"):
+    if route != "delay_s" and (route.endswith("_s") or route.endswith("_ms")):
         def epoch(x):
             if lang == "py":
                 moment = datetime.fromisoformat(x.replace("Z", "+00:00"))
@@ -333,6 +338,10 @@ def compare_data(samples, paths, suite="data-fields"):
             fields = field.split(".")
             dest = row["blood"].split(".")[1:]
             model = group[0]["value"]
+            if op == "fetchNotifications":
+                dest = account_fields.notice_path(model["detail"]["kind"], field, dest)
+                if dest is None:
+                    continue
             if op == "listBiggestWinners":
                 if field == "kind":
                     dest.append("kind")
@@ -348,10 +357,21 @@ def compare_data(samples, paths, suite="data-fields"):
                 if trade is None and field == "shares":
                     continue
             routes = dict(ts=fields, py=[python_key(f) for f in fields], blood=dest)
+            if op == "fetchNotifications" and field == "payload.is5050Outcome":
+                routes["py"] = ["payload", "is_50_50_outcome"]
             if op == "listBuilderTrades" and field == "errMsg":
                 routes["py"] = ["error_msg"]
             for lang, item in zip(languages, group):
                 raw = read(item["value"], routes[lang])
+                if op == "fetchNotifications" and field == "owner":
+                    matches = (raw is True) if lang == "blood" else (raw == "sample")
+                    if not matches:
+                        raise SystemExit("Unexpected notification owner")
+                    raw = matches
+                if op == "fetchNotifications" and field == "payload.parentEntityID" and raw is not None:
+                    raw = str(raw)
+                if op == "listAccountTrades" and field == "status" and lang == "ts":
+                    raw = raw.removeprefix("TRADE_STATUS_")
                 data = canonical(raw, row["type"], field, lang)
                 data = normalized_data(data, dest[-1], TOOLS["element"](row["type"]), lang)
                 if lang == "blood" and not empty(data):
@@ -447,7 +467,7 @@ def main():
                 data[lang] = load_records(subprocess.check_output(cmd, cwd=work, text=True))
                 cmd[1] = ROOT / f"scripts/wire.{'mjs' if lang == 'ts' else 'py'}"
                 data[lang].extend(load_records(subprocess.check_output(cmd, cwd=work, text=True)))
-        ops = account_fields.OPERATIONS | {"listCurrentRewards", "listMarketRewards", "listRewardMarkets", "fetchCurrentRebates"}
+        ops = account_fields.ORDERS | account_fields.OPERATIONS | {"listCurrentRewards", "listMarketRewards", "listRewardMarkets", "fetchCurrentRebates"}
         rewards = {"blood": [r for r in samples["blood"] if r["operation"] in ops]}
         samples["blood"] = [r for r in samples["blood"] if r["operation"] not in ops]
         if args.upstreams:
@@ -458,6 +478,9 @@ def main():
                 rewards[lang] = load_records(subprocess.check_output(cmd, cwd=work, text=True))
                 cmd[1] = ROOT / f"scripts/account.{'mjs' if lang == 'ts' else 'py'}"
                 rewards[lang].extend(load_records(subprocess.check_output(cmd, cwd=work, text=True)))
+        orders = {k: [r for r in v if r["operation"] in account_fields.ORDERS] for k, v in rewards.items()}
+        rewards = {k: [r for r in v if r["operation"] not in account_fields.ORDERS] for k, v in rewards.items()}
+        compare_data(orders, paths, "account-fields")
         compare_data(rewards, paths, "reward-fields")
         compare_data(portfolio, paths, "portfolio-fields")
         compare_data(data, paths)
