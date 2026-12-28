@@ -13,7 +13,8 @@ pub struct LastTrade { pub price: Price, pub side: TradeSide }
 
 priv fn quote(path: str, key: str) -> Price needs { Http } fails { Error } {
     let doc = document(fetch(.Clob, path)?)?
-    price(required(doc.root(), key)?)?
+    let value = if key == "minimum_tick_size" { required(doc.root(), key)? } else { nonempty_string(doc.root(), key)? }
+    price(value)?
 }
 pub fn fetch_price(id: AssetId, side: Side) -> Price needs { Http } fails { Error } {
     quote("/price?token_id=${id.text()}&side=${side.wire()}", "price")?
@@ -35,9 +36,10 @@ pub fn fetch_neg_risk(id: AssetId) -> bool needs { Http } fails { Error } {
 pub fn fetch_last_trade(id: AssetId) -> Option<LastTrade> needs { Http } fails { Error } {
     let doc = document(fetch(.Clob, "/last-trade-price?token_id=${id.text()}")?)?
     let n = doc.root()
-    let side = scalar(field(n, "side")?)?
+    let .Some(side) = optional_string(n, "side")? else { fail .Schema("side") }
+    let value = price(nonempty_string(n, "price")?)?
     if side.is_empty() { return .None }
-    .Some(LastTrade { price: price(required(n, "price")?)?, side: trade_side(side) })
+    .Some(LastTrade { price: value, side: trade_side(side) })
 }
 pub fn resolve_condition(id: AssetId) -> ConditionId needs { Http } fails { Error } {
     let doc = document(fetch(.Clob, "/markets-by-token/${id.text()}")?)?

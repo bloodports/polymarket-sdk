@@ -43,7 +43,8 @@ priv fn quotes(route: Batch, ids: Vec<AssetId>) -> Vec<Quote> needs { BatchHttp 
     while it.next(n) is .Some(pair) {
         let id = asset(pair.key_str())?
         if !ids.contains(id) { fail .Schema("unexpected quote asset") }
-        result.push(Quote { asset_id: id, price: price(scalar(pair.value)?)? })
+        let .Some(value) = pair.value.as_str() else { fail .Schema("quote value") }
+        result.push(Quote { asset_id: id, price: price(value)? })
     }
     result
 }
@@ -55,7 +56,27 @@ pub fn fetch_spreads(ids: Vec<AssetId>) -> Vec<Quote> needs { BatchHttp } fails 
 }
 
 pub struct PriceRequest { pub asset_id: AssetId, pub side: Side }
-pub struct Prices { pub asset_id: AssetId, pub buy: Option<Price>, pub sell: Option<Price> }
+pub struct OtherQuote { pub side: str, pub price: Price }
+pub struct Prices {
+    pub asset_id: AssetId, pub buy: Option<Price>, pub sell: Option<Price>,
+    /// Preserve new sides without interpreting them as bids or asks.
+    pub other: Vec<OtherQuote> = [],
+}
+priv fn price_sides(id: AssetId, n: std.json.DocNode) -> Prices fails { Error } {
+    let result = Prices { asset_id: id.clone(), buy: .None, sell: .None }
+    let it = n.fields()
+    while it.next(n) is .Some(side) {
+        let .Some(raw) = side.value.as_str() else { fail .Schema("side quote") }
+        let value = price(raw)?
+        match side.key_str() {
+            "BUY" => result.buy = .Some(value),
+            "SELL" => result.sell = .Some(value),
+            "" => fail .Schema("price side"),
+            name => result.other.push(OtherQuote { side: name.clone(), price: value }),
+        }
+    }
+    result
+}
 pub fn fetch_prices(requests: Vec<PriceRequest>) -> Vec<Prices> needs { BatchHttp } fails { Error } {
     let rows = requests.map { r => "{\"token_id\":\"${r.asset_id.text()}\",\"side\":\"${r.side.wire()}\"}" }
     let doc = document(batch_request(.Prices, rows)?)?
@@ -69,7 +90,7 @@ pub fn fetch_prices(requests: Vec<PriceRequest>) -> Vec<Prices> needs { BatchHtt
         let found = false
         for request in requests { if request.asset_id == id { found = true } }
         if !found { fail .Schema("unexpected price asset") }
-        result.push(Prices { asset_id: id, buy: maybe_price(pair.value, "BUY")?, sell: maybe_price(pair.value, "SELL")? })
+        result.push(price_sides(id, pair.value)?)
     }
     result
 }
@@ -80,10 +101,10 @@ pub fn fetch_last_trades(ids: Vec<AssetId>) -> Vec<AssetTrade> needs { BatchHttp
     let it = array(n)?
     let result: Vec<AssetTrade> = []
     while it.next(n) is .Some(row) {
-        let id = asset(required(row, "token_id")?)?
+        let id = asset(nonempty_string(row, "token_id")?)?
         if !ids.contains(id) { fail .Schema("unexpected trade asset") }
         result.push(AssetTrade { asset_id: id, trade: LastTrade {
-            price: price(required(row, "price")?)?, side: trade_side(required(row, "side")?),
+            price: price(nonempty_string(row, "price")?)?, side: trade_side(nonempty_string(row, "side")?),
         } })
     }
     result

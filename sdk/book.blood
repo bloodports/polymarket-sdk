@@ -16,31 +16,38 @@ pub struct Book {
 
 priv fn levels(n: std.json.DocNode, key: str) -> Vec<Level> fails { Error } {
     let a = field(n, key)?
-    if a.is_null() { return [] }
     let it = array(a)?
     let result: Vec<Level> = []
     while it.next(a) is .Some(row) {
         result.push(Level {
-            price: price(required(row, "price")?)?,
-            size: amount(required(row, "size")?)?,
+            price: price(nonempty_string(row, "price")?)?,
+            size: amount(nonempty_string(row, "size")?)?,
         })
     }
     result
 }
 priv fn book_node(n: std.json.DocNode) -> Book fails { Error } {
     let last: Option<Price> = .None
-    if optional(n, "last_trade_price")? is .Some(s) && !s.is_empty() { last = .Some(price(s)?) }
+    if optional_string(n, "last_trade_price")? is .Some(s) && !s.is_empty() { last = .Some(price(s)?) }
     let time: Option<u64> = .None
-    if n.get("timestamp") is .Some(v) && !v.is_null() { time = .Some(integer(n, "timestamp")?) }
+    if optional_string(n, "timestamp")? is .Some(v) {
+        if !digits(v) { fail .Schema("timestamp") }
+        time = .Some(integer(n, "timestamp")?)
+    }
+    let raw = if n.get("asset_id").is_some() { nonempty_string(n, "asset_id")? }
+        else { nonempty_string(n, "token_id")? }
+    if optional_string(n, "token_id")? is .Some(old) && raw != old { fail .Schema("conflicting asset") }
+    let tick_size = price(nonempty_string(n, "tick_size")?)?
+    let _ = Tick.from_price(tick_size) catch { _ => fail .Schema("tick_size") }
     let .Some(neg_risk) = flag(n, "neg_risk")? else { fail .Schema("neg_risk") }
     Book {
         market: condition(required(n, "market")?)?,
-        asset_id: asset(required(n, "asset_id")?)?,
+        asset_id: asset(raw)?,
         timestamp_ms: time,
         bids: levels(n, "bids")?,
         asks: levels(n, "asks")?,
-        min_order_size: amount(required(n, "min_order_size")?)?,
-        tick_size: price(required(n, "tick_size")?)?,
+        min_order_size: amount(nonempty_string(n, "min_order_size")?)?,
+        tick_size,
         neg_risk,
         last_trade: last,
         hash: legacy_book_hash(n),
