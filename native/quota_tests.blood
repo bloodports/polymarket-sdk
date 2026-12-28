@@ -175,3 +175,73 @@ test "cancelling an in-flight read closes the socket and releases the body" {
         }
     }
 }
+
+priv layer BrokenResponse: http.Client needs { http.Client } {
+    fn open(req: http.ClientRequest) -> http.OpenedResponse fails { http.ClientError } {
+        fail .Response {
+            method: req.method, url: req.url.clone(), status: 200, headers: http.ClientHeaders.new(),
+            body: std.bytes.of_str("sensitive"), kind: .Malformed { detail: "sensitive" },
+        }
+    }
+    ..
+}
+
+test "native reads distinguish cancellation, invalid targets and transport errors without leaking diagnostics" {
+    let config = http.ClientStubConfig.empty()
+    let env = polymarket.Environment.production()?
+    env.clob = "https://fixture.invalid"
+    let read = polymarket.ReadRequest.Get { api: .Clob, path: "/book" }
+    provide { http.Client.Stub(move config), std.sys.Clock.Test, std.tasks.Tasks.Deterministic } {
+        provide { DataTransport(env) } {
+            let target = http.StubMatch.Url("https://fixture.invalid/book")
+            let cancelled = scope {
+                std.tasks.scope_token().cancel()
+                try polymarket.ReadTransport.attempt(read, .None)
+            }
+            assert cancelled is .Err(.Cancelled) && http.ClientStubCtrl.request_count() == 0
+            let targets: Vec<http.RequestError> = [
+                http.RequestError.InvalidUrl { detail: "sensitive" }, .Insecure,
+                .PrivateAddress { host: "sensitive", addr: "sensitive" },
+            ]
+            for kind in move targets {
+                http.ClientStubCtrl.clear_routes()
+                http.ClientStubCtrl.on_error(.Get, target.clone(), move kind)
+                assert (try polymarket.ReadTransport.attempt(read, .None)) is .Err(.Invalid("HTTP destination"))
+            }
+            http.ClientStubCtrl.clear_routes()
+            http.ClientStubCtrl.on_error(.Get, target.clone(), .InvalidHeader { err: .EmptyName })
+            assert (try polymarket.ReadTransport.attempt(read, .None)) is .Err(.Invalid("HTTP header"))
+            http.ClientStubCtrl.clear_routes()
+            http.ClientStubCtrl.on_error(.Get, target.clone(), .Tls { kind: .HostnameMismatch, detail: "sensitive" })
+            assert (try polymarket.ReadTransport.attempt(read, .None)) is .Err(.Transport("TLS"))
+            http.ClientStubCtrl.clear_routes()
+            http.ClientStubCtrl.on_error(.Get, target.clone(), .Connect { detail: "sensitive" })
+            assert (try polymarket.ReadTransport.attempt(read, .None)) is .Err(.Transport("HTTP request failed"))
+            http.ClientStubCtrl.clear_routes()
+            http.ClientStubCtrl.on_error(.Get, move target, .Cancelled)
+            assert (try polymarket.ReadTransport.attempt(read, .None)) is .Err(.Cancelled)
+            assert http.ClientStubCtrl.request_count() == 7 && http.ClientStubCtrl.open_body_count() == 0
+        }
+        provide { BrokenResponse, DataTransport(env) } {
+            assert (try polymarket.ReadTransport.attempt(read, .None)) is .Err(.Transport("HTTP response failed"))
+        }
+    }
+}
+
+test "an invalid command reply is consumed once even when its body cannot be decoded" {
+    let config = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move config), std.sys.Clock.Test, QuotaListener, MeteredCommands } {
+        let target = http.StubMatch.Url("https://clob.polymarket.com/orders")
+        let headers = http.ClientHeaders.new()
+        headers.append("Poly-RateLimit-Remaining", "-1")?
+        headers.append("Poly-RateLimit-Warning", "true")?
+        http.ClientStubCtrl.add_route(http.StubRoute.ok(.Delete, move target, 200, move headers, [0xffu8]))
+        let command = polymarket.AuthorizedRequest {
+            method: .Delete, target: "/orders", timestamp_s: 1700000000,
+            body: std.Redacted.new(r#"["fixture-id"]"#), auth: fake_authorization()?,
+        }
+        assert (try polymarket.AccountCommands.send(command)) is .Err(.Schema("response encoding"))
+        assert ObservedLimits.count() == 1
+        assert http.ClientStubCtrl.request_count() == 1 && http.ClientStubCtrl.open_body_count() == 0
+    }
+}
