@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import httpx
+from offline_http import mock_http
 from polymarket.auth import BuilderApiKey
 from polymarket.clients.async_public import AsyncPublicClient
 from polymarket.clients.async_secure import AsyncSecureClient
@@ -95,7 +96,7 @@ async def replay(row):
         signatures.append(SIG)
         return SimpleNamespace(signature=SIG)
 
-    async def send(client, request, **kwargs):
+    async def send(request):
         item = requests.pop(0)
         method, path = item["method"], item["path"]
         assert str(request.url) == "https://clob.polymarket.com" + path
@@ -121,7 +122,7 @@ async def replay(row):
     key = None
     if op == "revoke_builder_api_key":
         key = BuilderApiKey(key="builder", secret=CREDS.secret, passphrase="mock")
-    with patch("time.time", return_value=1700000000), patch.object(httpx.AsyncClient, "send", send), \
+    with patch("time.time", return_value=1700000000), mock_http(send), \
             patch("polymarket.clients.async_secure.Account.from_key", return_value=signer):
         s = None
         try:
