@@ -17,6 +17,25 @@ class LookupTests(unittest.TestCase):
     def find(self, term, group=None, effect=None):
         return LOOKUP["select"](self.rows, term, group, effect)
 
+    def test_one_accepts_only_unique_exact_matches(self):
+        one = LOOKUP["require_single"]
+        one(LOOKUP["select"](self.rows, "fetchOrderBook", None, None, strict=True))
+        one(LOOKUP["select"](self.rows, "trading/cancelOrder", None, None, strict=True))
+        with self.assertRaisesRegex(SystemExit, "No exact match"):
+            one(LOOKUP["select"](self.rows, "fetchOrderBo", None, None, strict=True))
+        with self.assertRaises(SystemExit) as failure:
+            one(self.find("cancelOrder"))
+        self.assertIn("trading/cancelOrder", str(failure.exception))
+        self.assertIn("perps-session/cancelOrder", str(failure.exception))
+
+    def test_one_reports_symbol_and_wire_alternatives(self):
+        one = LOOKUP["require_single"]
+        pair = LOOKUP["select_symbols"](self.public, "Error", exact=True)
+        with self.assertRaisesRegex(SystemExit, "polymarket_frames.Error"):
+            one(pair)
+        with self.assertRaisesRegex(SystemExit, "more"):
+            one(LOOKUP["select_values"](self.values, "GatewayKnownErrorCode", exact=True))
+
     def test_exact_names_precede_partial_matches(self):
         for name in ("fetchOrderBook", "get_order_book", "fetch_book", "polymarket.fetch_book"):
             with self.subTest(name=name):

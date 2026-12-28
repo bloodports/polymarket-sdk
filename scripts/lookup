@@ -460,6 +460,24 @@ def describe_value(row):
         print("  " + row["note"])
 
 
+def require_single(matches):
+    """Refuse a missing or ambiguous spelling before printing any payload."""
+    if len(matches) == 1:
+        return
+    if not matches:
+        raise SystemExit("No exact match. Omit --one to search by substring.")
+    choices = []
+    for row in matches[:8]:
+        if "id" in row:
+            choices.append(row["id"])
+        elif "member" in row:
+            choices.append(row["typescript"] + "." + row["member"])
+        else:
+            choices.append(row["name"])
+    more = f" (+{len(matches) - 8} more)" if len(matches) > 8 else ""
+    raise SystemExit(f"{len(matches)} exact matches. Qualify the name with one of " + ", ".join(choices) + more)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("name", nargs="?", help="upstream spelling, Blood symbol, SUITE:ROW, qualified ID or substring")
@@ -469,6 +487,7 @@ def main():
     parser.add_argument("--upstreams", nargs=2, type=Path, metavar=("TS", "PY"),
                         help="with --check, verify paginators against pinned client return types")
     parser.add_argument("--exact", action="store_true", help="disable substring fallback")
+    parser.add_argument("--one", action="store_true", help="require exactly one exact match or exit without output")
     parser.add_argument("--values", action="store_true", help="find wire values, known codes and matching Blood variants")
     parser.add_argument("--symbol", action="store_true", help="search the entire public Blood surface")
     parser.add_argument("--package", choices=("polymarket", "polymarket_native", "polymarket_frames"),
@@ -479,6 +498,10 @@ def main():
     output.add_argument("--json", action="store_true", help="machine-readable array with all matching records")
     output.add_argument("--check", action="store_true", help="resolve the complete catalog and its source locations")
     args = parser.parse_args()
+    if args.one:
+        if not args.name or args.check:
+            parser.error("--one requires a name and cannot be combined with --check")
+        args.exact = True
     if args.upstreams and not args.check:
         parser.error("--upstreams requires --check")
     if args.symbol and args.paginators:
@@ -491,6 +514,8 @@ def main():
         parser.error("--values accepts --exact, --json and a name, code or wire value")
     if args.values and not args.check:
         matches = select_values(list(value_catalog()), args.name, args.exact)
+        if args.one:
+            require_single(matches)
         if args.json:
             print(json.dumps(matches, indent=2))
         elif not matches:
@@ -511,12 +536,14 @@ def main():
         return
     if args.symbol:
         matches = select_symbols(declarations(rows), args.name, args.package, args.kind, args.needs, args.exact)
-        if args.source:
-            matches = with_source(matches)
     else:
         if args.paginators:
             rows = [r for r in rows if r["pagination"]]
         matches = select(rows, args.name, args.group, args.needs, args.exact)
+    if args.one:
+        require_single(matches)
+    if args.source:
+        matches = with_source(matches)
     if args.json:
         print(json.dumps(matches, indent=2))
     elif not matches:
