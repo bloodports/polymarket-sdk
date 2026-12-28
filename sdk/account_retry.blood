@@ -3,7 +3,7 @@ namespace polymarket
 /// The only supported read POST submits a JSON array of order identifiers.
 /// Neither the authorization nor the scores payload should be logged.
 pub enum AccountRead { Get(str), Scores(std.Redacted<str>) }
-pub service AccountReadTransport {
+pub shareable service AccountReadTransport {
     fn attempt(read: AccountRead, timestamp_s: u64, auth: Authorization, builder: Option<BuilderProof>, timeout_ms: Option<u64>) -> ReadReply fails { Error }
 }
 

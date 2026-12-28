@@ -42,6 +42,7 @@ test "wait for settlement handles pending fills timeout all failed and empty fil
         assert (try wait_for_order_fill_settlement(accepted(["fail"])?)) is .Err(.TransactionFailed(_))
         assert (try wait_for_order_fill_settlement(accepted(["slow"])?, 1)) is .Err(.Timeout("slow"))
         assert (try wait_for_order_fill_settlement(accepted([])?, 0)).is_err()
+        assert (try wait_for_order_fill_settlement(accepted(["t"])?, 1000, 0)) is .Err(.Invalid(_))
     }
 }
 test "trade status aliases preserve finality and unknown wire values" (seed: u64) {
@@ -56,4 +57,36 @@ test "trade status aliases preserve finality and unknown wire values" (seed: u64
     assert UserOrderStatus.parse("CANCELED_$seed") == .Canceled(.Some("$seed"))
     assert UserOrderStatus.parse("CANCELED") == .Canceled(.None)
     assert UserOrderStatus.parse("NEW_$seed") == .Unknown("NEW_$seed")
+}
+
+test "settlement snapshots take the final terminal record without reordering earlier fills" {
+    let s = Settlement.start(accepted(["b", "a", "c"])?)
+    s.observe("a", "CONFIRMED", .Some(ZERO_WORD.clone()))?
+    s.observe("b", "CONFIRMED", .Some(ZERO_WORD.clone()))?
+    s.observe("a", "CONFIRMED", .Some(BUILDER_A.clone()))?
+    s.observe("a", "RETRYING", .None)?
+    s.observe("c", "FAILED", .None)?
+    let .Some(ids) = s.result()? else { fail Error.Schema("pending trade") }
+    assert ids.len() == 2 && ids[0] == BUILDER_A && ids[1] == ZERO_WORD
+    s.observe("b", "FAILED", .None)?
+    let .Some(one) = s.result()? else { fail Error.Schema("incomplete") }
+    assert one.len() == 1 && one[0] == BUILDER_A
+    s.observe("a", "FAILED", .None)?
+    assert (try s.result()) is .Err(.TransactionFailed("sample"))
+}
+
+test "settlement reads join the work on a pool and propagate parent cancellation" {
+    provide { SettlementStub, std.sys.Clock.Test, FixtureSigner, std.tasks.PoolTasks } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        let order = accepted(["t", "fail", "t"])?
+        let result = scope {
+            std.tasks.scope_token().cancel()
+            try wait_for_order_fill_settlement(order)
+        }
+        assert result is .Err(.Cancelled)
+        let hashes = wait_for_order_fill_settlement(order, 2000, 2)?
+        assert hashes.len() == 1 && hashes[0] == BUILDER_A
+        let unavailable = accepted(["unavailable"])?
+        assert (try wait_for_order_fill_settlement(unavailable)) is .Err(.Transport(_))
+    }
 }

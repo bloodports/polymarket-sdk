@@ -44,10 +44,10 @@ pub struct Authorization {
     pub passphrase: std.Redacted<str>,
     pub signature: std.Redacted<str>,
 }
-pub service AccountSigner {
+pub shareable service AccountSigner {
     fn authorize(timestamp_s: u64, payload: str) -> Authorization fails { Error }
 }
-pub service AccountHttp {
+pub shareable service AccountHttp {
     fn get(target: str, timestamp_s: u64, auth: Authorization) -> Response fails { Error }
 }
 
