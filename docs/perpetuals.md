@@ -239,8 +239,11 @@ before deciding how to continue. A command in flight is never re-signed on
 a new socket. `Error.SocketClosed(code)` retains the peer status without
 the free-form reason. Read recovery stops on a policy close (1008) and
 preserves the close code if a retry budget expires during a reconnect.
-Review the cause before trying to connect again. The TypeScript session
-schedules reconnects whenever its own close operation has not begun.
+Subsequent `next()` calls can drain previously authenticated events, then
+return `Error.SocketClosed(1008)` without reopening, even when a command
+or heartbeat encountered the close. Review the cause and call
+`session.connect()` explicitly to resume. The TypeScript session schedules
+reconnects whenever its own close operation has not begun.
 
 [Session cases](../fixtures/session_lifecycle.json) use a synthetic transport
 and compare handshake traffic, iterator delivery and teardown. The

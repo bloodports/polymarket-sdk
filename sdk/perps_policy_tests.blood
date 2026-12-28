@@ -1,0 +1,94 @@
+namespace polymarket
+
+test "a perps policy close requires an explicit reconnect before subsequent reads" {
+    let frames: Vec<str> = [
+        AUTH_OK.clone(), SUB_OK.clone(), "policy_close",
+        r#"{"id":3,"data":{"status":"ok"}}"#, r#"{"id":4,"data":{"status":"ok"}}"#,
+        event_frame("balances", 1, FAKE_BALANCE),
+    ]
+    let sent: Vec<str> = [AUTH_SENT.clone(), SUB_SENT.clone(), AUTH_SENT.clone(), SUB_SENT.clone()]
+    provide { PerpsScript(frames, sent), PerpsAccountStub, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.Tasks.Deterministic } {
+        let s = connect_perps(137, synthetic_perps()?)?
+        defer s.close()
+        for _ in 0..3 {
+            assert (try s.next()) is .Err(.SocketClosed(1008))
+            assert !s.connected() && !s.closed()
+            assert SocketStats.sends() == 2 && SocketStats.closes() == 1
+        }
+        s.connect()?
+        assert SocketStats.sends() == 4
+        assert s.next()? is .Some(.Reconnect)
+        assert s.next()? is .Some(.Update(_, .Balance(_)))
+    }
+}
+
+test "a perps policy close during recovery survives the read retry boundary" {
+    let frames: Vec<str> = [AUTH_OK.clone(), SUB_OK.clone(), "eof", "policy_close"]
+    let sent: Vec<str> = [AUTH_SENT.clone(), SUB_SENT.clone(), AUTH_SENT.clone()]
+    provide { PerpsScript(frames, sent), PerpsAccountStub, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.Tasks.Deterministic } {
+        let s = connect_perps(137, synthetic_perps()?)?
+        defer s.close()
+        assert (try s.next()) is .Err(.SocketClosed(1008))
+        assert (try s.next(0)) is .Err(.SocketClosed(1008))
+        assert SocketStats.sends() == 3 && SocketStats.closes() == 2
+    }
+}
+
+test "a perps policy close lets a queued event drain without retrying a command" {
+    let frames: Vec<str> = [
+        AUTH_OK.clone(), SUB_OK.clone(), event_frame("balances", 71, FAKE_BALANCE), "policy_close",
+    ]
+    let sent: Vec<str> = [AUTH_SENT.clone(), SUB_SENT.clone(), "updateMargin"]
+    provide {
+        PerpsScript(frames, sent), PerpsAccountStub, std.sys.Clock.Test, std.sys.Random.Fixed,
+        std.tasks.Tasks.Deterministic, BloodKeccak, ProxySigner,
+    } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        let s = connect_perps(137, synthetic_perps()?)?
+        defer s.close()
+        let op = PerpsOp.update_margin(7, SignedAmount.parse("12")?)
+        assert (try s.execute_command(op, { n => try wire_string(n, "status") })) is .Err(.SocketClosed(1008))
+        assert s.next(0)? is .Some(.Update(info, _)) && info.sequence == 71
+        assert (try s.next()) is .Err(.SocketClosed(1008))
+        assert SocketStats.sends() == 3 && SocketStats.closes() == 1
+    }
+}
+
+// Simulate a transport that reports the close while writing a heartbeat
+// or acquiring a replacement handle. Further opens return a distinct error.
+priv layer PerpsPolicyTransport: SessionSocket, SocketStats {
+    let writes: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    let opened: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    let retired: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn sends() -> u64 { writes.load(.SeqCst) }
+    fn closes() -> u64 { retired.load(.SeqCst) }
+    fn open(channel: Channel) -> u64 fails { Error } {
+        match opened.fetch_add(1, .SeqCst) {
+            0 => 1, 1 => fail .SocketClosed(1008), _ => fail .Transport("unexpected retry"),
+        }
+    }
+    fn close(id: u64) { let _ = retired.fetch_add(1, .SeqCst) }
+    fn send(id: u64, payload: std.Redacted<str>) fails { Error } {
+        if writes.fetch_add(1, .SeqCst) >= 2 { fail .SocketClosed(1008) }
+    }
+    fn receive(id: u64, timeout_ms: u64) -> Option<str> fails { Error } {
+        match writes.load(.SeqCst) {
+            1 => .Some(AUTH_OK.clone()), 2 => .Some(SUB_OK.clone()), _ => fail .Transport("unexpected read"),
+        }
+    }
+}
+test "a perps policy close on a heartbeat stops reads until a successful open" {
+    provide { PerpsPolicyTransport, PerpsAccountStub, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.Tasks.Deterministic } {
+        let s = connect_perps(137, synthetic_perps()?)?
+        defer s.close()
+        std.sys.Clock.TestControl.advance(std.time.seconds(26))
+        assert (try s.next()) is .Err(.SocketClosed(1008))
+        assert !s.connected() && SocketStats.sends() == 3
+        assert (try s.next(0)) is .Err(.SocketClosed(1008))
+        assert (try s.connect()) is .Err(.SocketClosed(1008))
+        assert (try s.next()) is .Err(.SocketClosed(1008))
+        assert (try s.connect()) is .Err(.Transport("unexpected retry"))
+        assert (try s.next()) is .Err(.SocketClosed(1008))
+        assert SocketStats.sends() == 3 && SocketStats.closes() == 1
+    }
+}

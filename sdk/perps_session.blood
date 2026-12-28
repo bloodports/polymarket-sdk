@@ -24,13 +24,15 @@ pub struct PerpsSessionOptions {
     pub builder: PerpsAttribution = .None, pub builder_fills: bool = false,
     pub capacity: u64 = 1024, pub reconnect_attempts: u64 = 5,
 }
+@derive(Copy, Eq)
+priv enum PerpsLifecycle { New, Recoverable, PolicyClosed, Closed }
+
 /// Mutable operations serialize access to one socket. All application data
 /// read while waiting for an acknowledgement stays available to next().
 pub struct PerpsSession {
     priv chain_id: u64, priv auth: PerpsCredentials, priv options: PerpsSessionOptions,
     priv builder: Option<PerpsBuilderTerms> = .None,
-    priv socket: SessionLink, priv ended: bool = false,
-    priv initialized: bool = false,
+    priv socket: SessionLink, priv lifecycle: PerpsLifecycle = .New,
     priv pod: Option<str> = .None,
     priv builder_request: Option<u64> = .None, priv builder_sent: u64 = 0,
     priv counter: u64 = 0, priv ping: u64 = 0, priv received: u64 = 0,
@@ -57,7 +59,7 @@ pub fn PerpsSession.builder_attribution(s: PerpsSession) -> Option<PerpsBuilderT
 /// Invalid acknowledgements for the pending command propagate to its caller.
 pub fn PerpsSession.malformed_messages(s: PerpsSession) -> u64 { s.malformed }
 pub fn PerpsSession.dropped_events(s: PerpsSession) -> u64 { s.dropped }
-pub fn PerpsSession.closed(s: PerpsSession) -> bool { s.ended }
+pub fn PerpsSession.closed(s: PerpsSession) -> bool { s.lifecycle == .Closed }
 /// Local connection state only. A silent or unreachable peer can still
 /// require a heartbeat timeout. closed() indicates final local teardown.
 pub fn PerpsSession.connected(s: PerpsSession) -> bool { s.socket.connected }
@@ -69,12 +71,12 @@ priv fn disconnect_perps(mut s: PerpsSession) needs { SessionSocket } {
 }
 pub fn PerpsSession.close(mut s: PerpsSession) needs { SessionSocket } {
     disconnect_perps(mut s)
-    s.ended = true
+    s.lifecycle = .Closed
     s.queue = std.VecDeque.new<PerpsEvent>()
 }
 priv fn ensure_perps(s: PerpsSession) fails { Error } {
     if std.tasks.scope_cancelled() { fail .Cancelled }
-    if s.ended { fail .Transport("perps session closed") }
+    if s.lifecycle == .Closed { fail .Transport("perps session closed") }
 }
 priv fn perps_id(s: PerpsSession) -> u64 fails { Error } {
     ensure_perps(s)?
@@ -112,6 +114,18 @@ priv fn expire_receipts(mut s: PerpsSession) needs { std.sys.Clock } {
         queue_event(mut s, .BuilderFillsUnavailable)
     }
 }
+// A policy close stops automatic recovery across calls, including when
+// observed during a command or ping. Only a successful connect clears it.
+priv fn policy_close(mut s: PerpsSession) -> Error {
+    if s.lifecycle == .Recoverable { s.lifecycle = .PolicyClosed }
+    .SocketClosed(1008)
+}
+priv fn send_perps_frame(mut s: PerpsSession, id: u64, payload: std.Redacted<str>) needs { SessionSocket } fails { Error } {
+    SessionSocket.send(id, payload) catch {
+        Error.SocketClosed(1008) => fail policy_close(mut s),
+        _ => ?,
+    }
+}
 priv fn perps_receive(mut s: PerpsSession, start: u64, timeout_ms: u64, wake_on_notice: bool = false) -> Option<str> needs { SessionSocket, std.sys.Clock } fails { Error } {
     let id = perps_id(s)?
     errdefer disconnect_perps(mut s)
@@ -123,7 +137,7 @@ priv fn perps_receive(mut s: PerpsSession, start: u64, timeout_ms: u64, wake_on_
         let now = std.sys.Clock.now()
         if now < s.received || now - s.received > 65000000000 { fail .Transport("stale perps socket") }
         if now < s.ping || now - s.ping >= 25000000000 {
-            SessionSocket.send(id, std.Redacted.new(r#"{"id":0,"req":"post","op":{"type":"ping"}}"#))?
+            send_perps_frame(mut s, id, std.Redacted.new(r#"{"id":0,"req":"post","op":{"type":"ping"}}"#))?
             s.ping = now
         }
         let wait = std.num.min(left, 25000 - (now - s.ping) / 1000000)
@@ -132,7 +146,11 @@ priv fn perps_receive(mut s: PerpsSession, start: u64, timeout_ms: u64, wake_on_
             wait = std.num.min(wait, remaining_ms(s.builder_sent, 30000))
             if wait == 0 { continue }
         }
-        if SessionSocket.receive(id, wait)? is .Some(raw) {
+        let packet = SessionSocket.receive(id, wait) catch {
+            Error.SocketClosed(1008) => fail policy_close(mut s),
+            _ => ?,
+        }
+        if packet is .Some(raw) {
             s.received = std.sys.Clock.now()
             expire_receipts(mut s)
             return .Some(raw.clone())
@@ -200,7 +218,7 @@ priv fn exchange_wait(mut s: PerpsSession, request: u64, frame: std.Redacted<str
     let id = perps_id(s)?
     let start = std.sys.Clock.now()
     errdefer disconnect_perps(mut s)
-    SessionSocket.send(id, frame)?
+    send_perps_frame(mut s, id, frame)?
     loop {
         let .Some(raw) = perps_receive(mut s, start, 30000)? else { fail .Timeout("perps command") }
         if perps_frame(mut s, raw, request, predicate, mut matched)? is .Some(data) { return data.clone() }
@@ -216,7 +234,10 @@ priv fn perps_ok(body: str) fails { Error } {
 
 priv fn open_private_socket(mut s: PerpsSession) needs { SessionSocket, std.sys.Clock } fails { Error } {
     ensure_perps(s)?
-    let id = open_session_link(mut s.socket, .Perps)?
+    let id = open_session_link(mut s.socket, .Perps) catch {
+        Error.SocketClosed(1008) => fail policy_close(mut s),
+        _ => ?,
+    }
     // The peer can interleave events with either required acknowledgement.
     // Keep them provisional until the handshake succeeds. In particular a
     // refused login must never evict previously authenticated notifications.
@@ -249,7 +270,7 @@ priv fn open_private_socket(mut s: PerpsSession) needs { SessionSocket, std.sys.
         // The extra channel is optional. Its ack is independent of readiness.
         s.builder_request = .Some(c)
         s.builder_sent = std.sys.Clock.now()
-        SessionSocket.send(id, std.Redacted.new(move msg)) catch {
+        send_perps_frame(mut s, id, std.Redacted.new(move msg)) catch {
             Error.Transport(_) => {
                 // The native transport retires the socket on a failed write.
                 // Preserve optional readiness semantics, but never let a
@@ -259,8 +280,8 @@ priv fn open_private_socket(mut s: PerpsSession) needs { SessionSocket, std.sys.
             }, _ => ?,
         }
     }
-    if s.initialized && s.socket.connected { queue_event(mut s, .Reconnect) }
-    s.initialized = true
+    if s.lifecycle != .New && s.socket.connected { queue_event(mut s, .Reconnect) }
+    s.lifecycle = .Recoverable
     // Manual reopen can have older unread events. Keep the newest capacity
     // entries across both queues and preserve the order within each queue.
     while !previous.is_empty() && s.queue.len() < s.options.capacity {
@@ -295,17 +316,19 @@ priv fn next_private_event(mut s: PerpsSession, timeout_ms: u64) -> Option<Perps
     s.queue.pop_front()
 }
 /// Reconnect only while reading. An in-flight command fails on loss and
-/// cannot be automatically re-signed or replayed by this loop.
+/// cannot be automatically re-signed or replayed by this loop. After a
+/// policy close, drain queued events and require an explicit connect.
 pub fn PerpsSession.next(mut s: PerpsSession, timeout_ms: u64 = 30000) -> Option<PerpsEvent> needs { SessionSocket, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { Error } {
     ensure_perps(s)?
     // Only connect has the PerpsReads capability required to resolve
     // builder attribution. A read must not start a new session on its own.
-    if !s.initialized { fail .Transport("perps session not connected") }
+    if s.lifecycle == .New { fail .Transport("perps session not connected") }
     let attempt: u64 = 0
     scope {
         loop {
             if std.tasks.scope_token().is_cancelled() { fail .Cancelled }
             if !s.socket.connected && s.queue.is_empty() {
+                if s.lifecycle == .PolicyClosed { fail .SocketClosed(1008) }
                 if attempt >= s.options.reconnect_attempts { fail .Transport("perps reconnect limit") }
                 let delay = reconnect_ms(attempt)?
                 std.tasks.sleep(std.time.millis(delay.to_i64())) catch { _ => fail .Cancelled }
