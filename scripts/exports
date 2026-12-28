@@ -37,6 +37,15 @@ for scope, entries in types.items():
     type_count += len(local)
     type_names.update(local)
 print(f"{type_count} public TypeScript type exports | {len(type_names)} spellings across {len(scopes)} entry points")
+runtime = json.loads((ROOT / "fixtures/values.json").read_text())
+declared = json.loads((ROOT / "fixtures/type-values.json").read_text())
+enums = {name for group in types.values() for name in group.get("enum", "").split()}
+if runtime.keys() & declared.keys() or runtime.keys() | declared.keys() != enums:
+    raise SystemExit("Enum declarations must be covered once across the runtime and type-only fixtures")
+constants = {**runtime, **declared}
+if any(not members for members in constants.values()):
+    raise SystemExit("Empty enum in the TypeScript value inventory")
+print(f"{sum(map(len, constants.values()))} constants across {len(enums)} TypeScript enums, {len(declared)} type-only")
 if args.upstream:
     ref = args.upstream.resolve()
     commit = subprocess.check_output(["git", "-C", ref, "rev-parse", "HEAD"], text=True).strip()
@@ -44,7 +53,11 @@ if args.upstream:
         raise SystemExit(f"Wrong TypeScript revision {commit}")
     subprocess.run(["git", "-C", ref, "diff", "--quiet", "HEAD", "--",
                     "packages/client/src", "packages/client/package.json", "packages/client/tsconfig.build.json"], check=True)
-    typed = json.loads(subprocess.check_output(["node", ROOT / "scripts/client-methods.mjs", ref, "--types"]))
+    facets = json.loads(subprocess.check_output(["node", ROOT / "scripts/client-methods.mjs", ref, "--types-and-enums"]))
+    typed = facets["types"]
+    if facets["values"] != constants:
+        delta = sorted(k for k in constants.keys() | facets["values"].keys() if constants.get(k) != facets["values"].get(k))
+        raise SystemExit(f"TypeScript enum members differ from pinned fixtures: {delta}")
     if types != {path: {kind: " ".join(values) for kind, values in groups.items()} for path, groups in typed.items()}:
         raise SystemExit("TypeScript type exports or stability annotations changed. Review docs/typescript-types.json.")
     names = json.loads(subprocess.check_output(["node", ROOT / "scripts/client-methods.mjs", ref, "--exports"]))

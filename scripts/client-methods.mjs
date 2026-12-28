@@ -98,6 +98,7 @@ for (const path of ["clients.ts", "websockets/perps/session.ts", "websockets/rfq
 }
 console.log(JSON.stringify(process.argv[3] === "--exports" ? await packageExports() :
   process.argv[3] === "--types" ? packageTypes() :
+  process.argv[3] === "--types-and-enums" ? packageTypes(true) :
   process.argv[3] === "--paginators" ? [...paginators].sort() : inspect ? contracts : actions))
 
 // esbuild removes type-only star re-exports. The compiler checker alone
@@ -153,7 +154,8 @@ async function packageExports() {
 
 // Include the type facet of enums and classes. Both can also be values.
 // Resolve aliases before determining whether a declaration is @internal.
-function packageTypes() {
+function packageTypes(includeEnumValues = false) {
+  const values = {}
   const manifest = createRequire(resolve(pkg, "package.json"))("./package.json")
   const results = {}
   for (const [name, entry] of Object.entries(manifest.exports)) {
@@ -167,6 +169,22 @@ function packageTypes() {
       if (tags.includes("internal")) continue
       const group = symbol.flags & ts.SymbolFlags.Enum ? "enum" : symbol.flags & ts.SymbolFlags.Class ? "class" :
         symbol.flags & ts.SymbolFlags.Interface ? "interface" : symbol.flags & ts.SymbolFlags.TypeAlias ? "type" : "other"
+      if (includeEnumValues && group === "enum") {
+        const constants = {}
+        for (const decl of symbol.declarations ?? []) {
+          if (!ts.isEnumDeclaration(decl)) continue
+          for (const item of decl.members) {
+            const wire = checker.getConstantValue(item)
+            if (wire === undefined) throw Error("Non-constant enum member " + exported.name + "." + item.name.getText())
+            constants[item.name.text] = wire
+          }
+        }
+        if (!Object.keys(constants).length) throw Error("Missing declaration for " + exported.name)
+        if (values[exported.name] && JSON.stringify(values[exported.name]) !== JSON.stringify(constants)) {
+          throw Error("Different enum definitions for " + exported.name + " across public entry points")
+        }
+        values[exported.name] = constants
+      }
       const members = groups[group] ??= []
       members.push(exported.name)
       for (const tag of ["experimental", "deprecated"]) if (tags.includes(tag)) (groups[tag] ??= []).push(exported.name)
@@ -174,5 +192,5 @@ function packageTypes() {
     for (const names of Object.values(groups)) names.sort()
     results[name] = groups
   }
-  return results
+  return includeEnumValues ? { types: results, values } : results
 }
