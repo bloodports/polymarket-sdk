@@ -102,9 +102,27 @@ priv layer PendingTag(port: u16): polymarket.ReadTransport needs { http.Client, 
     }
 }
 
-priv fn interrupt_request(listener: std.os.Fd, token: std.tasks.CancelToken, partial: bool) -> bool needs { std.sys.Net, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed } {
-    let fd = std.sys.Net.accept(listener)?
-    defer std.sys.Net.close_quiet(move fd)
+priv shareable service ReadProgress {
+    fn has_prefix() -> bool
+    fn arrived()
+}
+// Signal when the first body byte has reached the HTTP reader. Otherwise
+// cancellation could race the loopback send and test only the header path.
+priv layer PrefixState: ReadProgress {
+    let seen: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn has_prefix() -> bool { seen.load(.SeqCst) != 0 }
+    fn arrived() { seen.store(1, .SeqCst) }
+}
+priv layer ObservePrefix: std.sys.Net needs { std.sys.Net, ReadProgress } {
+    fn recv_upto(fd: std.os.Fd, mut into: std.bytes.Bytes, max_bytes: u64) -> u64 fails { std.sys.IoError } {
+        let n = std.sys.Net.recv_upto(fd, mut into, max_bytes)?
+        if n != 0 && (into.to_str() ?? "").ends_with("{") { ReadProgress.arrived() }
+        n
+    }
+    ..
+}
+
+priv fn interrupt_request(fd: std.os.Fd, token: std.tasks.CancelToken, partial: bool) -> bool needs { std.sys.Net, std.tasks.Tasks, ReadProgress } fails { std.sys.IoError, std.Malformed } {
     let bytes = std.bytes.Bytes.new()
     while !bytes.to_str()?.contains("\r\n\r\n") {
         if std.sys.Net.recv(fd, mut bytes)? == 0 { return false }
@@ -112,35 +130,47 @@ priv fn interrupt_request(listener: std.os.Fd, token: std.tasks.CancelToken, par
     if !bytes.to_str()?.starts_with("GET /tags/7 HTTP/1.1\r\n") { return false }
     if partial {
         std.sys.Net.send(fd, "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n{")?
+        let waits: u64 = 0
+        while !ReadProgress.has_prefix() {
+            if waits == 2000 || token.wait_timeout(1000000) { return false }
+            waits += 1
+        }
     }
-    // Withhold the rest of the response. A peer close must come from the client.
-    token.cancel()
-    bytes.clear()
-    std.sys.Net.recv(fd, mut bytes)? == 0
+    true
 }
 
 @timeout(ms: 15000)
 test "cancelling an in-flight read closes the socket and releases the body" {
     let config = http.ClientReactorConfig { allow_http: true, allow_private_ips: true }
     let policy = polymarket.ReadPolicy { retries: 5, timeout_ms: .Some(4000) }
-    provide {
-        std.sys.Host, http.LiteralLookup, std.tasks.PoolTasks, http.Client.Reactor(config),
-        polymarket.ReadDelay.Scoped, polymarket.RateUpdates.Ignore,
-    } {
+    provide { std.sys.Host, http.LiteralLookup, std.tasks.PoolTasks, polymarket.ReadDelay.Scoped, polymarket.RateUpdates.Ignore } {
         for partial in [false, true] {
             let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
             defer std.sys.Net.close_quiet(move listener)
             let port = std.sys.Net.local_port(listener)?
-            provide { PendingTag(port), polymarket.RetryingReads(policy) } {
-                scope {
+            provide { PrefixState, ObservePrefix, http.Client.Reactor(config), PendingTag(port), polymarket.RetryingReads(policy) } {
+                let (ok, peer) = scope {
                     let token: std.tasks.CancelToken = std.tasks.scope_token()
                     let request = fork { (try polymarket.fetch_tag(.Id(7))) is .Err(.Cancelled) }
-                    let closed = interrupt_request(listener, token, partial) ?? false
+                    let fd = std.sys.Net.accept(listener) catch {
+                        err => {
+                            token.cancel()
+                            let _ = std.tasks.Task.join_ok(move request)
+                            fail err
+                        },
+                    }
+                    let pending = interrupt_request(fd, token, partial) ?? false
+                    token.cancel()
                     let cancelled: bool = std.tasks.Task.join_ok(move request)
-                    assert cancelled && closed
+                    (pending && cancelled, move fd)
                 }
+                defer std.sys.Net.close_quiet(move peer)
+                assert ok
                 assert http.ClientReactorCtrl.open_body_count() == 0
                 assert !std.tasks.scope_cancelled()
+                // The caller can still perform I/O after the cancelled scope exits.
+                let bytes = std.bytes.Bytes.new()
+                assert std.sys.Net.recv(peer, mut bytes)? == 0
             }
         }
     }
