@@ -1,18 +1,21 @@
 namespace discover.negative_risk
 
-priv fn prepared(tx: polymarket.Transaction) -> str fails { polymarket.Error } {
+priv fn prepared(tx: polymarket.Transaction, expected: Option<str>) -> str fails { polymarket.Error } {
     if tx.calls.len() != 1 || tx.chain_id != 137 || tx.wallet.kind != .Eoa { fail .Schema("prepared EOA call") }
+    if expected is .Some(label) {
+        if tx.metadata != label { fail .Schema("prepared metadata") }
+    }
     discover.execution.describe("prepare", tx.calls[0])
 }
 priv fn act(c: polymarket.Contracts, w: polymarket.Wallet, op: str, p: std.json.DocNode) -> str needs { polymarket.WalletExecution, polymarket.EthereumHash } fails { polymarket.Error } {
     let q = polymarket.NegativeRiskOperation {
         condition: polymarket.ConditionId.parse(discover.replay.read(p, "conditionId")?)?,
-        amount: discover.execution.units(p, "amount")?,
+        amount: discover.execution.units(p, "amount")?, metadata: discover.execution.metadata(p)?,
     }
     let h = match op {
-        "prepareConvert" => return prepared(polymarket.prepare_convert(c, w, q)?)?,
-        "prepareHorizontalSplit" => return prepared(polymarket.prepare_horizontal_split(c, w, q)?)?,
-        "prepareHorizontalMerge" => return prepared(polymarket.prepare_horizontal_merge(c, w, q)?)?,
+        "prepareConvert" => return prepared(polymarket.prepare_convert(c, w, q)?, q.metadata)?,
+        "prepareHorizontalSplit" => return prepared(polymarket.prepare_horizontal_split(c, w, q)?, q.metadata)?,
+        "prepareHorizontalMerge" => return prepared(polymarket.prepare_horizontal_merge(c, w, q)?, q.metadata)?,
         "convert" => polymarket.convert(c, w, q)?,
         "horizontalSplit" => polymarket.horizontal_split(c, w, q)?,
         "horizontalMerge" => polymarket.horizontal_merge(c, w, q)?,
@@ -23,7 +26,8 @@ priv fn act(c: polymarket.Contracts, w: polymarket.Wallet, op: str, p: std.json.
 }
 priv fn run_case(row: std.json.DocNode, op: str) -> str fails { polymarket.Error } {
     let p = discover.replay.need(row.get("params"))?
-    provide { discover.execution.Inspect(.None), polymarket.BloodKeccak } {
+    let label = discover.execution.metadata(p)?
+    provide { discover.execution.Inspect(label), polymarket.BloodKeccak } {
         let c = polymarket.Contracts.polygon()?
         let w = discover.execution.account()?
         let summary = match try act(c, w, op, p) {
