@@ -32,7 +32,7 @@ pub struct PerpsSession {
     priv socket: Option<u64> = .None, priv ended: bool = false,
     priv builder_request: Option<u64> = .None, priv counter: u64 = 0, priv ping: u64 = 0, priv received: u64 = 0,
     priv queue: Vec<PerpsEvent> = [], priv sequences: Vec<ChannelSequence> = [],
-    priv dropped: u64 = 0,
+    priv dropped: u64 = 0, priv malformed: u64 = 0,
 }
 pub fn PerpsSession.new(chain_id: u64, credentials: PerpsCredentials, options: PerpsSessionOptions = PerpsSessionOptions {}) -> PerpsSession fails { Error } {
     if chain_id == 0 || options.capacity == 0 || credentials.secret.expose().is_empty() { fail .Invalid("perps session options") }
@@ -47,6 +47,9 @@ pub fn PerpsSession.new(chain_id: u64, credentials: PerpsCredentials, options: P
 }
 pub fn PerpsSession.credentials(s: PerpsSession) -> PerpsCredentials { s.auth.clone() }
 pub fn PerpsSession.builder_attribution(s: PerpsSession) -> Option<PerpsBuilderTerms> { s.builder.clone() }
+/// Invalid unsolicited messages are counted separately from queue evictions.
+/// Invalid acknowledgements for the pending command propagate to its caller.
+pub fn PerpsSession.malformed_messages(s: PerpsSession) -> u64 { s.malformed }
 pub fn PerpsSession.dropped_events(s: PerpsSession) -> u64 { s.dropped }
 pub fn PerpsSession.closed(s: PerpsSession) -> bool { s.ended }
 priv fn disconnect_perps(mut s: PerpsSession) needs { SessionSocket } {
@@ -81,13 +84,18 @@ priv fn queue_event(mut s: PerpsSession, move event: PerpsEvent) fails { Error }
     }
     s.queue.push(move event)
 }
-priv fn observe_perps(mut s: PerpsSession, event: PerpsEvent) fails { Error } {
-    if event is .Update(info, update) {
+priv fn deliver_private(mut s: PerpsSession, event: PerpsEvent, predicate: PerpsEvent -> bool, mut matched: Option<PerpsEvent>) fails { Error } {
+    if matched.is_none() && predicate(event) { matched = .Some(event.clone()) }
+    queue_event(mut s, event.clone())?
+}
+priv fn observe_perps(mut s: PerpsSession, event: PerpsEvent, predicate: PerpsEvent -> bool, mut matched: Option<PerpsEvent>) fails { Error } {
+    if event is .Update(info, _) {
         if sequence_gap(mut s.sequences, info.channel, info.sequence) is .Some(prev) {
-            queue_event(mut s, .SequenceGap { channel: info.channel.clone(), previous: prev, current: info.sequence })?
+            let gap = PerpsEvent.SequenceGap { channel: info.channel.clone(), previous: prev, current: info.sequence }
+            deliver_private(mut s, gap, predicate, mut matched)?
         }
     }
-    queue_event(mut s, event.clone())?
+    deliver_private(mut s, event, predicate, mut matched)?
 }
 priv fn perps_receive(mut s: PerpsSession, start: u64, timeout_ms: u64) -> Option<str> needs { SessionSocket, std.sys.Clock } fails { Error } {
     let id = perps_id(s)?
@@ -109,10 +117,12 @@ priv fn perps_receive(mut s: PerpsSession, start: u64, timeout_ms: u64) -> Optio
         left = std.num.min(left - wait, remaining_ms(start, timeout_ms))
     }
 }
-priv fn perps_frame(mut s: PerpsSession, raw: str, expected: u64, predicate: PerpsEvent -> bool, mut matched: Option<PerpsEvent>) -> Option<str> fails { Error } {
-    let doc = document(raw)?
-    let n = doc.root()
-    if optional_uint(n, "id")? is .Some(id) {
+priv fn private_message(mut s: PerpsSession, n: std.json.DocNode, expected: u64, predicate: PerpsEvent -> bool, mut matched: Option<PerpsEvent>) -> Option<str> fails { Error } {
+    if n.get("id") is .Some(raw_id) {
+        let .Some(id) = raw_id.as_u64() else {
+            s.malformed += 1
+            return .None
+        }
         if s.builder_request == .Some(id) {
             s.builder_request = .None
             let .Some(reply) = n.get("data") else {
@@ -125,17 +135,42 @@ priv fn perps_frame(mut s: PerpsSession, raw: str, expected: u64, predicate: Per
         }
         if expected == 0 || id != expected { return .None }
         let .Some(payload) = n.get("data") else {
-            if optional(n, "status")? == .Some("err") { fail perps_rejection(optional(n, "error")? ?? "") }
+            if wire_optional_string(n, "status")? == .Some("err") {
+                let message = std.bytes.to_str(n.raw_bytes()) catch { _ => fail .Schema("command JSON") }
+                return .Some(message)
+            }
             fail .Schema("perps command response")
         }
         let json = std.bytes.to_str(payload.raw_bytes()) catch { _ => fail .Schema("command JSON") }
         return .Some(json)
     }
-    if PerpsEvent.decode(raw)? is .Some(event) {
-        if matched.is_none() && predicate(event) { matched = .Some(event.clone()) }
-        observe_perps(mut s, event)?
+    match try private_event(n) {
+        .Ok(.Some(event)) => observe_perps(mut s, event, predicate, mut matched)?,
+        .Ok(.None) => (),
+        .Err(_) => { s.malformed += 1 },
     }
     .None
+}
+
+// An envelope may contain an array of independent messages. Consume the
+// complete batch, including events after the acknowledgement. A response
+// payload can itself be an array of order results and must stay intact.
+priv fn perps_frame(mut s: PerpsSession, raw: str, expected: u64, predicate: PerpsEvent -> bool, mut matched: Option<PerpsEvent>) -> Option<str> fails { Error } {
+    let .Ok(doc) = try document(raw) else {
+        s.malformed += 1
+        return .None
+    }
+    let n = doc.root()
+    if !n.is_array() { return private_message(mut s, n, expected, predicate, mut matched)? }
+    let reply: Option<str> = .None
+    let entries = n.elems()
+    while entries.next(n) is .Some(item) {
+        let pending: u64 = if reply.is_some() { 0 } else { expected }
+        if private_message(mut s, item, pending, predicate, mut matched)? is .Some(value) {
+            reply = .Some(value.clone())
+        }
+    }
+    reply
 }
 priv fn exchange_wait(mut s: PerpsSession, request: u64, frame: std.Redacted<str>, predicate: PerpsEvent -> bool, mut matched: Option<PerpsEvent>) -> str needs { SessionSocket, std.sys.Clock } fails { Error } {
     let id = perps_id(s)?

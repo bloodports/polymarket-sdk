@@ -89,14 +89,58 @@ test "perps session bounds its queue and authenticates a fresh socket after EOF"
     }
 }
 test "perps session rejects malformed or refused authentication and cleans up" {
-    for msg in [r#"{"id":1,"data":{"status":"err","error":"redact me"}}"#, "timeout", "malformed"] {
+    for msg in [r#"{"id":1,"data":{"status":"err","error":"redact me"}}"#, "timeout", r#"{"id":1,"data":{"status":"future"}}"#] {
         provide { PerpsScript([msg.clone()], [AUTH_SENT.clone()]), PerpsAccountStub, std.sys.Clock.Test } {
             let opened = try connect_perps(137, synthetic_perps()?)
             if msg == "timeout" { assert opened is .Err(.Timeout(_)) }
-            else if msg == "malformed" { assert opened is .Err(.Schema(_)) }
+            else if msg.contains("future") { assert opened is .Err(.Schema(_)) }
             else { assert opened is .Err(.PerpsRejected(.Other)) }
             assert SocketStats.closes() == 1
         }
     }
     assert (try PerpsSession.new(137, synthetic_perps()?, capacity: 0)) is .Err(.Invalid(_))
+}
+
+test "perps command wait skips malformed events without dropping the acknowledgement" {
+    let first = event_frame("balances", 1, FAKE_BALANCE)
+    let bad = event_frame("balances", 2, "{}")
+    let last = event_frame("balances", 3, FAKE_BALANCE)
+    let reply = r#"{"id":3,"data":{"status":"ok"}}"#
+    let batch = "[$first,$bad,$reply,$last]"
+    let inputs: Vec<str> = [
+        "bad JSON", AUTH_OK.clone(), SUB_OK.clone(),
+        r#"{"id":"3","data":{"status":"err","error":"spoof"}}"#, batch,
+    ]
+    let sent: Vec<str> = [AUTH_SENT.clone(), SUB_SENT.clone(), "updateMargin"]
+    provide { PerpsScript(inputs, sent), PerpsAccountStub, std.sys.Clock.Test, std.sys.Random.Fixed, BloodKeccak, ProxySigner, std.tasks.Tasks.Deterministic } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        let s = connect_perps(137, synthetic_perps()?)?
+        defer s.close()
+        let op = PerpsOp.update_margin(7, SignedAmount.parse("12")?)
+        let pair = s.execute_command_with_event(op, { n => try wire_string(n, "status") }, { e => e is .SequenceGap { .. } })?
+        assert pair.response == "ok" && pair.event.resync_reason() == .Some("sequence_gap")
+        assert s.malformed_messages() == 3 && s.dropped_events() == 0
+        assert s.next()? is .Some(.Update(a, _)) && a.sequence == 1
+        assert s.next()? is .Some(.SequenceGap { channel: "balances", previous: 1, current: 3 })
+        assert s.next()? is .Some(.Update(b, _)) && b.sequence == 3
+        assert s.next(1)?.is_none() && SocketStats.sends() == 3
+    }
+}
+
+test "perps session preserves a command array and ignores stale responses inside a batch" {
+    let batch = r#"[{"id":0,"data":{"status":"ok"}},{"id":40,"data":null},{"id":3,"data":[{"status":"ok","oid":89},{"status":"err","error":"denied"}]},{"id":3,"data":false}]"#
+    let refused = r#"{"id":4,"status":"err","error":"refused"}"#
+    let inputs: Vec<str> = [AUTH_OK.clone(), SUB_OK.clone(), batch, refused, r#"{"id":5,"data":{"status":"ok"}}"#]
+    let sent: Vec<str> = [AUTH_SENT.clone(), SUB_SENT.clone(), "createOrders", "updateMargin", "updateMargin"]
+    provide { PerpsScript(inputs, sent), PerpsAccountStub, std.sys.Clock.Test, std.sys.Random.Fixed, BloodKeccak, ProxySigner } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        let s = connect_perps(137, synthetic_perps()?)?
+        defer s.close()
+        let acks = s.post_orders([perps_input()?, perps_input()?])?
+        assert acks.len() == 2 && acks[0].order_id == .Some(89) && acks[1].error == .Some("denied")
+        let op = PerpsOp.update_margin(7, SignedAmount.parse("12")?)
+        assert (try s.execute_command(op, { n => try wire_string(n, "status") })) is .Err(.PerpsRejected(.Other))
+        assert s.execute_command(op, { n => try wire_string(n, "status") })? == "ok"
+        assert SocketStats.closes() == 0 && s.malformed_messages() == 0
+    }
 }
