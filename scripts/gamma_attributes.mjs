@@ -16,3 +16,22 @@ for (const [name, field, size] of [['Market', 'markets', 158], ['Event', 'events
   }
   console.log(JSON.stringify({ operation: name + 'Extra', value }))
 }
+
+// Keep the unfiltered market list independent of the normalized one.
+const data = JSON.parse(readFileSync('fixtures/gamma_raw.json', 'utf8'))
+for (const input of data.markets) {
+  const m = gamma.GammaMarketSchema.parse(input)
+  const value = {
+    id: m.id,
+    condition_id: m.conditionId,
+    labels: m.outcomes,
+    prices: m.outcomePrices,
+    token_ids: m.clobTokenIds,
+    position_ids: m.positionIds,
+  }
+  console.log(JSON.stringify({ operation: 'GammaMarket', value }))
+}
+const page = gamma.ListMarketsKeysetResponseSchema.parse(data)
+console.log(JSON.stringify({ operation: 'GammaPage', value: {
+  ids: page.items.map(m => m.id), next: page.nextCursor,
+} }))

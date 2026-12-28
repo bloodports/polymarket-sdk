@@ -11,6 +11,16 @@ priv fn gamma_attributes() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.I
     let event = polymarket.parse_events(raw)?
     std.sys.Stdio.write_out("{\"operation\":\"MarketExtra\",\"value\":${encode_MarketExtra(market.items[0].extra)}}\n")?
     std.sys.Stdio.write_out("{\"operation\":\"EventExtra\",\"value\":${encode_EventExtra(event.items[0].extra)}}\n")?
+    let body = std.sys.Fs.read_text("fixtures/gamma_raw.json")?
+    let rows = polymarket.parse_gamma_markets(body)?
+    for item in rows.items {
+        std.sys.Stdio.write_out("{\"operation\":\"GammaMarket\",\"value\":${encode_GammaMarket(item)}}\n")?
+    }
+    let binary = polymarket.parse_markets(body)?
+    let ids: Vec<str> = []
+    for item in binary.items { ids.push(item.id.clone()) }
+    let cursor = std.json.encode(discover.replay.need(rows.next)?)
+    std.sys.Stdio.write_out("{\"operation\":\"GammaPage\",\"value\":{\"ids\":${std.json.encode(ids)},\"next\":$cursor}}\n")?
 }
 '''
 
@@ -47,7 +57,26 @@ def project(root, key, tools, aliases, models):
     return tools["resolve"](models, {**aliases, **rules}, set(), root, key)
 
 
+def snapshots(samples):
+    results = {}
+    kinds = ("GammaMarket", "GammaPage")
+    for lang in ("ts", "blood"):
+        if lang not in samples:
+            continue
+        rows = [r for r in samples[lang] if r["operation"] in kinds]
+        samples[lang] = [r for r in samples[lang] if r["operation"] not in kinds]
+        if [r["operation"] for r in rows] != ["GammaMarket"] * 5 + ["GammaPage"]:
+            raise SystemExit("Missing Gamma snapshot or normalized page: " + lang)
+        results[lang] = rows
+    if "ts" in results and results["ts"] != results["blood"]:
+        for remote, local in zip(results["ts"], results["blood"], strict=True):
+            if remote != local:
+                raise SystemExit(f"Raw market mismatch\nBlood: {local}\nTypeScript: {remote}")
+    print("5 unfiltered Gamma snapshots and normalized page selection")
+
+
 def compare(work, folder, samples, tools, aliases, models, read, canonical, empty, number):
+    snapshots(samples)
     fixture = json.loads((work / "fixtures/gamma_attributes.json").read_text())
     lines = {"blood": [], "ts": []}
     models_seen = set()

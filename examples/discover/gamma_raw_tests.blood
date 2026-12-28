@@ -90,3 +90,36 @@ test "raw Gamma detail requests share paths and API errors with normalized reads
         assert (try invalid.fetch_raw()) is .Err(.Invalid(_))
     }
 }
+
+test "raw Gamma outcome selection agrees with the binary projection across keyset pages" (seed: u64) {
+    let count = seed % 9
+    let labels: Vec<str> = []
+    for i in 0..count { labels.push("outcome-$i") }
+    let json = std.json.encode(labels)
+    let wire = if (seed / 9) % 2 == 0 { json.clone() } else { std.json.encode(json) }
+    let body = "{\"markets\":[{\"id\":\"$seed\",\"outcomes\":$wire,\"extra\":$seed}],\"next_cursor\":\"p+$seed/\"}"
+    let raw = polymarket.parse_gamma_markets(body)?
+    let page = polymarket.parse_markets(body)?
+    assert page.next == raw.next && raw.next == .Some("p+$seed/")
+    let row = raw.items[0]
+    assert row.labels == labels && row.field_json("extra")? == .Some("$seed")
+    if count == 2 {
+        let binary = discover.replay.need(row.market()?)?
+        assert page.items.len() == 1 && binary.id == page.items[0].id
+        assert binary.yes.label == labels[0] && binary.no.label == labels[1]
+    } else {
+        assert page.items.is_empty() && row.market()?.is_none()
+    }
+}
+test "raw Gamma differential fixture retains the full page even before upstream setup" {
+    provide { std.sys.Host } {
+        let body = std.sys.Fs.read_text("fixtures/gamma_raw.json")?
+        let rows = polymarket.parse_gamma_markets(body)?
+        let pairs = polymarket.parse_markets(body)?
+        assert rows.next == pairs.next && rows.next == .Some("k+0/==")
+        assert rows.items.len() == 5 && pairs.items.len() == 2
+        assert rows.items[1].labels.len() == 3 && rows.items[1].prices[0].text() == "0.200"
+        assert rows.items[2].prices[0].text() == "0.00000000000000001"
+        assert pairs.items[0].id == "pair" && pairs.items[1].id == "other"
+    }
+}
