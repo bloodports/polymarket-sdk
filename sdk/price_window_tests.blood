@@ -96,3 +96,61 @@ test "price history preserves snapshot order and filters all duplicates on repla
     assert h.current().is_none()
     expect_sample_window(saved, first, start)?
 }
+
+priv fn expect_window_at(actual: Option<PriceEvent>, step: u64, last: u64, repeated: u64) fails { Error } {
+    let head = window_sample_event(.CryptoTwap, last * 2 + if last == repeated { 1 } else { 0 }, last * step, "spot")?
+    let rows: Vec<PricePoint> = []
+    for i in (last - 119)..(last + 1) {
+        rows.push(window_sample_point(i * step, i * 2 + if i == repeated { 1 } else { 0 })?)
+    }
+    expect_sample_window(actual, head, rows)?
+}
+
+test "price history survives repeated expiry and independent replay across a reset" (seed: u64) {
+    // Exactly 120 observations fit. Vary the origin and which point gets replaced.
+    let base = seed % 1000000
+    let repeated = base + 125 + (seed / 17) % 25
+    let h = PriceHistory.new()
+    for i in base..(base + 151) {
+        h.apply(window_sample_event(.CryptoTwap, i * 2, i * 1000, "spot")?)?
+        if i == repeated {
+            h.apply(window_sample_event(.CryptoTwap, i * 2 + 1, i * 1000, "spot")?)?
+            expect_window_at(h.current(), 1000, i, repeated)?
+        }
+    }
+    let snapshot = h.current()
+    let copy = h.clone()
+    for i in (base + 151)..(base + 505) {
+        h.apply(window_sample_event(.CryptoTwap, i * 2, i * 1000, "spot")?)?
+        if (i - base) % 120 == 119 || (i - base) % 120 == 0 || i == repeated + 120 {
+            expect_window_at(h.current(), 1000, i, repeated)?
+        }
+    }
+    expect_window_at(h.current(), 1000, base + 504, repeated)?
+    h.reset()
+    assert h.current().is_none()
+    expect_window_at(snapshot, 1000, base + 150, repeated)?
+    expect_window_at(copy.current(), 1000, base + 150, repeated)?
+}
+
+test "price history keeps an unordered prefix until each expired point is removed" {
+    let h = PriceHistory.new()
+    let first = window_sample_event(.Equity, 1, 0, "closing")?
+    first.data = .Snapshot([window_sample_point(7, 70)?, window_sample_point(1, 10)?, window_sample_point(3, 30)?])
+    h.apply(first)?
+    for i in 8..10 { h.apply(window_sample_event(.Equity, i, i, "closing")?)? }
+    expect_sample_window(h.current(), window_sample_event(.Equity, 9, 9, "closing")?, [
+        window_sample_point(7, 70)?, window_sample_point(1, 10)?, window_sample_point(3, 30)?,
+        window_sample_point(8, 8)?, window_sample_point(9, 9)?,
+    ])?
+    let trim = window_sample_event(.Equity, 10, 120003, "closing")?
+    h.apply(trim)?
+    expect_sample_window(h.current(), trim, [
+        window_sample_point(7, 70)?, window_sample_point(8, 8)?, window_sample_point(9, 9)?, window_sample_point(120003, 10)?,
+    ])?
+    let ordered = window_sample_event(.Equity, 11, 120008, "closing")?
+    h.apply(ordered)?
+    expect_sample_window(h.current(), ordered, [
+        window_sample_point(9, 9)?, window_sample_point(120003, 10)?, window_sample_point(120008, 11)?,
+    ])?
+}

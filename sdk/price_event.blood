@@ -64,41 +64,102 @@ pub fn PriceGroup.matches(g: PriceGroup, event: PriceEvent) -> bool {
     for k in g.keys { if accepts_price(k, event) { return true } }
     false
 }
+// Store only the envelope here. PriceEvent.data must own a complete vector
+// on replay, but a live tick need not make a copy of the previous window.
+priv struct PriceHeader {
+    channel: PriceChannel, sequence: u64, timestamp_ms: u64, dropped: Option<u64>,
+    symbol: str, source: str, market_status: Option<EquityStatus>, window_seconds: Option<u64>,
+}
+
 /// Cache the most recent 120 seconds for listeners that join an existing
 /// subscription. Discard history on source change. An out-of-order equity
 /// market status may be newer than the accompanying closing price.
-pub struct PriceHistory { priv snapshot: Option<PriceEvent> = .None }
+pub struct PriceHistory {
+    priv header: Option<PriceHeader> = .None,
+    priv points: Vec<PricePoint> = [], priv start: u64 = 0,
+    priv ordered: bool = true,
+}
 pub fn PriceHistory.new() -> PriceHistory { PriceHistory {} }
-pub fn PriceHistory.current(h: PriceHistory) -> Option<PriceEvent> { h.snapshot.clone() }
-pub fn PriceHistory.reset(mut h: PriceHistory) { h.snapshot = .None }
-pub fn PriceHistory.apply(mut h: PriceHistory, event: PriceEvent) fails { Error } {
-    if h.snapshot is .Some(previous) {
-        if event.channel != previous.channel || std.text.lower(event.symbol) != std.text.lower(previous.symbol) { fail .Invalid("price history key") }
+/// Materialize an independent snapshot only when a reader asks for one.
+pub fn PriceHistory.current(h: PriceHistory) -> Option<PriceEvent> {
+    let .Some(head) = h.header else { return .None }
+    let rows = if h.start == 0 { h.points.clone() } else { h.points.slice(h.start, h.points.len()) }
+    .Some(PriceEvent {
+        channel: head.channel, sequence: head.sequence, timestamp_ms: head.timestamp_ms, dropped: head.dropped,
+        symbol: head.symbol.clone(), source: head.source.clone(), market_status: head.market_status.clone(),
+        window_seconds: head.window_seconds, data: .Snapshot(rows),
+    })
+}
+pub fn PriceHistory.reset(mut h: PriceHistory) {
+    h.header = .None
+    h.points = []
+    h.start = 0
+    h.ordered = true
+}
+
+priv const PRICE_WINDOW_MS: u64 = 120000
+
+priv fn samples_ordered(points: Vec<PricePoint>) -> bool {
+    for i in 1..points.len() {
+        if points[i].timestamp_ms < points[i - 1].timestamp_ms { return false }
     }
-    let .Update { point, .. } = event.data else {
-        h.snapshot = .Some(event.clone())
+    true
+}
+
+priv fn trim_samples(mut h: PriceHistory, time: u64) {
+    // A server snapshot need not be sorted. Keep its wire order and
+    // filter every point until the retained subsequence becomes ordered.
+    if !h.ordered {
+        h.points.retain(|p: PricePoint| -> bool {
+            p.timestamp_ms < time && time - p.timestamp_ms < PRICE_WINDOW_MS
+        })
+        h.ordered = samples_ordered(h.points)
         return
     }
-    let points: Vec<PricePoint> = []
-    if h.snapshot is .Some(previous) {
-        if previous.source == event.source && previous.data is .Snapshot(data) {
-            if !data.is_empty() && data[data.len() - 1].timestamp_ms > point.timestamp_ms {
-                if event.channel == .Equity && event.market_status.is_some() {
-                    let updated = previous.clone()
+    // The stale-tick check established that every timestamp is <= time.
+    while h.start < h.points.len() && time - h.points[h.start].timestamp_ms >= PRICE_WINDOW_MS { h.start += 1 }
+    let end = h.points.len()
+    while end > h.start && h.points[end - 1].timestamp_ms == time { end -= 1 }
+    if end < h.points.len() { h.points.truncate(end) }
+    // Compact only after at least as many points have expired as remain.
+    // This bounds retained points and amortizes moving the live suffix.
+    if h.start > 0 && h.start >= end - h.start {
+        h.points.drop_front(h.start)
+        h.start = 0
+    }
+}
+
+pub fn PriceHistory.apply(mut h: PriceHistory, event: PriceEvent) fails { Error } {
+    if h.header is .Some(prev) {
+        if event.channel != prev.channel || (event.symbol != prev.symbol && std.text.lower(event.symbol) != std.text.lower(prev.symbol)) {
+            fail .Invalid("price history key")
+        }
+        if prev.source != event.source { h.reset() }
+    }
+    match event.data {
+        .Snapshot(data) => {
+            h.ordered = samples_ordered(data)
+            h.points = data.clone()
+            h.start = 0
+        },
+        .Update { point, .. } => {
+            if h.points.len() > h.start && h.points[h.points.len() - 1].timestamp_ms > point.timestamp_ms {
+                if event.channel == .Equity && event.market_status.is_some() && h.header is .Some(prev) {
+                    let updated = prev.clone()
                     updated.market_status = event.market_status.clone()
-                    h.snapshot = .Some(updated)
+                    h.header = .Some(updated)
                 }
                 return
             }
-            for p in data {
-                if p.timestamp_ms < point.timestamp_ms && point.timestamp_ms - p.timestamp_ms < 120000 { points.push(p.clone()) }
-            }
-        }
+            trim_samples(mut h, point.timestamp_ms)
+            h.points.push(point.clone())
+        },
     }
-    points.push(point.clone())
-    let snapshot = event.clone()
-    snapshot.data = .Snapshot(points)
-    h.snapshot = .Some(snapshot)
+    h.header = .Some(PriceHeader {
+        channel: event.channel, sequence: event.sequence, timestamp_ms: event.timestamp_ms, dropped: event.dropped,
+        symbol: event.symbol.clone(), source: event.source.clone(), market_status: event.market_status.clone(),
+        window_seconds: event.window_seconds,
+    })
 }
 
 pub struct PriceConfirmation { pub channel: PriceChannel, pub symbol: str, pub provider: Option<str> }

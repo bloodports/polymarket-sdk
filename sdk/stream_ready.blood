@@ -175,6 +175,17 @@ priv fn align_prices(mut current: ActiveStream, active: Vec<PriceKey>) -> bool {
     }
     true
 }
+// A late join may share a socket with dozens of unrelated symbols.
+// Check the key and selector before copying an entire history window.
+priv fn wants_snapshot(interest: Interest, active: PriceKey) -> bool {
+    let .Prices(keys) = interest else { return false }
+    for key in keys {
+        if key.channel == active.channel && key.symbol == active.symbol && (key.events == .All || key.events == .Snapshots) {
+            return true
+        }
+    }
+    false
+}
 priv fn price_replays(current: ActiveStream, before: u64, owners: Vec<Audience>) -> Vec<PriceDelivery> {
     let replay: Vec<PriceDelivery> = []
     if before >= current.through || current.prices.is_empty() { return replay }
@@ -188,11 +199,13 @@ priv fn price_replays(current: ActiveStream, before: u64, owners: Vec<Audience>)
                         replay.push(PriceDelivery { watch: owner.watch, topic: listener.index, event })
                     }
                 }
-                if price.history.snapshot is .Some(snapshot) {
-                    let event = RealtimeEvent.Price(snapshot.clone())
-                    if accepts_event(listener.interest, event) {
-                        replay.push(PriceDelivery { watch: owner.watch, topic: listener.index, event })
-                    }
+                if !wants_snapshot(listener.interest, price.key) { continue }
+                let saved = price.history.current()
+                match move saved {
+                    .Some(snapshot) => replay.push(PriceDelivery {
+                        watch: owner.watch, topic: listener.index, event: .Price(move snapshot),
+                    }),
+                    .None => {},
                 }
             }
         }

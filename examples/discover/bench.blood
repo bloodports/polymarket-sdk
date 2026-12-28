@@ -613,8 +613,13 @@ priv fn rolling_history(mut b: std.perf.Bencher, step: u64) -> u64 {
 pub fn bench_polybolt_rolling_1(mut b: std.perf.Bencher) -> u64 { rolling_history(mut b, 120000) }
 pub fn bench_polybolt_rolling_120(mut b: std.perf.Bencher) -> u64 { rolling_history(mut b, 1000) }
 pub fn bench_polybolt_rolling_1200(mut b: std.perf.Bencher) -> u64 { rolling_history(mut b, 100) }
-pub fn bench_polybolt_replay_1200(mut b: std.perf.Bencher) -> u64 {
-    let (history, _, _) = history_fixture(100) catch { e => return failed(e) }
+pub fn bench_polybolt_replay_1200(mut b: std.perf.Bencher) -> u64 { replay_history(mut b, 0) }
+pub fn bench_polybolt_replay_shifted_1200(mut b: std.perf.Bencher) -> u64 { replay_history(mut b, 8) }
+priv fn replay_history(mut b: std.perf.Bencher, shifts: u64) -> u64 {
+    let (history, event, point) = history_fixture(100) catch { e => return failed(e) }
+    for _ in 0..shifts {
+        advance_history(mut history, mut event, mut point, 100) catch { e => return failed(e) }
+    }
     let sum: u64 = 0
     while b.step() {
         let t = replay_time(history, 100) catch { e => return failed(e) }
