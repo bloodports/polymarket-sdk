@@ -9,7 +9,7 @@ import polars as pl
 from polars.testing import assert_frame_equal
 import pyarrow as pa
 from polymarket.frames import to_arrow, to_pandas, to_polars
-from polymarket.models import OrderBook
+from polymarket.models import OrderBook, PriceHistoryPoint
 from polymarket.pagination import Page
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,6 +27,8 @@ def cases():
     yield "unattributed", [second]
     yield "limited", Page(items=(book, second), has_more=False, limit_reached=True)
     yield "empty", []
+    page = json.loads((ROOT / "fixtures/history.json").read_text())
+    yield "history", [PriceHistoryPoint.model_validate(row) for row in page["data"]]
 
 
 def check(mode, models):

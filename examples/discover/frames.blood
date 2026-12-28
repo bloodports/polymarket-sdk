@@ -1,7 +1,11 @@
 namespace discover.frames
 
 /// Export only a checked-in public fixture. stdout contains one Arrow IPC stream.
-priv fn depth(mode: str) -> arrow.RecordBatch needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error, polymarket_frames.Error } {
+priv fn project(mode: str) -> arrow.RecordBatch needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error, polymarket_frames.Error } {
+    if mode == "history" {
+        let page = polymarket.parse_history(std.sys.Fs.read_text("fixtures/history.json")?)?
+        return polymarket_frames.history(page.items)?
+    }
     let b = polymarket.parse_book(std.sys.Fs.read_text("fixtures/book.json")?)?
     if mode == "book" { return polymarket_frames.book(b)? }
     if mode == "empty" { return polymarket_frames.books([])? }
@@ -17,19 +21,19 @@ priv fn depth(mode: str) -> arrow.RecordBatch needs { std.sys.Fs } fails { std.s
     if mode == "books" || mode == "limited" {
         return polymarket_frames.books([b, next], mode == "limited")?
     }
-    fail polymarket.Error.Invalid("use book, books, limited, unattributed or empty")
+    fail polymarket.Error.Invalid("use book, books, limited, unattributed, empty or history")
 }
 pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error, polymarket_frames.Error, arrow.Error } {
     provide { std.sys.Host } {
         let mode = std.sys.Env.arg(0) ?? "book"
-        let batch = depth(mode)?
+        let batch = project(mode)?
         let bytes = arrow.write_stream(batch.schema(), [batch.clone()])?
         std.sys.Stdio.write_out(bytes.view_of())?
     }
 }
 test "Arrow order books preserve wire level order, UTC microseconds, hash and null identity fields" {
     provide { std.sys.Host } {
-        let b = depth("book")?
+        let b = project("book")?
         assert b.num_rows() == 3 && b.num_columns() == 4
         let .Binary(side) = b.column(0) else { fail arrow.Error.TypeMismatch }
         assert side.get_str(0)? == .Some("bid") && side.get_str(1)? == .Some("ask")
@@ -40,7 +44,7 @@ test "Arrow order books preserve wire level order, UTC microseconds, hash and nu
         let (p1, _) = price.decimal128_at(1)
         let (p2, _) = price.decimal128_at(2)
         assert p0 == 1 && p1 == 3 && p2 == 2
-        let many = depth("books")?
+        let many = project("books")?
         assert many.num_rows() == 4 && many.num_columns() == 8
         let .Primitive(ts) = many.column(2) else { fail arrow.Error.TypeMismatch }
         assert ts.i64_at(0) == 1798392217505000 && ts.null_count() == 1
@@ -48,10 +52,10 @@ test "Arrow order books preserve wire level order, UTC microseconds, hash and nu
         assert many.column(6).data_type() == arrow.DataType.Decimal128 { precision: 4, scale: 4 }
         assert many.column(7).data_type() == arrow.DataType.Decimal128 { precision: 22, scale: 6 }
         assert many.schema().metadata.is_empty()
-        assert depth("limited")?.schema().metadata.len() == 2
-        assert depth("unattributed")?.column(3).data_type() == .Utf8
-        assert depth("unattributed")?.column(2).data_type() == .Utf8
-        assert depth("empty")?.num_columns() == 0
+        assert project("limited")?.schema().metadata.len() == 2
+        assert project("unattributed")?.column(3).data_type() == .Utf8
+        assert project("unattributed")?.column(2).data_type() == .Utf8
+        assert project("empty")?.num_columns() == 0
     }
 }
 test "Arrow order books reject overflowing timestamp conversion and handle empty snapshots" {

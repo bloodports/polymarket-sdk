@@ -1,0 +1,25 @@
+namespace polymarket_frames
+
+test "history frames preserve exact ticks and check UTC microsecond and signed integer ranges" (seed: u64) {
+    let when = seed % 4102444800
+    let x = polymarket.Point { price: polymarket.Price.parse("0.010000")?, resolution_seconds: 0, timestamp_s: when }
+    let batch = history([x.clone()], true)?
+    assert batch.num_rows() == 1 && batch.num_columns() == 3
+    assert batch.schema().metadata.len() == 2
+    let .Primitive(ts) = batch.column(0) else { fail arrow.Error.TypeMismatch }
+    assert ts.i64_at(0) == (when * 1000000).to_i64()
+    let .Primitive(price) = batch.column(1) else { fail arrow.Error.TypeMismatch }
+    let (lo, hi) = price.decimal128_at(0)
+    assert lo == 10000 && hi == 0
+    let .Primitive(resolution) = batch.column(2) else { fail arrow.Error.TypeMismatch }
+    assert resolution.i64_at(0) == 0
+    x.timestamp_s = std.i64.MAX.to_u64() / 1000000
+    x.resolution_seconds = std.i64.MAX.to_u64()
+    assert history([x.clone()])?.num_rows() == 1
+    x.timestamp_s += 1
+    assert (try history([x.clone()])) is .Err(.TimeRange)
+    x.timestamp_s = 0
+    x.resolution_seconds += 1
+    assert (try history([x])) is .Err(.IntegerRange)
+    assert history([])?.num_columns() == 0
+}

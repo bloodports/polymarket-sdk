@@ -37,6 +37,10 @@ levels = pl.from_arrow(table)
 
 `scripts/ci --upstreams ../ts-sdk ../py-sdk` reads these streams with all three libraries and compares the values, column order, data types, nulls and pagination markers with the pinned Python SDK. Python is only needed for the differential checks and the optional reader example.
 
+## Price history
+
+Use `polymarket_frames.history(page.items)` for a `polymarket.Page<polymarket.Point>`. Columns are `timestamp`, `price` and `resolution_seconds`. Inputs are epoch seconds. The output uses UTC microseconds, as in the multi-book projection. Zero resolution means an exact tick. Input order is preserved and a cursor never triggers another fetch. Run `build/frames history` for a three-point example.
+
 ## Custom projections
 
 `Table.new()` creates an empty projection. Use `table.add(name, array)` in column order. Each name must be unique and each array must match the first column's length. `table.finish()` consumes the builder and returns a validated `arrow.RecordBatch`. Use `table.finish(true)` if an explicit pagination depth cap stopped collection. This sets both `polymarket_truncated` and `polymarket_limit_reached` to `true`. A continuation cursor alone does not set either flag.

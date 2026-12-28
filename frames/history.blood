@@ -1,0 +1,20 @@
+namespace polymarket_frames
+
+/// Convert already collected prices, preserving the original interval and observation order.
+/// A resolution of zero denotes an exact tick. The timestamp unit on input is seconds.
+pub fn history(values: [polymarket.Point], limit_reached: bool = false) -> arrow.RecordBatch fails { Error } {
+    let t = Table.new()
+    if values.is_empty() { return t.finish(limit_reached)? }
+    let prices = Decimals {}
+    let times: Vec<Option<i64>> = []
+    let resolutions: Vec<i64> = []
+    for value in values {
+        times.push(.Some(epoch(value.timestamp_s, 1000000)?))
+        append_decimal(mut prices, value.price.text())?
+        resolutions.push(ordinal(value.resolution_seconds)?)
+    }
+    t.add("timestamp", utc_column(times)?)?
+    t.add("price", finish_decimals(move prices)?)?
+    t.add("resolution_seconds", arrow.Array.from_i64s(resolutions))?
+    t.finish(limit_reached)?
+}
