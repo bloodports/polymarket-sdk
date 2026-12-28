@@ -1,7 +1,8 @@
 namespace discover.session_ws
 
-priv struct Fixture {
-    op: str, hash: str = "", wire: str = "", expiry: Option<u64> = .None, portfolio: str = "", frames: Vec<str>,
+pub struct Fixture {
+    pub op: str, pub hash: str = "", pub wire: str = "", pub expiry: Option<u64> = .None,
+    pub portfolio: str = "", pub frames: Vec<str>, pub receipts: bool = false,
 }
 priv fn fixture(row: std.json.DocNode, malformed: bool) -> Fixture fails { polymarket.Error } {
     let frames: Vec<str> = [r#"{"id":1,"data":{"status":"ok"}}"#, r#"{"id":2,"data":[{"status":"ok"}]}"#]
@@ -19,12 +20,12 @@ priv fn fixture(row: std.json.DocNode, malformed: bool) -> Fixture fails { polym
     if !before && row.get("event").is_some() { f.frames.push(discover.replay.raw(row, "event")?) }
     f
 }
-priv service Stats {
+pub service Stats {
     fn closes() -> u64
     fn sent() -> u64
     fn reads() -> u64
 }
-priv layer Script(row: Fixture): Stats, polymarket.SessionSocket, polymarket.PerpsReads needs { discover.perps_replay.Signature } {
+pub layer Script(row: Fixture): Stats, polymarket.SessionSocket, polymarket.PerpsReads needs { discover.perps_replay.Signature } {
     let outbound: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
     let inbound: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
     let closed: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
@@ -56,6 +57,8 @@ priv layer Script(row: Fixture): Stats, polymarket.SessionSocket, polymarket.Per
         } else if i == 2 {
             let channels = r#"["balances","portfolio","orders","fills","funding","deposits","withdrawals","notifications","tpsl"]"#
             if req != "sub" || discover.replay.raw(n, "chs")? != channels { fail .Transport("subscriptions") }
+        } else if row.receipts {
+            if i != 3 || req != "sub" || discover.replay.raw(n, "chs")? != r#"["builderFills"]"# { fail .Transport("receipt subscription") }
         } else {
             if i != 3 || req != "post" { fail .Transport("unexpected command") }
             discover.perps_replay.check(n, row.wire, row.expiry)?

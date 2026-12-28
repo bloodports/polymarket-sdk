@@ -1,0 +1,111 @@
+namespace discover.session_lifecycle
+
+priv fn script(row: std.json.DocNode) -> discover.session_ws.Fixture fails { polymarket.Error } {
+    let welcome = if row.get("auth").is_some() { discover.replay.raw(row, "auth")? } else { r#"{"status":"ok","pod":"unit"}"# }
+    let reply = if row.get("sub").is_some() { discover.replay.raw(row, "sub")? } else { r#"[{"status":"ok"}]"# }
+    let frames: Vec<str> = ["{\"id\":1,\"data\":$welcome}"]
+    if row.get("frames") is .Some(group) {
+        let it = group.elems()
+        while it.next(group) is .Some(v) {
+            let frame = std.bytes.to_str(v.raw_bytes()) catch { _ => fail .Schema("session input") }
+            frames.push(frame)
+        }
+    }
+    frames.push(r#"{"ch":"tpsl::999","sq":7,"ts":10,"ets":0,"data":{"oid":88,"st":"armed"}}"#)
+    frames.push("{\"id\":2,\"data\":$reply}")
+    let receipts = row.get("receipts").is_some()
+    if receipts { frames.push("{\"id\":3,\"data\":${discover.replay.raw(row, "receipts")?}}") }
+    discover.session_ws.Fixture { op: discover.replay.read(row, "operation")?, frames, receipts }
+}
+
+priv fn events(mut s: polymarket.PerpsSession) -> str needs { polymarket.SessionSocket, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { polymarket.Error } {
+    let items: Vec<str> = []
+    loop {
+        let .Some(event) = s.next(100)? else { fail .Transport("missing terminal frame") }
+        match event {
+            .Update(info, _) => {
+                if info.channel == "tpsl::999" { break }
+                items.push("${event.event_type()}/${info.sequence}")
+            },
+            .SequenceGap { previous, current, .. } => items.push("sequence_gap/$previous/$current"),
+            .ServerResync(meta) => items.push("server/-/${meta.sequence}"),
+            _ => fail .Schema("unexpected lifecycle event"),
+        }
+    }
+    if items.is_empty() { "ready" } else { std.text.join(items, ",") }
+}
+
+priv fn run_case(row: std.json.DocNode) -> str fails { polymarket.Error } {
+    let steps = script(row)?
+    let options = polymarket.PerpsSessionOptions { builder_fills: steps.receipts }
+    if row.get("builder") is .Some(b) {
+        let address = polymarket.Address.parse(discover.replay.read(b, "builderAddress")?)?
+        let fee_rate = polymarket.Decimal.parse(discover.replay.read(b, "feeRate")?)?
+        options.builder = .Explicit(polymarket.PerpsBuilderTerms { address, fee_rate })
+    }
+    let s = polymarket.PerpsSession.new(137, discover.perps_replay.credentials()?, options)?
+    provide { discover.perps_replay.Signer("", discover.perps_replay.PROXY), std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.Tasks.Deterministic } {
+        provide { discover.session_ws.Script(steps.clone()) } {
+            let result = ""
+            if !discover.perps_replay.flag(row, "before")? {
+                result = match try s.connect() {
+                    .Ok(_) => "",
+                    .Err(.Schema(_)) => "schema",
+                    .Err(.PerpsRejected(_)) => "rejected",
+                    .Err(e) => fail e,
+                }
+            }
+            if s.closed() { fail .Transport("premature close") }
+            if result.is_empty() {
+                result = match steps.op {
+                    "connect" => events(mut s)?,
+                    "closed" => {
+                        let before = s.closed()
+                        s.close()
+                        "$before ${s.closed()}"
+                    },
+                    "close" => {
+                        s.close()
+                        s.close()
+                        "closed"
+                    },
+                    "credentials" => {
+                        s.close()
+                        let c = s.credentials()
+                        if c.secret.expose() != "stub only" { fail .Signing }
+                        "${c.proxy.text()} ${c.expires_at_ms}"
+                    },
+                    "builder_attribution" => match s.builder_attribution() {
+                        .Some(b) => "${b.address.text()} ${b.fee_rate.text()}",
+                        .None => "none",
+                    },
+                    _ => fail .Schema("session operation"),
+                }
+            }
+            s.close()
+            if !s.closed() { fail .Transport("close") }
+            return "$result ${discover.session_ws.Stats.sent()} ${discover.session_ws.Stats.closes()}"
+        }
+    }
+}
+
+pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/session_lifecycle.json")?)?
+    let rows = doc.root()
+    let it = rows.elems()
+    let lines = ""
+    while it.next(rows) is .Some(row) {
+        let op = discover.replay.read(row, "operation")?
+        let result = run_case(row)?
+        if result != discover.replay.read(row, "expected")? { fail .Schema("lifecycle mismatch $op $result") }
+        lines.push("$op $result\n")
+    }
+    lines
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } { std.sys.Stdio.write_out(cases()?)? }
+}
+test "perps auth and subscription acknowledgement policy, event handling and shutdown" {
+    provide { std.sys.Host } { assert !cases()?.is_empty() }
+}

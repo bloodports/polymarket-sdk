@@ -503,4 +503,10 @@ node scripts/session_pages.mjs "$ts" > build/ts-session_pages.txt
 blood --frozen run discover.session_pages.main > build/blood-session_pages.txt
 diff -u build/ts-session_pages.txt build/py-session_pages.txt
 diff -u build/ts-session_pages.txt build/blood-session_pages.txt
+
+node scripts/session_lifecycle.mjs "$ts" > build/ts-session_lifecycle.txt
+"$py/.venv/bin/python" -B scripts/session_lifecycle.py > build/py-session_lifecycle.txt
+blood --frozen run discover.session_lifecycle.main > build/blood-session_lifecycle.txt
+diff -u fixtures/session_lifecycle-ts.txt build/ts-session_lifecycle.txt
+diff -u build/py-session_lifecycle.txt build/blood-session_lifecycle.txt
 scripts/evidence --record
