@@ -124,6 +124,30 @@ Small broadcasts were mixed. For two edits and 16 recipients the median rose 18.
 - A market-only pool can append to an existing registration. A change in custom-event scope can still require a new wire union. Removals rebuild the surviving routes and preserve first-seen order. One delivery that ends many readers performs that rebuild once.
 - A leading JSON object on the CLOB market channel skips two intermediate event lists. The decoder uses the same validation as the batch path. When the pool revision changes, even one remaining reader must recheck the event against its current filters.
 
+### When both workers share one logical CPU
+
+We repeated the four workloads with two Blood workers on logical CPU 3. For each workload we ran 20 pairs, alternating which revision went first. The earlier ten pairs could use CPUs 2 and 3. Each percentage below compares the median of the newer build with the median of the earlier build **within the same series**. Compare the direction across columns. The runs took place at different times on a shared host, so they cannot isolate a cause.
+
+| Workload | Two CPUs, change | Faster pairs | One CPU, before | One CPU, after | Change | Faster pairs |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 change, 1 reader | −6.6% | 6/10 | 1.93 µs | 1.76 µs | −8.8% | 15/20 |
+| 2 changes, 1 reader | −2.5% | 6/10 | 4.32 µs | 4.01 µs | −7.2% | 15/20 |
+| 6 changes, 1 reader | +36.4% | 4/10 | 6.49 µs | 7.71 µs | +18.7% | 15/20 |
+| 2 changes, all 16 | +18.2% | 6/10 | 10.06 µs | 9.67 µs | −3.9% | 14/20 |
+| 6 changes, all 16 | +10.1% | 5/10 | 14.97 µs | 21.90 µs | +46.3% | 11/20 |
+| 1 change, last of 512 | −79.6% | 10/10 | 10.28 µs | 2.42 µs | −76.4% | 20/20 |
+| 2 changes, last of 512 | −65.3% | 10/10 | 22.40 µs | 5.02 µs | −77.6% | 20/20 |
+| 6 changes, last of 512 | −65.1% | 10/10 | 41.40 µs | 8.94 µs | −78.4% | 20/20 |
+| 1 change, all 512 | −35.9% | 10/10 | 231.60 µs | 145.65 µs | −37.1% | 20/20 |
+| 2 changes, all 512 | −32.9% | 10/10 | 377.44 µs | 261.59 µs | −30.7% | 20/20 |
+| 6 changes, all 512 | −29.1% | 9/10 | 694.68 µs | 536.64 µs | −22.7% | 19/20 |
+| 511 overflows, shared pair | −99.4% | 10/10 | 401.52 ms | 2.80 ms | −99.3% | 20/20 |
+| 511 overflows, distinct filters | −99.6% | 10/10 | 424.81 ms | 2.37 ms | −99.4% | 20/20 |
+
+The large-pool improvement held in both series. For the last of 512 readers, every pair at all three frame widths was faster on the new build. For 512 recipients, the six-change broadcast was faster in 19 of 20 pairs on one CPU and 9 of 10 on two.
+
+For small groups the result depends on how you summarize the trials. Six changes for one reader had two clusters of p50 times, near 5 and 8 µs. Comparing the two medians gives a slowdown of 18.7%. Computing `100 × (after / before − 1)` for each matched pair and taking the median of those changes gives a **3.8% decrease**. With 16 readers the corresponding figures are a 46.3% increase and a 1.4% decrease. Neither measure establishes a reliable speedup for those workloads. If your system has a single reader, measure that path on the machine where it will run.
+
 ## Time inside the SDK
 
 Selected results from 43 benchmarks. Each row times one iteration of the named case. Blood reports per-iteration averages for timed batches. The p95 below is the 95th percentile of those averages. Individual events can take longer. The allocation count is the compiler harness's per-iteration estimate.
