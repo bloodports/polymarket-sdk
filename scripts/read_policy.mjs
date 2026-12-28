@@ -19,6 +19,7 @@ globalThis.fetch = () => { throw new Error("external fetch forbidden") }
 
 async function run({ operation: op, retries, timeout, cancel, steps }) {
   const controller = new AbortController()
+  const approvals = op === "fetchTradingApprovalsState"
   const registry = op === "fetchSessionKeys"
   const signed = registry || op.endsWith("Scoring")
   let calls = 0, notices = 0, signature
@@ -33,7 +34,7 @@ async function run({ operation: op, retries, timeout, cancel, steps }) {
     assert.ok(step)
     const batch = op === "fetchMidpoints" || op === "fetchOrdersScoring"
     const tag = op === "fetchTag"
-    const url = registry ? "https://clob.polymarket.com/v1/user/session-signers" : signed
+    const url = approvals ? "https://data-api.polymarket.com/v2/approvals?user=" + address : registry ? "https://clob.polymarket.com/v1/user/session-signers" : signed
       ? "https://clob.polymarket.com" + (batch ? "/orders-scoring" : "/order-scoring?order_id=7")
       : tag ? "https://gamma-api.polymarket.com/tags/7"
       : "https://clob.polymarket.com" + (batch ? "/midpoints" : "/midpoint?token_id=7")
@@ -69,7 +70,7 @@ async function run({ operation: op, retries, timeout, cancel, steps }) {
   let outcome
   try {
     if (cancel === "before") controller.abort()
-    const params = signed
+    const params = approvals ? { user: address } : signed
       ? (op === "fetchOrderScoring" ? { orderId: "7" } : { orderIds: ["7"] })
       : op === "fetchTag" ? { id: "7" } : op === "fetchMidpoint" ? { assetId: "7" } : [{ assetId: "7" }]
     const options = { retries, timeout, signal: controller.signal }

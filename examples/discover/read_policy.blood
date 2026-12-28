@@ -64,6 +64,7 @@ priv layer Script(replies: Vec<Step>, policy: polymarket.ReadPolicy, stop: bool)
 priv layer Public: polymarket.ReadTransport needs { Answers } {
     fn attempt(request: polymarket.ReadRequest, timeout_ms: Option<u64>) -> polymarket.ReadReply fails { polymarket.Error } {
         match request {
+            .Get { api: .Data, path: "/v2/approvals?user=0x0000000000000000000000000000000000000001" } => {},
             .Get { api: .Gamma, path: "/tags/7" } => {},
             .Get { api: .Clob, path: "/midpoint?token_id=7" } => {},
             .BatchPost { route: .Midpoints, body } => {
@@ -99,6 +100,7 @@ priv fn request(op: str, wallet: polymarket.Wallet) -> str needs { polymarket.Ht
         "fetchSessionKeys" => { let _ = polymarket.fetch_session_keys(wallet)? },
         "fetchOrderScoring" => { let _ = polymarket.order_scoring("7")? },
         "fetchOrdersScoring" => { let _ = polymarket.orders_scoring(["7"])? },
+        "fetchTradingApprovalsState" => { let _ = polymarket.Client.production()?.trading_approvals(.Some(wallet.funder.clone()))? },
         "fetchTag" => { let _ = polymarket.fetch_tag(.Id(7))? },
         "fetchMidpoint" => { let _ = polymarket.fetch_midpoint(token)? },
         "fetchMidpoints" => { let _ = polymarket.fetch_midpoints([token])? },
