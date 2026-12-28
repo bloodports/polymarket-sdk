@@ -1,24 +1,32 @@
 namespace discover.wallet_calls
 
+pub fn transfer(p: std.json.DocNode) -> polymarket.Transfer fails { polymarket.Error } {
+    polymarket.Transfer {
+        metadata: discover.execution.metadata(p)?,
+        token: discover.execution.address(p, "tokenAddress")?, recipient: discover.execution.address(p, "recipientAddress")?,
+        amount: discover.execution.units(p, "amount")?,
+    }
+}
+pub fn approve(p: std.json.DocNode) -> polymarket.Approve fails { polymarket.Error } {
+    polymarket.Approve {
+        metadata: discover.execution.metadata(p)?,
+        token: discover.execution.address(p, "tokenAddress")?, spender: discover.execution.address(p, "spenderAddress")?,
+        amount: discover.execution.units(p, "amount")?,
+    }
+}
+pub fn operator(p: std.json.DocNode) -> polymarket.ApproveAll fails { polymarket.Error } {
+    polymarket.ApproveAll {
+        metadata: discover.execution.metadata(p)?,
+        token: discover.execution.address(p, "tokenAddress")?, operator: discover.execution.address(p, "operatorAddress")?,
+        approved: p.get("approved").is_none() || discover.replay.raw(p, "approved")? == "true",
+    }
+}
 priv fn act(c: polymarket.Contracts, w: polymarket.Wallet, op: str, p: std.json.DocNode) -> str needs { polymarket.WalletExecution, polymarket.EthereumHash } fails { polymarket.Error } {
-    let metadata = discover.execution.metadata(p)?
     let h = match op {
-        "transferErc20" => polymarket.transfer_erc20(c, w, polymarket.Transfer {
-            metadata: metadata.clone(),
-            token: discover.execution.address(p, "tokenAddress")?, recipient: discover.execution.address(p, "recipientAddress")?,
-            amount: discover.execution.units(p, "amount")?,
-        })?,
-        "approveErc20" => polymarket.approve_erc20(c, w, polymarket.Approve {
-            metadata: metadata.clone(),
-            token: discover.execution.address(p, "tokenAddress")?, spender: discover.execution.address(p, "spenderAddress")?,
-            amount: discover.execution.units(p, "amount")?,
-        })?,
-        "approveErc1155ForAll" => polymarket.approve_erc1155_for_all(c, w, polymarket.ApproveAll {
-            metadata: metadata.clone(),
-            token: discover.execution.address(p, "tokenAddress")?, operator: discover.execution.address(p, "operatorAddress")?,
-            approved: p.get("approved").is_none() || discover.replay.raw(p, "approved")? == "true",
-        })?,
-        "depositToPerps" => polymarket.deposit_to_perps(c, w, discover.execution.units(p, "amount")?, metadata)?,
+        "transferErc20" => polymarket.transfer_erc20(c, w, transfer(p)?)?,
+        "approveErc20" => polymarket.approve_erc20(c, w, approve(p)?)?,
+        "approveErc1155ForAll" => polymarket.approve_erc1155_for_all(c, w, operator(p)?)?,
+        "depositToPerps" => polymarket.deposit_to_perps(c, w, discover.execution.units(p, "amount")?, discover.execution.metadata(p)?)?,
         _ => fail .Schema("fixture operation"),
     }
     discover.execution.check_handle(h)?

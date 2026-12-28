@@ -1,0 +1,112 @@
+namespace discover.wallet_review
+
+priv fn review(c: polymarket.Contracts, w: polymarket.Wallet, op: str, p: std.json.DocNode) -> polymarket.Transaction needs { polymarket.Http, polymarket.ChainReader, polymarket.EthereumHash } fails { polymarket.Error } {
+    let metadata = discover.execution.metadata(p)?
+    match op {
+        "prepareErc20Transfer" => discover.wallet_calls.transfer(p)?.prepare(c, w)?,
+        "prepareErc20Approval" => discover.wallet_calls.approve(p)?.prepare(c, w)?,
+        "prepareErc1155ApprovalForAll" => discover.wallet_calls.operator(p)?.prepare(c, w)?,
+        "preparePerpsDeposit" => polymarket.prepare_perps_deposit(c, w, discover.execution.units(p, "amount")?, metadata)?,
+        "prepareRedeemPositions" | "prepareRedeemMarketPositions" | "prepareRedeemPosition" | "prepareRedeemComboPosition" => {
+            let target: polymarket.RedeemTarget = if p.get("positionId").is_some() {
+                .Position(polymarket.AssetId.parse(discover.replay.read(p, "positionId")?)?)
+            } else { .Market(discover.wallet_positions.market(p, "conditionId", "marketId")?) }
+            polymarket.prepare_redemption(c, w, target, metadata)?
+        },
+        _ => {
+            let change = polymarket.PositionChange {
+                positions: discover.wallet_positions.positions(p)?, amount: discover.wallet_positions.quantity(p)?, metadata,
+            }
+            if op.starts_with("prepareSplit") { return polymarket.prepare_position_change(c, w, change, .Split)? }
+            if op.starts_with("prepareMerge") { return polymarket.prepare_position_change(c, w, change, .Merge)? }
+            fail .Transport("unexpected review action")
+        },
+    }
+}
+priv fn project(c: polymarket.Contracts, w: polymarket.Wallet, op: str, p: std.json.DocNode) -> str needs { polymarket.Http, polymarket.ChainReader, polymarket.EthereumHash, polymarket.WalletExecution, discover.execution.Trace } fails { polymarket.Error } {
+    if !op.starts_with("prepare") {
+        let q = polymarket.PositionChange {
+            positions: discover.wallet_positions.positions(p)?, amount: discover.wallet_positions.quantity(p)?, metadata: discover.execution.metadata(p)?,
+        }
+        let handle = match op {
+            "splitMarketPosition" | "splitComboPosition" => polymarket.split_position(c, w, q)?,
+            "mergeMarketPosition" | "mergeComboPosition" => polymarket.merge_positions(c, w, q)?,
+            _ => fail .Transport("unexpected legacy action"),
+        }
+        discover.execution.check_handle(handle)?
+        return discover.execution.Trace.result()
+    }
+    let calls = if op == "prepareTradingApprovals" {
+        polymarket.prepare_trading_approvals(c, w.funder)?
+    } else {
+        let tx = review(c, w, op, p)?
+        if tx.chain_id != c.chain_id || tx.wallet.funder != w.funder { fail .Transport("review identity") }
+        if discover.execution.metadata(p)? is .Some(label) && tx.metadata != label { fail .Transport("review metadata") }
+        tx.calls
+    }
+    if calls.is_empty() { return "empty" }
+    let output: Vec<str> = []
+    for call in calls { output.push(discover.execution.describe("prepare", call)) }
+    std.text.join(output, " ")
+}
+priv fn run_case(row: std.json.DocNode, op: str) -> str fails { polymarket.Error } {
+    let w = discover.execution.account()?
+    let c = polymarket.Contracts.polygon()?
+    let calls = discover.chain_replay.lookups(row)?
+    let conf = http.ClientStubConfig.empty()
+    let p = discover.replay.need(row.get("params"))?
+    let label = discover.execution.metadata(p)?
+    provide {
+        discover.execution.Inspect(label), polymarket.BloodKeccak, discover.chain_replay.Polygon(calls),
+        polymarket.RpcReads, http.Client.Stub(move conf), polymarket_native.Public,
+    } {
+        let requests = discover.chain_replay.routes(row)?
+        let result = project(c, w, op, p) catch {
+            polymarket.Error.Invalid(_) => "input", polymarket.Error.Schema(_) => "schema", e => fail e,
+        }
+        if op.starts_with("prepare") && !discover.execution.Trace.result().is_empty() {
+            fail .Transport("unexpected execution during review")
+        }
+        discover.chain_replay.check(calls.len(), requests)?
+        return result
+    }
+}
+priv fn expected(row: std.json.DocNode, op: str) -> str fails { polymarket.Error } {
+    let text = discover.replay.read(row, "expected")?
+    if !op.starts_with("prepare") || text == "input" || text == "schema" { return text }
+    let parts: Vec<str> = []
+    for step in std.text.split_whitespace(text) {
+        if step.starts_with("send/") { parts.push(std.text.replace(step, "send/", "prepare/")) }
+    }
+    if parts.is_empty() { return "empty" }
+    std.text.join(parts, " ")
+}
+pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let calls = discover.replay.parse(std.sys.Fs.read_text("fixtures/wallet_calls.json")?)?
+    let approvals = discover.replay.parse(std.sys.Fs.read_text("fixtures/wallet_approvals.json")?)?
+    let positions = discover.replay.parse(std.sys.Fs.read_text("fixtures/wallet_positions.json")?)?
+    let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/wallet_review.json")?)?
+    let rows = doc.root()
+    let it = rows.elems()
+    let lines = ""
+    while it.next(rows) is .Some(entry) {
+        let op = discover.replay.read(entry, "operation")?
+        let source = match discover.replay.read(entry, "source")? {
+            "wallet_calls" => calls.root(), "wallet_approvals" => approvals.root(), "wallet_positions" => positions.root(),
+            _ => fail .Schema("review reference"),
+        }
+        let n = discover.replay.number(entry, "row")?
+        if n == 0 { fail .Schema("invalid review index") }
+        let row = discover.replay.need(source.at(n - 1))?
+        let result = run_case(row, op)?
+        if result != expected(row, op)? { fail .Schema("wallet review $op $n") }
+        lines.push("$op $result\n")
+    }
+    lines
+}
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } { std.sys.Stdio.write_out(cases()?)? }
+}
+test "standalone transaction preparation and position aliases agree with unified EOA workflows" {
+    provide { std.sys.Host } { assert !cases()?.is_empty() }
+}

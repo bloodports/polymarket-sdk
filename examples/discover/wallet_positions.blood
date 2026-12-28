@@ -11,7 +11,7 @@ pub fn market(p: std.json.DocNode, condition: str, id: str) -> polymarket.Market
     }
     .Condition(polymarket.ConditionId.parse(discover.replay.read(p, condition)?)?)
 }
-priv fn positions(p: std.json.DocNode) -> polymarket.PositionSet fails { polymarket.Error } {
+pub fn positions(p: std.json.DocNode) -> polymarket.PositionSet fails { polymarket.Error } {
     if p.get("legs") is .Some(items) {
         let legs: Vec<polymarket.AssetId> = []
         let it = items.elems()

@@ -11,7 +11,7 @@ const creds = { key: "fixture", secret: "dGVzdC1zZWNyZXQ=", passphrase: "mock" }
 const txHash = "0x" + "aa".repeat(32)
 globalThis.fetch = () => { throw new Error("external fetch forbidden") }
 
-async function run(row) {
+async function run(row, standalone) {
   const traces = [], http = (row.http ?? []).slice(), rpc = (row.rpc ?? []).slice()
   const capture = (kind, req) => {
     assert.equal(req.chainId, 137)
@@ -56,7 +56,23 @@ async function run(row) {
   if (p.amount !== undefined && p.amount !== "max") p.amount = BigInt(p.amount)
   try {
     const op = row.operation
-    if (op === "fetchTradingApprovalsState") {
+    if (standalone) {
+      const flow = await standalone[op](s, p)
+      if (op.startsWith("prepare")) {
+        let handle
+        for (;;) {
+          const step = await flow.next(handle)
+          if (step.done) break
+          assert.match(step.value.kind, /^send.+Transaction$/)
+          capture("prepare", step.value.request)
+          handle = { transactionId: null, transactionHash: txHash, wait: async () => ({ transactionHash: txHash }) }
+        }
+        if (!traces.length) traces.push("empty")
+      } else {
+        assert.equal(flow.transactionHash, txHash)
+        assert.equal(flow.transactionId, null)
+      }
+    } else if (op === "fetchTradingApprovalsState") {
       const v = p.user ? await s.fetchTradingApprovalsState(p) : await s.fetchTradingApprovalsState()
       traces.push(v.isFullyApproved ? "complete" : "missing")
       for (const a of v.missing.erc20) traces.push(["erc20", a.tokenAddress, a.spenderAddress, a.amount].join("/").toLowerCase())
@@ -90,4 +106,15 @@ async function run(row) {
 
 export async function replay(suite) {
   for (const row of JSON.parse(readFileSync("fixtures/" + suite + ".json"))) console.log(row.operation, await run(row))
+}
+
+export async function review(suite) {
+  const actions = await import(resolve(process.argv[2], ".compare/standalone/actions/index.js"))
+  const read = name => JSON.parse(readFileSync("fixtures/" + name + ".json"))
+  const sources = Object.fromEntries(["wallet_calls", "wallet_positions", "wallet_approvals"].map(n => [n, read(n)]))
+  for (const { operation, source, row } of read(suite)) {
+    const input = sources[source][row - 1]
+    assert.ok(input)
+    console.log(operation, await run({ ...input, operation }, actions))
+  }
 }
