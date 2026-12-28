@@ -30,13 +30,13 @@ priv fn typed_data_json(q: TypedPayload) -> str {
 priv struct ExchangeMessage {
     chain_id: u64, exchange: Address, version: ExchangeVersion, wallet: Wallet,
     signer: Address, asset_id: AssetId, amounts: OrderAmounts, side: Side,
-    salt: u64, timestamp: u64, builder: BuilderCode,
+    salt: u64, timestamp: u64, builder: BuilderCode, metadata: Bytes32,
 }
 priv fn exchange_message(a: OrderReview) -> ExchangeMessage {
     ExchangeMessage {
         chain_id: a.chain_id, exchange: a.exchange.clone(), version: a.version, wallet: a.wallet.clone(),
         signer: a.signer.clone(), asset_id: a.asset_id.clone(), amounts: a.amounts, side: a.side,
-        salt: a.salt, timestamp: a.timestamp_ms, builder: a.builder.clone(),
+        salt: a.salt, timestamp: a.timestamp_ms, builder: a.builder.clone(), metadata: a.metadata.clone(),
     }
 }
 /// Integer strings preserve uint256 values for JSON-based external signers.
@@ -45,7 +45,7 @@ pub fn UnsignedOrder.typed_data(order: UnsignedOrder) -> str fails { Error } {
 }
 priv fn exchange_typed_data(a: ExchangeMessage) -> str fails { Error } {
     let domain = domain_json(EXCHANGE_NAME, version_text(a.version), a.chain_id, a.exchange)
-    let msg = "{\"builder\":\"${a.builder.text()}\",\"maker\":\"${a.wallet.funder.text()}\",\"makerAmount\":\"${a.amounts.offered.text()}\",\"metadata\":\"$ZERO_WORD\","
+    let msg = "{\"builder\":\"${a.builder.text()}\",\"maker\":\"${a.wallet.funder.text()}\",\"makerAmount\":\"${a.amounts.offered.text()}\",\"metadata\":\"${a.metadata.text()}\","
     msg.push("\"salt\":\"${a.salt}\",\"side\":${side_code(a.side)},\"signatureType\":${a.wallet.kind.signature_type()},\"signer\":\"${a.signer.text()}\",")
     msg.push("\"takerAmount\":\"${a.amounts.requested.text()}\",\"timestamp\":\"${a.timestamp}\",\"tokenId\":\"${a.asset_id.decimal()?}\"}")
     let fields = "\"Order\":$ORDER_FIELDS"
@@ -67,7 +67,7 @@ priv fn order_hash(a: ExchangeMessage) -> str needs { EthereumHash } fails { Err
     let data = "${text_hash(ORDER_TYPE)}${word_u64(a.salt)}${address_word(a.wallet.funder)}${address_word(a.signer)}"
     data.push("${word(asset_number(a.asset_id)?)}${word(a.amounts.offered.value)}${word(a.amounts.requested.value)}")
     data.push("${word_u64(side_code(a.side))}${word_u64(a.wallet.kind.signature_type())}${word_u64(a.timestamp)}")
-    data.push("${word_u64(0)}${a.builder.value[2..66]}")
+    data.push("${a.metadata.value[2..66]}${a.builder.value[2..66]}")
     digest(data)?
 }
 pub fn UnsignedOrder.signing_digest(order: UnsignedOrder) -> str needs { EthereumHash } fails { Error } {

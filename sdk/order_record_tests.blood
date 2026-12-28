@@ -1,0 +1,78 @@
+namespace polymarket
+
+test "portable order records restore owner and session envelopes in their original context" {
+    provide { OrderFixture, BloodKeccak, std.sys.Random.Fixed, std.sys.Clock.Test } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        let cache = OrderCache.new()
+        let c = Contracts.polygon()?
+        let w = demo_wallet()?
+        for kind in [WalletKind.Eoa, .Proxy, .Safe, .Deposit, .Deposit] {
+            w.session_key = w.kind == .Deposit && kind == .Deposit
+            w.kind = kind
+            if kind != .Eoa { w.funder = demo_account(4)? }
+            let order = cache.prepare_limit(c, w, sample_limit()?)?
+            let signed = order.attach(std.Redacted.new(FAKE_SIG.clone()))?
+            let r = signed.record()
+            let restored = r.restore(c, w, false)?
+            assert restored.signing_digest()? == signed.signing_digest()?
+            assert restored.signature().eq_str(signed.signature().expose())
+            assert restored.typed_data()? == signed.typed_data()?
+            assert r.metadata.text() == ZERO_WORD
+            if kind == .Deposit {
+                r.timestamp_ms += 1
+                assert (try r.restore(c, w, false)) is .Err(.Signing)
+                r.timestamp_ms -= 1
+                let other = w.clone()
+                other.session_key = !w.session_key
+                assert (try r.restore(c, other, false)) is .Err(.Signing)
+                r.signature = std.Redacted.new(FAKE_SIG.clone())
+                assert (try r.restore(c, w, false)) is .Err(.Signing)
+            }
+        }
+    }
+}
+
+test "order records retain arbitrary bytes32 metadata through the typed digest and exact payload" (value: u64) {
+    provide { BloodKeccak } {
+        let w = demo_wallet()?
+        let c = Contracts.polygon()?
+        let r = golden(.Eoa)?.attach(std.Redacted.new(FAKE_SIG.clone()))?.record()
+        r.maker = w.funder.clone()
+        r.signer = w.signer.clone()
+        let original = r.restore(c, w, false)?
+        let word = "0x${word_u64(value)}"
+        r.metadata = Bytes32.parse(word)?
+        let signed = r.restore(c, w, false)?
+        assert signed.typed_data()?.contains("\"metadata\":\"$word\"")
+        let payload = signed.payload(std.Redacted.new("owner"))?
+        assert payload.expose().contains("\"metadata\":\"$word\"")
+        assert (original.signing_digest()? == signed.signing_digest()?) == (value == 0)
+    }
+}
+
+test "order restoration rejects malformed metadata, ownership, amounts and posting instructions" {
+    provide { BloodKeccak } {
+        let w = demo_wallet()?
+        let c = Contracts.polygon()?
+        let r = golden(.Eoa)?.attach(std.Redacted.new(FAKE_SIG.clone()))?.record()
+        assert (try Bytes32.parse("0x00")).is_err()
+        assert (try r.restore(c, w, false)) is .Err(.Invalid(_))
+        r.maker = w.funder.clone()
+        assert (try r.restore(c, w, false)) is .Err(.Invalid(_))
+        r.signer = w.signer.clone()
+        r.salt = 9007199254740992
+        assert (try r.restore(c, w, false)) is .Err(.Invalid(_))
+        r.salt = 9007199254740991
+        r.order_type = .Gtd
+        assert (try r.restore(c, w, false)) is .Err(.Invalid(_))
+        r.order_type = .Fok
+        r.post_only = true
+        assert (try r.restore(c, w, false)) is .Err(.Invalid(_))
+        r.post_only = false
+        r.token_id = AssetId.parse("1099511627776")?
+        assert r.restore(c, w, true)?.review().exchange == c.neg_risk_exchange
+        assert r.restore(c, w, false)?.review().exchange == c.standard_exchange
+        r.maker_amount = Units.parse("0")?
+        assert (try r.restore(c, w, false)) is .Err(.Invalid(_))
+    }
+}

@@ -8,7 +8,7 @@ priv fn post_payload(order: SignedOrder, owner: std.Redacted<str>) -> str fails 
     if owner.expose().is_empty() || a.salt > 9007199254740991 { fail .Invalid("owner or salt") }
     if a.post_only && a.kind != .Gtc && a.kind != .Gtd { fail .Invalid("post only") }
     let body = "{\"deferExec\":false,\"order\":{\"builder\":\"${a.builder.text()}\",\"expiration\":\"${a.expiration_s}\","
-    body.push("\"maker\":\"${a.wallet.funder.text()}\",\"makerAmount\":\"${a.amounts.offered.text()}\",\"metadata\":\"$ZERO_WORD\",")
+    body.push("\"maker\":\"${a.wallet.funder.text()}\",\"makerAmount\":\"${a.amounts.offered.text()}\",\"metadata\":\"${a.metadata.text()}\",")
     body.push("\"salt\":${a.salt},\"side\":\"${a.side.wire()}\",\"signature\":\"${order.signature.expose()}\",")
     body.push("\"signatureType\":${a.wallet.kind.signature_type()},\"signer\":\"${a.signer.text()}\",\"takerAmount\":\"${a.amounts.requested.text()}\",")
     body.push("\"timestamp\":\"${a.timestamp_ms}\",\"tokenId\":\"${a.asset_id.text()}\"},\"orderType\":\"${a.kind.wire()}\",")

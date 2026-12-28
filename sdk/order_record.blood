@@ -1,0 +1,76 @@
+namespace polymarket
+
+/// A bytes32 field in an exchange message. Keep the original text case for HMAC.
+@derive(Eq, Show)
+pub struct Bytes32 { priv value: str }
+pub fn Bytes32.parse(s: str) -> Bytes32 fails { Error } {
+    if s.len() != 66 || !valid_hex(s) { fail .Invalid("expected bytes32") }
+    Bytes32 { value: s.clone() }
+}
+pub fn Bytes32.zero() -> Bytes32 { Bytes32 { value: ZERO_WORD.clone() } }
+pub fn Bytes32.text(b: Bytes32) -> str { b.value.clone() }
+
+/// The unified SDK's portable signed fields without API credentials or an
+/// implicit network. This object includes a replayable signature. Never log it.
+pub struct OrderRecord {
+    pub builder: BuilderCode, pub expiration_s: u64,
+    pub maker: Address, pub maker_amount: Units, pub metadata: Bytes32,
+    pub order_type: OrderType, pub post_only: bool, pub salt: u64, pub side: Side,
+    pub signature: std.Redacted<str>, pub signature_type: WalletKind, pub signer: Address,
+    pub taker_amount: Units, pub timestamp_ms: u64, pub token_id: AssetId,
+}
+pub fn SignedOrder.record(order: SignedOrder) -> OrderRecord {
+    let a = order.review()
+    OrderRecord {
+        builder: a.builder, expiration_s: a.expiration_s, maker: a.wallet.funder,
+        maker_amount: a.amounts.offered, metadata: a.metadata, order_type: a.kind, post_only: a.post_only,
+        salt: a.salt, side: a.side, signature: order.signature(), signature_type: a.wallet.kind,
+        signer: a.signer, taker_amount: a.amounts.requested, timestamp_ms: a.timestamp_ms, token_id: a.asset_id,
+    }
+}
+
+priv fn check_record(r: OrderRecord) fails { Error } {
+    if r.salt > 9007199254740991 { fail .Invalid("unsafe CLOB salt") }
+    if r.maker_amount.is_zero() || r.taker_amount.is_zero() { fail .Invalid("zero order amount") }
+    if (r.order_type == .Gtd) != (r.expiration_s > 0) { fail .Invalid("GTD expiration") }
+    if r.post_only && r.order_type != .Gtc && r.order_type != .Gtd { fail .Invalid("post only") }
+    if r.signature_type != .Deposit { return check_signature(r.signature)? }
+    let sig = r.signature.expose()
+    if sig.len() < 132 || sig.len() > 4096 || sig.len() % 2 != 0 || !valid_hex(sig) { fail .Signing }
+}
+
+// Check the SDK's deposit envelope against the expected domain, contents and
+// session identity. The signature itself is opaque. No public key recovery.
+priv fn check_envelope(a: OrderReview, signature: std.Redacted<str>) needs { EthereumHash } fails { Error } {
+    let sig = signature.expose()
+    // A session adds three ABI head words and the dynamic bytes length.
+    let start: u64 = if a.wallet.session_key { 258 } else { 2 }
+    if sig.len() < start + 130 { fail .Signing }
+    let raw = std.Redacted.new("0x${sig[start..start + 130]}")
+    let expected = exchange_signature(exchange_message(a), raw)?
+    if std.text.lower(sig) != std.text.lower(expected.expose()) { fail .Signing }
+}
+
+/// Restore a trusted signed record. The portable order omits the chain and
+/// exchange, so supply the original environment, wallet and risk mode.
+/// This checks shape and context, never ECDSA ownership or current validity.
+pub fn OrderRecord.restore(r: OrderRecord, c: Contracts, wallet: Wallet, neg_risk: bool) -> SignedOrder needs { EthereumHash } fails { Error } {
+    check_record(r)?
+    validate_wallet_identity(wallet)?
+    if wallet.kind != r.signature_type || !same_address(wallet.funder, r.maker) { fail .Invalid("order maker") }
+    let signer = if wallet.kind == .Deposit { wallet.funder.clone() } else { wallet.signer.clone() }
+    if !same_address(signer, r.signer) { fail .Invalid("order signer") }
+    let v2 = r.token_id.is_v2()?
+    let exchange = if v2 { c.exchange_v3.clone() } else if neg_risk { c.neg_risk_exchange.clone() } else { c.standard_exchange.clone() }
+    let identity = wallet.clone()
+    identity.funder = r.maker.clone()
+    let fields = OrderReview {
+        chain_id: c.chain_id, exchange, version: if v2 { .V3 } else { .V2 }, wallet: identity,
+        signer: r.signer.clone(), asset_id: r.token_id.clone(),
+        amounts: OrderAmounts { offered: r.maker_amount, requested: r.taker_amount },
+        side: r.side, kind: r.order_type, post_only: r.post_only, salt: r.salt,
+        timestamp_ms: r.timestamp_ms, expiration_s: r.expiration_s, builder: r.builder.clone(), metadata: r.metadata.clone(),
+    }
+    if wallet.kind == .Deposit { check_envelope(fields, r.signature)? }
+    SignedOrder { fields, signature: r.signature.clone() }
+}

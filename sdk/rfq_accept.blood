@@ -15,7 +15,7 @@ priv fn sign_rfq(c: Contracts, w: Wallet, id: AssetId, side: Side, amounts: Orde
     let m = ExchangeMessage {
         chain_id: c.chain_id, version: .V3, exchange: c.exchange_v3.clone(), wallet: w.clone(),
         signer: rfq_signer(w), asset_id: id.clone(), side, amounts, builder: builder.clone(),
-        salt: rfq_salt()?, timestamp: seconds_now()?,
+        metadata: Bytes32.zero(), salt: rfq_salt()?, timestamp: seconds_now()?,
     }
     let raw = TypedSigner.sign_typed_data(w.signer, exchange_typed_data(m)?)?
     let signature = exchange_signature(m, raw)?

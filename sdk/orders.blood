@@ -27,7 +27,7 @@ pub struct OrderReview {
     pub chain_id: u64, pub exchange: Address, pub version: ExchangeVersion,
     pub wallet: Wallet, pub signer: Address, pub asset_id: AssetId,
     pub amounts: OrderAmounts, pub side: Side, pub kind: OrderType, pub post_only: bool,
-    pub salt: u64, pub timestamp_ms: u64, pub expiration_s: u64, pub builder: BuilderCode,
+    pub salt: u64, pub timestamp_ms: u64, pub expiration_s: u64, pub builder: BuilderCode, pub metadata: Bytes32,
 }
 pub struct UnsignedOrder { priv fields: OrderReview }
 pub fn UnsignedOrder.review(order: UnsignedOrder) -> OrderReview { order.fields.clone() }
@@ -55,7 +55,7 @@ priv fn draft(c: Contracts, wallet: Wallet, id: AssetId, amounts: OrderAmounts, 
     UnsignedOrder { fields: OrderReview {
         chain_id: c.chain_id, exchange, version: if v2 { .V3 } else { .V2 },
         wallet: wallet.clone(), signer, asset_id: id.clone(), amounts, side, kind, post_only,
-        salt: order_salt()?, timestamp_ms: now_ms()?, expiration_s, builder: code,
+        salt: order_salt()?, timestamp_ms: now_ms()?, expiration_s, builder: code, metadata: Bytes32.zero(),
     } }
 }
 pub fn OrderCache.prepare_limit(mut cache: OrderCache, c: Contracts, wallet: Wallet, order: LimitOrder) -> UnsignedOrder needs { Http, std.sys.Clock, std.sys.Random } fails { Error } {
