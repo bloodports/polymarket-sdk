@@ -64,6 +64,11 @@ priv layer Script(replies: Vec<Step>, policy: polymarket.ReadPolicy, stop: bool)
 priv layer Public: polymarket.ReadTransport needs { Answers } {
     fn attempt(request: polymarket.ReadRequest, timeout_ms: Option<u64>) -> polymarket.ReadReply fails { polymarket.Error } {
         match request {
+            .Get { api: .Perps, path: "/v1/info/book?instrument_id=7&depth=100" } => {},
+            .Get { api: .Perps, path: "/v1/info/funding?instrument_id=7&start_timestamp=0&end_timestamp=2000" } => {},
+            .BatchPost { route: .Snapshots, body } => {
+                if body != r#"{"address":"0x0000000000000000000000000000000000000001","active_instrument_ids":[7]}"# { fail .Schema("snapshot payload changed") }
+            },
             .Get { api: .Data, path: "/v2/approvals?user=0x0000000000000000000000000000000000000001" } => {},
             .Get { api: .Gamma, path: "/tags/7" } => {},
             .Get { api: .Clob, path: "/midpoint?token_id=7" } => {},
@@ -110,6 +115,9 @@ priv layer Plans: polymarket.PlanReadTransport needs { Answers } {
 priv fn request(op: str, wallet: polymarket.Wallet) -> str needs { polymarket.Http, polymarket.BatchHttp, polymarket.AccountHttp, polymarket.AccountSigner, polymarket.ScoringHttp, polymarket.PlanReader, std.sys.Clock } fails { polymarket.Error } {
     let token = polymarket.AssetId.parse("7")?
     match op {
+        "fetchPerpsBook" => { let _ = polymarket.perps_book(7)? },
+        "fetchPerpsPositionSnapshots" => { let _ = polymarket.perps_snapshots(wallet.funder, active: [7])? },
+        "listPerpsFundingHistory" => { let _ = polymarket.perps_funding(instrument_id: 7, start_ms: 0, end_ms: 2000)? },
         "planCollateralReturn" => { let _ = polymarket.plan_collateral_return(wallet)? },
         "planDirectionalSplit" => { let _ = polymarket.plan_directional_split(wallet, polymarket.Decimal.parse("2.5")?)? },
         "fetchSessionKeys" => { let _ = polymarket.fetch_session_keys(wallet)? },

@@ -19,6 +19,9 @@ globalThis.fetch = () => { throw new Error("external fetch forbidden") }
 
 async function run({ operation: op, retries, timeout, cancel, steps }) {
   const controller = new AbortController()
+  const book = op === "fetchPerpsBook"
+  const snapshots = op === "fetchPerpsPositionSnapshots"
+  const funding = op === "listPerpsFundingHistory"
   const approvals = op === "fetchTradingApprovalsState"
   const registry = op === "fetchSessionKeys"
   const split = op === "planDirectionalSplit"
@@ -36,13 +39,18 @@ async function run({ operation: op, retries, timeout, cancel, steps }) {
     assert.ok(step)
     const batch = op === "fetchMidpoints" || op === "fetchOrdersScoring"
     const tag = op === "fetchTag"
-    const url = plan ? "https://combos-rfq-collateral-return.polymarket.com" +
+    const perps = "https://api.perpetuals.polymarket.com/v1/info/"
+    const url = book ? perps + "book?instrument_id=7&depth=100"
+      : snapshots ? perps + "position-snapshots"
+      : funding ? perps + "funding?end_timestamp=2000&instrument_id=7&start_timestamp=0"
+      : plan ? "https://combos-rfq-collateral-return.polymarket.com" +
       (split ? "/v1/positions/plan" : "/v1/collateral-return/plan") : approvals ? "https://data-api.polymarket.com/v2/approvals?user=" + address : registry ? "https://clob.polymarket.com/v1/user/session-signers" : signed
       ? "https://clob.polymarket.com" + (batch ? "/orders-scoring" : "/order-scoring?order_id=7")
       : tag ? "https://gamma-api.polymarket.com/tags/7"
       : "https://clob.polymarket.com" + (batch ? "/midpoints" : "/midpoint?token_id=7")
-    assert.equal(req.method, batch || plan ? "POST" : "GET")
+    assert.equal(req.method, batch || plan || snapshots ? "POST" : "GET")
     assert.equal(req.url, url)
+    if (snapshots) assert.deepEqual(await req.json(), { address, active_instrument_ids: [7] })
     if (plan) {
       assert.equal(req.headers.get("relayer_api_key"), "relay-key")
       assert.equal(req.headers.get("poly_api_key"), null)
@@ -79,11 +87,15 @@ async function run({ operation: op, retries, timeout, cancel, steps }) {
   let outcome
   try {
     if (cancel === "before") controller.abort()
-    const params = plan ? (split ? { maxSpend: 2.5 } : {}) : approvals ? { user: address } : signed
+    const params = book ? { instrumentId: 7 }
+      : snapshots ? { address, activeInstrumentIds: [7] }
+      : funding ? { instrumentId: 7, start: 0, end: 2000 }
+      : plan ? (split ? { maxSpend: 2.5 } : {}) : approvals ? { user: address } : signed
       ? (op === "fetchOrderScoring" ? { orderId: "7" } : { orderIds: ["7"] })
       : op === "fetchTag" ? { id: "7" } : op === "fetchMidpoint" ? { assetId: "7" } : [{ assetId: "7" }]
     const options = { retries, timeout, signal: controller.signal }
     if (registry) await client.fetchSessionKeys(options)
+    else if (funding) await client.listPerpsFundingHistory(params, options).firstPage()
     else await client[op](params, options)
     outcome = "ok"
   } catch (e) {

@@ -1410,5 +1410,362 @@
       }
     ],
     "expected": "cancelled 1 0"
+  },
+  {
+    "operation": "fetchPerpsBook",
+    "steps": [
+      {
+        "status": 200,
+        "remaining": 2,
+        "body": {
+          "instrument_id": 7,
+          "bids": [],
+          "asks": [],
+          "sequence": 20,
+          "timestamp": 1000
+        }
+      }
+    ],
+    "expected": "ok 1 0"
+  },
+  {
+    "operation": "fetchPerpsBook",
+    "timeout": false,
+    "steps": [
+      {
+        "status": 503
+      }
+    ],
+    "expected": "api 503 Busy now - - 1 0"
+  },
+  {
+    "operation": "fetchPerpsBook",
+    "steps": [
+      {
+        "status": "network"
+      },
+      {
+        "status": 429,
+        "retry": 0,
+        "remaining": 0
+      },
+      {
+        "status": 200,
+        "remaining": 7,
+        "body": {
+          "instrument_id": 7,
+          "bids": [],
+          "asks": [],
+          "sequence": 20,
+          "timestamp": 1000
+        }
+      }
+    ],
+    "expected": "ok 3 0"
+  },
+  {
+    "operation": "fetchPerpsBook",
+    "retries": 1,
+    "steps": [
+      {
+        "status": 429,
+        "retry": 0,
+        "remaining": 0
+      },
+      {
+        "status": 429,
+        "retry": 0,
+        "remaining": 1
+      }
+    ],
+    "expected": "limited 0 2 0"
+  },
+  {
+    "operation": "fetchPerpsBook",
+    "retries": 0,
+    "steps": [
+      {
+        "status": "network"
+      }
+    ],
+    "expected": "transport 1 0"
+  },
+  {
+    "operation": "fetchPerpsBook",
+    "timeout": 20,
+    "retries": 1,
+    "steps": [
+      {
+        "status": "timeout"
+      }
+    ],
+    "expected": "timeout 1 0"
+  },
+  {
+    "operation": "fetchPerpsBook",
+    "steps": [
+      {
+        "status": 429,
+        "retry": 7,
+        "remaining": 0
+      }
+    ],
+    "expected": "limited 7 1 0"
+  },
+  {
+    "operation": "fetchPerpsBook",
+    "cancel": "before",
+    "steps": [],
+    "expected": "cancelled 0 0"
+  },
+  {
+    "operation": "fetchPerpsBook",
+    "cancel": "backoff",
+    "retries": 2,
+    "steps": [
+      {
+        "status": 429,
+        "retry": 1
+      }
+    ],
+    "expected": "cancelled 1 0"
+  },
+  {
+    "operation": "fetchPerpsPositionSnapshots",
+    "steps": [
+      {
+        "status": 200,
+        "remaining": 2,
+        "body": {
+          "history_as_of_at": 1000,
+          "active": [
+            {
+              "instrument_id": 7,
+              "status": "history_pending"
+            }
+          ],
+          "history": []
+        }
+      }
+    ],
+    "expected": "ok 1 0"
+  },
+  {
+    "operation": "fetchPerpsPositionSnapshots",
+    "timeout": false,
+    "steps": [
+      {
+        "status": 503
+      }
+    ],
+    "expected": "api 503 Busy now - - 1 0"
+  },
+  {
+    "operation": "fetchPerpsPositionSnapshots",
+    "steps": [
+      {
+        "status": "network"
+      },
+      {
+        "status": 429,
+        "retry": 0,
+        "remaining": 0
+      },
+      {
+        "status": 200,
+        "remaining": 7,
+        "body": {
+          "history_as_of_at": 1000,
+          "active": [
+            {
+              "instrument_id": 7,
+              "status": "history_pending"
+            }
+          ],
+          "history": []
+        }
+      }
+    ],
+    "expected": "ok 3 0"
+  },
+  {
+    "operation": "fetchPerpsPositionSnapshots",
+    "retries": 1,
+    "steps": [
+      {
+        "status": 429,
+        "retry": 0,
+        "remaining": 0
+      },
+      {
+        "status": 429,
+        "retry": 0,
+        "remaining": 1
+      }
+    ],
+    "expected": "limited 0 2 0"
+  },
+  {
+    "operation": "fetchPerpsPositionSnapshots",
+    "retries": 0,
+    "steps": [
+      {
+        "status": "network"
+      }
+    ],
+    "expected": "transport 1 0"
+  },
+  {
+    "operation": "fetchPerpsPositionSnapshots",
+    "timeout": 20,
+    "retries": 1,
+    "steps": [
+      {
+        "status": "timeout"
+      }
+    ],
+    "expected": "timeout 1 0"
+  },
+  {
+    "operation": "fetchPerpsPositionSnapshots",
+    "steps": [
+      {
+        "status": 429,
+        "retry": 7,
+        "remaining": 0
+      }
+    ],
+    "expected": "limited 7 1 0"
+  },
+  {
+    "operation": "fetchPerpsPositionSnapshots",
+    "cancel": "before",
+    "steps": [],
+    "expected": "cancelled 0 0"
+  },
+  {
+    "operation": "fetchPerpsPositionSnapshots",
+    "cancel": "backoff",
+    "retries": 2,
+    "steps": [
+      {
+        "status": 429,
+        "retry": 1
+      }
+    ],
+    "expected": "cancelled 1 0"
+  },
+  {
+    "operation": "listPerpsFundingHistory",
+    "steps": [
+      {
+        "status": 200,
+        "remaining": 2,
+        "body": {
+          "data": [],
+          "more": false
+        }
+      }
+    ],
+    "expected": "ok 1 0"
+  },
+  {
+    "operation": "listPerpsFundingHistory",
+    "timeout": false,
+    "steps": [
+      {
+        "status": 503
+      }
+    ],
+    "expected": "api 503 Busy now - - 1 0"
+  },
+  {
+    "operation": "listPerpsFundingHistory",
+    "steps": [
+      {
+        "status": "network"
+      },
+      {
+        "status": 429,
+        "retry": 0,
+        "remaining": 0
+      },
+      {
+        "status": 200,
+        "remaining": 7,
+        "body": {
+          "data": [],
+          "more": false
+        }
+      }
+    ],
+    "expected": "ok 3 0"
+  },
+  {
+    "operation": "listPerpsFundingHistory",
+    "retries": 1,
+    "steps": [
+      {
+        "status": 429,
+        "retry": 0,
+        "remaining": 0
+      },
+      {
+        "status": 429,
+        "retry": 0,
+        "remaining": 1
+      }
+    ],
+    "expected": "limited 0 2 0"
+  },
+  {
+    "operation": "listPerpsFundingHistory",
+    "retries": 0,
+    "steps": [
+      {
+        "status": "network"
+      }
+    ],
+    "expected": "transport 1 0"
+  },
+  {
+    "operation": "listPerpsFundingHistory",
+    "timeout": 20,
+    "retries": 1,
+    "steps": [
+      {
+        "status": "timeout"
+      }
+    ],
+    "expected": "timeout 1 0"
+  },
+  {
+    "operation": "listPerpsFundingHistory",
+    "steps": [
+      {
+        "status": 429,
+        "retry": 7,
+        "remaining": 0
+      }
+    ],
+    "expected": "limited 7 1 0"
+  },
+  {
+    "operation": "listPerpsFundingHistory",
+    "cancel": "before",
+    "steps": [],
+    "expected": "cancelled 0 0"
+  },
+  {
+    "operation": "listPerpsFundingHistory",
+    "cancel": "backoff",
+    "retries": 2,
+    "steps": [
+      {
+        "status": 429,
+        "retry": 1
+      }
+    ],
+    "expected": "cancelled 1 0"
   }
 ]
