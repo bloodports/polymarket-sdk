@@ -1,0 +1,113 @@
+namespace polymarket
+
+// Use the checked request path so aliases, defaults, repeats and escaping cannot
+// drift from the actual read. Only generated SDK paths reach this helper.
+priv struct FilterGroup { name: str, values: Vec<str> }
+priv fn grouped_filters(path: str) -> Vec<FilterGroup> fails { Error } {
+    let split = path.find("?") ?? path.len()
+    if split == path.len() { return [] }
+    let query = path[split + 1..path.len()].clone()
+    let groups: Vec<FilterGroup> = []
+    let i = 0u64
+    while i < query.len() {
+        let field = std.url.next_param(query, mut i) catch { _ => fail .Pagination("invalid query encoding") }
+        let name = field.key.clone()
+        if name == "limit" || name == "after_cursor" || name == "offset" || name == "cursor" ||
+            name == "page" || name == "limit_per_type" { continue }
+        let index = 0u64
+        while index < groups.len() && groups[index].name != name { index += 1 }
+        if index == groups.len() { groups.push(FilterGroup { name, values: [] }) }
+        groups[index].values.push(field.value.clone())
+    }
+    groups
+}
+
+priv fn filter_uint(v: str) -> u64 fails { Error } {
+    std.num.parse_u64(v) catch { _ => fail .Pagination("invalid number in query") }
+}
+priv fn filter_integers(values: Vec<str>) -> CursorValue fails { Error } {
+    let result: Vec<u64> = []
+    for value in values { result.push(filter_uint(value)?) }
+    .Numbers(result)
+}
+priv fn filter_flag(value: str) -> CursorValue fails { Error } {
+    match value {
+        "true" => .Flag(true),
+        "false" => .Flag(false),
+        _ => fail .Pagination("invalid flag in query"),
+    }
+}
+
+priv fn gamma_filter(field: FilterGroup, events: bool) -> CursorValue fails { Error } {
+    let name = field.name.clone()
+    let values = field.values.clone()
+    let single = values[0].clone()
+    match name {
+        "slug" | "clob_token_ids" | "condition_ids" | "position_ids" | "question_ids" |
+        "onchain_event_ids" | "request_ids" | "sports_market_types" | "market_maker_address" => .Strings(values),
+        "id" | "exclude_tag_id" | "series_id" => filter_integers(values)?,
+        "tag_id" => if events { filter_integers(values)? } else { .Number(filter_uint(single)?) },
+        "game_id" => if events { filter_integers(values)? } else { .Text(single) },
+        "event_week" | "parent_event_id" => .Number(filter_uint(single)?),
+        "version" => if values.len() > 1 { .Strings(values) } else { .Text(single) },
+        "closed" => if single == "any" { .Text(single) } else { filter_flag(single)? },
+        "ascending" | "cyom" | "decimalized" | "include_tag" | "rfq_enabled" | "related_tags" |
+        "ended" | "featured" | "featured_order" | "include_best_lines" | "include_chat" |
+        "include_children" | "include_template" | "live" => filter_flag(single)?,
+        "liquidity_min" | "liquidity_max" | "volume_min" | "volume_max" | "liquidity_num_min" |
+        "liquidity_num_max" | "volume_num_min" | "volume_num_max" | "rewards_min_size" => .Amount(Decimal.parse(single)?),
+        "created_by" => fail .Pagination("created_by is outside the unified cursor schema"),
+        _ => .Text(single),
+    }
+}
+priv fn camel_filter(name: str) -> str {
+    let pieces = std.text.split(name, "_")
+    let result = pieces[0].clone()
+    for i in 1..pieces.len() {
+        let token = pieces[i].clone()
+        if token.is_empty() { continue }
+        result.push(std.text.upper(token[0..1]))
+        result.push(token[1..token.len()])
+    }
+    result
+}
+priv fn event_field(name: str) -> str {
+    match name {
+        "id" => "ids", "game_id" => "gameIds", "series_id" => "seriesIds",
+        "tag_id" => "tagIds", "exclude_tag_id" => "excludeTagIds",
+        _ => camel_filter(name),
+    }
+}
+priv fn discovery_scope(path: str, format: CursorFormat, events: bool) -> CursorScope fails { Error } {
+    let source = if events { CursorSource.Events } else { CursorSource.Markets }
+    if !events && format == .TypeScript { return source.bind(format)? }
+    let params = CursorFilters.new()
+    for field in grouped_filters(path)? {
+        let name = if format == .TypeScript { event_field(field.name) } else { field.name.clone() }
+        params.add(name, gamma_filter(field, events)?)
+    }
+    source.bind(format, params)?
+}
+
+pub fn EventQuery.cursor_scope(q: EventQuery, format: CursorFormat = .TypeScript) -> CursorScope fails { Error } {
+    discovery_scope(q.path()?, format, true)?
+}
+pub fn MarketQuery.cursor_scope(q: MarketQuery, format: CursorFormat = .TypeScript) -> CursorScope fails { Error } {
+    discovery_scope(q.path()?, format, false)?
+}
+pub fn CursorScope.parse_key(s: CursorScope, raw: str) -> str fails { Error } {
+    let .Key(key) = s.parse(raw)? else { fail .Pagination("expected keyset cursor") }
+    key.clone()
+}
+/// Resume only if the saved SDK envelope matches this event query.
+pub fn EventQuery.resume(q: EventQuery, raw: str, format: CursorFormat = .TypeScript) -> EventQuery fails { Error } {
+    let next = q.clone()
+    next.common.page.cursor = .Some(q.cursor_scope(format)?.parse_key(raw)?)
+    next
+}
+/// TypeScript markets carry raw service tokens. Python wraps and binds them.
+pub fn MarketQuery.resume(q: MarketQuery, raw: str, format: CursorFormat = .TypeScript) -> MarketQuery fails { Error } {
+    let next = q.clone()
+    next.common.page.cursor = .Some(q.cursor_scope(format)?.parse_key(raw)?)
+    next
+}

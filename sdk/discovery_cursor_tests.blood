@@ -1,0 +1,77 @@
+namespace polymarket
+
+test "discovery cursor restores a bound event page with its actual server token" {
+    provide { AdvancedDiscovery } {
+        let q = EventQuery { game_ids: [1, 2], tag_ids: [3, 4], live: .Some(true) }
+        let .Some(token) = q.fetch()?.next else { fail Error.Pagination("missing event cursor") }
+        for f in [CursorFormat.Python, CursorFormat.TypeScript] {
+            let context = q.cursor_scope(f)?
+            if f == .Python { assert context.fingerprint == "e4d4c25983a9" }
+            let raw = context.encode(.Key(token.clone()))?
+            let next = q.resume(raw, f)?
+            assert q.common.page.cursor.is_none() && next.common.page.cursor == .Some("++")
+            assert next.fetch()?.items[0].id == "43"
+            assert next.cursor_scope(f)?.encode(.Key(token.clone()))? == raw
+            let changed = q.clone()
+            changed.tag_ids = [4, 3]
+            assert (try changed.resume(raw, f)) is .Err(.Pagination(_))
+            changed = q.clone()
+            changed.live = .Some(false)
+            assert (try changed.resume(raw, f)) is .Err(.Pagination(_))
+            changed = q.clone()
+            changed.common.page.limit = PageSize(9)
+            assert changed.resume(raw, f)?.common.page.limit == 9
+        }
+    }
+}
+
+test "discovery cursor fingerprints reflect request aliases and repeated filter types" {
+    let m = MarketQuery {
+        common: GammaFilters {
+            page: Discovery { protocol: .Both, order: .Some("volume,liquidity") },
+            ids: [5], slugs: ["x/y+%", "A B"],
+        },
+        game_id: .Some("0002"), sports_market_types: ["x,y"],
+        rewards_min_size: .Some(Decimal.parse("1.500")?), rfq_enabled: .Some(true),
+    }
+    let scope = m.cursor_scope(.Python)?
+    assert scope.fingerprint == "1374f840ac11"
+    let raw = scope.encode(.Key("a /+"))?
+    let resumed = m.resume(raw, .Python)?
+    assert resumed.path()?.contains("after_cursor=a%20%2F%2B")
+    assert m.resume("server")?.common.page.cursor == .Some("server")
+    assert (try MarketQuery {}.resume(raw, .Python)) is .Err(.Pagination(_))
+    let q = EventQuery {
+        common: GammaFilters {
+            page: Discovery { protocol: .V2, ascending: .Some(false) },
+            ids: [1, 2], slugs: ["lève🎶", "a/b?"], end_date_min: .Some("2026-03-10T00:00:00Z"),
+            volume_min: .Some(Decimal.parse("1.25")?),
+        },
+        exclude_tag_ids: [3], include_children: .Some(true), title_search: .Some("USD + %"),
+    }
+    assert q.cursor_scope(.Python)?.fingerprint == "e8e7625fcc9a"
+    assert q.cursor_scope()?.fingerprint == r#"{"ascending":false,"closed":false,"endDateMin":"2026-03-10T00:00:00Z","excludeTagIds":[3],"ids":[1,2],"includeChildren":true,"slug":["lève🎶","a/b?"],"titleSearch":"USD + %","version":"v2","volumeMin":1.25}"#
+    q.created_by = ["unified clients omit this field"]
+    assert (try q.cursor_scope()) is .Err(.Pagination(_))
+}
+
+test "discovery cursor binds decoded Unicode values and true numeric ids" (seed: u64) {
+    let tag = seed % 9007199254740991
+    let m = MarketQuery { common: GammaFilters { page: Discovery { tag_id: .Some(tag) } } }
+    let f = CursorFilters.new()
+    f.add("closed", .Flag(false))
+    f.add("tag_id", .Number(tag))
+    assert m.cursor_scope(.Python)?.fingerprint == f.fingerprint(.Python)?
+    let q = EventQuery {
+        common: GammaFilters { page: Discovery { tag_id: .Some(tag), slug: .Some("$seed+/") }, any_state: true },
+        series_ids: [tag], title_search: .Some("λ&=+$seed"), parent_event_id: .Some(tag),
+    }
+    for format in [CursorFormat.TypeScript, CursorFormat.Python] {
+        let scope = q.cursor_scope(format)?
+        let raw = scope.encode(.Key("$seed"))?
+        assert q.resume(raw, format)?.common.page.cursor == .Some("$seed")
+        let diff = q.clone()
+        diff.title_search = .Some("λ&= $seed")
+        assert (try diff.resume(raw, format)) is .Err(.Pagination(_))
+    }
+}
