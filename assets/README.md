@@ -33,6 +33,12 @@ The [transparent PNGs](png/) use height in pixels for sizing. For the emblem, he
 
 The two [dark](artwork/sculpture-dark.png) and [light](artwork/sculpture-light.png) illustrations are 1254 × 1254 text-free raster originals. They were generated from the finished emblem. In each composition the photograph is embedded and the mark, copy, URL and cursor are separate vector groups. All lettering is outlined. No installed fonts or external image requests are needed.
 
+## Benchmark artwork
+
+[Decoding](campaign/polymarket-benchmarks.png) · [Memory and startup](campaign/polymarket-memory-startup.png) · [Development builds](campaign/polymarket-builds.png)
+
+These three cards show local Linux measurements from the same AMD EPYC host. The asterisk identifies the community Go SDK. Keep the workload labels, units and sampling notes visible when sharing. A different CPU or SDK revision can change the ordering.
+
 ## README
 
 The [dark](readme/header-dark.svg) and [light](readme/header-light.svg) headers bring the planes together once. The cursor pulses three times. Static PNGs support readers who prefer reduced motion. Copy the following fragment into a root README with this directory under `assets/`.
