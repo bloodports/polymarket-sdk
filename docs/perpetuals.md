@@ -202,13 +202,18 @@ these methods with synthetic signatures, including unsuccessful responses.
    snapshot or a durable history before acting on new state. See
    `resync_reason()`. Sequences on notifications and builder fills are
    sparse. Deduplicate by notification ID or earning ID, never by sequence
-   alone. If the optional receipt subscription fails or expires, the core
-   session remains available and emits `.BuilderFillsUnavailable`.
+   alone. If the optional receipt subscription is rejected or expires, the
+   core session stays connected and emits `.BuilderFillsUnavailable`.
+   A failed transport write retires the socket and queues the same notice.
+   Inspect `connected()` before further work. A disconnected session refuses
+   commands before asking the signer. A later read can reconnect.
 5. Check `dropped_events()` for eviction of the oldest queued events and
    `malformed_messages()` for invalid input. The default queue holds 1,024
    events. Even loss of a gap marker counts as an eviction. Backfill after
    either count increases. Direct `PerpsEvent.decode` reports schema errors.
-6. Close is idempotent. Inspect `closed()` for local teardown. Broker
+6. Close is idempotent. Inspect `closed()` for local teardown. A session
+   can be disconnected without having been closed. `connected()` records
+   the local handle, and cannot prove that a peer is responsive. Broker
    credentials remain accessible after close. Delete or revoke them
    separately if required. Never log the full credential object.
 
@@ -216,7 +221,11 @@ The session checks authentication and required channel acknowledgements
 before returning. Reads may reconnect within `reconnect_attempts`. A lost
 command response leaves the outcome uncertain. Reconcile with the venue
 before deciding how to continue. A command in flight is never re-signed on
-a new socket.
+a new socket. `Error.SocketClosed(code)` retains the peer status without
+the free-form reason. Read recovery stops on a policy close (1008) and
+preserves the close code if a retry budget expires during a reconnect.
+Review the cause before trying to connect again. The TypeScript session
+schedules reconnects whenever its own close operation has not begun.
 
 [Session cases](../fixtures/session_lifecycle.json) use a synthetic transport
 and compare handshake traffic, iterator delivery and teardown. The
