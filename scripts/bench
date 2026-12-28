@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+"""Repeat Blood's offline release benchmarks and retain their raw batch timings."""
+import argparse
+import json
+import math
+import os
+from pathlib import Path
+import platform
+import statistics
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+SUITE = "examples/discover/bench.blood"
+PREFIX = "discover.bench.bench_"
+COUNTERS = ("median_ns", "p95_ns", "allocs", "heap_bytes", "buffer_copies")
+
+
+def output(*args):
+    return subprocess.check_output(args, cwd=ROOT, text=True).strip()
+
+
+def summarize(reports, samples):
+    if not reports:
+        raise ValueError("No benchmark runs")
+    data = {}
+    for report in reports:
+        if report["v"] != 1 or report["target"] != reports[0]["target"]:
+            raise ValueError("Unexpected report format or target")
+        seen = set()
+        for row in report["rows"]:
+            name = row["name"]
+            if name in seen or not name.startswith(PREFIX):
+                raise ValueError(f"Unknown or repeated benchmark {name}")
+            seen.add(name)
+            if row["ips"] <= 0 or len(row["batch_ns"]) != samples:
+                raise ValueError(f"Missing measurements for {name}")
+            if any(not math.isfinite(v) or v <= 0 for v in row["batch_ns"]):
+                raise ValueError(f"Invalid batch for {name}")
+            if any(not math.isfinite(row[k]) or row[k] < 0 for k in COUNTERS):
+                raise ValueError(f"Invalid counters for {name}")
+            data.setdefault(name, []).append(row)
+        if not seen or seen != set(data):
+            raise ValueError("Inconsistent benchmark names")
+    if any(len(rows) != len(reports) for rows in data.values()):
+        raise ValueError("Missing benchmark in earlier run")
+    return {name[len(PREFIX):]: {key: statistics.median(row[key] for row in rows) for key in COUNTERS}
+            for name, rows in sorted(data.items())}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--runs", type=int, default=3)
+    parser.add_argument("--samples", type=int, default=41)
+    parser.add_argument("--min-ms", type=int, default=1000)
+    parser.add_argument("--warmup-ms", type=int, default=200)
+    parser.add_argument("--cpu", type=int, help="optionally restrict the process to one logical CPU on Linux")
+    parser.add_argument("-k", help="Blood benchmark name substring")
+    parser.add_argument("--save", type=Path, default=ROOT / "build" / "bench.json")
+    args = parser.parse_args()
+    if args.runs < 1 or args.samples < 3 or args.min_ms < 1 or args.warmup_ms < 0:
+        parser.error("Use positive runs and duration, at least three samples and nonnegative warmup")
+    if args.cpu is not None:
+        if not hasattr(os, "sched_getaffinity") or args.cpu not in os.sched_getaffinity(0):
+            parser.error("The selected CPU is unavailable")
+        os.sched_setaffinity(0, {args.cpu})
+    config = ["--samples", str(args.samples), "--min-ms", str(args.min_ms),
+              "--warmup-ms", str(args.warmup_ms)]
+    if args.k:
+        config.extend(["-k", args.k])
+    cmd = ["blood", "--frozen", "bench", SUITE, *config]
+    (ROOT / "build").mkdir(exist_ok=True)
+    records = []
+    with tempfile.TemporaryDirectory(dir=ROOT / "build") as directory:
+        for iteration in range(args.runs):
+            dest = Path(directory) / f"run-{iteration}.json"
+            subprocess.run([*cmd, "--save", str(dest.relative_to(ROOT))], cwd=ROOT, check=True,
+                           stdout=subprocess.DEVNULL)
+            records.append(json.loads(dest.read_text()))
+    summary = summarize(records, args.samples)
+    report = {
+        "commit": output("git", "rev-parse", "HEAD"),
+        "dirty": bool(output("git", "status", "--porcelain")),
+        "compiler": output("blood", "--version"), "command": cmd, "cpu": args.cpu,
+        "system": platform.system(), "machine": platform.machine(),
+        "summary": summary, "runs": records,
+    }
+    args.save.parent.mkdir(exist_ok=True, parents=True)
+    args.save.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
+    print("Medians across runs. p95 refers to batch averages in ns per iteration.")
+    print(f"{'case':<28} {'median ns':>11} {'p95 ns':>11} {'allocs':>8} {'bytes':>10} {'copies':>8}")
+    for name, values in summary.items():
+        print(f"{name:<28} {values['median_ns']:>11.1f} {values['p95_ns']:>11.1f} "
+              f"{values['allocs']:>8.2f} {values['heap_bytes']:>10.1f} {values['buffer_copies']:>8.2f}")
+    print(f"Saved {len(records)} runs to {args.save}")
+
+
+if __name__ == "__main__":
+    main()

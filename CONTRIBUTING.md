@@ -75,3 +75,11 @@ The comparison runs offline. It checks ordered levels, decimal strings, all six 
 Read [SECURITY.md](SECURITY.md) before touching auth, signing, wallet execution or streaming. Use offline doubles for every authenticated operation. Keep public smoke tests opt-in. Never use live orders, wallet transactions, real account credentials or asset transfers for development or CI.
 
 Report security problems privately. For ordinary bugs include a small offline reproduction, platform, expected wire data, observed behavior and Blood version.
+
+## Run local benchmarks
+
+Use `scripts/bench` on an idle machine after the correctness checks pass. It runs the native `blood --frozen bench` harness three times. Each run uses 41 timed batches per case with a 200 ms warmup and a 1,000 ms minimum target. The runner reports medians of the three run-level counters and keeps the raw Blood JSON under `build/bench.json`. Use `--save PATH` to preserve a baseline, `-k SUBSTRING` to filter benchmarks and `--cpu N` to pin a logical CPU on Linux.
+
+The [benchmark source](examples/discover/bench.blood) exercises public, offline operations on synthetic messages. The 64-frame replay includes a 128-level snapshot and 63 ordered updates. Its iteration time covers the entire group. The p95 is calculated from batch averages. It is unsuitable for estimating individual-message latency or network round trips.
+
+For a short run that skips the wrapper, use `blood --frozen bench examples/discover/bench.blood --samples 5 --min-ms 100`. The library and examples do not depend on Python.
