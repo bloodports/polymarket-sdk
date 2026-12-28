@@ -43,7 +43,7 @@ priv fn announce(mut state: StreamState, socket: u64, message: StreamMessage) {
 priv struct WatchTarget { id: u64, index: u64 }
 // Return a discarded refusal's key so the driver still honors the
 // unsubscribe ordered by the departed listener.
-priv fn route_event(mut state: StreamState, socket: u64, through: u64, event: RealtimeEvent) -> Option<PriceKey> {
+priv fn route_event(mut state: StreamState, socket: u64, through: u64, move event: RealtimeEvent) -> Option<PriceKey> {
     if event is .SequenceGap { channel, previous, current } {
         clear_price_history(mut state, socket, .Some(channel.clone()))
         announce(mut state, socket, .Gap { channel: channel.clone(), previous, current })
@@ -63,20 +63,32 @@ priv fn route_event(mut state: StreamState, socket: u64, through: u64, event: Re
         .Price(item) => cache_price(mut state, socket, item),
         _ => 0,
     }
-    let recipients: Vec<WatchTarget> = []
+    // Routing can close a full queue and remove its owner. Resolve targets
+    // before delivery. A single recipient needs neither a heap list nor
+    // a copy of the event. Give the last listener the original payload.
+    let previous: Vec<WatchTarget> = []
+    let last: Option<WatchTarget> = .None
     for owner in state.list.routes[index].owners {
         if max_watch != 0 && owner.watch > max_watch { continue }
         for listener in owner.listeners {
             if accepts_event(listener.interest, event) {
-                recipients.push(WatchTarget { id: owner.watch, index: listener.index })
+                if last is .Some(target) { previous.push(target) }
+                last = .Some(WatchTarget { id: owner.watch, index: listener.index })
             }
         }
     }
-    for target in recipients {
+    for target in previous {
         if event is .PriceRejected(item) {
             fail_watch(mut state, target.id, .RealtimeRejected(item.reason.clone()))
         } else {
             send_watch(mut state, target.id, .Event { topic: target.index, event: event.clone() })
+        }
+    }
+    if last is .Some(target) {
+        if event is .PriceRejected(item) {
+            fail_watch(mut state, target.id, .RealtimeRejected(item.reason.clone()))
+        } else {
+            send_watch(mut state, target.id, .Event { topic: target.index, event: move event })
         }
     }
     .None
@@ -201,12 +213,13 @@ pub fn SharedFeed.receive(mut stream: SharedFeed, raw: str) -> Option<std.Redact
     let when: Option<u64> = if stream.driver.prices.reported_loss { .Some(std.sys.Clock.now()) } else { .None }
     report_loss(stream, step.dropped, when)
     let through = stream.through
-    for event in step.events {
+    let FeedStep { events, send, .. } = move step
+    for event in move events {
         // The rejected owners are removed below. A future, independently
         // registered watch may request the filter again.
         if event is .PriceRejected(_) { stream.driver.prices.rejected = [] }
         let retired = std.sync.Shared.with_mutex<StreamState, Option<PriceKey>>(stream.state, |mut s: StreamState| -> Option<PriceKey> {
-            route_event(mut s, id, through, event)
+            route_event(mut s, id, through, move event)
         })
         if retired is .Some(key) && !has_price_key(stream.driver.prices.cleanup, key) {
             stream.driver.prices.cleanup.push(key.clone())
@@ -219,5 +232,5 @@ pub fn SharedFeed.receive(mut stream: SharedFeed, raw: str) -> Option<std.Redact
             settle_prices(mut s, id, active)
         })
     }
-    step.send.clone()
+    send
 }

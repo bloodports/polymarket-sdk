@@ -127,3 +127,37 @@ test "shared user watch transitions between filtered and all markets without sen
         assert after.len() == 1 && after[0].expose().contains("subscribe") && !after[0].expose().contains("local-key")
     }
 }
+
+test "overlapping market listeners keep independent payloads after an earlier queue overflows" {
+    provide { std.sys.Clock.Test } {
+        let pool = Client.production()?.stream_pool()?
+        defer pool.close()
+        let topics: Vec<Topic> = [market_interest("1")?, market_interest("2")?, market_interest("1")?]
+        let slow = pool.subscribe(topics, 1)?
+        defer slow.close()
+        let fast = pool.subscribe(topics, 5)?
+        defer fast.close()
+        let last = pool.subscribe([market_interest("1")?], 2)?
+        defer last.close()
+        let conn = open_shared_feed(pool, 1)?
+        defer release_shared_feed(move conn)
+        let _ = conn.initial()?
+        conn.written()
+        let snap = r#"{"event_type":"book","market":"m","asset_id":"1","bids":[{"price":"0.4100","size":"123456789012345678901234.56789"}],"asks":[]}"#
+        assert conn.receive("[$snap,$BEST_TWO]")?.is_none()
+        assert conn.receive(BEST_ONE)?.is_none()
+        assert slow.closed() && (try slow.next()) is .Err(.StreamOverflow(1))
+        assert pool.active_subscriptions() == 2 && !last.closed()
+        for topic in [0u64, 2] {
+            let .Some(.Event { topic: index, event: .Market(event) }) = fast.next()? else { fail Error.Schema("first reader") }
+            assert index == topic
+            assert event.update is .Snapshot { bids, .. } && bids[0].size.text() == "123456789012345678901234.56789"
+        }
+        assert fast.poll()? is .Some(.Event { topic: 1, .. })
+        assert fast.poll()? is .Some(.Event { topic: 0, .. })
+        assert fast.poll()? is .Some(.Event { topic: 2, .. })
+        assert last.poll()? is .Some(.Event { event: .Market(event), .. }) && event.update is .Snapshot { bids, .. } && bids[0].price.text() == "0.4100"
+        assert last.next()? is .Some(.Event { event: .Market(event), .. }) && event.update is .Best { .. }
+        assert last.poll()?.is_none() && fast.poll()?.is_none()
+    }
+}
