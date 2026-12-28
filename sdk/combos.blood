@@ -160,12 +160,12 @@ pub struct ComboUser {
 priv fn combo_query(user: ComboUser) -> Query fails { Error } {
     let p = Query {}
     p.add("user", user.user.text())
-    if user.conditions.len() > 20 { fail .Invalid("combo condition count") }
     if !user.conditions.is_empty() {
         let ids: Vec<str> = []
         for id in user.conditions {
-            if ids.contains(id.text()) { fail .Invalid("duplicate combo condition") }
-            ids.push(id.text())
+            let key = id.text()
+            if !ids.contains(key) { ids.push(key) }
+            if ids.len() > 20 { fail .Invalid("combo condition count") }
         }
         p.add("condition_id", std.text.join(ids, ","))
     }
@@ -209,6 +209,9 @@ pub fn combo_positions(user: ComboUser, filter: ComboFilter = ComboFilter {}) ->
 pub fn ComboUser.position_pages(user: ComboUser, filter: ComboFilter = ComboFilter {}) -> ComboPositionPages fails { Error } {
     let p = combo_query(user)?
     validate_range(filter.updated_after_s, filter.updated_before_s)?
+    if (filter.updated_after_s ?? 0) > 253402300799 || (filter.updated_before_s ?? 0) > 253402300799 {
+        fail .Invalid("combo watermark")
+    }
     if filter.statuses.len() > 1 && filter.statuses.contains(.Redeemable) { fail .Invalid("redeemable is exclusive") }
     if !filter.statuses.is_empty() {
         let statuses = filter.statuses.map { s => s.wire() }

@@ -50,7 +50,10 @@ test "combo portfolio keeps normalized keys, filters and partial leg metadata" {
         assert l.market is .Some(m) && m.line is .Some(line) && line.text() == "-1.25"
         assert (try combo_positions(user, statuses: [.Open, .Redeemable])) is .Err(.Invalid(_))
         assert (try combo_positions(user, updated_before_s: .Some(9), updated_after_s: .Some(10))) is .Err(.Invalid(_))
-        assert (try combo_activity(user: user.user.clone(), conditions: [id.clone(), id.clone()])) is .Err(.Invalid(_))
+        let repeated = combo_activity(user: user.user.clone(), conditions: [id.clone(), id.clone()])?
+        assert repeated.items.len() == 1
+        assert (try combo_positions(user, updated_after_s: .Some(253402300800))) is .Err(.Invalid(_))
+        assert (try combo_positions(user, updated_before_s: .Some(253402300800))) is .Err(.Invalid(_))
     }
 }
 test "only binary position suffixes can be trimmed from a combo id" (seed: u64) {
@@ -71,4 +74,20 @@ test "combo walker keeps exclusions and stops at a null server cursor" {
         assert walk.next()? is .Some(last) && last.next.is_none()
         assert walk.next()?.is_none()
     }
+}
+
+test "combo caps count distinct conditions after trimming the outcome byte" (seed: u64) {
+    let owner = Address.parse("0x0000000000000000000000000000000000000001")?
+    let q = ComboUser { user: owner }
+    let base = "0x030000000000000000000000000000000000000000000000000000000000"
+    for i in 10..30 {
+        q.conditions.push(ComboId.parse("$base$i")?)
+        let suffix = if (i + seed % 2) % 2 == 0 { "00" } else { "01" }
+        q.conditions.push(ComboId.parse("$base$i$suffix")?)
+    }
+    let _ = q.activity_pages()?
+    let _ = q.position_pages(updated_before_s: .Some(253402300799))?
+    q.conditions.push(ComboId.parse("${base}30")?)
+    assert (try q.activity_pages()) is .Err(.Invalid(_))
+    assert (try q.position_pages()) is .Err(.Invalid(_))
 }
