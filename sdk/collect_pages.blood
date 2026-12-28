@@ -1,12 +1,12 @@
 namespace polymarket
 
-// Copy the cursor state. Bounded collection may read one page ahead and must
-// not consume the next item from a caller's existing traversal.
-priv fn collect_data<T: std.Clone>(source: DataPager, limit: Option<u64>, parse: std.json.DocNode -> Result<T, Error>) -> Collected<T> needs { Http } fails { Error } {
+// Inline the caller's typed next() operation so public and signed reads
+// remain separate capabilities. Collection runs on a private cursor copy.
+@inline(always)
+priv fn collect_cursor<T: std.Clone>(limit: Option<u64>, read: () -> Result<Option<Page<T>>, Error>) -> Collected<T> fails { Error } {
     let c = Collector.new<T>(limit)
-    let pager = source.clone()
     while c.pending() {
-        let .Some(page) = next_data_page(mut pager, parse)? else {
+        let .Some(page) = read()? else {
             c.append([], .Final)?
             break
         }
@@ -15,43 +15,137 @@ priv fn collect_data<T: std.Clone>(source: DataPager, limit: Option<u64>, parse:
     c.finish()?
 }
 
-/// Collect the remaining rows from a copy of the cursor. Zero skips HTTP entirely.
-pub fn TradePages.collect(pages: TradePages, limit: Option<u64>) -> Collected<Trade> needs { Http } fails { Error } {
-    collect_data(pages.pager, limit, { row => try trade(row) })?
+/// Collect from a copy of the cursor. An explicit zero skips HTTP.
+pub fn TradePages.collect(source: TradePages, limit: Option<u64>) -> Collected<Trade> needs { Http } fails { Error } {
+    let pages = source.clone()
+    collect_cursor<Trade>(limit, { => try pages.next() })?
 }
-/// Collect the remaining rows from a copy of the cursor. Zero skips HTTP entirely.
-pub fn ActivityPages.collect(pages: ActivityPages, limit: Option<u64>) -> Collected<Activity> needs { Http } fails { Error } {
-    collect_data(pages.pager, limit, { row => try activity(row) })?
+
+/// Collect from a copy of the cursor. An explicit zero skips HTTP.
+pub fn ActivityPages.collect(source: ActivityPages, limit: Option<u64>) -> Collected<Activity> needs { Http } fails { Error } {
+    let pages = source.clone()
+    collect_cursor<Activity>(limit, { => try pages.next() })?
 }
-/// Collect the remaining rows from a copy of the cursor. Zero skips HTTP entirely.
-pub fn PositionPages.collect(pages: PositionPages, limit: Option<u64>) -> Collected<Position> needs { Http } fails { Error } {
-    collect_data(pages.pager, limit, { row => try position(row) })?
+
+/// Collect from a copy of the cursor. An explicit zero skips HTTP.
+pub fn PositionPages.collect(source: PositionPages, limit: Option<u64>) -> Collected<Position> needs { Http } fails { Error } {
+    let pages = source.clone()
+    collect_cursor<Position>(limit, { => try pages.next() })?
 }
-/// Collect the remaining rows from a copy of the cursor. Zero skips HTTP entirely.
-pub fn HistoryPages.collect(pages: HistoryPages, limit: Option<u64>) -> Collected<Point> needs { Http } fails { Error } {
-    collect_data(pages.pager, limit, { row => try history_point(row) })?
+
+/// Collect from a copy of the cursor. An explicit zero skips HTTP.
+pub fn HistoryPages.collect(source: HistoryPages, limit: Option<u64>) -> Collected<Point> needs { Http } fails { Error } {
+    let pages = source.clone()
+    collect_cursor<Point>(limit, { => try pages.next() })?
 }
-/// Collect the remaining rows from a copy of the cursor. Zero skips HTTP entirely.
-pub fn HolderPages.collect(pages: HolderPages, limit: Option<u64>) -> Collected<Holders> needs { Http } fails { Error } {
-    collect_data(pages.pager, limit, { row => try holders(row) })?
+
+/// Collect from a copy of the cursor. An explicit zero skips HTTP.
+pub fn HolderPages.collect(source: HolderPages, limit: Option<u64>) -> Collected<Holders> needs { Http } fails { Error } {
+    let pages = source.clone()
+    collect_cursor<Holders>(limit, { => try pages.next() })?
 }
-/// Collect the remaining rows from a copy of the cursor. Zero skips HTTP entirely.
-pub fn TraderPages.collect(pages: TraderPages, limit: Option<u64>) -> Collected<Trader> needs { Http } fails { Error } {
-    collect_data(pages.pager, limit, { row => try trader(row) })?
+
+/// Collect from a copy of the cursor. An explicit zero skips HTTP.
+pub fn TraderPages.collect(source: TraderPages, limit: Option<u64>) -> Collected<Trader> needs { Http } fails { Error } {
+    let pages = source.clone()
+    collect_cursor<Trader>(limit, { => try pages.next() })?
 }
-/// Collect the remaining rows from a copy of the cursor. Zero skips HTTP entirely.
-pub fn WinnerPages.collect(pages: WinnerPages, limit: Option<u64>) -> Collected<Winner> needs { Http } fails { Error } {
-    collect_data(pages.pager, limit, { row => try winner(row) })?
+
+/// Collect from a copy of the cursor. An explicit zero skips HTTP.
+pub fn WinnerPages.collect(source: WinnerPages, limit: Option<u64>) -> Collected<Winner> needs { Http } fails { Error } {
+    let pages = source.clone()
+    collect_cursor<Winner>(limit, { => try pages.next() })?
 }
-/// Collect the remaining rows from a copy of the cursor. Zero skips HTTP entirely.
-pub fn BuilderPages.collect(pages: BuilderPages, limit: Option<u64>) -> Collected<Builder> needs { Http } fails { Error } {
-    collect_data(pages.pager, limit, { row => try ranked_builder(row) })?
+
+/// Collect from a copy of the cursor. An explicit zero skips HTTP.
+pub fn BuilderPages.collect(source: BuilderPages, limit: Option<u64>) -> Collected<Builder> needs { Http } fails { Error } {
+    let pages = source.clone()
+    collect_cursor<Builder>(limit, { => try pages.next() })?
 }
-/// Collect the remaining rows from a copy of the cursor. Zero skips HTTP entirely.
-pub fn ComboActivityPages.collect(pages: ComboActivityPages, limit: Option<u64>) -> Collected<ComboActivity> needs { Http } fails { Error } {
-    collect_data(pages.pager, limit, { row => try combo_activity_node(row) })?
+
+/// Collect from a copy of the cursor. An explicit zero skips HTTP.
+pub fn ComboActivityPages.collect(source: ComboActivityPages, limit: Option<u64>) -> Collected<ComboActivity> needs { Http } fails { Error } {
+    let pages = source.clone()
+    collect_cursor<ComboActivity>(limit, { => try pages.next() })?
 }
-/// Collect the remaining rows from a copy of the cursor. Zero skips HTTP entirely.
-pub fn ComboPositionPages.collect(pages: ComboPositionPages, limit: Option<u64>) -> Collected<ComboPosition> needs { Http } fails { Error } {
-    collect_data(pages.pager, limit, { row => try combo_position(row) })?
+
+/// Collect from a copy of the cursor. An explicit zero skips HTTP.
+pub fn ComboPositionPages.collect(source: ComboPositionPages, limit: Option<u64>) -> Collected<ComboPosition> needs { Http } fails { Error } {
+    let pages = source.clone()
+    collect_cursor<ComboPosition>(limit, { => try pages.next() })?
+}
+
+/// Collect from a copy of the cursor. An explicit zero skips HTTP.
+pub fn MarketPages.collect(source: MarketPages, limit: Option<u64>) -> Collected<Market> needs { Http } fails { Error } {
+    let pages = source.clone()
+    collect_cursor<Market>(limit, { => try pages.next() })?
+}
+
+/// Collect from a copy of the cursor. An explicit zero skips HTTP.
+pub fn EventPages.collect(source: EventPages, limit: Option<u64>) -> Collected<Event> needs { Http } fails { Error } {
+    let pages = source.clone()
+    collect_cursor<Event>(limit, { => try pages.next() })?
+}
+
+/// Collect from a copy of the cursor. An explicit zero skips HTTP.
+pub fn ComboPages.collect(source: ComboPages, limit: Option<u64>) -> Collected<ComboMarket> needs { Http } fails { Error } {
+    let pages = source.clone()
+    collect_cursor<ComboMarket>(limit, { => try pages.next() })?
+}
+
+/// Collect from a copy of the cursor. An explicit zero skips HTTP.
+pub fn BuilderTradePages.collect(source: BuilderTradePages, limit: Option<u64>) -> Collected<BuilderTrade> needs { Http } fails { Error } {
+    let pages = source.clone()
+    collect_cursor<BuilderTrade>(limit, { => try pages.next() })?
+}
+
+/// Collect from a copy of the cursor. An explicit zero skips HTTP.
+pub fn RewardPages.collect(source: RewardPages, limit: Option<u64>) -> Collected<Reward> needs { Http } fails { Error } {
+    let pages = source.clone()
+    collect_cursor<Reward>(limit, { => try pages.next() })?
+}
+
+/// Collect from a copy of the cursor. An explicit zero skips signing and HTTP.
+pub fn OpenOrderPages.collect(source: OpenOrderPages, limit: Option<u64>) -> Collected<OpenOrder> needs { AccountSigner, AccountHttp, std.sys.Clock } fails { Error } {
+    let pages = source.clone()
+    collect_cursor<OpenOrder>(limit, { => try pages.next() })?
+}
+
+/// Collect from a copy of the cursor. An explicit zero skips signing and HTTP.
+pub fn AccountTradePages.collect(source: AccountTradePages, limit: Option<u64>) -> Collected<AccountTrade> needs { AccountSigner, AccountHttp, std.sys.Clock } fails { Error } {
+    let pages = source.clone()
+    collect_cursor<AccountTrade>(limit, { => try pages.next() })?
+}
+
+/// Collect from a copy of the cursor. An explicit zero skips signing and HTTP.
+pub fn WalletOrderPages.collect(source: WalletOrderPages, limit: Option<u64>) -> Collected<WalletOrder> needs { AccountSigner, AccountHttp, std.sys.Clock } fails { Error } {
+    let pages = source.clone()
+    collect_cursor<WalletOrder>(limit, { => try pages.next() })?
+}
+
+/// Collect from a copy of the cursor. An explicit zero skips signing and HTTP.
+pub fn DailyEarningPages.collect(source: DailyEarningPages, limit: Option<u64>) -> Collected<DailyEarning> needs { AccountSigner, AccountHttp, std.sys.Clock } fails { Error } {
+    let pages = source.clone()
+    collect_cursor<DailyEarning>(limit, { => try pages.next() })?
+}
+
+/// Collect from a copy of the cursor. An explicit zero skips signing and HTTP.
+pub fn MarketEarningPages.collect(source: MarketEarningPages, limit: Option<u64>) -> Collected<MarketEarnings> needs { AccountSigner, AccountHttp, std.sys.Clock } fails { Error } {
+    let pages = source.clone()
+    collect_cursor<MarketEarnings>(limit, { => try pages.next() })?
+}
+
+/// Offset-limited comments can report has_more without a usable next cursor.
+pub fn CommentPages.collect(source: CommentPages, limit: Option<u64>) -> Collected<Comment> needs { Http } fails { Error } {
+    let pages = source.clone()
+    let c = Collector.new<Comment>(limit)
+    while c.pending() {
+        let .Some(page) = pages.next()? else {
+            c.append([], .Final)?
+            break
+        }
+        let edge: PageBoundary = if page.limit_reached { .DepthLimit } else if page.has_more { .More } else { .Final }
+        c.append(page.items, edge)?
+    }
+    c.finish()?
 }

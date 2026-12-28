@@ -82,3 +82,65 @@ test "data collection skips HTTP for every zero limit" {
         assert combo.position_pages()?.collect(.Some(0))?.end == .NotRequested
     }
 }
+
+test "discovery collection preserves filters, server caps and resumed traversals" {
+    provide { MarketPagesFixture } {
+        let pages = MarketPages.new(limit: 1, protocol: .V2)?
+        let result = pages.collect(.Some(1))?
+        assert result.end == .Complete && result.items.len() == 1
+        assert result.items[0].book_asset(true) == .Some(AssetId.parse("11")?)
+        assert pages.next()? is .Some(page) && page.items.is_empty()
+    }
+    provide { AdvancedDiscovery } {
+        let q = EventQuery { game_ids: [1, 2], tag_ids: [3, 4], live: .Some(true) }
+        let events = q.pages()?.collect(.None)?
+        assert events.end == .Complete && events.items[0].id == "43"
+    }
+    provide { ComboResponses } {
+        let skip = ConditionId.parse("0x5db999fad322cea2914535aae5517060c3f80ad6d8c0231cde2124a434d16846")?
+        let q = ComboMarkets { cursor: .Some("a+b"), limit: .Some(1), exclude: [skip] }
+        let result = q.pages()?.collect(.Some(1))?
+        assert result.end == .Complete && result.items.len() == 1
+    }
+    provide { Threads } {
+        let q = CommentQuery { holders_only: true, limit: 1, cursor: .Some(.Offset(199)) }
+        let pages = q.pages(.Event(3))?
+        let result = pages.collect(.None)?
+        assert result.end == .DepthLimit && result.items.len() == 4
+        assert pages.next()? is .Some(p) && p.has_more
+        let single = CommentQuery { positions: true, limit: 2 }
+        let walk = single.pages(.Series(3))?
+        assert walk.collect(.None)?.end == .Complete
+        assert walk.next()?.is_some() && walk.collect(.None)?.items.is_empty()
+    }
+}
+test "CLOB and account collection honor service-specific cursors and fail closed on cycles" {
+    provide { BuilderCycle } {
+        let code = BuilderCode.parse("0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")?
+        let q = BuilderTrades { code, cursor: .Some("A") }
+        let pages = q.pages()?
+        assert (try pages.collect(.Some(1))) is .Err(.Pagination(_))
+    }
+    provide { RewardReads } {
+        let pages = Rewards.Current.pages(.None, .Some(true))?
+        assert pages.collect(.None)?.end == .Complete
+    }
+    provide { std.sys.Clock.Test, FixtureSigner, EmptyOrderPages } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        let orders = OrderFilter { id: .Some("42") }.pages()?
+        let trades = TradeFilter { id: .Some("42") }.pages()?
+        let wallet = WalletOrders {}.pages(.Deposit)?
+        assert orders.collect(.None)?.items.is_empty()
+        assert trades.collect(.Some(0))?.end == .NotRequested
+        assert (try trades.collect(.None)) is .Err(.Pagination(_))
+        assert wallet.collect(.None)?.end == .Complete
+    }
+    provide { std.sys.Clock.Test, FixtureSigner, PaidRewardReads } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        let date = std.time.date(2026, 12, 27)?
+        let daily = daily_earning_pages(.Deposit, date)?
+        let markets = EarningsFilter { limit: 1 }.pages(.Proxy, date)?
+        assert daily.collect(.None)?.end == .Complete
+        assert markets.collect(.None)?.end == .Complete
+    }
+}

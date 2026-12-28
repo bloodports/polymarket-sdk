@@ -4,7 +4,7 @@ This review covers 29 public operations in the pinned clients. The checks run of
 
 ## Collect a bounded sample
 
-Call `.collect(.Some(n))` on a Data API paginator to collect at most `n` items from its current cursor. Choose `.None` explicitly to materialize every remaining item. This is available for trades, activity, positions, price history, holders, trader rankings, winners, builder rankings, combo activity and combo positions.
+Call `.collect(.Some(n))` on a Data API paginator to collect at most `n` items from its current cursor. Choose `.None` explicitly to materialize every remaining item. This is available for trades, activity, positions, price history, holders, trader rankings, winners, builder rankings, combo activity and combo positions. It also works on market, event, combo, comment, builder trade and reward cursors. The same method on open orders, account trades, wallet orders and earnings preserves the authenticated provider requirements.
 
 ```blood
 pub fn sample(token: polymarket.AssetId) -> polymarket.Collected<polymarket.Point> needs { polymarket.Http } fails { polymarket.Error } {
