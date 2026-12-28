@@ -5,6 +5,7 @@ import csv
 import json
 from pathlib import Path
 import re
+import runpy
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -23,6 +24,8 @@ def declarations():
             src = re.sub(r"//[^\n]*", "", path.read_text())
             for service in re.findall(r"pub (?:shareable )?service (\w+)\s*\{", src):
                 models["@service"][service] = service
+            for name, params in re.findall(r"pub layer (\w+)\(([^()]*)\):", src):
+                models["@" + name] = dict(re.findall(r"(\w+):\s*([\w.<>]+)", params))
             for name, body in re.findall(
                 r"pub (?:linear )?struct (\w+)(?:<[^>]+>)?\s*\{([^{}]*(?:\{[^{}]*\}[^{}]*)*)\}", src
             ):
@@ -122,9 +125,13 @@ def main():
     parser.add_argument("operation", nargs="?", help="e.g. discovery/fetchMarket")
     parser.add_argument("path", nargs="?", default="", help="field or path fragment")
     parser.add_argument("--json", action="store_true", help="emit the selected bindings as JSON")
-    parser.add_argument("--upstream", type=Path, help="verify the snapshot against the built TypeScript checkout")
+    parser.add_argument("--python", action="store_true", help="look up fields on Python root models and records")
+    parser.add_argument("--upstream", type=Path, help="verify the snapshot against the chosen upstream checkout")
     parser.add_argument("--record", action="store_true", help="replace the property inventory after a pin change")
     args = parser.parse_args()
+    if args.python:
+        runpy.run_path(str(ROOT / "scripts" / "model_fields.py"))["main"](args, declarations())
+        return
     inventory = snapshot(args.upstream, args.record)
     mapping = json.loads(MAP.read_text())
     missing = set(inventory) - set(mapping["operations"])
