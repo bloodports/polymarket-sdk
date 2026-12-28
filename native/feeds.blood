@@ -41,7 +41,9 @@ pub layer ControlledFeeds: polymarket.RealtimeConnection needs {
     }
 }
 priv fn send_frame(mut socket: http.WsConn, frame: Option<std.Redacted<str>>) needs { std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random } fails { polymarket.Error } {
-    if frame is .Some(payload) {
+    // WsConn can have a pending close after decoding several events at
+    // once. Drain them with next_event before reporting the terminal code.
+    if frame is .Some(payload) && socket.phase() is .Open {
         socket.send_text(payload.expose(), http.read_deadline(std.sys.Clock.now(), 5000)) catch {
             http.WsConnError.Transport(http.FetchError.Cancelled {}) => fail .Cancelled,
             _ => fail .Transport("WebSocket send failed"),
@@ -68,15 +70,17 @@ priv fn drive_controlled(feed: polymarket.Feed, url: str, stop: std.tasks.Cancel
         loop {
             if stop.is_cancelled() { return }
             if std.tasks.scope_token().is_cancelled() { fail .Cancelled }
-            let .Some(changes) = driver.refresh(false)? else {
-                stop.cancel()
-                return
+            if socket.phase() is .Open {
+                let .Some(changes) = driver.refresh(false)? else {
+                    stop.cancel()
+                    return
+                }
+                for frame in changes {
+                    if stop.is_cancelled() { return }
+                    send_frame(mut socket, .Some(std.Redacted.new(frame.clone())))?
+                }
+                send_frame(mut socket, driver.poll()?)?
             }
-            for frame in changes {
-                if stop.is_cancelled() { return }
-                send_frame(mut socket, .Some(std.Redacted.new(frame.clone())))?
-            }
-            send_frame(mut socket, driver.poll()?)?
             match read_stream_frame(mut socket)? {
                 .Text(text) => {
                     let step = driver.receive_reusing(text, mut decoder, require_all)?
@@ -154,13 +158,16 @@ priv fn drive_shared(mut stream: polymarket.SharedFeed, url: str, config: http.W
         let decoder = polymarket.MarketDecoder.new()
         defer socket.close(http.WsClose.normal(), 1000)
         send_frame(mut socket, stream.initial()?)?
-        stream.written()
-        while stream.poll()? is .Some(frames) {
-            for frame in frames {
-                if stream.closed() { return }
-                send_frame(mut socket, .Some(frame.clone()))?
-            }
-            stream.written()
+        if socket.phase() is .Open { stream.written() }
+        loop {
+            if socket.phase() is .Open {
+                let .Some(frames) = stream.poll()? else { return }
+                for frame in frames {
+                    if stream.closed() { return }
+                    send_frame(mut socket, .Some(frame.clone()))?
+                }
+                stream.written()
+            } else if stream.closed() || std.tasks.scope_cancelled() { return }
             match read_stream_frame(mut socket)? {
                 .Wait => (),
                 .Binary => stream.dropped(1),

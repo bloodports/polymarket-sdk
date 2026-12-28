@@ -16,3 +16,54 @@ test "market close policy survives a real WebSocket handshake with only the nume
         assert results.0 is .Err(.SocketClosed(1008)) && results.1
     }
 }
+
+@timeout(ms: 15000)
+test "native market retains a policy close in the upgrade read" {
+    provide { std.sys.Host, http.LiteralLookup, std.tasks.PoolTasks, First } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let q = polymarket.Subscription.new([polymarket.AssetId.parse("1")?], false)?
+        let results = scope {
+            let server = fork { upgrade_policy(listener) ?? false }
+            let result = try drive(q, "ws://127.0.0.1:$port/ws/market", allow_private_ips: true, allow_insecure: true)
+            (result, std.tasks.Task.join_ok(move server))
+        }
+        assert results.1
+        assert results.0 is .Err(.SocketClosed(1008))
+    }
+}
+
+// Write both pieces in one small buffer. A split read may allow the
+// subscription through, but never changes the final numeric close code.
+priv fn upgrade_policy(listener: std.os.Fd) -> bool needs { std.sys.Net } fails { std.sys.IoError, std.Malformed } {
+    let fd = std.sys.Net.accept(listener)?
+    defer std.sys.Net.close_quiet(move fd)
+    let bytes = std.bytes.Bytes.new()
+    while !bytes.to_str()?.contains("\r\n\r\n") {
+        if std.sys.Net.recv(fd, mut bytes)? == 0 { return false }
+    }
+    let key = ""
+    for line in bytes.to_str()?.lines() {
+        if line.starts_with("Sec-WebSocket-Key:") { key = line[18..].trim() }
+    }
+    if key.is_empty() { return false }
+    let accept = http.websocket_accept_key(key)
+    bytes.clear()
+    bytes.push_str("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: $accept\r\n\r\n")
+    packet(mut bytes, 8, [3u8, 240u8])
+    std.sys.Net.send(fd, bytes.view_of())?
+    bytes.clear()
+    loop {
+        match http.ws_decode_frame(bytes.view_of(), 8192) {
+            .Frame { frame, consumed } => {
+                if !frame.masked { return false }
+                if frame.opcode == 8 { return true }
+                if frame.opcode != 1 { return false }
+                bytes.consume(consumed)
+            },
+            .Incomplete => { if std.sys.Net.recv(fd, mut bytes)? == 0 { return false } },
+            _ => return false,
+        }
+    }
+}

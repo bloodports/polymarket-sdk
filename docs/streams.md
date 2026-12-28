@@ -249,6 +249,8 @@ The [sports specification](https://docs.polymarket.com/api-reference/wss/sports.
 
 The single-market `stream(subscription, retries)` adapter uses the same close-code policy as the market channel in a group. `Observer.disconnected()` runs once after each connection attempt, including a clean exit. A 1008 close returns `Error.SocketClosed(1008)` immediately. An eligible close retains its numeric status when the retry budget expires. The native adapters discard peer reason text and raw network errors.
 
+The HTTP upgrade, application messages and a Close frame can arrive in a single transport read. Both native WebSocket paths drain decoded events in wire order. After the protocol parser sees Close, they stop sending subscriptions and application heartbeats. A queued close code still reaches the retry policy if the peer disconnects before accepting the Close echo. A socket that closes during the upgrade never marks the watch ready. The [byte-stream fixtures](../native/public_wire_tests.blood) cover a policy close in the upgrade, a failed echo and a sports heartbeat followed by Close.
+
 ### Locate damage within a batch
 
 For a manually driven connection, read `step.loss_before(i)` **before** dispatching `step.events[i]`. After the loop, check `step.loss_before(step.events.len())` even for an empty batch. The last call accounts for damage following the final valid event. The positions in `FeedStep` include any sequence-gap events added by the driver. When the peer sends only a loss count, the driver reports it at position zero.

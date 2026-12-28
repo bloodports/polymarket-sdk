@@ -1,16 +1,21 @@
 namespace polymarket_native
 
 @derive(Copy, Eq)
-priv enum Ending { Rotate, Local, Refused, Peer, Interrupted, Write, Truncated }
+priv enum Ending { Rotate, Local, Refused, Peer, Interrupted, Write, Truncated, UpgradePolicy, EchoFailure, SportsPolicy }
 priv struct WirePeer {
     ending: Ending, reply: str = "", steps: u64 = 0, subscribed: bool = false,
     pong: bool = false, closed: bool = false,
     writes: u64 = 0, delivered: bool = false,
 }
-priv fn reply_header(bytes: [u8]) -> str fails { polymarket.Error } {
+priv fn reply_header(bytes: [u8], sports: bool = false) -> str fails { polymarket.Error } {
     let request = std.bytes.to_str(bytes) catch { _ => fail .Schema("upgrade request") }
-    assert request.starts_with("GET /ws/market HTTP/1.1\r\n")
-    assert request.contains("ws-subscriptions-clob.polymarket.com")
+    if sports {
+        assert request.starts_with("GET /ws HTTP/1.1\r\n")
+        assert request.contains("sports-api.polymarket.com")
+    } else {
+        assert request.starts_with("GET /ws/market HTTP/1.1\r\n")
+        assert request.contains("ws-subscriptions-clob.polymarket.com")
+    }
     for line in request.lines() {
         if line.starts_with("Sec-WebSocket-Key:") {
             let key = http.websocket_accept_key(line[18..].trim())
@@ -21,10 +26,10 @@ priv fn reply_header(bytes: [u8]) -> str fails { polymarket.Error } {
 }
 priv fn peer_write(mut s: WirePeer, bytes: [u8]) fails { polymarket.Error } {
     if s.reply.is_empty() {
-        s.reply = reply_header(bytes)?
+        s.reply = reply_header(bytes, s.ending == .SportsPolicy)?
         return
     }
-    if s.ending == .Write { fail .Transport("write interrupted") }
+    if s.ending == .Write || s.ending == .EchoFailure { fail .Transport("write interrupted") }
     let at = 0u64
     while at < bytes.len() {
         let .Frame { frame, consumed } = http.ws_decode_frame(bytes[at..], 8192) else { fail .Schema("client frame") }
@@ -67,7 +72,19 @@ impl SecureFeedStream for WirePeer {
         }
         if s.steps == 1 { return .Ok(false) }
         if s.steps == 2 { out.push_str(s.reply[..15]); return .Ok(true) }
-        if s.steps == 3 { out.push_str(s.reply[15..]); return .Ok(true) }
+        if s.steps == 3 {
+            out.push_str(s.reply[15..])
+            if s.ending == .UpgradePolicy || s.ending == .EchoFailure {
+                // Header terminator and policy close arrive in the same read.
+                packet(mut out, 8, [3u8, 240u8])
+            }
+            return .Ok(true)
+        }
+        if s.ending == .SportsPolicy {
+            packet(mut out, 1, "ping")
+            packet(mut out, 8, [3u8, 240u8])
+            return .Ok(true)
+        }
         assert s.subscribed
         if s.ending == .Interrupted { return .Err(.Transport("interrupted")) }
         if s.ending == .Truncated { return .Ok(true) }
@@ -102,6 +119,8 @@ priv layer TestByteStream(ending: Ending): polymarket.SharedConnection needs { s
         let result = try run_public_feed(mut peer, mut stream)
         if ending == .Local { assert peer.pong && peer.closed && peer.subscribed }
         if ending == .Peer { assert peer.closed }
+        if ending == .UpgradePolicy || ending == .SportsPolicy { assert peer.closed && !peer.subscribed }
+        if ending == .EchoFailure { assert !peer.subscribed }
         if ending == .Rotate { assert peer.writes == 3 && peer.delivered && peer.closed }
         result?
     }
@@ -198,5 +217,24 @@ test "host TLS feed changes live interests only after their previous writes and 
             assert joined.is_ok() && updates is .Ok(true)
         }
         assert pool.connections() == 0 && pool.active_subscriptions() == 0
+    }
+}
+
+@timeout(ms: 6000)
+test "host TLS feed preserves a policy close coalesced with the HTTP upgrade" {
+    provide { std.sys.Clock.Live, std.sys.Random.Fixed, std.tasks.PoolTasks } {
+        for ending in [Ending.UpgradePolicy, .EchoFailure, .SportsPolicy] {
+            provide { TestByteStream(ending) } {
+                let pool = polymarket.Client.production()?.stream_pool()?
+                defer pool.close()
+                let topic: polymarket.Topic = if ending == .SportsPolicy { .Sports }
+                    else { .Market(polymarket.Subscription.new([polymarket.AssetId.parse("7")?], false)?) }
+                let watch = pool.subscribe([topic])?
+                defer watch.close()
+                pool.run(1, true)?
+                let result = try watch.next()
+                assert result is .Err(.SocketClosed(1008))
+            }
+        }
     }
 }
