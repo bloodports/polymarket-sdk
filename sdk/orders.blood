@@ -91,13 +91,10 @@ priv fn market_terms(mut cache: OrderCache, order: MarketOrder) -> MarketTerms n
     }
 }
 priv fn sized(terms: MarketTerms, price: Price, m: OrderMetadata) -> OrderAmounts fails { Error } {
-    let cap: Option<BuyCap> = match terms.cap {
-        .Some(limit) => .Some(BuyCap {
-            max_spend: limit.clone(), platform_rate: m.rate.clone(), exponent: m.exponent.atoms(0)?, builder_rate: terms.builder_rate.clone(),
-        }),
-        .None => .None,
+    if terms.cap is .Some(limit) {
+        return m.buy_amounts(price, terms.amount, limit, terms.builder_rate, terms.bound.is_some())?
     }
-    market_amounts(m.tick, terms.side, price, terms.amount, terms.bound.is_some(), cap)?
+    market_amounts(m.tick, terms.side, price, terms.amount, terms.bound.is_some())?
 }
 pub fn OrderCache.prepare_market(mut cache: OrderCache, c: Contracts, wallet: Wallet, order: MarketOrder) -> UnsignedOrder needs { Http, std.sys.Clock, std.sys.Random } fails { Error } {
     if std.tasks.scope_cancelled() { fail .Cancelled }

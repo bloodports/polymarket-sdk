@@ -1,0 +1,76 @@
+namespace polymarket
+
+/// Size a capped BUY at an already resolved price without signing or I/O.
+/// Both rates are fractions. Use the same price protection as prepare_market.
+pub fn OrderMetadata.buy_amounts(m: OrderMetadata, price: Price, amount: Decimal, max_spend: Decimal, builder_rate: Decimal, protected: bool = true) -> OrderAmounts fails { Error } {
+    if (try m.exponent.atoms(0)) is .Ok(exp) {
+        let fees = BuyCap {
+            max_spend: max_spend.clone(), platform_rate: m.rate.clone(), exponent: exp, builder_rate: builder_rate.clone(),
+        }
+        return market_amounts(m.tick, .Buy, price, amount, protected, .Some(fees))?
+    }
+    let p = m.tick.validate(price)?
+    let input = scaled(amount, 6, true)?
+    let limit = wide_fee_limit(p, input, max_spend, m.rate, m.exponent, builder_rate)?
+    finish_market_amounts(m.tick, .Buy, p, limit, protected)?
+}
+
+// Bound the cost of computing with server-provided exponents. Every reduced
+// decimal fraction with denominator <= 100 has at most six fractional digits.
+priv fn fee_fraction(exp: Decimal) -> (u32, u32) fails { Error } {
+    let value = exp.atoms(6) catch { _ => fail .Precision }
+    if value > 32000000 { fail .Precision }
+    let a = value
+    let b: u64 = 1000000
+    while b != 0 {
+        let r = a % b
+        a = b
+        b = r
+    }
+    let m = value / a
+    let n: u64 = 1000000 / a
+    if n > 100 { fail .Precision }
+    (m.to_u32(), n.to_u32())
+}
+
+priv fn fee_value(d: Decimal, scale: u64) -> std.bigint.BigInt fails { Error } {
+    if d.point > 78 { fail .Precision }
+    signed_coefficient(SignedAmount { negative: false, magnitude: d.clone() }, scale)?
+}
+
+// x cents are affordable for exponent m/n exactly when
+// h = 100 * spend - x * (unit + builder) is nonnegative and
+// (h * p)^n * (10^12)^m >= (x * rate * 10^6)^n * (p * (10^6 - p))^m.
+// Spend and both rates use the same decimal unit, p is in millionths.
+// No root or fee rounding is needed. The predicate is monotone in x.
+priv fn wide_fee_limit(p: u64, input: uint.U256, spend: Decimal, rate: Decimal, exp: Decimal, builder: Decimal) -> uint.U256 fails { Error } {
+    let (m, n) = if rate.is_zero() { (0u32, 1u32) } else { fee_fraction(exp)? }
+    let scale = std.num.max(spend.scale(), std.num.max(rate.scale(), builder.scale()))
+    if scale > 77 { fail .Precision }
+    let total = fee_value(spend, scale)?.mul(std.bigint.BigInt.from_u64(100))
+    let fixed = std.bigint.BigInt.from_u64(10).pow(scale.to_u32()).add(fee_value(builder, scale)?)
+    let charge = fee_value(rate, scale)?.mul(std.bigint.BigInt.from_u64(1000000))
+    let lhs = std.bigint.BigInt.from_u64(p).pow(n).mul(std.bigint.BigInt.from_u64(1000000000000).pow(m))
+    let rhs = charge.pow(n).mul(std.bigint.BigInt.from_u64(p * (1000000 - p)).pow(m))
+    let (lots, _) = input.div_rem_u64(10000) catch { _ => fail .Precision }
+    let maximum = std.bigint.BigInt.parse_radix("$lots", 10) catch { _ => fail .Precision }
+    let low = std.bigint.BigInt.zero()
+    let one = std.bigint.BigInt.one()
+    let high = maximum.add(one)
+    if n == 1 {
+        let limit = total.mul(lhs).div(fixed.mul(lhs).add(rhs)) catch { _ => fail .Precision }
+        low = if limit < maximum { limit.clone() } else { maximum.clone() }
+    } else {
+        while high.sub(low) > one {
+            let x = low.add(high).shr(1)
+            let h = total.sub(x.mul(fixed))
+            if !h.is_neg() && h.pow(n).mul(lhs) >= x.pow(n).mul(rhs) {
+                low = x.clone()
+            } else {
+                high = x.clone()
+            }
+        }
+    }
+    let result = low.mul(std.bigint.BigInt.from_u64(10000))
+    uint.U256.parse_dec(result.to_str()) catch { _ => fail .Precision }
+}

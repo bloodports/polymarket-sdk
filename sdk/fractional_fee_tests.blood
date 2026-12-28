@@ -32,3 +32,43 @@ test "fractional fee metadata stays exact for limit and uncapped protected order
         assert cache.prepare_market(c, w, buy)?.review().amounts.requested.text() == "5000000"
     }
 }
+
+test "fractional fee caps size both protected and depth-priced orders" {
+    provide { FractionalMarket, std.sys.Random.Fixed, std.sys.Clock.Test } {
+        let c = Contracts.polygon()?
+        let w = demo_wallet()?
+        let cache = OrderCache.new()
+        let ten = Decimal.parse("10")?
+        let p = Price.parse("0.5")?
+        let id = AssetId.parse("1")?
+        let m = cache.market(id)?
+        let expected = m.buy_amounts(p, ten, ten, Decimal.parse("0")?)?
+        assert expected.offered.text() == "9870000" && expected.requested.text() == "19740000"
+        let prices: Vec<Option<Price>> = [.Some(p), .None]
+        for bound in prices {
+            let q = MarketOrder {
+                asset_id: id.clone(),
+                intent: .Buy { amount: ten.clone(), max_price: bound.clone(), max_spend: .Some(ten.clone()) },
+            }
+            assert cache.prepare_market(c, w, q)?.review().amounts == expected
+        }
+    }
+}
+
+test "fractional fee limits handle equality and sub-atomic thresholds exactly" {
+    let m = OrderMetadata { tick: .Cent, neg_risk: false, rate: Decimal.parse("0.05")?, exponent: Decimal.parse("0.5000")? }
+    let p = Price.parse("0.20")?
+    let amount = Decimal.parse("50")?
+    let builder = Decimal.parse("0.01")?
+    assert m.buy_amounts(p, amount, Decimal.parse("11.10")?, builder)?.offered.text() == "10000000"
+    assert m.buy_amounts(p, amount, Decimal.parse("11.099999999999999999")?, builder)?.offered.text() == "9990000"
+    assert m.buy_amounts(p, amount, Decimal.parse("11.100000000000000001")?, builder)?.offered.text() == "10000000"
+    m.exponent = Decimal.parse("32")?
+    assert m.buy_amounts(p, amount, Decimal.parse("10.10")?, builder)?.offered.text() == "9990000"
+    m.exponent = Decimal.parse("31.99")?
+    assert m.buy_amounts(p, amount, Decimal.parse("10.10")?, builder)?.offered.text() == "9990000"
+    for exponent in ["0.0000001", "0.001", "33", "12345678901234567890123"] {
+        m.exponent = Decimal.parse(exponent)?
+        assert (try m.buy_amounts(p, amount, amount, builder)) is .Err(.Precision)
+    }
+}

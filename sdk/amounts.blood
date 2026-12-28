@@ -139,9 +139,15 @@ pub fn market_amounts(tick: Tick, side: Side, price: Price, amount: Decimal, pro
     let input = scaled(amount, 6, true)?
     if cap is .Some(fees) {
         if side != .Buy { fail .Invalid("max spend requires buy") }
-        let max = fee_ceiling(p, fees)?
+        let max = fee_ceiling(p, fees) catch {
+            Error.Precision => wide_fee_limit(p, input, fees.max_spend, fees.platform_rate, Decimal.parse("${fees.exponent}")?, fees.builder_rate)?,
+            _ => ?,
+        }
         if max < input { input = max }
     }
+    finish_market_amounts(tick, side, p, input, protected)?
+}
+priv fn finish_market_amounts(tick: Tick, side: Side, p: u64, input: uint.U256, protected: bool) -> OrderAmounts fails { Error } {
     let offered = floor_lots(input)?
     let requested = fill_units(offered, p, tick, side == .Buy)?
     let result = order_amounts(offered, requested)?
