@@ -75,10 +75,10 @@ async def run(row):
                 method = {"approveErc20": "approve_erc20", "approveErc1155ForAll": "approve_erc1155_for_all",
                           "transferErc20": "transfer_erc20"}.get(op, snake(op))
                 if op == "fetchTradingApprovalsState":
-                    v = await s.get_trading_approvals_state(wallet=p["user"])
+                    v = await s.get_trading_approvals_state(wallet=p.get("user"))
                     traces.append("complete" if v.is_fully_approved else "missing")
-                    traces.extend(f"{a.token_address}/{a.spender}".lower() for a in v.missing.erc20)
-                    traces.extend(f"{a.token_address}/{a.operator}".lower() for a in v.missing.erc1155)
+                    traces.extend(f"erc20/{a.token_address}/{a.spender}/{a.amount}".lower() for a in v.missing.erc20)
+                    traces.extend(f"erc1155/{a.token_address}/{a.operator}".lower() for a in v.missing.erc1155)
                 elif op == "setupTradingApprovals":
                     await s.setup_trading_approvals()
                     traces.append("done")

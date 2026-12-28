@@ -1,9 +1,20 @@
 namespace discover.wallet_approvals
 
-priv fn state(c: polymarket.Contracts, owner: polymarket.Address) -> str needs { polymarket.Http } fails { polymarket.Error } {
-    let v = polymarket.fetch_trading_approvals_state(c, owner)?
+priv fn state(w: polymarket.Wallet, p: std.json.DocNode) -> str needs { polymarket.Http } fails { polymarket.Error } {
+    let client = polymarket.Client.production()?.with_account(w, discover.clob_replay.credentials())?
+    let v = if p.get("user").is_none() {
+        client.trading_approvals()?
+    } else {
+        client.trading_approvals(.Some(discover.execution.address(p, "user")?))?
+    }
     let result = if v.complete() { "complete" } else { "missing" }
-    for a in v.missing { result.push(" ${std.text.lower(a.token.text())}/${std.text.lower(a.spender.text())}") }
+    for a in v.missing {
+        let pair = "${std.text.lower(a.token.text())}/${std.text.lower(a.spender.text())}"
+        match a.amount() {
+            .Some(value) => result.push(" erc20/$pair/${value.text()}"),
+            .None => result.push(" erc1155/$pair"),
+        }
+    }
     result
 }
 priv fn run_case(row: std.json.DocNode, op: str) -> str fails { polymarket.Error } {
@@ -17,11 +28,18 @@ priv fn run_case(row: std.json.DocNode, op: str) -> str fails { polymarket.Error
     } {
         let requests = discover.chain_replay.routes(row)?
         let result = match op {
-            "fetchTradingApprovalsState" => state(c, w.funder) catch { polymarket.Error.Schema(_) => "schema", _ => ? },
+            "fetchTradingApprovalsState" => state(w, discover.replay.need(row.get("params"))?) catch { polymarket.Error.Schema(_) => "schema", _ => ? },
             "setupTradingApprovals" => {
-                polymarket.setup_trading_approvals(c, w)?
+                let outcome = try polymarket.setup_trading_approvals(c, w)
                 let trace = discover.execution.Trace.result()
-                if trace.is_empty() { "done" } else { "$trace done" }
+                match outcome {
+                    .Ok(()) => if trace.is_empty() { "done" } else { "$trace done" },
+                    .Err(.Schema(_)) => {
+                        if !trace.is_empty() { fail .Transport("unexpected partial approval") }
+                        "schema"
+                    },
+                    .Err(e) => fail e.clone(),
+                }
             },
             _ => fail .Invalid("fixture operation"),
         }

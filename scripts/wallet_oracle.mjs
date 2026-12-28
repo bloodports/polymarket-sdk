@@ -57,10 +57,10 @@ async function run(row) {
   try {
     const op = row.operation
     if (op === "fetchTradingApprovalsState") {
-      const v = await s.fetchTradingApprovalsState(p)
+      const v = p.user ? await s.fetchTradingApprovalsState(p) : await s.fetchTradingApprovalsState()
       traces.push(v.isFullyApproved ? "complete" : "missing")
-      for (const a of v.missing.erc20) traces.push([a.tokenAddress, a.spenderAddress].join("/").toLowerCase())
-      for (const a of v.missing.erc1155) traces.push([a.tokenAddress, a.operatorAddress].join("/").toLowerCase())
+      for (const a of v.missing.erc20) traces.push(["erc20", a.tokenAddress, a.spenderAddress, a.amount].join("/").toLowerCase())
+      for (const a of v.missing.erc1155) traces.push(["erc1155", a.tokenAddress, a.operatorAddress].join("/").toLowerCase())
     } else if (op === "setupTradingApprovals") {
       await s.setupTradingApprovals()
       traces.push("done")
