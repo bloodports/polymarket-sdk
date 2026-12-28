@@ -1,0 +1,98 @@
+namespace polymarket
+
+priv fn window_sample_point(t: u64, value: u64) -> PricePoint fails { Error } {
+    PricePoint { timestamp_ms: t, value: SignedAmount.parse("${value}.00000000000000000007")? }
+}
+
+priv fn window_sample_event(channel: PriceChannel, seq: u64, t: u64, source: str) -> PriceEvent fails { Error } {
+    let twap = channel == .CryptoTwap || channel == .EquityTwap
+    let equity = channel == .Equity || channel == .EquityTwap
+    let state: EquityStatus = if seq % 2 == 0 { .Open } else { .Closed }
+    PriceEvent {
+        channel, sequence: seq, timestamp_ms: 1000 + seq, dropped: .Some(seq % 7),
+        symbol: if seq % 2 == 0 { "SAMPLE" } else { "sample" }, source: source.clone(),
+        market_status: if equity { .Some(state) } else { .None },
+        window_seconds: if twap { .Some(60) } else { .None },
+        data: .Update { point: window_sample_point(t, seq)?, received_ms: .None, carried: .None },
+    }
+}
+
+priv fn expect_sample_window(actual: Option<PriceEvent>, head: PriceEvent, points: Vec<PricePoint>) fails { Error } {
+    let .Some(snapshot) = actual else { fail .Schema("lost history") }
+    assert snapshot.channel == head.channel && snapshot.symbol == head.symbol && snapshot.source == head.source
+    assert snapshot.timestamp_ms == head.timestamp_ms && snapshot.sequence == head.sequence
+    assert snapshot.dropped == head.dropped && snapshot.window_seconds == head.window_seconds
+    assert snapshot.market_status == head.market_status
+    let .Snapshot(rows) = snapshot.data else { fail .Schema("late subscriber requires a snapshot") }
+    assert rows.len() == points.len()
+    for i in 0..rows.len() {
+        assert rows[i].timestamp_ms == points[i].timestamp_ms
+        assert rows[i].value.text() == points[i].value.text()
+    }
+}
+
+test "price history window agrees with filtering the complete input at every generation" (seed: u64) {
+    let channels = [PriceChannel.Crypto, PriceChannel.Equity, PriceChannel.CryptoTwap, PriceChannel.EquityTwap]
+    let channel = channels[seed % 4]
+    let history = PriceHistory.new()
+    // A simple reference keeps the entire source epoch, including expired points.
+    let raw: Vec<PricePoint> = []
+    let head = window_sample_event(channel, 0, 0, "original")?
+    let newest: u64 = 0
+    for i in 1..65 {
+        let step = (i * 17 + seed % 67 + (seed / 7) % 37 * i) % 23
+        let source = if i <= 45 { "original" } else { "fallback" }
+        if head.source != source { raw.clear(); newest = 0 }
+        let timestamp = match step {
+            0 => newest,
+            1 => if newest > 0 { newest - 1 } else { 0 },
+            2 => newest + 119999,
+            3 => newest + 120000,
+            _ => newest + step * 137,
+        }
+        let event = window_sample_event(channel, i, timestamp, source)?
+        history.apply(event)?
+        if timestamp >= newest {
+            if !raw.is_empty() && timestamp == newest { let _ = raw.pop()? }
+            raw.push(window_sample_point(timestamp, i)?)
+            newest = timestamp
+            head = event.clone()
+        } else if channel == .Equity { head.market_status = event.market_status.clone() }
+        let visible: Vec<PricePoint> = []
+        for p in raw { if newest - p.timestamp_ms < 120000 { visible.push(p.clone()) } }
+        expect_sample_window(history.current(), head, visible)?
+    }
+    let other = head.clone()
+    other.symbol = "different"
+    assert (try history.apply(other)) is .Err(.Invalid(_))
+    other.symbol = head.symbol.clone()
+    other.channel = channels[(seed % 4 + 1) % 4]
+    assert (try history.apply(other)) is .Err(.Invalid(_))
+    assert history.current() is .Some(p) && p.sequence == head.sequence
+}
+
+test "price history preserves snapshot order and filters all duplicates on replacement" {
+    let h = PriceHistory.new()
+    let first = window_sample_event(.Equity, 7, 0, "market")?
+    let start: Vec<PricePoint> = [window_sample_point(200002, 10)?, window_sample_point(2, 20)?, window_sample_point(3, 30)?,
+        window_sample_point(120002, 40)?, window_sample_point(120001, 50)?, window_sample_point(120002, 60)?]
+    first.data = .Snapshot(start.clone())
+    h.apply(first)?
+    let saved = h.current()
+    expect_sample_window(saved, first, start)?
+    let next = window_sample_event(.Equity, 8, 120002, "market")?
+    h.apply(next)?
+    expect_sample_window(h.current(), next, [window_sample_point(3, 30)?, window_sample_point(120001, 50)?, window_sample_point(120002, 8)?])?
+    let after = window_sample_event(.Equity, 9, 120003, "market")?
+    h.apply(after)?
+    expect_sample_window(h.current(), after, [window_sample_point(120001, 50)?, window_sample_point(120002, 8)?, window_sample_point(120003, 9)?])?
+    let last = window_sample_event(.Equity, 10, std.u64.MAX, "market")?
+    h.apply(last)?
+    expect_sample_window(h.current(), last, [window_sample_point(std.u64.MAX, 10)?])?
+    first.data = .Snapshot([])
+    h.apply(first)?
+    expect_sample_window(h.current(), first, [])?
+    h.reset()
+    assert h.current().is_none()
+    expect_sample_window(saved, first, start)?
+}
