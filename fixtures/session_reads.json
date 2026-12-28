@@ -68,7 +68,9 @@
           "taker_volume_7d": "8000",
           "maker_volume_7d": "2000",
           "account_maker_share_7d": "0.005",
-          "entity_id": 21
+          "entity_id": 21,
+          "entity_maker_share_7d": "0.001",
+          "entity_name": "trading group"
         }
       }
     ],
@@ -120,12 +122,20 @@
               "kind": "sl",
               "scope": "position",
               "trp": "70",
-              "trail_active": false
+              "trail_active": false,
+              "parent_oid": 18,
+              "armed_qty": "1.25",
+              "slip_bps": 20,
+              "trail_bps": 17,
+              "act": "71.50",
+              "trail_anchor": "3.1"
             },
             "builder": {
               "address": "0x0000000000000000000000000000000000000002",
               "fee_rate": "0.001"
-            }
+            },
+            "client_order_id": "00abcdef00abcdef00abcdef00abcdef",
+            "chid": 50
           }
         ]
       }
@@ -137,11 +147,13 @@
     "params": {
       "orderId": 21,
       "start": 8,
-      "end": 22
+      "end": 22,
+      "instrumentId": 7,
+      "clientOrderId": "00abcdef00abcdef00abcdef00abcdef"
     },
     "requests": [
       {
-        "target": "/v1/account/orders?order_id=21&end_timestamp=22&start_timestamp=8",
+        "target": "/v1/account/orders?order_id=21&client_order_id=00abcdef00abcdef00abcdef00abcdef&instrument_id=7&end_timestamp=22&start_timestamp=8",
         "response": [
           {
             "order_id": 21,
@@ -161,12 +173,20 @@
               "kind": "sl",
               "scope": "position",
               "trp": "70",
-              "trail_active": false
+              "trail_active": false,
+              "parent_oid": 18,
+              "armed_qty": "1.25",
+              "slip_bps": 20,
+              "trail_bps": 17,
+              "act": "71.50",
+              "trail_anchor": "3.1"
             },
             "builder": {
               "address": "0x0000000000000000000000000000000000000002",
               "fee_rate": "0.001"
-            }
+            },
+            "client_order_id": "00abcdef00abcdef00abcdef00abcdef",
+            "chid": 50
           }
         ]
       }
@@ -180,7 +200,7 @@
       {
         "target": "/v1/account/auto-cancel",
         "response": {
-          "deadline": 0,
+          "deadline": 650,
           "triggered": 3,
           "daily_limit": 10,
           "next_reset": 800
@@ -214,7 +234,10 @@
             "slice_count": 10,
             "sts": 1,
             "ets": 300001,
-            "cts": 1
+            "cts": 1,
+            "coid": "00abcdef00abcdef00abcdef00abcdef",
+            "oid": 21,
+            "avg_px": "11.125"
           }
         ]
       }
@@ -242,7 +265,9 @@
             "reference_price": "14",
             "reprices": 2,
             "post_only_rejections": 0,
-            "cts": 2
+            "cts": 2,
+            "coid": "00abcdef00abcdef00abcdef00abcdef",
+            "oid": 22
           }
         ]
       }
@@ -280,7 +305,38 @@
           "active": [
             {
               "instrument_id": 0,
-              "status": "history_pending"
+              "status": "ok",
+              "trade_id": "2",
+              "snapshot": {
+                "position_cycle_id": "active:cycle",
+                "side": "short",
+                "started_at": 1,
+                "as_of_at": 1234,
+                "is_closed": false,
+                "size_after": "-2.002",
+                "entry_price": "10.01",
+                "as_of_price": "11.07",
+                "pnl": "-2.12",
+                "pnl_percent": "-0.01",
+                "leverage": 4,
+                "chart": {
+                  "candles": [
+                    {
+                      "position": 1,
+                      "open": 11,
+                      "high": 12.5,
+                      "low": 9.5,
+                      "close": 10.1
+                    }
+                  ],
+                  "markers": [
+                    {
+                      "position": 0.25,
+                      "kind": "increase"
+                    }
+                  ]
+                }
+              }
             },
             {
               "instrument_id": 1,
@@ -360,10 +416,16 @@
               "adl": false,
               "liquidation_details": {
                 "mark": "65.0001",
-                "method": "market"
+                "method": "market",
+                "liquidated_user": "traderX"
               },
               "timestamp": 16,
-              "hash": "0x"
+              "hash": "0xbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbc",
+              "builder": {
+                "address": "0x0000000000000000000000000000000000000002",
+                "fee_rate": "0.001"
+              },
+              "coid": "00abcdef00abcdef00abcdef00abcdef"
             }
           ],
           "more": true
@@ -375,12 +437,12 @@
   {
     "operation": "listNotifications",
     "params": {
-      "limit": 2,
+      "limit": 10,
       "sinceSeq": 80
     },
     "requests": [
       {
-        "target": "/v1/account/notifications?limit=2&since_seq=80",
+        "target": "/v1/account/notifications?limit=10&since_seq=80",
         "response": {
           "items": [
             {
@@ -396,6 +458,114 @@
                   3
                 ],
                 "instrument_id": null
+              }
+            },
+            {
+              "ts": 41,
+              "read_at": 52,
+              "notification": {
+                "type": "position_opened",
+                "id": "01950000-1234-7123-8123-000000000002",
+                "instrument_id": 7,
+                "side": "short",
+                "size": "2.005",
+                "avg_price": "14.90",
+                "leverage": 4,
+                "order_type": "market"
+              }
+            },
+            {
+              "ts": 40,
+              "read_at": 53,
+              "notification": {
+                "type": "position_increased",
+                "id": "01950000-1234-7123-8123-000000000003",
+                "instrument_id": 7,
+                "side": "short",
+                "size": "2.005",
+                "avg_price": "14.90",
+                "leverage": 4,
+                "order_type": "market"
+              }
+            },
+            {
+              "ts": 39,
+              "read_at": 54,
+              "notification": {
+                "type": "position_reduced",
+                "id": "01950000-1234-7123-8123-000000000004",
+                "instrument_id": 7,
+                "side": "short",
+                "size": "2.005",
+                "avg_price": "14.90",
+                "leverage": 4,
+                "order_type": "market"
+              }
+            },
+            {
+              "ts": 38,
+              "read_at": 55,
+              "notification": {
+                "type": "position_closed",
+                "id": "01950000-1234-7123-8123-000000000005",
+                "instrument_id": 7,
+                "side": "long",
+                "size": "2.05",
+                "avg_price": "13.4",
+                "pnl": "-2.125",
+                "order_type": "take_profit"
+              }
+            },
+            {
+              "ts": 37,
+              "read_at": 56,
+              "notification": {
+                "type": "limit_order_canceled",
+                "id": "01950000-1234-7123-8123-000000000006",
+                "instrument_id": 7,
+                "side": "long",
+                "size": "9.21",
+                "price": "20"
+              }
+            },
+            {
+              "ts": 36,
+              "read_at": 57,
+              "notification": {
+                "type": "liquidation_warning",
+                "id": "01950000-1234-7123-8123-000000000007",
+                "instrument_id": 7,
+                "margin_type": "isolated",
+                "mark_price": "90",
+                "liq_price": "76.54"
+              }
+            },
+            {
+              "ts": 35,
+              "read_at": 58,
+              "notification": {
+                "type": "position_liquidated",
+                "id": "01950000-1234-7123-8123-000000000008",
+                "instrument_id": 7,
+                "side": "short",
+                "size_closed": "30",
+                "pnl": "-1.0001",
+                "margin_type": "cross",
+                "via_backstop": true
+              }
+            },
+            {
+              "ts": 34,
+              "read_at": 59,
+              "notification": {
+                "type": "position_deleveraged",
+                "id": "01950000-1234-7123-8123-000000000009",
+                "instrument_id": 7,
+                "side": "short",
+                "size_closed": "0.011",
+                "pnl": "1.0002",
+                "margin_type": "isolated",
+                "price": "3.02"
               }
             }
           ],
@@ -500,7 +670,8 @@
               "fee": "-0.01",
               "builder_fee": "0.02",
               "total_fee": "0.01",
-              "fee_rate": "0.000025"
+              "fee_rate": "0.000025",
+              "client_order_id": "00abcdef00abcdef00abcdef00abcdef"
             }
           ],
           "more": true,
@@ -512,10 +683,14 @@
   },
   {
     "operation": "fetchBuilderEarningsSummary",
-    "params": {},
+    "params": {
+      "start": 0,
+      "end": 500,
+      "asOfSequence": 99
+    },
     "requests": [
       {
-        "target": "/v1/account/builder-earnings-summary",
+        "target": "/v1/account/builder-earnings-summary?start_timestamp=0&end_timestamp=500&as_of_sequence=99",
         "response": {
           "start_timestamp": 0,
           "end_timestamp": 500,
@@ -600,31 +775,33 @@
     "params": {
       "start": 10,
       "end": 100,
-      "withdrawalStatus": "pending"
+      "hash": "0xbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbc",
+      "withdrawalStatus": "confirmed"
     },
     "requests": [
       {
-        "target": "/v1/account/withdrawals?start_timestamp=10&end_timestamp=100&withdrawal_status=pending",
+        "target": "/v1/account/withdrawals?start_timestamp=10&end_timestamp=100&withdrawal_status=confirmed&hash=0xbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbc",
         "response": {
           "data": [
             {
               "withdraw_id": 2,
-              "hash": "0x",
+              "hash": "0xbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbc",
               "asset": "USDC",
               "amount": "129",
               "fee": "0.2",
-              "status": "pending",
+              "status": "confirmed",
               "to": "0x0000000000000000000000000000000000000001",
-              "confirmations": 3,
+              "confirmations": 9,
               "required_confirmations": 8,
-              "created_timestamp": 41
+              "created_timestamp": 41,
+              "confirmed_timestamp": 50
             }
           ],
           "more": true
         }
       }
     ],
-    "expected": "2 129 0.2 pending"
+    "expected": "2 129 0.2 confirmed"
   },
   {
     "operation": "listInternalTransfers",
@@ -644,7 +821,8 @@
               "amount": "2.510",
               "direction": "out",
               "counterparty": "0x0000000000000000000000000000000000000002",
-              "created_timestamp": 90
+              "created_timestamp": 90,
+              "label": "test 💧"
             }
           ],
           "more": true

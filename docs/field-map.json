@@ -232,6 +232,90 @@
       "request": "@search",
       "result": "Results"
     },
+    "perps-session/fetchAccountConfig": {
+      "request": "@PerpsSession.fetch_account_config",
+      "result": "PerpsAccountConfig"
+    },
+    "perps-session/fetchAutoCancelStatus": {
+      "result": "AutoCancelStatus"
+    },
+    "perps-session/fetchBalances": {
+      "result": "PerpsBalance"
+    },
+    "perps-session/fetchBuilderApprovals": {
+      "request": "@PerpsSession.fetch_builder_approvals",
+      "result": "BuilderApproval"
+    },
+    "perps-session/fetchBuilderEarningsSummary": {
+      "request": "PerpsEarningsFilter",
+      "result": "BuilderEarningsSummary"
+    },
+    "perps-session/fetchChases": {
+      "result": "PerpsChase"
+    },
+    "perps-session/fetchOpenOrders": {
+      "request": "@PerpsSession.fetch_open_orders",
+      "result": "PerpsOrder"
+    },
+    "perps-session/fetchOrders": {
+      "request": "PerpsOrdersQuery",
+      "result": "PerpsOrder"
+    },
+    "perps-session/fetchPortfolio": {
+      "result": "PerpsPortfolio"
+    },
+    "perps-session/fetchPositionSnapshots": {
+      "request": "Selection",
+      "result": "PositionSnapshots"
+    },
+    "perps-session/fetchStats": {
+      "result": "AccountStats"
+    },
+    "perps-session/fetchTwaps": {
+      "result": "PerpsTwap"
+    },
+    "perps-session/fetchUnreadNotificationsCount": {
+      "result": "@PerpsSession.fetch_unread_notifications_count"
+    },
+    "perps-session/listBuilderEarnings": {
+      "request": "PerpsEarningsFilter",
+      "result": "BuilderEarning"
+    },
+    "perps-session/listDeposits": {
+      "request": "DepositsQuery",
+      "result": "PerpsDeposit"
+    },
+    "perps-session/listEquityHistory": {
+      "request": "PerformanceQuery",
+      "result": "PerformancePoint"
+    },
+    "perps-session/listFills": {
+      "request": "PerpsFillsQuery",
+      "result": "PerpsFill"
+    },
+    "perps-session/listFundingPayments": {
+      "request": "PaymentsQuery",
+      "result": "FundingPayment"
+    },
+    "perps-session/listInternalTransfers": {
+      "request": "LedgerWindow",
+      "result": "InternalTransfer"
+    },
+    "perps-session/listNotifications": {
+      "request": "NoticeQuery",
+      "result": "NoticeEntry"
+    },
+    "perps-session/listPnlHistory": {
+      "request": "PerformanceQuery",
+      "result": "PerformancePoint"
+    },
+    "perps-session/listWithdrawals": {
+      "request": "WithdrawalsQuery",
+      "result": "PerpsWithdrawal"
+    },
+    "perps-session/markNotificationsRead": {
+      "request": "ReadNotices"
+    },
     "perps/depositToPerps": {
       "request": "@deposit_to_perps",
       "result": "TransactionHandle"
@@ -750,6 +834,13 @@
       "takingAmount": "taking",
       "transactionsHashes": "transaction_hashes"
     },
+    "AccountStats": {
+      "accountMakerShare7d": "account_maker_share_7d",
+      "entityMakerShare7d": "entity_maker_share_7d",
+      "makerVolume7d": "maker_volume_7d",
+      "takerVolume7d": "taker_volume_7d",
+      "volume7d": "volume_7d"
+    },
     "AccountTrade": {
       "bucketIndex": "bucket",
       "feeRateBps": "fee_bps",
@@ -814,6 +905,10 @@
     "AuthorizedSession": {
       "sessionKey": "key"
     },
+    "AutoCancelStatus": {
+      "deadline": "deadline_ms",
+      "nextReset": "next_reset_ms"
+    },
     "Book": {
       "conditionId": "market",
       "lastTradePrice": "last_trade",
@@ -823,6 +918,19 @@
     "Builder": {
       "builderCode": "code",
       "builderName": "name"
+    },
+    "BuilderApproval": {
+      "approvalVersion": "version",
+      "timestamp": "timestamp_ms"
+    },
+    "BuilderEarning": {
+      "clientOrderId": "client_id",
+      "earningId": "id",
+      "liquidityRole": "role",
+      "timestamp": "timestamp_ms"
+    },
+    "BuilderEarningsSummary": {
+      "activeApprovalCount": "active_approvals"
     },
     "BuilderHistory": {
       "bucketLimit": "buckets"
@@ -1007,9 +1115,19 @@
       "end": "Range.end_s",
       "start": "Range.start_s"
     },
+    "DepositsQuery": {
+      "cursor": "~",
+      "depositStatus": "status",
+      "end": "window.end_ms",
+      "start": "window.start_ms"
+    },
     "Earning": {
       "assetAddress": "asset",
       "assetRate": "rate"
+    },
+    "EarningsWindow": {
+      "end": "end_ms",
+      "start": "start_ms"
     },
     "Environment": {
       "chainId": "contracts.chain_id",
@@ -1118,6 +1236,9 @@
       "endTime": "end_ms",
       "startTime": "start_ms"
     },
+    "FundingPayment": {
+      "timestamp": "timestamp_ms"
+    },
     "FundingRate": {
       "fundingRate": "rate",
       "timestamp": "timestamp_ms"
@@ -1158,6 +1279,16 @@
       "logo.light": "logo_light",
       "quoteAsset": "quote",
       "uiLiveTime": "live_ms"
+    },
+    "InternalTransfer": {
+      "createdTimestamp": "created_ms",
+      "transferId": "id",
+      "type": "kind"
+    },
+    "LedgerWindow": {
+      "cursor": "~",
+      "end": "end_ms",
+      "start": "start_ms"
     },
     "LegEvent": {
       "eventId": "id",
@@ -1349,6 +1480,10 @@
       "transactionHash": "Fill.transaction_hash",
       "userAddress": "Reply.author"
     },
+    "NoticeEntry": {
+      "readAt": "read_ms",
+      "timestamp": "timestamp_ms"
+    },
     "NoticeRate": {
       "assetAddress": "asset",
       "dailyRate": "daily"
@@ -1394,15 +1529,49 @@
       "positionId": "position",
       "tokenId": "token"
     },
+    "PaymentsQuery": {
+      "cursor": "~",
+      "end": "window.end_ms",
+      "start": "window.start_ms"
+    },
+    "PerformancePoint": {
+      "equity": "value",
+      "pnl": "value",
+      "timestamp": "timestamp_ms"
+    },
+    "PerformanceQuery": {
+      "cursor": "~",
+      "end": "end_ms",
+      "start": "start_ms"
+    },
     "PerpsBook": {
       "timestamp": "timestamp_ms"
     },
     "PerpsBuilderTerms": {
       "builderAddress": "address"
     },
+    "PerpsChase": {
+      "chaseId": "id",
+      "clientOrderId": "client_id",
+      "createdAt": "created_ms",
+      "filledQuantity": "filled",
+      "limitPrice": "limit"
+    },
     "PerpsCredentials": {
       "expiresAt": "expires_at_ms",
       "privateKey": "@service:PerpsKeyring"
+    },
+    "PerpsDeposit": {
+      "confirmations": "progress.confirmations",
+      "confirmedTimestamp": "progress.confirmed_ms",
+      "createdTimestamp": "progress.created_ms",
+      "from": "from_address",
+      "requiredConfirmations": "progress.required_confirmations",
+      "to": "destination"
+    },
+    "PerpsEarningsFilter": {
+      "end": "end_ms",
+      "start": "start_ms"
     },
     "PerpsFeeTier": {
       "makerFeeRate": "rates.maker",
@@ -1412,6 +1581,48 @@
     "PerpsFees": {
       "makerFeeRate": "rates.maker",
       "takerFeeRate": "rates.taker"
+    },
+    "PerpsFill": {
+      "liquidationDetails": "details",
+      "timestamp": "timestamp_ms"
+    },
+    "PerpsFillsQuery": {
+      "end": "end_ms",
+      "start": "start_ms"
+    },
+    "PerpsNotification": {
+      "affectedInstruments": "notice.CrossWarning.affected",
+      "avgPrice": "notice.Changed.average",
+      "instrumentId": "notice.Changed.instrument_id",
+      "leverage": "notice.Changed.leverage",
+      "liquidationPrice": "notice.IsolatedWarning.liquidation_price",
+      "marginType": "notice.Liquidated.margin",
+      "markPrice": "notice.CrossWarning.mark",
+      "orderType": "notice.Changed.order_type",
+      "pnl": "notice.Closed.pnl",
+      "price": "notice.Canceled.price",
+      "side": "notice.Changed.side",
+      "size": "notice.Changed.size",
+      "sizeClosed": "notice.Liquidated.closed",
+      "type": "notice.Changed.kind",
+      "viaBackstop": "notice.Liquidated.backstop"
+    },
+    "PerpsOrder": {
+      "clientOrderId": "client_id",
+      "createdTimestamp": "created_ms",
+      "filledQuantity": "filled",
+      "restingQuantity": "resting",
+      "timeInForce": "tif",
+      "tpSl": "trigger",
+      "updatedTimestamp": "updated_ms"
+    },
+    "PerpsOrdersQuery": {
+      "clientOrderId": "client_id",
+      "end": "end_ms",
+      "start": "start_ms"
+    },
+    "PerpsPortfolio": {
+      "timestamp": "timestamp_ms"
     },
     "PerpsRange": {
       "cursor": "~",
@@ -1444,6 +1655,24 @@
       "end": "window.end_ms",
       "instrumentId": "window.instrument_id",
       "start": "window.start_ms"
+    },
+    "PerpsTwap": {
+      "averagePrice": "avg_price",
+      "clientOrderId": "client_id",
+      "createdAt": "created_ms",
+      "endsAt": "end_ms",
+      "filledQuantity": "filled",
+      "randomize": "randomized",
+      "startedAt": "start_ms",
+      "twapId": "id"
+    },
+    "PerpsWithdrawal": {
+      "confirmations": "progress.confirmations",
+      "confirmedTimestamp": "progress.confirmed_ms",
+      "createdTimestamp": "progress.created_ms",
+      "requiredConfirmations": "progress.required_confirmations",
+      "to": "destination",
+      "withdrawalId": "id"
     },
     "Placement": {
       "code": "Rejected.code",
@@ -1580,6 +1809,13 @@
       "reactionType": "kind",
       "userAddress": "user"
     },
+    "ReadNotices": {
+      "ids": "Ids",
+      "upTo": "Through"
+    },
+    "ReadNotices.Through": {
+      "timestamp": "timestamp_ms"
+    },
     "Rebate": {
       "makerAddress": "maker",
       "rebatedFeesUsdc": "usdc"
@@ -1645,6 +1881,10 @@
     "RfqSize": {
       "unit": "@RfqSize.unit:result",
       "value": "@RfqSize.value:result"
+    },
+    "Selection": {
+      "activeInstrumentIds": "active",
+      "historyFills": "history"
     },
     "Series": {
       "new": "is_new",
@@ -1767,6 +2007,14 @@
       "recipientAddress": "recipient",
       "tokenAddress": "token"
     },
+    "TriggerInfo": {
+      "activationPrice": "activation",
+      "parentOrderId": "parent_id",
+      "slippageBps": "slip_bps",
+      "trailingActive": "trail_active",
+      "trailingAnchor": "trail_anchor",
+      "trailingBps": "trail_bps"
+    },
     "UserStats": {
       "allTimePnl": "all_time",
       "joinDate": "joined_s"
@@ -1808,6 +2056,12 @@
       "kind": "position",
       "positionId": "position.Combo.position_id",
       "resolvedAt": "resolved_at_s"
+    },
+    "WithdrawalsQuery": {
+      "cursor": "~",
+      "end": "window.end_ms",
+      "start": "window.start_ms",
+      "withdrawalStatus": "status"
     }
   }
 }

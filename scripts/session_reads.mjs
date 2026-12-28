@@ -60,10 +60,16 @@ for (const { operation: op, requests, params, expected } of fixtures) {
     } finally { await session.close() }
   }
   const value = await run(false)
+  if (process.argv.includes("--fields")) {
+    if (!["markNotificationsRead","fetchUnreadNotificationsCount"].includes(op)) {
+      const selected = op === "listNotifications" ? value : [Array.isArray(value) ? value[0] : value]
+      for (const model of selected) console.log(JSON.stringify({ operation: op, value: model },
+        (_, value) => typeof value === "bigint" ? value.toString() : value))
+    }
+    continue
+  }
   const fields = project[op](value)
   assert.equal(fields.join(" "), expected, op)
-  if (op !== "markNotificationsRead") {
-    await assert.rejects(() => run(true), error => error.name === "UnexpectedResponseError")
-  }
+  await assert.rejects(() => run(true), error => error.name === "UnexpectedResponseError")
   console.log(op, fields.join(" "))
 }

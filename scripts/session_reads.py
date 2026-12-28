@@ -6,6 +6,7 @@ from decimal import Decimal
 import json
 from pathlib import Path
 import re
+import sys
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
@@ -113,15 +114,20 @@ async def main():
     for row in json.loads(Path("fixtures/session_reads.json").read_text()):
         op = row["operation"]
         value = await run(row, False)
+        if "--fields" in sys.argv:
+            if op not in ["markNotificationsRead","fetchUnreadNotificationsCount"]:
+                selected = value if op == "listNotifications" else [value[0] if isinstance(value, (tuple, list)) else value]
+                for model in selected:
+                    print(json.dumps({"operation": op, "value": model.model_dump(mode="json")}))
+            continue
         text = " ".join(map(fmt, PROJECT[op](value)))
         assert text == row["expected"], (op, text)
-        if op != "markNotificationsRead":
-            try:
-                await run(row, True)
-            except UnexpectedResponseError:
-                pass
-            else:
-                raise AssertionError(f"{op} accepted a malformed response")
+        try:
+            await run(row, True)
+        except UnexpectedResponseError:
+            pass
+        else:
+            raise AssertionError(f"{op} accepted a malformed response")
         print(op, text)
 
 

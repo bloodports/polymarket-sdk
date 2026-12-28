@@ -1,18 +1,9 @@
 namespace discover.session_reads
 
-priv fn need<T: std.Clone>(value: Option<T>) -> T fails { polymarket.Error } {
-    let .Some(v) = value else { fail .Schema("absent projection") }
-    v.clone()
-}
-priv fn read(n: std.json.DocNode, key: str) -> str fails { polymarket.Error } {
-    let .Some(node) = n.get(key) else { fail .Schema("fixture field") }
-    need(node.as_str())?
-}
 priv struct Exchange { target: str, request: str, response: str }
 priv service Counter { fn total() -> u64 }
-priv const PROXY: str = "0x0000000000000000000000000000000000000003"
 priv fn response(rows: Vec<Exchange>, i: u64, malformed: bool, path: str, request: str, auth: polymarket.PerpsCredentials) -> polymarket.Response fails { polymarket.Error } {
-    if auth.proxy.text() != PROXY || auth.secret.expose() != "stub only" { fail .Signing }
+    if auth.proxy.text() != discover.perps_replay.PROXY || auth.secret.expose() != "stub only" { fail .Signing }
     if i >= rows.len() || rows[i].target != path || rows[i].request != request {
         fail .Transport("unexpected session request $path")
     }
@@ -34,120 +25,172 @@ priv layer Replay(rows: Vec<Exchange>, malformed: bool): polymarket.PerpsReads, 
     }
 }
 
-priv fn order(o: polymarket.PerpsOrder) -> str {
-    "${o.id} ${o.status} ${o.price.text()} ${o.resting.text()}"
+pub enum Sample {
+    PerpsAccountConfig(polymarket.PerpsAccountConfig),
+    AutoCancelStatus(polymarket.AutoCancelStatus),
+    PerpsBalance(polymarket.PerpsBalance),
+    BuilderApproval(polymarket.BuilderApproval),
+    BuilderEarningsSummary(polymarket.BuilderEarningsSummary),
+    PerpsChase(polymarket.PerpsChase),
+    PerpsOrder(polymarket.PerpsOrder),
+    PerpsPortfolio(polymarket.PerpsPortfolio),
+    PositionSnapshots(polymarket.PositionSnapshots),
+    AccountStats(polymarket.AccountStats),
+    PerpsTwap(polymarket.PerpsTwap),
+    BuilderEarning(polymarket.BuilderEarning),
+    PerpsDeposit(polymarket.PerpsDeposit),
+    Performance(Vec<polymarket.PerformancePoint>),
+    PerpsFill(polymarket.PerpsFill),
+    FundingPayment(polymarket.FundingPayment),
+    InternalTransfer(polymarket.InternalTransfer),
+    Notifications(Vec<polymarket.NoticeEntry>),
+    PerpsWithdrawal(polymarket.PerpsWithdrawal), Unread(u64), Marked,
 }
-priv fn account(s: polymarket.PerpsSession, op: str) -> str needs { polymarket.PerpsReads, polymarket.PerpsWrites, polymarket.PerpsSnapshotReads } fails { polymarket.Error } {
+
+priv fn instrument(p: std.json.DocNode) -> u64 fails { polymarket.Error } {
+    let n = discover.replay.number(p, "instrumentId")?
+    if n > 4294967295 { fail .Invalid("instrument") }
+    n
+}
+
+priv fn ledger(s: polymarket.PerpsSession, op: str, p: std.json.DocNode) -> Sample needs { polymarket.PerpsReads, std.sys.Clock } fails { polymarket.Error } {
+    let start = discover.replay.number(p, "start")?
+    let end = discover.replay.number(p, "end")?
+    let window = polymarket.LedgerWindow.new(.Some(start), .Some(end))?
     match op {
-        "fetchBalances" => {
-            let b = s.fetch_balances()?[0]
-            "${b.asset} ${b.balance.text()} ${b.value.text()}"
+        "listFundingPayments" => {
+            let id = instrument(p)?
+            .FundingPayment(s.list_funding_payments(window: window, instrument_id: .Some(id))?.items[0].clone())
         },
-        "fetchPortfolio" => {
-            let p = s.fetch_portfolio()?
+        "listDeposits" => {
+            if discover.replay.read(p, "depositStatus")? != "confirmed" { fail .Invalid("deposit status") }
+            let h = discover.replay.read(p, "hash")?
+            .PerpsDeposit(s.list_deposits(window: window, status: .Some(.Confirmed), hash: .Some(h))?.items[0].clone())
+        },
+        "listWithdrawals" => {
+            let status = discover.replay.read(p, "withdrawalStatus")?
+            let h = discover.replay.read(p, "hash")?
+            .PerpsWithdrawal(s.list_withdrawals(window: window, status: .Some(status), hash: .Some(h))?.items[0].clone())
+        },
+        "listInternalTransfers" => .InternalTransfer(s.list_internal_transfers(window)?.items[0].clone()),
+        "listEquityHistory" => {
+            if discover.replay.read(p, "interval")? != "1h" { fail .Invalid("interval") }
+            .Performance(s.list_equity_history(start_ms: start, end_ms: .Some(end), interval: .Hour)?.items)
+        },
+        "listPnlHistory" => {
+            if discover.replay.read(p, "interval")? != "4h" { fail .Invalid("interval") }
+            .Performance(s.list_pnl_history(start_ms: start, end_ms: .Some(end), interval: .FourHours)?.items)
+        },
+        _ => fail .Invalid("unknown ledger action"),
+    }
+}
+
+priv fn call(op: str, p: std.json.DocNode) -> Sample needs { polymarket.PerpsReads, polymarket.PerpsWrites, polymarket.PerpsSnapshotReads, std.sys.Clock } fails { polymarket.Error } {
+    let s = polymarket.PerpsSession.new(137, discover.perps_replay.credentials()?)?
+    match op {
+        "fetchBalances" => .PerpsBalance(s.fetch_balances()?[0].clone()),
+        "fetchPortfolio" => .PerpsPortfolio(s.fetch_portfolio()?),
+        "fetchStats" => .AccountStats(s.fetch_stats()?),
+        "fetchAccountConfig" => .PerpsAccountConfig(s.fetch_account_config(.Some(instrument(p)?))?[0]),
+        "fetchOpenOrders" => .PerpsOrder(s.fetch_open_orders(.Some(instrument(p)?))?[0].clone()),
+        "fetchOrders" => {
+            let q = polymarket.PerpsOrdersQuery {
+                instrument_id: .Some(instrument(p)?), order_id: .Some(discover.replay.number(p, "orderId")?),
+                client_id: .Some(polymarket.ClientOrderId.parse(discover.replay.read(p, "clientOrderId")?)?),
+                start_ms: .Some(discover.replay.number(p, "start")?), end_ms: .Some(discover.replay.number(p, "end")?),
+            }
+            .PerpsOrder(s.fetch_orders(q)?[0].clone())
+        },
+        "fetchAutoCancelStatus" => .AutoCancelStatus(s.fetch_auto_cancel_status()?),
+        "fetchTwaps" => .PerpsTwap(s.fetch_twaps()?[0].clone()),
+        "fetchChases" => .PerpsChase(s.fetch_chases()?[0].clone()),
+        "fetchPositionSnapshots" => .PositionSnapshots(s.fetch_position_snapshots(discover.perps_replay.selection(p)?)?),
+        "listFills" => {
+            if discover.replay.read(p, "sort")? != "desc" { fail .Invalid("fill direction") }
+            let q = polymarket.PerpsFillsQuery {
+                instrument_id: .Some(instrument(p)?.to_u32()), sort: .Some(.Descending),
+                start_ms: .Some(discover.replay.number(p, "start")?), end_ms: .Some(discover.replay.number(p, "end")?),
+            }
+            .PerpsFill(s.list_fills(q)?.items[0].clone())
+        },
+        "listNotifications" => {
+            let limit = discover.replay.number(p, "limit")?
+            let seq = discover.replay.number(p, "sinceSeq")?
+            .Notifications(s.list_notifications(limit: .Some(limit), since_seq: .Some(seq))?.items)
+        },
+        "fetchUnreadNotificationsCount" => .Unread(s.fetch_unread_notifications_count()?),
+        "markNotificationsRead" => {
+            let values = discover.replay.need(p.get("ids"))?
+            let ids: Vec<str> = []
+            let it = values.elems()
+            while it.next(values) is .Some(v) { ids.push(discover.replay.need(v.as_str())?) }
+            s.mark_notifications_read(.Ids(ids))?
+            .Marked
+        },
+        "fetchBuilderApprovals" => {
+            let address = polymarket.Address.parse(discover.replay.read(p, "builder")?)?
+            .BuilderApproval(s.fetch_builder_approvals(.Some(address))?[0].clone())
+        },
+        "listBuilderEarnings" | "fetchBuilderEarningsSummary" => {
+            let filter = polymarket.PerpsEarningsFilter {
+                start_ms: .Some(discover.replay.number(p, "start")?), end_ms: .Some(discover.replay.number(p, "end")?),
+                as_of_sequence: .Some(discover.replay.number(p, "asOfSequence")?),
+            }
+            if op == "listBuilderEarnings" { return .BuilderEarning(s.list_builder_earnings(filter)?.items[0].clone()) }
+            .BuilderEarningsSummary(s.fetch_builder_earnings_summary(filter)?)
+        },
+        _ => ledger(s, op, p)?,
+    }
+}
+
+priv fn project(result: Sample) -> str fails { polymarket.Error } {
+    match result {
+        .PerpsBalance(b) => "${b.asset} ${b.balance.text()} ${b.value.text()}",
+        .PerpsPortfolio(p) => {
             let a = p.positions[0]
             "${a.size.text()} ${a.unrealized_pnl.text()} ${p.margin.available_order_margin.text()} ${p.withdrawable.text()}"
         },
-        "fetchStats" => {
-            let x = s.fetch_stats()?
-            "${x.volume_7d.text()} ${x.taker_volume_7d.text()} ${need(x.entity_id)?}"
-        },
-        "fetchAccountConfig" => {
-            let c = s.fetch_account_config(.Some(7))?[0]
-            "${c.instrument_id} ${c.leverage} ${c.cross}"
-        },
-        "fetchOpenOrders" => order(s.fetch_open_orders(.Some(7))?[0]),
-        "fetchOrders" => order(s.fetch_orders(order_id: .Some(21), start_ms: .Some(8), end_ms: .Some(22))?[0]),
-        "fetchAutoCancelStatus" => {
-            let t = s.fetch_auto_cancel_status()?
-            "${t.triggered} ${t.daily_limit} ${t.next_reset_ms}"
-        },
-        "fetchTwaps" => {
-            let t = s.fetch_twaps()?[0]
-            "${t.id} ${t.quantity.text()} ${t.interval_ms}"
-        },
-        "fetchChases" => {
-            let c = s.fetch_chases()?[0]
-            "${c.id} ${c.quantity.text()} ${c.reprices}"
-        },
-        "fetchPositionSnapshots" => {
-            let item = polymarket.SnapshotFill { instrument_id: 7, trade_id: std.u64.MAX, timestamp_ms: 1234 }
-            let r = s.fetch_position_snapshots(active: [0, 1], history: [item])?
+        .AccountStats(x) => "${x.volume_7d.text()} ${x.taker_volume_7d.text()} ${discover.replay.need(x.entity_id)?}",
+        .PerpsAccountConfig(c) => "${c.instrument_id} ${c.leverage} ${c.cross}",
+        .PerpsOrder(o) => "${o.id} ${o.status} ${o.price.text()} ${o.resting.text()}",
+        .AutoCancelStatus(t) => "${t.triggered} ${t.daily_limit} ${t.next_reset_ms}",
+        .PerpsTwap(t) => "${t.id} ${t.quantity.text()} ${t.interval_ms}",
+        .PerpsChase(c) => "${c.id} ${c.quantity.text()} ${c.reprices}",
+        .PositionSnapshots(r) => {
             let f = r.history[0]
             let .Available(v) = f.status else { fail .Schema("missing fill") }
-            "${need(f.trade_id)?} ${need(v.pnl_percent)?.text()} ${need(v.leverage)?}"
+            "${discover.replay.need(f.trade_id)?} ${discover.replay.need(v.pnl_percent)?.text()} ${discover.replay.need(v.leverage)?}"
         },
-        "listFills" => {
-            let page = s.list_fills(instrument_id: .Some(7), start_ms: .Some(2), end_ms: .Some(22), sort: .Some(.Descending))?
-            let f = page.items[0]
-            "${f.trade_id} ${f.total_fee.text()} ${f.pnl.text()}"
-        },
-        "listNotifications" => {
-            let n = s.list_notifications(limit: .Some(2), since_seq: .Some(80))?.items[0]
-            "${n.notification.id} ${n.timestamp_ms}"
-        },
-        "fetchUnreadNotificationsCount" => "${s.fetch_unread_notifications_count()?}",
-        "markNotificationsRead" => {
-            s.mark_notifications_read(.Ids(["01950000-1234-7123-8123-000000000001", "01950000-1234-7123-8123-000000000002"]))?
-            "ok"
-        },
-        "fetchBuilderApprovals" => {
-            let address = polymarket.Address.parse("0x0000000000000000000000000000000000000002")?
-            let a = s.fetch_builder_approvals(.Some(address))?[0]
-            "${a.max_fee_rate.text()} ${a.version}"
-        },
-        "listBuilderEarnings" => {
-            let filter = polymarket.PerpsEarningsFilter { start_ms: .Some(0), end_ms: .Some(500), as_of_sequence: .Some(99) }
-            let e = s.list_builder_earnings(filter)?.items[0]
-            "${e.id} ${e.total_fee.text()} ${e.builder_fee.text()}"
-        },
-        "fetchBuilderEarningsSummary" => {
-            let a = s.fetch_builder_earnings_summary()?
-            "${a.assets[0].builder_fee.text()} ${a.trader_count} ${a.active_approvals}"
-        },
-        _ => fail .Invalid("unknown account action"),
-    }
-}
-
-priv fn call(op: str) -> str needs { polymarket.PerpsReads, polymarket.PerpsWrites, polymarket.PerpsSnapshotReads, std.sys.Clock } fails { polymarket.Error } {
-    let auth = polymarket.PerpsCredentials {
-        proxy: polymarket.Address.parse(PROXY)?, secret: std.Redacted.new("stub only"), expires_at_ms: 4102444800000,
-    }
-    let s = polymarket.PerpsSession.new(137, auth)?
-    let window = polymarket.LedgerWindow.new(.Some(10), .Some(100))?
-    match op {
-        "listFundingPayments" => {
-            let p = s.list_funding_payments(window: window, instrument_id: .Some(7))?.items[0]
-            "${p.id} ${p.funding.text()} ${p.timestamp_ms}"
-        },
-        "listDeposits" => {
-            let h = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-            let d = s.list_deposits(window: window, status: .Some(.Confirmed), hash: .Some(h))?.items[0]
-            "${d.amount.text()} ${d.status}"
-        },
-        "listWithdrawals" => {
-            let w = s.list_withdrawals(window: window, status: .Some("pending"))?.items[0]
-            "${w.id} ${w.amount.text()} ${w.fee.text()} ${w.status}"
-        },
-        "listInternalTransfers" => {
-            let t = s.list_internal_transfers(window)?.items[0]
-            "${t.id} ${t.amount.text()} ${t.direction}"
-        },
-        "listEquityHistory" => {
-            let e = s.list_equity_history(start_ms: 0, end_ms: .Some(7200000), interval: .Hour)?.items[1]
+        .PerpsFill(f) => "${f.trade_id} ${f.total_fee.text()} ${f.pnl.text()}",
+        .Notifications(n) => "${n[0].notification.id} ${n[0].timestamp_ms}",
+        .Unread(n) => "$n",
+        .Marked => "ok",
+        .BuilderApproval(a) => "${a.max_fee_rate.text()} ${a.version}",
+        .BuilderEarning(e) => "${e.id} ${e.total_fee.text()} ${e.builder_fee.text()}",
+        .BuilderEarningsSummary(a) => "${a.assets[0].builder_fee.text()} ${a.trader_count} ${a.active_approvals}",
+        .FundingPayment(p) => "${p.id} ${p.funding.text()} ${p.timestamp_ms}",
+        .PerpsDeposit(d) => "${d.amount.text()} ${d.status}",
+        .PerpsWithdrawal(w) => "${w.id} ${w.amount.text()} ${w.fee.text()} ${w.status}",
+        .InternalTransfer(t) => "${t.id} ${t.amount.text()} ${t.direction}",
+        .Performance(rows) => {
+            let e = rows[rows.len() - 1]
             "${e.timestamp_ms} ${e.value.text()}"
         },
-        "listPnlHistory" => {
-            let p = s.list_pnl_history(start_ms: 0, end_ms: .Some(1700000000000), interval: .FourHours)?.items[0]
-            "${p.timestamp_ms} ${p.value.text()}"
-        },
-        _ => account(s, op)?,
     }
 }
 
-priv fn run_case(op: str, entries: Vec<Exchange>, malformed: bool) -> str fails { polymarket.Error } {
+pub fn sample(row: std.json.DocNode, malformed: bool = false) -> Sample fails { polymarket.Error } {
+    let op = discover.replay.read(row, "operation")?
+    let entries: Vec<Exchange> = []
+    let requests = discover.replay.need(row.get("requests"))?
+    let items = requests.elems()
+    while items.next(requests) is .Some(q) {
+        let response = discover.replay.raw(q, "response")?
+        let request = if q.get("body").is_some() { discover.replay.read(q, "body")? } else { "" }
+        entries.push(Exchange { target: discover.replay.read(q, "target")?, request, response })
+    }
     provide { Replay(entries.clone(), malformed), std.sys.Clock.Test } {
-        let result = call(op)?
+        let result = call(op, discover.replay.need(row.get("params"))?)?
         if Counter.total() != entries.len() { fail .Transport("unconsumed exchanges") }
         return result
     }
@@ -159,19 +202,10 @@ pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malforme
     let it = rows.elems()
     let lines = ""
     while it.next(rows) is .Some(row) {
-        let op = read(row, "operation")?
-        let entries: Vec<Exchange> = []
-        let requests = need(row.get("requests"))?
-        let items = requests.elems()
-        while items.next(requests) is .Some(q) {
-            let r = need(q.get("response"))?
-            let response = std.bytes.to_str(r.raw_bytes()) catch { _ => fail .Schema("response") }
-            let request = if q.get("body") is .Some(b) { need(b.as_str())? } else { "" }
-            entries.push(Exchange { target: read(q, "target")?, request, response })
-        }
-        let result = run_case(op, entries, false)?
-        if result != read(row, "expected")? { fail .Schema("mismatched $op $result") }
-        if op != "markNotificationsRead" && !((try run_case(op, entries, true)) is .Err(.Schema(_))) { fail .Schema("missing schema error $op") }
+        let op = discover.replay.read(row, "operation")?
+        let result = project(sample(row)?)?
+        if result != discover.replay.read(row, "expected")? { fail .Schema("mismatched $op $result") }
+        if !((try sample(row, true)) is .Err(.Schema(_))) { fail .Schema("missing schema error $op") }
         lines.push("$op $result\n")
     }
     lines
@@ -179,6 +213,6 @@ pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malforme
 pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
     provide { std.sys.Host } { std.sys.Stdio.write_out(cases()?)? }
 }
-test "authenticated perps session method projections and owner headers" {
+test "authenticated perps session projections and proxy headers" {
     provide { std.sys.Host } { assert !cases()?.is_empty() }
 }
