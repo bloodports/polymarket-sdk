@@ -426,4 +426,10 @@ node scripts/market_failures.mjs "$ts" > build/ts-market_failures.txt
 blood --frozen run discover.market_failures.main > build/blood-market_failures.txt
 diff -u build/ts-market_failures.txt build/py-market_failures.txt
 diff -u build/ts-market_failures.txt build/blood-market_failures.txt
+
+node scripts/data_queries.mjs "$ts" > build/ts-data_queries.txt
+"$py/.venv/bin/python" -B scripts/data_queries.py > build/py-data_queries.txt
+blood --frozen run discover.data_queries.main > build/blood-data_queries.txt
+diff -u fixtures/data_queries-ts.txt build/ts-data_queries.txt
+diff -u fixtures/data_queries-py.txt build/py-data_queries.txt
 scripts/evidence --record

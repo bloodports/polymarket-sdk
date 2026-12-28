@@ -1,0 +1,708 @@
+[
+  {
+    "operation": "listTrades",
+    "scenario": "trades for events",
+    "params": {
+      "eventId": [
+        23,
+        44
+      ],
+      "filterType": "TOKENS",
+      "filterAmount": 1.75,
+      "side": "SELL",
+      "takerOnly": true,
+      "window": {
+        "start": 10,
+        "end": 15
+      },
+      "pageSize": 2
+    },
+    "resume": true,
+    "expected": "/v2/trades?end=15&event_id=23%2C44&filter_amount=1.75&filter_type=TOKENS&limit=2&side=SELL&start=10&taker_only=true /v2/trades?cursor=a%2B%2F%3D&end=15&event_id=23%2C44&filter_amount=1.75&filter_type=TOKENS&limit=2&side=SELL&start=10&taker_only=true"
+  },
+  {
+    "operation": "listTrades",
+    "scenario": "trades by condition",
+    "params": {
+      "conditionId": [
+        "0x4444444444444444444444444444444444444444444444444444444444444444",
+        "0x3333333333333333333333333333333333333333333333333333333333333333",
+        "0x4444444444444444444444444444444444444444444444444444444444444444"
+      ],
+      "pageSize": 2
+    },
+    "resume": true,
+    "expected": "/v2/trades?condition=0x4444444444444444444444444444444444444444444444444444444444444444%2C0x3333333333333333333333333333333333333333333333333333333333333333&limit=2 /v2/trades?condition=0x4444444444444444444444444444444444444444444444444444444444444444%2C0x3333333333333333333333333333333333333333333333333333333333333333&cursor=a%2B%2F%3D&limit=2"
+  },
+  {
+    "operation": "listTrades",
+    "scenario": "incompatible trade filters",
+    "params": {
+      "conditionId": "0x3333333333333333333333333333333333333333333333333333333333333333",
+      "eventId": [
+        4
+      ]
+    },
+    "expected": "invalid"
+  },
+  {
+    "operation": "listTrades",
+    "scenario": "inverted times",
+    "params": {
+      "window": {
+        "start": 30,
+        "end": 20
+      }
+    },
+    "expected": "invalid"
+  },
+  {
+    "operation": "listTrades",
+    "scenario": "page too large",
+    "params": {
+      "pageSize": 1001
+    },
+    "expected": "invalid"
+  },
+  {
+    "operation": "listActivity",
+    "scenario": "seller activity",
+    "params": {
+      "user": "0x1111111111111111111111111111111111111111",
+      "conditionId": [
+        "0x3333333333333333333333333333333333333333333333333333333333333333",
+        "0x4444444444444444444444444444444444444444444444444444444444444444"
+      ],
+      "side": "SELL",
+      "type": [
+        "TRADE",
+        "TIP",
+        "THRESHOLD_COMPOSE"
+      ],
+      "window": "full",
+      "pageSize": 2
+    },
+    "resume": true,
+    "expected": "/v2/activity?condition=0x3333333333333333333333333333333333333333333333333333333333333333%2C0x4444444444444444444444444444444444444444444444444444444444444444&exclude_deposits_withdrawals=false&limit=2&side=SELL&start=1&type=TRADE%2CTIP%2CTHRESHOLD_COMPOSE&user=0x1111111111111111111111111111111111111111 /v2/activity?condition=0x3333333333333333333333333333333333333333333333333333333333333333%2C0x4444444444444444444444444444444444444444444444444444444444444444&cursor=a%2B%2F%3D&exclude_deposits_withdrawals=false&limit=2&side=SELL&start=1&type=TRADE%2CTIP%2CTHRESHOLD_COMPOSE&user=0x1111111111111111111111111111111111111111"
+  },
+  {
+    "operation": "listActivity",
+    "scenario": "invalid activity",
+    "params": {
+      "user": "0x1111111111111111111111111111111111111111",
+      "conditionId": "0x3333333333333333333333333333333333333333333333333333333333333333",
+      "eventId": [
+        2
+      ]
+    },
+    "expected": "invalid"
+  },
+  {
+    "operation": "listPositions",
+    "scenario": "archived positions",
+    "params": {
+      "user": "0x1111111111111111111111111111111111111111",
+      "eventId": [
+        1,
+        6
+      ],
+      "window": {
+        "start": 10,
+        "end": 15
+      },
+      "title": "π & x+",
+      "filterType": "CASH",
+      "filterAmount": 7.5,
+      "includeArchived": true,
+      "sortBy": "CURRENT_VALUE",
+      "sortDirection": "DESC",
+      "pageSize": 2
+    },
+    "resume": true,
+    "expected": "/v2/positions?end=15&event_id=1%2C6&filter_amount=7.5&filter_type=CASH&include_archived=true&limit=2&sort_by=CURRENT_VALUE&sort_direction=DESC&start=10&title=%CF%80%20%26%20x%2B&user=0x1111111111111111111111111111111111111111 /v2/positions?cursor=a%2B%2F%3D&end=15&event_id=1%2C6&filter_amount=7.5&filter_type=CASH&include_archived=true&limit=2&sort_by=CURRENT_VALUE&sort_direction=DESC&start=10&title=%CF%80%20%26%20x%2B&user=0x1111111111111111111111111111111111111111"
+  },
+  {
+    "operation": "listPositions",
+    "scenario": "lost shares",
+    "params": {
+      "user": "0x1111111111111111111111111111111111111111",
+      "conditionId": [
+        "0x4444444444444444444444444444444444444444444444444444444444444444",
+        "0x3333333333333333333333333333333333333333333333333333333333333333"
+      ],
+      "status": "REDEEMABLE_LOST",
+      "title": "  ",
+      "pageSize": 2
+    },
+    "resume": true,
+    "expected": "/v2/positions?condition=0x4444444444444444444444444444444444444444444444444444444444444444%2C0x3333333333333333333333333333333333333333333333333333333333333333&limit=2&status=REDEEMABLE_LOST&user=0x1111111111111111111111111111111111111111 /v2/positions?condition=0x4444444444444444444444444444444444444444444444444444444444444444%2C0x3333333333333333333333333333333333333333333333333333333333333333&cursor=a%2B%2F%3D&limit=2&status=REDEEMABLE_LOST&user=0x1111111111111111111111111111111111111111"
+  },
+  {
+    "operation": "listPositions",
+    "scenario": "missing anchor",
+    "params": {},
+    "expected": "invalid"
+  },
+  {
+    "operation": "listPositions",
+    "scenario": "closed archive",
+    "params": {
+      "user": "0x1111111111111111111111111111111111111111",
+      "status": "CLOSED",
+      "includeArchived": true
+    },
+    "expected": "invalid"
+  },
+  {
+    "operation": "listPositions",
+    "scenario": "multiple markets with no wallet",
+    "params": {
+      "conditionId": [
+        "0x4444444444444444444444444444444444444444444444444444444444444444",
+        "0x3333333333333333333333333333333333333333333333333333333333333333"
+      ]
+    },
+    "expected": "invalid"
+  },
+  {
+    "operation": "listPositions",
+    "scenario": "title too long",
+    "params": {
+      "user": "0x1111111111111111111111111111111111111111",
+      "title": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    },
+    "expected": "invalid"
+  },
+  {
+    "operation": "listMarketHolders",
+    "scenario": "balances in two markets",
+    "params": {
+      "conditionIds": [
+        "0x3333333333333333333333333333333333333333333333333333333333333333",
+        "0x4444444444444444444444444444444444444444444444444444444444444444",
+        "0x3333333333333333333333333333333333333333333333333333333333333333"
+      ],
+      "includePnl": false,
+      "minBalance": 0.25,
+      "pageSize": 2
+    },
+    "resume": true,
+    "expected": "/v2/holders?condition=0x3333333333333333333333333333333333333333333333333333333333333333%2C0x4444444444444444444444444444444444444444444444444444444444444444&include_pnl=false&limit=2&min_balance=0.25 /v2/holders?condition=0x3333333333333333333333333333333333333333333333333333333333333333%2C0x4444444444444444444444444444444444444444444444444444444444444444&cursor=a%2B%2F%3D&include_pnl=false&limit=2&min_balance=0.25"
+  },
+  {
+    "operation": "listMarketHolders",
+    "scenario": "pnl multiple conditions",
+    "params": {
+      "conditionIds": [
+        "0x4444444444444444444444444444444444444444444444444444444444444444",
+        "0x3333333333333333333333333333333333333333333333333333333333333333"
+      ],
+      "includePnl": true
+    },
+    "expected": "invalid"
+  },
+  {
+    "operation": "listMarketHolders",
+    "scenario": "pnl page too large",
+    "params": {
+      "conditionIds": [
+        "0x3333333333333333333333333333333333333333333333333333333333333333"
+      ],
+      "includePnl": true,
+      "pageSize": 101
+    },
+    "expected": "invalid"
+  },
+  {
+    "operation": "listBuilderLeaderboard",
+    "scenario": "monthly builders",
+    "params": {
+      "window": "month",
+      "pageSize": 2
+    },
+    "resume": true,
+    "expected": "/v2/builders/leaderboard?limit=2&time_period=month /v2/builders/leaderboard?cursor=a%2B%2F%3D&limit=2&time_period=month"
+  },
+  {
+    "operation": "listTraderLeaderboard",
+    "scenario": "lifetime pnl",
+    "params": {
+      "window": "all",
+      "category": "A & B",
+      "sortBy": "PNL",
+      "pageSize": 2
+    },
+    "resume": true,
+    "expected": "/v2/leaderboard?category=A%20%26%20B&limit=2&sort_by=PNL&time_period=all /v2/leaderboard?category=A%20%26%20B&cursor=a%2B%2F%3D&limit=2&sort_by=PNL&time_period=all"
+  },
+  {
+    "operation": "listBiggestWinners",
+    "scenario": "daily winners",
+    "params": {
+      "window": "day",
+      "category": "Sports",
+      "pageSize": 2
+    },
+    "resume": true,
+    "expected": "/v2/biggest-winners?category=Sports&limit=2&time_period=day /v2/biggest-winners?category=Sports&cursor=a%2B%2F%3D&limit=2&time_period=day"
+  },
+  {
+    "operation": "listBiggestWinners",
+    "scenario": "empty category",
+    "params": {
+      "category": ""
+    },
+    "expected": "invalid"
+  },
+  {
+    "operation": "listTraderLeaderboard",
+    "scenario": "oversize leaderboard",
+    "params": {
+      "pageSize": 1001
+    },
+    "expected": "invalid"
+  },
+  {
+    "operation": "listBuilderLeaderboard",
+    "scenario": "zero page size",
+    "params": {
+      "pageSize": 0
+    },
+    "expected": "invalid"
+  },
+  {
+    "operation": "fetchBuilderVolume",
+    "scenario": "no limits",
+    "params": {},
+    "expected": "/v2/builders/volume"
+  },
+  {
+    "operation": "fetchBuilderVolume",
+    "scenario": "too many buckets",
+    "params": {
+      "bucketLimit": 91
+    },
+    "expected": "invalid"
+  },
+  {
+    "operation": "fetchTraderLeaderboardStanding",
+    "scenario": "no category",
+    "params": {
+      "user": "0x1111111111111111111111111111111111111111"
+    },
+    "expected": "/v2/leaderboard?user=0x1111111111111111111111111111111111111111"
+  },
+  {
+    "operation": "fetchUserPnl",
+    "scenario": "custom fidelity",
+    "params": {
+      "user": "0x1111111111111111111111111111111111111111",
+      "interval": "max",
+      "fidelity": "1d"
+    },
+    "expected": "/v2/user-pnl?fidelity=1d&interval=max&user=0x1111111111111111111111111111111111111111"
+  },
+  {
+    "operation": "fetchUserStats",
+    "scenario": "new user",
+    "params": {
+      "user": "0x1111111111111111111111111111111111111111"
+    },
+    "expected": "/v2/user-stats?user=0x1111111111111111111111111111111111111111"
+  },
+  {
+    "operation": "fetchUserVolume",
+    "scenario": "explicit volume window",
+    "params": {
+      "user": "0x1111111111111111111111111111111111111111",
+      "window": {
+        "start": 10,
+        "end": 15
+      }
+    },
+    "expected": "/v2/user-volume?end=15&start=10&user=0x1111111111111111111111111111111111111111"
+  },
+  {
+    "operation": "fetchPortfolioValue",
+    "scenario": "portfolio interest",
+    "params": {
+      "user": "0x1111111111111111111111111111111111111111",
+      "conditionIds": [
+        "0x01000000000000000000000000000000000000000000000000000000000001",
+        "0x4444444444444444444444444444444444444444444444444444444444444444",
+        "0x3333333333333333333333333333333333333333333333333333333333333333",
+        "0x01000000000000000000000000000000000000000000000000000000000001"
+      ]
+    },
+    "expected": "/v2/value?condition=0x0100000000000000000000000000000000000000000000000000000000000100%2C0x4444444444444444444444444444444444444444444444444444444444444444%2C0x3333333333333333333333333333333333333333333333333333333333333333&user=0x1111111111111111111111111111111111111111"
+  },
+  {
+    "operation": "fetchResolutions",
+    "scenario": "question",
+    "params": {
+      "questionId": "0x4444444444444444444444444444444444444444444444444444444444444444"
+    },
+    "expected": "/v2/resolutions?question_id=0x4444444444444444444444444444444444444444444444444444444444444444"
+  },
+  {
+    "operation": "fetchResolutions",
+    "scenario": "events",
+    "params": {
+      "eventIds": [
+        2,
+        2147483647,
+        2
+      ]
+    },
+    "expected": "/v2/resolutions?event_id=2%2C2147483647"
+  },
+  {
+    "operation": "fetchResolutions",
+    "scenario": "event overflow",
+    "params": {
+      "eventIds": [
+        2147483648
+      ]
+    },
+    "expected": "invalid"
+  },
+  {
+    "operation": "fetchResolutions",
+    "scenario": "too many events",
+    "params": {
+      "eventIds": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21
+      ]
+    },
+    "expected": "invalid"
+  },
+  {
+    "operation": "fetchEventLiveVolume",
+    "scenario": "duplicate live events",
+    "params": {
+      "eventIds": [
+        3,
+        1,
+        3
+      ]
+    },
+    "expected": "/v2/live-volume?event_id=3%2C1"
+  },
+  {
+    "operation": "fetchEventLiveVolume",
+    "scenario": "zero event",
+    "params": {
+      "eventIds": [
+        0
+      ]
+    },
+    "expected": "invalid"
+  },
+  {
+    "operation": "fetchTokenReferences",
+    "scenario": "by conditions",
+    "params": {
+      "conditionIds": [
+        "0x3333333333333333333333333333333333333333333333333333333333333333",
+        "0x4444444444444444444444444444444444444444444444444444444444444444",
+        "0x3333333333333333333333333333333333333333333333333333333333333333"
+      ]
+    },
+    "expected": "/v2/tokens?condition=0x3333333333333333333333333333333333333333333333333333333333333333%2C0x4444444444444444444444444444444444444444444444444444444444444444"
+  },
+  {
+    "operation": "fetchTokenReferences",
+    "scenario": "blank id",
+    "params": {
+      "assetIds": [
+        "  "
+      ]
+    },
+    "expected": "invalid"
+  },
+  {
+    "operation": "fetchTokenReferences",
+    "scenario": "bad asset",
+    "params": {
+      "assetIds": [
+        "-7"
+      ]
+    },
+    "expected": "invalid"
+  },
+  {
+    "operation": "fetchOpenInterest",
+    "scenario": "global",
+    "params": {},
+    "expected": "/v2/oi"
+  },
+  {
+    "operation": "fetchOpenInterest",
+    "scenario": "canonical condition",
+    "params": {
+      "conditionIds": [
+        "0x01000000000000000000000000000000000000000000000000000000000001",
+        "0x3333333333333333333333333333333333333333333333333333333333333333"
+      ]
+    },
+    "expected": "/v2/oi?condition=0x0100000000000000000000000000000000000000000000000000000000000100%2C0x3333333333333333333333333333333333333333333333333333333333333333"
+  },
+  {
+    "operation": "listPriceHistory",
+    "scenario": "range at fifteen days",
+    "params": {
+      "assetId": "7",
+      "start": 1710000000,
+      "end": 1711296000,
+      "bucketSeconds": 86400,
+      "pageSize": 2
+    },
+    "resume": true,
+    "expected": "/v2/prices-history?bucket_seconds=86400&end=1711296000&limit=2&start=1710000000&token_id=7 /v2/prices-history?bucket_seconds=86400&cursor=a%2B%2F%3D&end=1711296000&limit=2&start=1710000000&token_id=7"
+  },
+  {
+    "operation": "listPriceHistory",
+    "scenario": "all time",
+    "params": {
+      "assetId": "7",
+      "interval": "max",
+      "bucketSeconds": 600,
+      "pageSize": 2
+    },
+    "resume": true,
+    "expected": "/v2/prices-history?bucket_seconds=600&interval=max&limit=2&token_id=7 /v2/prices-history?bucket_seconds=600&cursor=a%2B%2F%3D&interval=max&limit=2&token_id=7"
+  },
+  {
+    "operation": "listPriceHistory",
+    "scenario": "1h at 60s",
+    "params": {
+      "assetId": "7",
+      "interval": "1h",
+      "bucketSeconds": 60
+    },
+    "expected": "/v2/prices-history?bucket_seconds=60&interval=1h&limit=10000&token_id=7"
+  },
+  {
+    "operation": "listPriceHistory",
+    "scenario": "6h at 61s",
+    "params": {
+      "assetId": "7",
+      "interval": "6h",
+      "bucketSeconds": 61
+    },
+    "expected": "/v2/prices-history?bucket_seconds=61&interval=6h&limit=10000&token_id=7"
+  },
+  {
+    "operation": "listPriceHistory",
+    "scenario": "1d at 60s",
+    "params": {
+      "assetId": "7",
+      "interval": "1d",
+      "bucketSeconds": 60
+    },
+    "expected": "/v2/prices-history?bucket_seconds=60&interval=1d&limit=10000&token_id=7"
+  },
+  {
+    "operation": "listPriceHistory",
+    "scenario": "1w at 300s",
+    "params": {
+      "assetId": "7",
+      "interval": "1w",
+      "bucketSeconds": 300
+    },
+    "expected": "/v2/prices-history?bucket_seconds=300&interval=1w&limit=10000&token_id=7"
+  },
+  {
+    "operation": "listPriceHistory",
+    "scenario": "1m at 600s",
+    "params": {
+      "assetId": "7",
+      "interval": "1m",
+      "bucketSeconds": 600
+    },
+    "expected": "/v2/prices-history?bucket_seconds=600&interval=1m&limit=10000&token_id=7"
+  },
+  {
+    "operation": "listPriceHistory",
+    "scenario": "1w at 299s",
+    "params": {
+      "assetId": "7",
+      "interval": "1w",
+      "bucketSeconds": 299
+    },
+    "expected": "invalid"
+  },
+  {
+    "operation": "listPriceHistory",
+    "scenario": "1m at 599s",
+    "params": {
+      "assetId": "7",
+      "interval": "1m",
+      "bucketSeconds": 599
+    },
+    "expected": "invalid"
+  },
+  {
+    "operation": "listPriceHistory",
+    "scenario": "max at 599s",
+    "params": {
+      "assetId": "7",
+      "interval": "max",
+      "bucketSeconds": 599
+    },
+    "expected": "invalid"
+  },
+  {
+    "operation": "listPriceHistory",
+    "scenario": "1d at 86401s",
+    "params": {
+      "assetId": "7",
+      "interval": "1d",
+      "bucketSeconds": 86401
+    },
+    "expected": "invalid"
+  },
+  {
+    "operation": "listPriceHistory",
+    "scenario": "implicit upper bound",
+    "params": {
+      "assetId": "7",
+      "start": 1710000000,
+      "pageSize": 2
+    },
+    "expected": "/v2/prices-history?limit=2&start=1710000000&token_id=7"
+  },
+  {
+    "operation": "listPriceHistory",
+    "scenario": "over fifteen days",
+    "params": {
+      "assetId": "7",
+      "start": 1709999999
+    },
+    "expected": "invalid"
+  },
+  {
+    "operation": "listPriceHistory",
+    "scenario": "future start",
+    "params": {
+      "assetId": "7",
+      "start": 1711296001
+    },
+    "expected": "invalid"
+  },
+  {
+    "operation": "listPriceHistory",
+    "scenario": "as of 1700000020",
+    "params": {
+      "assetId": "7",
+      "asOf": 1700000020
+    },
+    "expected": "/v2/prices-history?as_of=1700000020&token_id=7"
+  },
+  {
+    "operation": "listPriceHistory",
+    "scenario": "as of 0",
+    "params": {
+      "assetId": "7",
+      "asOf": 0
+    },
+    "expected": "invalid"
+  },
+  {
+    "operation": "listPriceHistory",
+    "scenario": "as of 253402300800",
+    "params": {
+      "assetId": "7",
+      "asOf": 253402300800
+    },
+    "expected": "invalid"
+  },
+  {
+    "operation": "listPriceHistory",
+    "scenario": "too many points",
+    "params": {
+      "assetId": "7",
+      "interval": "6h",
+      "pageSize": 10001
+    },
+    "expected": "invalid"
+  },
+  {
+    "operation": "listPriceHistory",
+    "scenario": "all at 600s",
+    "params": {
+      "assetId": "7",
+      "interval": "all",
+      "bucketSeconds": 600
+    },
+    "expected": "/v2/prices-history?bucket_seconds=600&interval=all&limit=10000&token_id=7"
+  },
+  {
+    "operation": "listPriceHistory",
+    "scenario": "all at 599s",
+    "params": {
+      "assetId": "7",
+      "interval": "all",
+      "bucketSeconds": 599
+    },
+    "expected": "invalid"
+  },
+  {
+    "operation": "listPositions",
+    "scenario": "isolated user status",
+    "params": {
+      "user": "0x1111111111111111111111111111111111111111",
+      "status": "REDEEMABLE_LOST"
+    },
+    "expected": "/v2/positions?limit=100&status=REDEEMABLE_LOST&user=0x1111111111111111111111111111111111111111"
+  },
+  {
+    "operation": "listMarketHolders",
+    "scenario": "isolated conditionIds includePnl minBalance pageSize",
+    "params": {
+      "conditionIds": [
+        "0x01000000000000000000000000000000000000000000000000000000000001"
+      ],
+      "includePnl": true,
+      "minBalance": 0,
+      "pageSize": 100
+    },
+    "expected": "/v2/holders?condition=0x0100000000000000000000000000000000000000000000000000000000000100&include_pnl=true&limit=100&min_balance=0"
+  },
+  {
+    "operation": "listTrades",
+    "scenario": "isolated filterAmount",
+    "params": {
+      "filterAmount": 0
+    },
+    "expected": "/v2/trades?filter_amount=0&limit=100"
+  },
+  {
+    "operation": "listTrades",
+    "scenario": "isolated filterType",
+    "params": {
+      "filterType": "CASH"
+    },
+    "expected": "/v2/trades?filter_type=CASH&limit=100"
+  }
+]
