@@ -24,18 +24,22 @@ priv fn needed_prices(keys: Vec<PriceKey>, existing: Vec<PriceKey>, denied: Vec<
 /// Replace this socket's desired interests. Poll emits paced unsubscribe
 /// and subscribe frames. A provider or credential change needs a new socket.
 pub fn FeedDriver.replace_prices(mut d: FeedDriver, specs: Vec<PriceSubscription>) fails { Error } {
+    let groups = price_groups(specs)?
+    if groups.len() != 1 { fail .Invalid("cannot change price socket scope") }
+    replace_price_group(mut d, groups[0])?
+}
+priv fn replace_price_group(mut d: FeedDriver, next: PriceGroup) fails { Error } {
     let .Prices(old, credentials) = d.feed.route else { fail .Invalid("expected a price connection") }
-    let next = price_groups(specs)?
-    if next.len() != 1 || next[0].provider != old.provider || !same_provider_key(next[0].api_key, old.api_key) {
+    if next.provider != old.provider || !same_provider_key(next.api_key, old.api_key) {
         fail .Invalid("cannot change price socket scope")
     }
     let blocked: Vec<PriceKey> = []
     for key in d.prices.rejected {
-        if has_price_key(next[0].keys, key) { blocked.push(key.clone()) }
+        if has_price_key(next.keys, key) { blocked.push(key.clone()) }
     }
     d.prices.rejected = blocked
     d.prices.dirty = true
-    d.feed.route = .Prices(next[0].clone(), credentials.clone())
+    d.feed.route = .Prices(next.clone(), credentials.clone())
 }
 priv fn next_price_frame(mut state: PriceState, wanted: PriceGroup) -> Option<str> fails { Error } {
     if !state.authorized || state.pending.is_some() || !state.dirty { return .None }

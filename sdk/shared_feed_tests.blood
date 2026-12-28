@@ -1,0 +1,129 @@
+namespace polymarket
+
+priv fn market_interest(id: str, custom: bool = true) -> Topic fails { Error } {
+    .Market(Subscription.new([AssetId.parse(id)?], custom)?)
+}
+priv const BEST_ONE: str = r#"{"event_type":"best_bid_ask","market":"m","asset_id":"1","best_bid":"0.4"}"#
+priv const BEST_TWO: str = r#"{"event_type":"best_bid_ask","market":"m","asset_id":"2","best_bid":"0.5"}"#
+
+test "shared market wire coalesces overlap and delivers to the original topic indices" {
+    provide { std.sys.Clock.Test } {
+        let pool = Client.production()?.stream_pool()?
+        defer pool.close()
+        let first = pool.subscribe([market_interest("1")?])?
+        defer first.close()
+        let conn = open_shared_feed(pool, 1)?
+        defer release_shared_feed(move conn)
+        assert conn.url() == MARKET_WS && conn.headers().is_empty()
+        assert conn.channel() == .Market && !conn.closed()
+        assert (try conn.poll()) is .Err(.Invalid(_))
+        assert (try conn.receive(BEST_ONE)) is .Err(.Invalid(_))
+        let second = pool.subscribe([market_interest("1")?, market_interest("2")?])?
+        defer second.close()
+        assert conn.initial()? is .Some(frame) && frame.expose().contains(r#""assets_ids":["1","2"]"#)
+        assert (try conn.initial()) is .Err(.Invalid(_))
+        assert conn.poll()? is .Some(empty) && empty.is_empty()
+        assert conn.receive("[$BEST_ONE,$BEST_TWO]")?.is_none()
+        assert first.poll()? is .Some(.Event { topic: 0, event: .Market(_) }) && first.poll()?.is_none()
+        assert second.poll()? is .Some(.Event { topic: 0, .. }) && second.poll()? is .Some(.Event { topic: 1, .. })
+        let third = pool.subscribe([market_interest("3")?])?
+        defer third.close()
+        let next = Subscription.new([AssetId.parse("3")?], true)?
+        assert conn.poll()? is .Some(add) && add.len() == 1 && add[0].eq_str(next.update(true))
+        second.cancel()
+        let gone = Subscription.new([AssetId.parse("2")?], true)?
+        assert conn.poll()? is .Some(remove) && remove.len() == 1 && remove[0].eq_str(gone.update(false))
+        let _ = conn.receive(BEST_TWO)?
+        assert first.poll()?.is_none() && third.poll()?.is_none()
+        first.cancel()
+        third.cancel()
+        assert conn.poll()?.is_none() && conn.closed()
+        let later = pool.subscribe([market_interest("1")?])?
+        defer later.close()
+        let _ = conn.receive(BEST_ONE)?
+        assert later.poll()?.is_none() && conn.closed()
+        let fresh = open_shared_feed(pool, 2)?
+        defer release_shared_feed(move fresh)
+        let _ = fresh.initial()?
+        let _ = fresh.receive(BEST_ONE)?
+        assert later.poll()? is .Some(.Event { topic: 0, .. })
+    }
+}
+
+test "shared perps and sports report loss independently and never route malformed siblings" {
+    provide { std.sys.Clock.Test } {
+        let pool = Client.production()?.stream_pool()?
+        defer pool.close()
+        let watch = pool.subscribe([.Sports, .Perps(.Book(7)), .Sports])?
+        defer watch.close()
+        let sports = open_shared_feed(pool, 1)?
+        defer release_shared_feed(move sports)
+        assert sports.initial()?.is_none()
+        assert sports.receive("ping")? is .Some(pong) && pong.eq_str("pong")
+        let _ = sports.receive("{")?
+        assert watch.poll()? is .Some(.Dropped { channel: .Sports, count: 1 }) && watch.poll()?.is_none()
+        let _ = sports.receive(r#"{"slug":"fixture"}"#)?
+        assert watch.poll()? is .Some(.Event { topic: 0, .. }) && watch.poll()? is .Some(.Event { topic: 2, .. })
+        let perps = open_shared_feed(pool, 2)?
+        defer release_shared_feed(move perps)
+        let _ = perps.initial()?
+        let second = pool.subscribe([.Perps(.Trades(2)), .Sports])?
+        defer second.close()
+        assert sports.poll()? is .Some(empty) && empty.is_empty()
+        assert perps.poll()? is .Some(add) && add.len() == 1 && add[0].expose().contains("trades::2")
+        let data = r#"{"b":[],"a":[]}"#
+        let _ = perps.receive(event_frame("book::7", 1, data))?
+        let _ = perps.receive(event_frame("book::7", 3, data))?
+        assert watch.poll()? is .Some(.Event { topic: 1, .. })
+        assert watch.poll()? is .Some(.Gap { previous: 1, current: 3, .. })
+        assert watch.poll()? is .Some(.Event { topic: 1, .. })
+        assert second.poll()? is .Some(.Gap { .. }) && second.poll()?.is_none()
+        second.cancel()
+        assert perps.poll()? is .Some(del) && del.len() == 1 && del[0].eq_str(r#"{"id":3,"req":"unsub","chs":["trades::2"]}"#)
+    }
+}
+
+test "shared price refusals close the affected subscription while other filters keep streaming" {
+    provide { std.sys.Clock.Test } {
+        let pool = feed_client()?.stream_pool()?
+        defer pool.close()
+        let first = pool.subscribe([one_symbol("btcusd"), .Sports])?
+        defer first.close()
+        let stream = open_shared_feed(pool, 2)?
+        defer release_shared_feed(move stream)
+        let _ = stream.initial()?
+        let _ = stream.receive(r#"{"op":"authed","rid":"1"}"#)?
+        let other = pool.subscribe([one_symbol("ethusd")])?
+        defer other.close()
+        std.sys.Clock.TestControl.advance(std.time.millis(110))
+        let .Some(add) = stream.poll()? else { fail Error.Schema("missing subscription") }
+        assert add.len() == 1 && add[0].expose().contains("btcusd") && add[0].expose().contains("ethusd")
+        let rejected = r#"{"op":"error","rid":"2","channel":"price.crypto","code":"chainlink_not_entitled","status":4012}"#
+        let _ = stream.receive(rejected)?
+        assert pool.active_subscriptions() == 1 && pool.connections() == 1
+        assert first.closed() && (try first.next()) is .Err(.RealtimeRejected(PriceRefusal { status: .Some(4012), .. }))
+        let _ = stream.receive(r#"{"op":"subscribed","rid":"2","channel":"price.crypto","provider":"pyth"}"#)?
+        assert other.poll()? is .Some(.Event { topic: 0, event: .PriceSubscribed(confirmed) }) && confirmed.symbol == "ethusd"
+        assert !other.closed() && other.poll()?.is_none()
+    }
+}
+
+test "shared user watch transitions between filtered and all markets without sending credentials twice" {
+    provide { std.sys.Clock.Test } {
+        let pool = feed_client()?.stream_pool()?
+        defer pool.close()
+        let q = UserSubscription.new([ConditionId.parse(BUILDER_A)?])
+        let first = pool.subscribe([.User(q)])?
+        defer first.close()
+        let user = open_shared_feed(pool, 1)?
+        defer release_shared_feed(move user)
+        assert user.initial()? is .Some(init) && init.expose().contains("local-key")
+        let all = pool.subscribe([.User(UserSubscription.new())])?
+        defer all.close()
+        let .Some(before) = user.poll()? else { fail Error.Schema("user delta") }
+        assert before.len() == 1 && before[0].expose().contains("unsubscribe") && !before[0].expose().contains("local-key")
+        all.cancel()
+        let .Some(after) = user.poll()? else { fail Error.Schema("user delta") }
+        assert after.len() == 1 && after[0].expose().contains("subscribe") && !after[0].expose().contains("local-key")
+    }
+}
