@@ -112,8 +112,8 @@ priv fn market_event(n: std.json.DocNode) -> MarketEvent fails { Error } {
         "best_bid_ask" => .Best {
             asset_id: exchange_asset(n)?, bid: maybe_price(n, "best_bid")?, ask: maybe_price(n, "best_ask")?, spread: maybe_price(n, "spread")?,
         },
-        "new_market" => .Listed { id: required(n, "id")?, question: optional(n, "question")?, details: listing(n)? },
-        "market_resolved" => .Resolved { id: required(n, "id")?, winner: optional(n, "winning_asset_id")?, outcome: optional(n, "winning_outcome")?, announcement: announcement(n)? },
+        "new_market" => .Listed { id: wire_string(n, "id")?, question: optional_string(n, "question")?, details: listing(n)? },
+        "market_resolved" => .Resolved { id: wire_string(n, "id")?, winner: optional_string(n, "winning_asset_id")?, outcome: optional_string(n, "winning_outcome")?, announcement: announcement(n)? },
         _ => .Unknown { name: name.clone(), raw: std.bytes.to_str(n.raw_bytes()) catch { _ => fail .Schema("frame") } },
     }
     // New listings have an opaque market string and an independent

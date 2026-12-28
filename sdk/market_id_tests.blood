@@ -14,3 +14,16 @@ test "market event identity uses the listing condition independently of its mark
     manual.market = .Some("unknown")
     assert manual.condition_id().is_none()
 }
+
+test "listing and resolution announcements preserve opaque string IDs and nullable arrays" {
+    let items = parse_frame(r#"[{"event_type":"new_market","market":"opaque","id":"001","tags":null,"outcomes":["1","0"],"event_message":{"id":"002","description":null}},{"event_type":"market_resolved","id":"003","market":"0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff","assets_ids":null,"winning_asset_id":"future-position","winning_outcome":"0"}]"#)?
+    if items[0].update is .Listed { id, details, .. } {
+        assert id == "001" && details.announcement.tags.is_empty()
+        assert details.outcomes == ["1", "0"]
+        assert details.announcement.event is .Some(message) && message.id == "002" && message.description.is_none()
+    } else { assert false }
+    if items[1].update is .Resolved { id, winner, outcome, announcement } {
+        assert id == "003" && announcement.assets.is_empty()
+        assert winner == .Some("future-position") && outcome == .Some("0")
+    } else { assert false }
+}
