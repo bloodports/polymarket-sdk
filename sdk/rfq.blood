@@ -80,24 +80,26 @@ pub fn ComboRequest.payload(q: ComboRequest, w: Wallet) -> str fails { Error } {
     body
 }
 
+// The command error is printable. Never copy a gateway message into it.
+// Preserve new symbolic identifiers as well as documented codes containing
+// digits, and use status zero for a WebSocket acknowledgement.
+priv fn rfq_command_error(status: u64, raw: str) -> Error {
+    if GatewayCode.parse(raw) is .Some(code) && code.outcome_unknown() {
+        return .CommandUncertain { status, code }
+    }
+    if RfqErrorCode.parse(raw) is .Some(code) {
+        return .RfqRejected { status, code: code.wire() }
+    }
+    if raw.is_empty() || raw.len() > 100 { return .RfqRejected { status, code: "REQUEST_FAILED" } }
+    for i in 0..raw.len() {
+        let b = raw.byte(i)
+        if b != 95 && (b < 65 || b > 90) { return .RfqRejected { status, code: "REQUEST_FAILED" } }
+    }
+    .RfqRejected { status, code: raw.clone() }
+}
 priv fn rfq_rejection(n: std.json.DocNode, status: u64) -> Error {
-    let code = n.get("code")
-    if code is .Some(k) {
-        if k.as_str() is .Some(s) {
-            // The documented E6 price and size codes include a digit.
-            // Keep the stricter redaction rule for unfamiliar input.
-            if RfqErrorCode.parse(s) is .Some(code) {
-                return .RfqRejected { status, code: code.wire() }
-            }
-            if s.len() > 0 && s.len() <= 100 {
-                let valid = true
-                for i in 0..s.len() {
-                    let b = s.byte(i)
-                    if b != 95 && (b < 65 || b > 90) { valid = false }
-                }
-                if valid { return .RfqRejected { status, code: s.clone() } }
-            }
-        }
+    if n.get("code") is .Some(k) && k.as_str() is .Some(s) {
+        return rfq_command_error(status, s)
     }
     .RfqRejected { status, code: "REQUEST_FAILED" }
 }

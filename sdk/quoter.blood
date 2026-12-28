@@ -113,7 +113,7 @@ priv fn quoter_roundtrip(mut s: RfqSession, message: std.Redacted<str>, expect: 
 priv fn quoter_ack(e: RfqEvent) -> QuoteReference fails { Error } {
     match e {
         .Quoted(r) | .Canceled(r) | .DecisionAck(r, _) => r.clone(),
-        .Rejected(p) => fail .RfqRejected { status: 0, code: p.code.clone() },
+        .Rejected(p) => fail rfq_command_error(0, p.code),
         _ => fail .Schema("RFQ acknowledgement"),
     }
 }

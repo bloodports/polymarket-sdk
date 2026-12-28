@@ -105,7 +105,9 @@ pub fn RfqEvent.decode(text: str) -> RfqEvent fails { Error } {
             }
             .DecisionAck(quote_reference(n)?, decision)
         },
-        "RFQ_EXECUTION_UPDATE" => .Execution(RfqStatus.decode(text, nonempty_string(n, "rfq_id")?)?),
+        // An update is an unsolicited business event, separate from a
+        // command response. Preserve its error details and parse it once.
+        "RFQ_EXECUTION_UPDATE" => .Execution(decoded_rfq_status(n, nonempty_string(n, "rfq_id")?)?),
         "RFQ_TRADE" => .Trade(ComboTrade {
             market: rfq_market(n)?, requester: nonempty_string(n, "requester_id")?,
             price: wire_e6(n, "price_e6")?, size: wire_e6(n, "size_e6")?, executed_at_ms: wire_uint(n, "executed_at")?,

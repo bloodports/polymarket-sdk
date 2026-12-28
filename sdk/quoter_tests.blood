@@ -47,6 +47,18 @@ priv layer QuoterSocket(mode: u64): SessionSocket, SocketStats {
             if mode == 2 { return .None }
             return .Some(r#"{"type":"auth","success":true}"#)
         }
+        if mode >= 8 && mode <= 10 {
+            if i == 1 { return .Some(r#"{"type":"RFQ_ERROR","code":"FUTURE","error":"private"}"#) }
+            if i == 2 { return .Some(r#"{"type":"RFQ_ERROR","code":"NEW_RULE","request_type":"FUTURE","error":"private"}"#) }
+            if i == 3 { return .Some(r#"{"type":"ACK_RFQ_QUOTE","rfq_id":"r","quote_id":"q"}"#) }
+            if i == 4 { return .Some(r#"{"type":"ACK_RFQ_CONFIRMATION_RESPONSE","rfq_id":"other","quote_id":"q","decision":"DECLINE"}"#) }
+            if i == 5 { return .Some(r#"{"type":"RFQ_EXECUTION_UPDATE","rfq_id":"r","status":"FAILED","error":{"code":"rfq_outcome_unknown","message":"pending review"}}"#) }
+            if i == 6 { return .Some(r#"{"type":"ACK_RFQ_QUOTE_CANCEL","rfq_id":"other","quote_id":"q"}"#) }
+            if i != 7 { return .None }
+            if mode == 10 { return .Some(r#"{"type":"ACK_RFQ_CONFIRMATION_RESPONSE","rfq_id":"r","quote_id":"q","decision":"DECLINE"}"#) }
+            let code = if mode == 8 { "private text\\nfrom input" } else { "rfq_outcome_unknown" }
+            return .Some("{\"type\":\"RFQ_ERROR\",\"request_type\":\"RFQ_QUOTE_CANCEL\",\"rfq_id\":\"r\",\"quote_id\":\"q\",\"error\":\"private\",\"code\":\"$code\"}")
+        }
         if mode == 7 {
             if i == 1 { return .Some(r#"{"type":"ACK_RFQ_QUOTE","rfq_id":"stale","quote_id":"old"}"#) }
             if i == 2 { return .Some(r#"{"type":"auth","success":true}"#) }
@@ -216,5 +228,55 @@ test "private bursts deliver RFQ updates in order and close on the first overflo
             s.close()
             assert SocketStats.closes() == 1 && SocketStats.sends() == 1
         }
+    }
+}
+
+
+priv fn empty_quoter(w: Wallet) needs { SessionSocket } fails { Error } {
+    let s = RfqSession.new(w, 0)?
+    s.close()
+}
+
+test "RFQ maker distinguishes command failures from updates and discards unrelated acknowledgements" {
+    let w = demo_wallet()?
+    provide { QuoterSocket(0) } {
+        assert (try empty_quoter(w)) is .Err(.Invalid("RFQ event capacity"))
+    }
+    let reference = QuoteReference { rfq_id: "r", quote_id: "q" }
+    for mode in 8..11 {
+        provide { std.sys.Clock.Test, QuoterSocket(mode) } {
+            let s = open_rfq_session(w, rfq_creds())?
+            defer s.close()
+            let bad = QuoteReference { rfq_id: "r", quote_id: "" }
+            assert (try s.cancel_quote(bad)) is .Err(.Invalid("RFQ reference"))
+            assert SocketStats.sends() == 1
+            if mode == 8 {
+                assert (try s.cancel_quote(reference)) is .Err(.RfqRejected { status: 0, code: "REQUEST_FAILED" })
+            } else if mode == 9 {
+                assert (try s.cancel_quote(reference)) is .Err(.CommandUncertain { status: 0, code: .RfqOutcomeUnknown })
+            } else {
+                assert s.respond_to_confirmation(reference, .Decline)? == reference
+            }
+            assert SocketStats.sends() == 2 && !s.closed()
+            let .Some(.Execution(update)) = s.next(0)? else { fail Error.Schema("execution update") }
+            assert update.id == "r" && update.state is .Failed
+            assert update.error is .Some(problem) && problem.code == "rfq_outcome_unknown"
+            assert s.next(0)?.is_none()
+        }
+    }
+}
+
+test "RFQ maker cancellation before quoting retires the socket without signing" {
+    let .Request(req) = RfqEvent.decode(QUOTE_INPUT)? else { fail Error.Schema("request") }
+    provide { QuoterSocket(0), LastLook(0), std.sys.Clock.Test, std.sys.Random.Fixed, BloodKeccak, std.tasks.Tasks.Deterministic } {
+        let s = open_rfq_session(demo_wallet()?, rfq_creds())?
+        let c = Contracts.polygon()?
+        let offer = QuoteOffer { price: amount("0.3")? }
+        scope {
+            std.tasks.scope_token().cancel()
+            assert (try s.quote(c, req, offer)) is .Err(.Cancelled)
+        }
+        assert SocketStats.sends() == 1 && SocketStats.closes() == 1 && s.closed()
+        s.close()
     }
 }
