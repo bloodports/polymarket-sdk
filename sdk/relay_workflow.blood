@@ -1,0 +1,39 @@
+namespace polymarket
+
+/// An immutable snapshot of the instructions to submit. Nonces and deadlines
+/// are resolved at execution, so review does not consume any signing window.
+pub struct RelayExecution {
+    priv contracts: Contracts, priv tx: Transaction, priv route: RelayRoute,
+}
+priv fn validate_relay(c: Contracts, tx: Transaction) fails { Error } {
+    if tx.wallet.kind == .Eoa || tx.chain_id != c.chain_id { fail .Invalid("relay wallet or chain") }
+    validate_transaction(tx)?
+}
+priv fn relay_execution(c: Contracts, move tx: Transaction, move route: RelayRoute) -> RelayExecution fails { Error } {
+    validate_relay(c, tx)?
+    RelayExecution { contracts: c.clone(), tx, route }
+}
+/// Prepare a standard gasless batch. A collateral return plan must instead
+/// use prepare_plan_execution so the plan hash and route are retained.
+pub fn Transaction.prepare_gasless(tx: Transaction, c: Contracts) -> RelayExecution fails { Error } {
+    relay_execution(c, tx.clone(), .Standard)?
+}
+pub fn RelayExecution.review(run: RelayExecution) -> Transaction { run.tx.clone() }
+pub fn RelayExecution.plan_hash(run: RelayExecution) -> Option<str> {
+    match run.route {
+        .Standard => .None,
+        .Combo(hash) | .Directional(hash, _) => .Some(hash.clone()),
+    }
+}
+pub fn RelayExecution.plan_scope(run: RelayExecution) -> Option<PlanScope> {
+    match run.route {
+        .Standard => .None, .Combo(_) => .Some(.Combo),
+        .Directional(_, true) => .Some(.DirectionalSplit),
+        .Directional(_, false) => .Some(.Directional),
+    }
+}
+/// Consume the reviewed snapshot. If submission times out the outcome may
+/// be unknown. Reconcile with the relayer before creating a new intent.
+pub fn RelayExecution.execute(move run: RelayExecution, policy: RelayPolicy = RelayPolicy {}) -> TransactionHandle needs { RelayReads, RelayCommands, PersonalSigner, TypedSigner, EthereumHash, GasEstimator, std.sys.Clock, std.tasks.Tasks } fails { Error } {
+    submit_relay(run.contracts, run.tx, run.route, policy)?
+}

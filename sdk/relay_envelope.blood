@@ -68,11 +68,7 @@ priv fn proxy_envelope(c: Contracts, tx: Transaction, p: RelayParams) -> RelayEn
     legacy_envelope(tx, call, p.nonce, sig.expose(), params)?
 }
 pub fn prepare_relay(c: Contracts, tx: Transaction, call_only: bool = false) -> RelayEnvelope needs { RelayReads, GasEstimator, PersonalSigner, TypedSigner, EthereumHash, std.sys.Clock } fails { Error } {
-    if tx.chain_id != c.chain_id || tx.calls.is_empty() || metadata_length(tx.metadata) > 500 {
-        fail .Invalid("relay chain, calls or metadata")
-    }
-    if tx.wallet.session_key && tx.wallet.kind != .Deposit { fail .Invalid("invalid session wallet") }
-    for call in tx.calls { validate_call(call)? }
+    validate_relay(c, tx)?
     let params = relay_parameters(tx.wallet)?
     match tx.wallet.kind {
         .Deposit => deposit_envelope(tx, c.deposit_wallet_factory, params.nonce, seconds_now()? + 600)?,

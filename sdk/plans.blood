@@ -66,9 +66,9 @@ pub fn plan_directional_split(w: Wallet, max_spend: Decimal, market: Option<Cond
     request_plan(w, .DirectionalSplit, suffix)?
 }
 
-/// Both the current executePlan and the deprecated combo-specific entry
-/// point use this operation. Inspect addresses, calldata and plan amounts first.
-pub fn execute_plan(c: Contracts, w: Wallet, plan: Plan, policy: RelayPolicy = RelayPolicy {}) -> TransactionHandle needs { RelayReads, RelayCommands, PersonalSigner, TypedSigner, EthereumHash, GasEstimator, std.sys.Clock, std.tasks.Tasks } fails { Error } {
+/// Bind the reviewed calls to a plan hash, wallet, chain and submission route.
+/// No relay reads, signatures or commands are requested during this step.
+pub fn prepare_plan_execution(c: Contracts, w: Wallet, plan: Plan) -> RelayExecution fails { Error } {
     if w.kind == .Eoa || !same_address(w.funder, plan.wallet) || plan.chain_id != c.chain_id { fail .Invalid("plan wallet or chain") }
     if plan.router_calls.is_empty() || !valid_hex(plan.hash) || plan.hash.len() <= 2 { fail .Invalid("plan calls or hash") }
     if plan.scope == .DirectionalSplit && w.session_key { fail .Invalid("split requires owner signer") }
@@ -84,5 +84,11 @@ pub fn execute_plan(c: Contracts, w: Wallet, plan: Plan, policy: RelayPolicy = R
     let tx = Transaction {
         wallet: w.clone(), chain_id: c.chain_id, calls: plan.router_calls.clone(), metadata: "Collateral return",
     }
-    submit_relay(c, tx, route, policy)?
+    relay_execution(c, move tx, move route)?
+}
+
+/// Both the current executePlan and the deprecated combo-specific entry
+/// point use this operation. Inspect addresses, calldata and plan amounts first.
+pub fn execute_plan(c: Contracts, w: Wallet, plan: Plan, policy: RelayPolicy = RelayPolicy {}) -> TransactionHandle needs { RelayReads, RelayCommands, PersonalSigner, TypedSigner, EthereumHash, GasEstimator, std.sys.Clock, std.tasks.Tasks } fails { Error } {
+    prepare_plan_execution(c, w, plan)?.execute(policy)?
 }
