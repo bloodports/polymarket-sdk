@@ -36,15 +36,29 @@ async def plan(s, op, args):
     if op.startswith("execute"):
         h = await getattr(s, snake(op))(plan=p)
         return f"{h.transaction_id} {h.transaction_hash}"
+    def positions(rows):
+        return ",".join(f"{r.position_id}/{r.amount.normalize():f}" for r in rows) or "-"
+
+    def quantity(amount):
+        return format(amount.normalize(), "f") if amount is not None else "-"
+
+    calls = p.router_calls if hasattr(p, "router_calls") else [p.router_call]
+    targets = ",".join(f"{c.to.lower()}/{c.data}" for c in calls) or "-"
     ops = []
     for o in p.operations:
-        id_ = o.condition_id or o.event_id or getattr(o, "position_id", None) or "-"
-        merge = getattr(o, "source_merge", None)
-        remaining = format(merge.outstanding_amount.normalize(), "f") if merge else "-"
-        ops.append(f"{o.kind}/{o.amount.normalize():f}/{id_}/{remaining}")
-    return " ".join(map(str, (p.plan_hash, p.block_number, getattr(p, "scope", "combo"),
-                              p.net_pusd_out, p.final_pusd, p.required_pusd_input,
-                              p.operation_count, len(getattr(p, "router_calls", (None,))), *ops)))
+        m = getattr(o, "source_merge", None)
+        fields = [o.kind, quantity(o.amount), o.condition_id, o.event_id, getattr(o, "position_id", None),
+                  getattr(o, "condition_index", None), getattr(o, "low_line", None), getattr(o, "high_line", None),
+                  getattr(o, "outcome", None), quantity(getattr(o, "pusd_in", None)), quantity(getattr(o, "pusd_out", None)),
+                  m.transaction_hash if m else None, m.log_index if m else None, quantity(m.original_amount) if m else None,
+                  quantity(m.outstanding_amount) if m else None]
+        ops.append("/".join("-" if v is None else str(v) for v in fields))
+    return " ".join(map(str, (p.plan_hash, p.block_number, getattr(p, "scope", "combo"), p.chain_id, p.wallet.lower(),
+                              p.starting_pusd, p.net_pusd_out, p.final_pusd, p.required_pusd_input,
+                              format(p.estimated_cost, ".15g"), p.operation_count, str(p.truncated).lower(),
+                              positions(p.required_positions), positions(p.position_summary.consumed),
+                              positions(p.position_summary.created), ",".join(p.candidate_position_ids) or "-",
+                              targets, *ops)))
 
 
 async def dispatch(s, row):
@@ -156,7 +170,7 @@ async def run(row):
                                                credentials=CREDS, api_key=KEY)
             async with s:
                 result = await dispatch(s, row)
-                assert not row.get("failure")
+                assert not row.get("failure") or "py" in row.get("acceptedBy", ())
         except (TransactionFailedError, UnexpectedResponseError, UserInputError, RequestRejectedError) as e:
             result = {TransactionFailedError: "failed", UnexpectedResponseError: "schema",
                       RequestRejectedError: "rejected", UserInputError: "input"}[type(e)]

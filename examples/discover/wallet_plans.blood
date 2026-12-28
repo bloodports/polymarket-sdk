@@ -6,17 +6,37 @@ priv layer DepositOnly: polymarket.PersonalSigner, polymarket.GasEstimator {
     fn estimate(chain_id: u64, sender: polymarket.Address, request: polymarket.Call) -> polymarket.Units fails { polymarket.Error } { fail .Signing }
 }
 
+priv fn positions(values: Vec<polymarket.PlanPosition>) -> str {
+    if values.is_empty() { return "-" }
+    std.text.join(values.map { v => "${v.id.text()}/${v.amount.normalized()}" }, ",")
+}
+priv fn optional(v: Option<u64>) -> str {
+    match v { .None => "-", .Some(n) => "$n" }
+}
+priv fn funds(v: Option<polymarket.Decimal>) -> str {
+    match v { .None => "-", .Some(n) => n.normalized() }
+}
 priv fn project(p: polymarket.PlanReport) -> str {
     let name = match p.plan.scope { .Combo => "combo", .Directional => "directional", .DirectionalSplit => "directional_split" }
-    let out = "${p.plan.hash} ${p.block.text()} $name ${p.net_pusd_out.text()} ${p.final_pusd.text()} ${p.required_pusd_input.text()}"
-    out.push(" ${p.operation_count} ${p.plan.router_calls.len()}")
+    let out = "${p.plan.hash} ${p.block.text()} $name ${p.plan.chain_id} ${std.text.lower(p.plan.wallet.text())}"
+    out.push(" ${p.starting_pusd.text()} ${p.net_pusd_out.text()} ${p.final_pusd.text()} ${p.required_pusd_input.text()}")
+    out.push(" ${p.estimated_cost.normalized()} ${p.operation_count} ${p.truncated}")
+    out.push(" ${positions(p.required_positions)} ${positions(p.consumed)} ${positions(p.created)}")
+    let ids = p.candidates.map { id => id.text() }
+    let targets = p.plan.router_calls.map { c => "${std.text.lower(c.to.text())}/${c.data}" }
+    out.push(if ids.is_empty() { " -" } else { " ${std.text.join(ids, ",")}" })
+    out.push(if targets.is_empty() { " -" } else { " ${std.text.join(targets, ",")}" })
     for op in p.operations {
-        let id = "-"
-        if op.position is .Some(pos) { id = pos.text() }
-        if op.event_id is .Some(event) { id = event.clone() }
-        if op.condition is .Some(c) { id = c.text() }
-        let remaining = match op.source_merge { .None => "-", .Some(m) => m.outstanding.normalized() }
-        out.push(" ${op.kind}/${op.amount.normalized()}/$id/$remaining")
+        let condition = match op.condition { .None => "-", .Some(c) => c.text() }
+        let position = match op.position { .None => "-", .Some(id) => id.text() }
+        let index = if p.plan.scope == .Combo { "${op.condition_index}" } else { "-" }
+        let outcome = match op.outcome { .None => "-", .Some(.Yes) => "0", .Some(.No) => "1" }
+        out.push(" ${op.kind}/${op.amount.normalized()}/$condition/${op.event_id ?? "-"}/$position/$index")
+        out.push("/${optional(op.low_line)}/${optional(op.high_line)}/$outcome/${funds(op.pusd_in)}/${funds(op.pusd_out)}")
+        match op.source_merge {
+            .None => out.push("/-/-/-/-"),
+            .Some(m) => out.push("/${m.transaction_hash}/${m.log_index}/${m.original.normalized()}/${m.outstanding.normalized()}"),
+        }
     }
     out
 }

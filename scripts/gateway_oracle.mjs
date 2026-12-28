@@ -29,11 +29,18 @@ async function plan(s, row) {
     const handle = await s[row.operation]({ plan: p })
     return [handle.transactionId, handle.transactionHash].join(" ")
   }
-  const ops = p.operations.map(o => [
-    o.kind, o.amount, o.conditionId ?? o.eventId ?? o.positionId ?? "-", o.sourceMerge?.outstandingAmount ?? "-",
-  ].join("/"))
-  return [p.planHash, p.blockNumber, p.scope ?? "combo", p.netPusdOut, p.finalPusd, p.requiredPusdInput,
-    p.operationCount, p.routerCalls?.length ?? 1, ...ops].join(" ")
+  const positions = rows => rows.map(v => v.positionId + "/" + v.amount).join(",") || "-"
+  const targets = (p.routerCalls ?? [p.routerCall]).map(c => c.to.toLowerCase() + "/" + c.data)
+  const ops = p.operations.map(o => {
+    const m = o.sourceMerge
+    return [o.kind, o.amount, o.conditionId, o.eventId, o.positionId, o.conditionIndex, o.lowLine,
+      o.highLine, o.outcome, o.pusdIn, o.pusdOut, m?.transactionHash, m?.logIndex, m?.originalAmount,
+      m?.outstandingAmount].map(v => v ?? "-").join("/")
+  })
+  return [p.planHash, p.blockNumber, p.scope ?? "combo", p.chainId, p.wallet.toLowerCase(),
+    p.startingPusd, p.netPusdOut, p.finalPusd, p.requiredPusdInput, p.estimatedCost, p.operationCount, p.truncated,
+    positions(p.requiredPositions), positions(p.positionSummary.consumed), positions(p.positionSummary.created),
+    p.candidatePositionIds.join(",") || "-", targets.join(",") || "-", ...ops].join(" ")
 }
 
 async function act(s, row) {
