@@ -12,6 +12,12 @@ Each `HttpSample` contains an optional endpoint group, method, phase, outcome an
 - `.Batch` includes the zero-based request index and batch size. The transport buffers these responses together. Every item has the same batch elapsed time, including failed items.
 - A clock that moves backwards yields `.None` for elapsed time. The observer cannot return a failure. It may run concurrently, so keep it bounded and avoid blocking a reader on output.
 
+## Interpret a retry delay
+
+Read layers treat an integer `Retry-After` as seconds. For a date, `polymarket.retry_after_seconds(header, now)` accepts all three HTTP date forms, rounds a future deadline up to whole seconds and returns zero for past dates. A malformed date yields `.None`. Values beyond the unsigned integer range saturate to the maximum delay. The [40 header cases](../fixtures/retry_after.json) cover the public midpoint endpoint on both official clients. Python also accepts `+2`, `1.5` and `1e2` as numbers. Blood follows TypeScript's integer grammar, consistent with [RFC 9110](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3).
+
+For a rate-limited read the default pause is one second when no delay was supplied. The read layer returns the error if the requested delay exceeds five seconds. The opt-in `retry_transient_status` policy respects this same upper bound for 408, 500, 502, 503 and 504. The default policy returns those statuses immediately. Check the [per-attempt policy](parity.md#http-controls) and observe the caller's cancellation token. Never turn a read retry setting into permission to repeat a signed command.
+
 ## Configure an environment
 
 ```blood

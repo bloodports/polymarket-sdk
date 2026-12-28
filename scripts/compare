@@ -13,6 +13,8 @@ rm -f build/comparisons.json
 (cd "$ts" && node_modules/.bin/tsup packages/client/src/{index,node,actions/index}.ts --format esm --out-dir .compare/standalone --no-dts)
 node scripts/wire_values.mjs "$ts"
 "$py/.venv/bin/python" -B scripts/wire_values.py
+node scripts/retry_after.mjs "$ts"
+"$py/.venv/bin/python" -B scripts/retry_after.py
 node scripts/root_helpers.mjs "$ts" > build/ts-root_helpers.txt
 blood --frozen run discover.root_helpers.main > build/blood-root_helpers.txt
 for lang in ts blood; do diff -u fixtures/root_helpers.txt "build/$lang-root_helpers.txt"; done

@@ -1,0 +1,16 @@
+namespace discover.retry_after
+
+test "rate limit headers match unified client dates with exact wall clock rounding" {
+    provide { std.sys.Host } {
+        let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/retry_after.json")?)?
+        let rows = doc.root()
+        let it = rows.elems()
+        assert rows.len() == 40
+        while it.next(rows) is .Some(row) {
+            let time = std.time.parse_rfc3339(discover.replay.read(row, "now")?)?
+            let delay = polymarket.retry_after_seconds(discover.replay.read(row, "header")?, time)
+            if discover.replay.need(row.get("seconds"))?.is_null() { assert delay.is_none() }
+            else { assert delay == .Some(discover.replay.number(row, "seconds")?) }
+        }
+    }
+}
