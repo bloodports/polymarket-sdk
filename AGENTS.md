@@ -71,10 +71,13 @@ blood --frozen check
 blood --frozen test
 scripts/ci
 python3 -B benchmarks/test_reports.py
+python3 -B benchmarks/verify-books.py --markets 5 --seed 42
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) to populate the package cache and prepare the optional pinned upstream comparisons. A passing inventory checks names and evidence links. Full parity requires the strict gate and executed differential tests.
 
 [Benchmark reports](benchmarks/README.md) record synthetic input and specific SDK commits. Run the offline verification above before quoting them. Use the documented command with a new output path for different code or hardware.
+
+For book changes, [replay gaps and duplicates](benchmarks/README.md#replay-missing-and-duplicate-updates) before timing. The final command prints one JSON object per seed after checking every quote against an integer model. A failed comparison identifies the first mismatch and exits nonzero.
 
 Keep local commits small. Batch pushes. Never change repository visibility, transfer ownership, publish packages or create releases without explicit approval.

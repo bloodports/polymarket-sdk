@@ -21,9 +21,10 @@ Dependency setup needs network access. The ordinary local checks run offline onc
 ```bash
 scripts/ci
 python3 -B benchmarks/test_reports.py
+python3 -B benchmarks/verify-books.py --markets 5 --seed 42
 ```
 
-This runs the operation inventory, frozen check, lint, tests, 64-seed property cases, example builds and library function coverage. Test verdict caching is disabled. The second command checks the recorded [five-SDK results](benchmarks/README.md) and their source digests with the standard library. It performs no timing and needs no other SDK. To iterate on one change use `blood --frozen check` and `blood --frozen test`. Use `scripts/check` for the same checks and builds as the ARM runners.
+This runs the operation inventory, frozen check, lint, tests, 64-seed property cases, example builds and library function coverage. Test verdict caching is disabled. The second command checks the recorded [five-SDK results](benchmarks/README.md) and their source digests with the standard library. The third compiles a standalone Blood reader and checks ten books after each simulated frame. Neither check measures timing or needs another SDK. To iterate on one change use `blood --frozen check` and `blood --frozen test`. Use `scripts/check` for the same checks and builds as the ARM runners.
 
 On Linux, use `scripts/ci --isolated` to run with a loopback-only network namespace. Install [Bubblewrap](https://github.com/containers/bubblewrap) and populate the package cache first. The namespace keeps native tests on local peers working. The command stops if isolation cannot be established. It leaves access to the checkout, home directory and local sockets unchanged. Run only trusted source.
 
@@ -44,7 +45,7 @@ Batch small local commits before pushing. The hosted matrix checks the main bran
 
 ### Hosted runners
 
-[GitHub Actions](.github/workflows/ci.yml) schedules all three jobs on [Blacksmith](https://docs.blacksmith.sh/blacksmith-runners/overview). Ubuntu 24.04 x86-64 runs the offline report check and `scripts/ci`. Ubuntu 24.04 ARM64 and macOS 15 on Apple Silicon run `scripts/check`. Each job installs the pinned compiler, fetches the locked packages and disables test verdict caching. No Polymarket account or API key is needed. The larger cross-SDK comparison stays local.
+[GitHub Actions](.github/workflows/ci.yml) schedules all three jobs on [Blacksmith](https://docs.blacksmith.sh/blacksmith-runners/overview). Ubuntu 24.04 x86-64 runs the offline report check, the five-market replay and `scripts/ci`. Ubuntu 24.04 ARM64 and macOS 15 on Apple Silicon run `scripts/check`. Each job installs the pinned compiler, fetches the locked packages and disables test verdict caching. No Polymarket account or API key is needed. The larger cross-SDK comparison stays local.
 
 Run [actionlint](https://github.com/rhysd/actionlint) from the repository root after editing the workflow. The [runner labels](.github/actionlint.yaml) allow it to check for typos. If a job stays queued, check that the [Blacksmith GitHub App](https://docs.blacksmith.sh/introduction/quickstart) has access to this repository and that the requested runner label is available. Check the platform name before changing a job name, since branch rules can refer to it.
 
@@ -177,6 +178,10 @@ Timing starts immediately before `SharedFeed.receive_reusing` and stops on retur
 The [pressure test](examples/discover/pressure.blood) first retires a previous watch. It times subscription of 16, 128 or 512 readers with prebuilt topics, then two separate paired updates. Every watch follows both sides. The `distinct` case adds a different third token to each filter. The first update fills every one-slot queue. The last reader has two slots. On the next update every other reader must close with its own `StreamOverflow(1)` and the last must retain both complete revisions in order. This stress case measures one simultaneous loss of readers per run. It cannot estimate a normal per-frame p99.
 
 Use the same Blood version and benchmark source on both sides of a comparison. Alternate the order of runs, include the single-reader case, and record any regressions alongside gains.
+
+### Check depth across missed frames
+
+Run `python3 -B benchmarks/verify-books.py --markets 40 --seed 42 --seed 721` after changing sequence handling, level order, duplicate suppression or recovery. The [offline replay](benchmarks/README.md#replay-missing-and-duplicate-updates) builds a Blood consumer using this checkout. It compares every observed quote with an independent integer model.
 
 ### Compare five SDKs
 
