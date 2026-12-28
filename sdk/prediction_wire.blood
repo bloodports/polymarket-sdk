@@ -1,0 +1,120 @@
+namespace polymarket
+
+/// Experimental upstream UI service. Neither API credentials nor a wallet
+/// pass from Client into this handle, even after authentication.
+pub struct Predictions { priv base: str, priv defaults: Vec<EndpointHeader> }
+pub fn Client.predictions(client: Client) -> Predictions {
+    let env = client.environment()
+    Predictions { base: env.predictions.clone(), defaults: env.headers(.Rest(.Predictions)) }
+}
+
+@derive(Copy, Eq, Show)
+pub enum PredictionMode { Json, Text, Bytes, Blob, Empty, Raw }
+pub struct PredictionOptions {
+    pub response: PredictionMode = .Json,
+    pub headers: Vec<(str, std.Redacted<str>)> = [],
+    pub timeout_ms: Option<u64> = .Some(30000),
+    pub bucket: Option<RateBucket> = .None,
+}
+
+/// Validated relative path and endpoint-scoped headers. GET and writes have
+/// separate capabilities. Neither transport should retry or follow redirects.
+pub struct PredictionRequest {
+    priv base: str, priv target: str, priv fields: Vec<EndpointHeader>,
+    priv timeout: Option<u64>, priv rate_bucket: Option<RateBucket>,
+}
+pub fn PredictionRequest.root(r: PredictionRequest) -> str { r.base.clone() }
+pub fn PredictionRequest.path(r: PredictionRequest) -> str { r.target.clone() }
+pub fn PredictionRequest.headers(r: PredictionRequest) -> Vec<EndpointHeader> { r.fields.clone() }
+pub fn PredictionRequest.timeout_ms(r: PredictionRequest) -> Option<u64> { r.timeout }
+pub fn PredictionRequest.bucket(r: PredictionRequest) -> Option<RateBucket> { r.rate_bucket }
+
+pub struct PredictionReply {
+    pub status: u64,
+    pub headers: Vec<(str, Vec<u8>)> = [],
+    pub body: Vec<u8> = [],
+    pub retry_after_s: Option<u64> = .None,
+    pub rate: Option<RateLimit> = .None,
+}
+pub fn PredictionReply.header(r: PredictionReply, name: str) -> Option<str> {
+    let key = std.text.lower(name)
+    for (field_name, bytes) in r.headers {
+        if std.text.lower(field_name) == key { return try bytes.to_str() }
+    }
+    .None
+}
+
+pub shareable service PredictionReads {
+    fn get(request: PredictionRequest) -> PredictionReply fails { Error }
+}
+@derive(Copy, Eq, Show)
+pub enum PredictionWrite { Post, Patch, Delete }
+pub shareable service PredictionWrites {
+    fn send(method: PredictionWrite, request: PredictionRequest, json: Option<std.Redacted<str>>) -> PredictionReply fails { Error }
+}
+
+// URLSearchParams uses application/x-www-form-urlencoded encoding.
+priv fn prediction_param(value: str) -> str {
+    let encoded = ""
+    std.enc.push_percent(mut encoded, value, .Form)
+    encoded
+}
+priv fn prediction_target(path: str, params: Vec<(str, str)>) -> str fails { Error } {
+    if path.starts_with("//") || path.contains("\\") || path.contains("#") { fail .Invalid("predictions path") }
+    let end = path.len()
+    for i in 0..path.len() {
+        let c = path.byte(i)
+        if c < 33 || c == 127 { fail .Invalid("predictions path") }
+        if c == 63 && end == path.len() { end = i }
+    }
+    let bare = path[0..end].clone()
+    if bare.contains("://") { fail .Invalid("predictions path") }
+    for segment in std.text.split(bare, "/") {
+        let dots = std.text.replace(std.text.lower(segment), "%2e", ".")
+        if dots == "." || dots == ".." { fail .Invalid("predictions path") }
+    }
+    let out = std.text.Builder.new()
+    if !path.starts_with("/") { out.push_str("/") }
+    if params.is_empty() {
+        out.push_str(path)
+    } else {
+        out.push_str(bare)
+        let separator = "?"
+        for (k, v) in params {
+            out.push_str("$separator${prediction_param(k)}=${prediction_param(v)}")
+            separator = "&"
+        }
+    }
+    out.to_str()
+}
+priv fn prediction_request(s: Predictions, path: str, params: Vec<(str, str)>, options: PredictionOptions, body: bool) -> PredictionRequest fails { Error } {
+    if std.tasks.scope_cancelled() { fail .Cancelled }
+    if options.timeout_ms == .Some(0) { fail .Invalid("predictions timeout") }
+    let target = prediction_target(path, params)?
+    let fields = s.defaults.clone()
+    let content = false
+    for (name, value) in options.headers {
+        let key = std.text.lower(name)
+        let is_type = key == "content-type"
+        if !allowed_default(key, value.expose(), true) {
+            fail .Invalid("predictions header")
+        }
+        if is_type { content = true }
+        let replaced = for i in 0..fields.len() {
+            if std.text.lower(fields[i].name) == key {
+                fields[i].value = value.clone()
+                break true
+            }
+        } else { false }
+        if !replaced { fields.push(EndpointHeader { endpoint: .Rest(.Predictions), name: name.clone(), value: value.clone() }) }
+    }
+    let filtered: Vec<EndpointHeader> = []
+    for h in fields {
+        if std.text.lower(h.name) != "polymarket_client" { filtered.push(h.clone()) }
+    }
+    if body && !content {
+        filtered.push(EndpointHeader { endpoint: .Rest(.Predictions), name: "content-type", value: std.Redacted.new("application/json") })
+    }
+    filtered.push(EndpointHeader { endpoint: .Rest(.Predictions), name: "POLYMARKET_CLIENT", value: std.Redacted.new("polymarket-blood-sdk@0.1.0:blood@0.0.25") })
+    PredictionRequest { base: s.base.clone(), target, fields: move filtered, timeout: options.timeout_ms, rate_bucket: options.bucket }
+}

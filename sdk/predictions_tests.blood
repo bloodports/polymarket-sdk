@@ -1,0 +1,135 @@
+namespace polymarket
+
+priv fn prediction_field(r: PredictionRequest, key: str) -> Option<str> {
+    for h in r.headers() {
+        if std.text.lower(h.name) == key { return .Some(h.value.clone().into_inner()) }
+    }
+    .None
+}
+
+priv layer PredictionFixture: PredictionReads, PredictionWrites, ReadDelay, RateUpdates, ReadCounts {
+    let count: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    let delay: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    let seen: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn calls() -> u64 { count.load(.SeqCst) }
+    fn waits() -> u64 { delay.load(.SeqCst) }
+    fn updates() -> u64 { seen.load(.SeqCst) }
+    fn observed(limit: RateLimit) {
+        if limit.warning { let _ = seen.fetch_add(1, .SeqCst) }
+    }
+    fn wait_ms(ms: u64) fails { Error } {
+        let _ = delay.fetch_add(ms, .SeqCst)
+    }
+    fn get(request: PredictionRequest) -> PredictionReply fails { Error } {
+        let i = count.fetch_add(1, .SeqCst)
+        let path = request.path()
+        if path == "/mixed" && i == 0 { fail .Transport("disconnect") }
+        if path == "/timeout" { fail .Timeout("fixture") }
+        if path == "/rate" || (path == "/mixed" && i == 1) {
+            let limits = RateHeaders { warning: .Some("true") }
+            return PredictionReply { status: 429, rate: limits.parse(request.bucket()), retry_after_s: .Some(2) }
+        }
+        if path == "/reject" { return PredictionReply { status: 403, body: std.bytes.of_str(r#"{"code":"forbidden","message":"sensitive"}"#) } }
+        if path == "/bad" { return PredictionReply { status: 200, body: [239,187,191,120,255] } }
+        if path == "/binary" {
+            return PredictionReply { status: 200, headers: [("Content-Type", std.bytes.of_str("Application/Binary"))], body: [0,255] }
+        }
+        if path != "/mixed" {
+            if path != "/v1/list?k=+%7E*%2B%2F&k=%C3%A9&=x" || request.root() != "https://fixture.invalid" ||
+                request.timeout_ms() != .None || request.bucket() != .Some(.Cancel) || request.headers().len() != 3 ||
+                prediction_field(request, "x-header") != .Some("override") || prediction_field(request, "extra") != .Some("ok") ||
+                prediction_field(request, "polymarket_client") != .Some("polymarket-blood-sdk@0.1.0:blood@0.0.25") ||
+                prediction_field(request, "poly_api_key").is_some() { fail .Invalid("predictions context") }
+        }
+        PredictionReply { status: 200, body: std.bytes.of_str(r#"{"value":100000000000000000001}"#) }
+    }
+    fn send(method: PredictionWrite, request: PredictionRequest, json: Option<std.Redacted<str>>) -> PredictionReply fails { Error } {
+        let _ = count.fetch_add(1, .SeqCst)
+        if request.path() == "/lost" { fail .Transport("disconnect") }
+        if request.path() == "/limit" { return PredictionReply { status: 429 } }
+        let content = prediction_field(request, "content-type")
+        match method {
+            .Post => {
+                if content != .Some("application/json") || json.is_none() { fail .Invalid("post") }
+            },
+            .Patch => {
+                if content != .Some("application/merge-patch+json") || json.is_none() { fail .Invalid("patch") }
+            },
+            .Delete => {
+                if request.path() != "/demo?id=1" || content.is_some() || json.is_some() { fail .Invalid("delete") }
+            },
+        }
+        if json is .Some(body) && !body.eq_str("null") { fail .Invalid("prediction body") }
+        PredictionReply { status: 204 }
+    }
+}
+
+test "predictions isolate secure context merge scoped headers and preserve ordered query pairs" {
+    let env = Environment.production()?
+    env.predictions = "https://fixture.invalid"
+    env.set_header(.Rest(.Clob), "Extra-Clob", std.Redacted.new("unrelated"))?
+    env.set_header(.Rest(.Predictions), "X-Header", std.Redacted.new("original"))?
+    env.set_header(.Rest(.Predictions), "Polymarket_Client", std.Redacted.new("ignored"))?
+    let s = Client.new(env).with_account(perps_owner()?, rfq_creds())?.predictions()
+    let options = PredictionOptions {
+        headers: [("x-HEADER", std.Redacted.new("override")), ("extra", std.Redacted.new("ok"))],
+        timeout_ms: .None, bucket: .Some(.Cancel),
+    }
+    provide { PredictionFixture } {
+        let data = s.get("v1/list?old=1", [("k"," ~*+/"),("k","é"),("","x")], options)?
+        let exact = data.decode({ n => try required(n, "value") })?
+        assert exact == "100000000000000000001"
+        assert (try data.decode({ n => try required(n, "missing") })) is .Err(.Schema(_))
+        assert ReadCounts.calls() == 1
+    }
+}
+test "predictions distinguish raw rejection rate delay schema and binary modes" {
+    let s = Client.production()?.predictions()
+    provide { PredictionFixture } {
+        assert s.get("/mixed")? is .Json(_)
+        assert ReadCounts.calls() == 3 && ReadCounts.waits() == 2300 && ReadCounts.updates() == 1
+        let raw = s.get("/rate", [], PredictionOptions { response: .Raw })?
+        assert raw is .Raw(PredictionReply { status: 429, .. })
+        assert ReadCounts.calls() == 4 && ReadCounts.updates() == 2
+        assert (try s.get("rate", [], PredictionOptions {}, 0)) is .Err(.RateLimited { .. })
+        assert (try s.get("timeout")) is .Err(.Timeout(_))
+        let failure = try s.get("/reject")
+        assert failure is .Err(.Api { status: 403, body: "", problem: ApiProblem { code: .Some("forbidden"), message: .None, .. } })
+        assert (try s.get("/bad")) is .Err(.Schema(_))
+        let text = s.get("/bad", [], PredictionOptions { response: .Text })?
+        assert text is .Text("x�")
+        assert (try text.decode({ n => try required(n, "value") })) is .Err(.Invalid(_))
+        let .Bytes(bytes) = s.get("binary", [], PredictionOptions { response: .Bytes })? else { fail Error.Schema("bytes") }
+        assert bytes.len() == 2 && bytes[0] == 0 && bytes[1] == 255
+        let .Blob { media_type, data } = s.get("binary", [], PredictionOptions { response: .Blob })? else { fail Error.Schema("blob") }
+        assert media_type == "application/binary" && data == bytes
+    }
+}
+test "predictions writes preserve explicit null and never retry ambiguous responses" {
+    let s = Client.production()?.predictions()
+    provide { PredictionFixture } {
+        let empty = PredictionOptions { response: .Empty }
+        let patch = PredictionOptions { response: .Empty, headers: [("Content-Type", std.Redacted.new("application/merge-patch+json"))] }
+        assert s.post("demo", .Some("null"), empty)? is .Empty
+        assert s.patch("demo", .Some("null"), patch)? is .Empty
+        assert s.delete("/demo", .None, [("id", "1")], empty)? is .Empty
+        assert (try s.post("lost")) is .Err(.Transport(_))
+        assert (try s.delete("limit")) is .Err(.RateLimited { .. })
+        assert ReadCounts.calls() == 5 && ReadCounts.waits() == 0
+    }
+}
+test "predictions reject unsafe paths headers and malformed requests before IO" {
+    let s = Client.production()?.predictions()
+    provide { PredictionFixture } {
+        let invalid: Vec<str> = ["//elsewhere", "https://elsewhere", "/here\\bad", "/#fragment", "x\nY", "/../admin", "/.%2e/x"]
+        for path in invalid { assert (try s.get(path)) is .Err(.Invalid(_)) }
+        assert (try s.post("demo", .Some("{"))) is .Err(.Invalid(_))
+        assert (try s.get("demo", [], PredictionOptions { timeout_ms: .Some(0) })) is .Err(.Invalid(_))
+        let invalid_headers: Vec<(str, str)> = [("Host","other"), ("Poly_Api_Key","key"), ("x","\r\n"), ("Content-type","bad\n")]
+        for (k,v) in invalid_headers {
+            let opts = PredictionOptions { headers: [(k.clone(), std.Redacted.new(v.clone()))] }
+            assert (try s.patch("/demo", .None, opts)) is .Err(.Invalid(_))
+        }
+        assert ReadCounts.calls() == 0
+    }
+}

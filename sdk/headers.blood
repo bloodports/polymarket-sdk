@@ -14,11 +14,12 @@ pub fn Channel.endpoint(c: Channel) -> Endpoint {
 }
 pub struct EndpointHeader { pub endpoint: Endpoint, pub name: str, pub value: std.Redacted<str> }
 
-priv fn allowed_default(name: str, value: str) -> bool {
+priv fn allowed_default(name: str, value: str, allow_content_type: bool = false) -> bool {
     if name.is_empty() || name.starts_with("sec-websocket-") || name.starts_with("poly_") ||
         name.starts_with("polymarket-") || name.starts_with("relayer_api_key") { return false }
     match name {
-        "host" | "content-type" | "content-length" | "connection" | "transfer-encoding" |
+        "content-type" => { if !allow_content_type { return false } },
+        "host" | "content-length" | "connection" | "transfer-encoding" |
         "te" | "trailer" | "upgrade" | "expect" | "proxy-authorization" | "idempotency-key" => return false,
         _ => {},
     }

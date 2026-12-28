@@ -1,0 +1,103 @@
+namespace polymarket
+
+/// ArrayBuffer maps to Bytes, Blob keeps its media type, and Raw keeps the
+/// full response even on rejection. Treat raw headers and bodies as sensitive.
+pub enum PredictionData {
+    Json(str),
+    Text(str),
+    Bytes(Vec<u8>),
+    Blob { media_type: str, data: Vec<u8> },
+    Empty,
+    Raw(PredictionReply),
+}
+
+pub fn PredictionData.decode<T>(data: PredictionData, parse: std.json.DocNode -> Result<T, Error>) -> T fails { Error } {
+    let .Json(text) = data else { fail .Invalid("expected a JSON prediction response") }
+    let doc = document(text)?
+    parse(doc.root())?
+}
+
+priv fn prediction_text(move bytes: Vec<u8>) -> str {
+    let buffer = std.bytes.Bytes.from_vec(move bytes)
+    let s = buffer.into_str_lossy()
+    if s.len() >= 3 && s.byte(0) == 239 && s.byte(1) == 187 && s.byte(2) == 191 {
+        return s[3..s.len()].clone()
+    }
+    s
+}
+priv fn prediction_data(move r: PredictionReply, mode: PredictionMode) -> PredictionData needs { RateUpdates } fails { Error } {
+    if std.tasks.scope_cancelled() { fail .Cancelled }
+    if r.rate is .Some(limit) { RateUpdates.observed(limit) }
+    if std.tasks.scope_cancelled() { fail .Cancelled }
+    if mode != .Raw && r.status == 429 { fail .RateLimited { retry_after_s: r.retry_after_s, rate: r.rate } }
+    if mode != .Raw && (r.status < 200 || r.status >= 300) {
+        let status = r.status
+        let content_type = r.header("content-type")
+        let via_cloudflare = r.header("cf-ray").is_some()
+        let response = Response { status, content_type, via_cloudflare, retry_after_s: r.retry_after_s, body: r.body.to_str() ?? "" }
+        let problem = api_failure_details(response)
+        // The UI can return private information in free-form text.
+        problem.message = .None
+        fail .Api { status, body: "", problem }
+    }
+    match mode {
+        .Raw => .Raw(move r),
+        .Empty => .Empty,
+        .Bytes => .Bytes(r.body),
+        .Blob => {
+            let media_type = std.text.lower(r.header("content-type") ?? "")
+            .Blob { media_type, data: r.body }
+        },
+        .Text => .Text(prediction_text(r.body)),
+        .Json => {
+            let text = prediction_text(r.body)
+            let _ = document(text)?
+            .Json(move text)
+        },
+    }
+}
+
+/// GET with the same bounded transport and 429 policy as public reads.
+/// Raw callers handle every HTTP status themselves, including 429.
+pub fn Predictions.get(s: Predictions, path: str, params: Vec<(str, str)> = [], options: PredictionOptions = PredictionOptions {}, retries: ReadRetries = 2) -> PredictionData needs { PredictionReads, RateUpdates, ReadDelay } fails { Error } {
+    let request = prediction_request(s, path, params, options, false)?
+    let state = read_loop(ReadPolicy { retries, timeout_ms: options.timeout_ms })?
+    loop {
+        if std.tasks.scope_cancelled() { fail .Cancelled }
+        let reply = PredictionReads.get(request) catch {
+            Error.Transport(msg) => {
+                read_transport_failed(mut state, msg)?
+                continue
+            },
+            e => fail e,
+        }
+        if reply.status != 429 || options.response == .Raw {
+            return prediction_data(move reply, options.response)?
+        }
+        let limited = ReadReply {
+            response: Response { status: 429, body: "" },
+            rate: reply.rate, retry_after_s: reply.retry_after_s,
+        }
+        let _ = accept_read(mut state, move limited, true)?
+    }
+}
+
+priv fn prediction_write(s: Predictions, method: PredictionWrite, path: str, params: Vec<(str, str)>, json: Option<str>, options: PredictionOptions) -> PredictionData needs { PredictionWrites, RateUpdates } fails { Error } {
+    let request = prediction_request(s, path, params, options, json.is_some())?
+    let payload: Option<std.Redacted<str>> = .None
+    if json is .Some(body) {
+        let _ = document(body) catch { _ => fail .Invalid("predictions JSON") }
+        payload = .Some(std.Redacted.new(body.clone()))
+    }
+    let reply = PredictionWrites.send(method, request, payload)?
+    prediction_data(move reply, options.response)?
+}
+pub fn Predictions.post(s: Predictions, path: str, json: Option<str> = .None, options: PredictionOptions = PredictionOptions {}) -> PredictionData needs { PredictionWrites, RateUpdates } fails { Error } {
+    prediction_write(s, .Post, path, [], json, options)?
+}
+pub fn Predictions.patch(s: Predictions, path: str, json: Option<str> = .None, options: PredictionOptions = PredictionOptions {}) -> PredictionData needs { PredictionWrites, RateUpdates } fails { Error } {
+    prediction_write(s, .Patch, path, [], json, options)?
+}
+pub fn Predictions.delete(s: Predictions, path: str, json: Option<str> = .None, params: Vec<(str, str)> = [], options: PredictionOptions = PredictionOptions {}) -> PredictionData needs { PredictionWrites, RateUpdates } fails { Error } {
+    prediction_write(s, .Delete, path, params, json, options)?
+}
