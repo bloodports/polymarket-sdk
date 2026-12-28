@@ -2,16 +2,11 @@ namespace discover.pair
 
 /// A conservative policy for feeds where both outcomes share a cursor.
 /// Independent token counters cannot establish a common market revision.
-pub fn aligned_quotes(books: polymarket.LiveBooks, first: polymarket.AssetId,
+pub fn aligned_midpoints(books: polymarket.LiveBooks, first: polymarket.AssetId,
     second: polymarket.AssetId, now_ms: u64, max_age_ms: u64)
-    -> Option<(polymarket.TopOfBook, polymarket.TopOfBook)> {
-    if first == second { return .None }
-    let .Some(a) = books.get_view(first) else { return .None }
-    let .Some(b) = books.get_view(second) else { return .None }
-    if !a.market().same_bytes(b.market()) || a.sequence() != b.sequence() { return .None }
-    let .Some(left) = a.fresh_top(now_ms, max_age_ms) else { return .None }
-    let .Some(right) = b.fresh_top(now_ms, max_age_ms) else { return .None }
-    .Some((left, right))
+    -> Option<(polymarket.Price, polymarket.Price)> fails { polymarket.Error } {
+    let .Some(pair) = books.fresh_pair(first, second, now_ms, max_age_ms) else { return .None }
+    .Some((pair.first.top.midpoint()?, pair.second.top.midpoint()?))
 }
 
 priv const MARKET: str = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -38,9 +33,9 @@ priv fn replay() -> Vec<str> fails { polymarket.Error } {
     let lines: Vec<str> = []
     for i in 0..inputs.len() {
         let _ = books.ingest(inputs[i], mut decoder)?
-        if aligned_quotes(books, a, b, 100 + i, 5) is .Some(pair) {
+        if aligned_midpoints(books, a, b, 100 + i, 5)? is .Some(pair) {
             let (left, right) = pair
-            lines.push("${left.midpoint()?.text()} / ${right.midpoint()?.text()}")
+            lines.push("${left.text()} / ${right.text()}")
         } else {
             lines.push("waiting for both outcomes")
         }
@@ -81,17 +76,17 @@ test "consumer pair requires distinct fresh assets from one condition and epoch"
         snapshot(MARKET, "4", "b", 7, 100, "0.57", "0.59"),
     ]
     for i in 0..inputs.len() { let _ = books.ingest(inputs[i], mut decoder)? }
-    assert aligned_quotes(books, a, a, 100, 1).is_none()
-    assert aligned_quotes(books, a, c, 100, 1).is_none()
-    assert aligned_quotes(books, a, d, 100, 1).is_none()
+    assert books.fresh_pair(a, a, 100, 1).is_none()
+    assert books.fresh_pair(a, c, 100, 1).is_none()
+    assert books.fresh_pair(a, d, 100, 1).is_none()
     let missing = polymarket.AssetId.parse("5")?
-    assert aligned_quotes(books, missing, a, 100, 1).is_none()
-    assert aligned_quotes(books, a, missing, 100, 1).is_none()
-    assert aligned_quotes(books, a, b, 100, 0).is_none()
-    assert aligned_quotes(books, b, a, 100, 0).is_none()
-    assert aligned_quotes(books, a, b, 99, 10).is_none()
-    let saved = aligned_quotes(books, a, b, 100, 1)
+    assert books.fresh_pair(missing, a, 100, 1).is_none()
+    assert books.fresh_pair(a, missing, 100, 1).is_none()
+    assert books.fresh_pair(a, b, 100, 0).is_none()
+    assert books.fresh_pair(b, a, 100, 0).is_none()
+    assert books.fresh_pair(a, b, 99, 10).is_none()
+    let saved = books.fresh_pair(a, b, 100, 1)
     books.disconnected()
-    assert aligned_quotes(books, a, b, 100, 1).is_none()
+    assert books.fresh_pair(a, b, 100, 1).is_none()
     assert saved is .Some(_)
 }

@@ -103,23 +103,20 @@ Call `books.read(watch, .Some(100))?` **once per message**. This applies updates
 
 An asset-specific sequence gap invalidates only that book. Damage without a reliable asset ID clears the whole set at the point of loss. Later snapshots in the same frame can restore individual assets. A resolution stays terminal across reconnects. Call `books.reset()` to explicitly forget every state, including resolutions.
 
-`books.get_view(id)` borrows a book until its last use. Take an owned quote before reading the next message. This [tested example](../examples/discover/pair.blood) requires the same condition, epoch and sequence on two distinct outcomes. It also checks both timestamps and both sides of each book.
+`books.get_view(id)` borrows a book until its last use. For a pair, use `books.fresh_pair(first, second, now_ms, max_age_ms)`. It returns an owned `QuotePair` only when two distinct assets have the same condition, epoch and sequence. Each book must have a timestamp no later than `now_ms`, satisfy the age limit and have both a bid and an ask.
+
+The result includes `condition_id`, `sequence` and two `OutcomeQuote` values in request order. Each has its own `asset_id`, `timestamp_ms` and `top`. These values survive a disconnect as historical data. Read the pair again before relying on its freshness. This [tested example](../examples/discover/pair.blood) computes both midpoints.
 
 ```blood
-pub fn aligned_quotes(books: polymarket.LiveBooks, first: polymarket.AssetId,
+pub fn aligned_midpoints(books: polymarket.LiveBooks, first: polymarket.AssetId,
     second: polymarket.AssetId, now_ms: u64, max_age_ms: u64)
-    -> Option<(polymarket.TopOfBook, polymarket.TopOfBook)> {
-    if first == second { return .None }
-    let .Some(a) = books.get_view(first) else { return .None }
-    let .Some(b) = books.get_view(second) else { return .None }
-    if !a.market().same_bytes(b.market()) || a.sequence() != b.sequence() { return .None }
-    let .Some(left) = a.fresh_top(now_ms, max_age_ms) else { return .None }
-    let .Some(right) = b.fresh_top(now_ms, max_age_ms) else { return .None }
-    .Some((left, right))
+    -> Option<(polymarket.Price, polymarket.Price)> fails { polymarket.Error } {
+    let .Some(pair) = books.fresh_pair(first, second, now_ms, max_age_ms) else { return .None }
+    .Some((pair.first.top.midpoint()?, pair.second.top.midpoint()?))
 }
 ```
 
-Run `blood --frozen run discover.pair.main` to see the second token catch up. The unified [market binding](https://github.com/Polymarket/ts-sdk/blob/4e6c363532876956054865efe5648f4b5e4e2f93/packages/bindings/src/subscriptions/clob.ts#L103-L121) specifies that both outcome tokens share the market counter. Track it separately for each asset. The example uses synthetic snapshots. Its equality check is a conservative application policy. Never align unrelated markets by counter alone. A quote describes visible liquidity at an instant and gives no guarantee of execution.
+Run `blood --frozen run discover.pair.main` to see the second token catch up. The unified [market binding](https://github.com/Polymarket/ts-sdk/blob/4e6c363532876956054865efe5648f4b5e4e2f93/packages/bindings/src/subscriptions/clob.ts#L103-L121) specifies that both outcome tokens share the market counter. Track it separately for each asset. The example uses synthetic snapshots. The equality check is a conservative policy. Never align unrelated markets by counter alone. A quote describes visible liquidity at an instant and gives no guarantee of execution.
 
 ### Choose a reconnect budget
 
