@@ -647,3 +647,90 @@ test "all perpetual snapshot result tags stay distinct from a missing response" 
         assert polymarket.SnapshotStatus.Unknown("new_code").wire() == "new_code"
     }
 }
+
+test "the type only enum declarations agree with all 53 named native values" {
+    provide { std.sys.Host } {
+        let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/type-values.json")?)?
+        let root = doc.root()
+        assert root.len() == 13
+        let approval_standard = discover.replay.need(root.get("ApprovalStandard"))?
+        assert approval_standard.len() == 2
+        assert discover.replay.read(approval_standard, "Erc20")? == polymarket.Standard.wire(.Erc20)
+        assert discover.replay.read(approval_standard, "Erc1155")? == polymarket.Standard.wire(.Erc1155)
+        let market_clarification_state = discover.replay.need(root.get("MarketClarificationState"))?
+        assert market_clarification_state.len() == 5
+        assert discover.replay.read(market_clarification_state, "Pending")? == polymarket.ClarificationState.wire(.Pending)
+        assert discover.replay.read(market_clarification_state, "Queued")? == polymarket.ClarificationState.wire(.Queued)
+        assert discover.replay.read(market_clarification_state, "Success")? == polymarket.ClarificationState.wire(.Success)
+        assert discover.replay.read(market_clarification_state, "Failed")? == polymarket.ClarificationState.wire(.Failed)
+        assert discover.replay.read(market_clarification_state, "Cancelled")? == polymarket.ClarificationState.wire(.Cancelled)
+        let perps_pnl_interval = discover.replay.need(root.get("PerpsPnlInterval"))?
+        assert perps_pnl_interval.len() == 4
+        assert discover.replay.read(perps_pnl_interval, "OneHour")? == polymarket.CandleInterval.wire(.Hour)
+        assert discover.replay.read(perps_pnl_interval, "FourHours")? == polymarket.CandleInterval.wire(.FourHours)
+        assert discover.replay.read(perps_pnl_interval, "OneDay")? == polymarket.CandleInterval.wire(.Day)
+        assert discover.replay.read(perps_pnl_interval, "OneWeek")? == polymarket.CandleInterval.wire(.Week)
+        let perps_tp_sl_kind = discover.replay.need(root.get("PerpsTpSlKind"))?
+        assert perps_tp_sl_kind.len() == 2
+        assert discover.replay.read(perps_tp_sl_kind, "TakeProfit")? == polymarket.TriggerKind.wire(.TakeProfit)
+        assert discover.replay.read(perps_tp_sl_kind, "StopLoss")? == polymarket.TriggerKind.wire(.StopLoss)
+        let perps_tp_sl_scope = discover.replay.need(root.get("PerpsTpSlScope"))?
+        assert perps_tp_sl_scope.len() == 2
+        assert discover.replay.read(perps_tp_sl_scope, "Order")? == polymarket.TriggerScope.wire(.Order)
+        assert discover.replay.read(perps_tp_sl_scope, "Position")? == polymarket.TriggerScope.wire(.Position)
+        let reaction_type = discover.replay.need(root.get("ReactionType"))?
+        assert reaction_type.len() == 1
+        assert discover.replay.read(reaction_type, "Heart")? == polymarket.ReactionKind.wire(.Heart)
+        let relayer_authorize_session_signer_status = discover.replay.need(root.get("RelayerAuthorizeSessionSignerStatus"))?
+        assert relayer_authorize_session_signer_status.len() == 6
+        assert discover.replay.read(relayer_authorize_session_signer_status, "SUBMITTED")? == polymarket.AuthorizationStatus.wire(.Submitted)
+        assert discover.replay.read(relayer_authorize_session_signer_status, "REGISTRY_PENDING")? == polymarket.AuthorizationStatus.wire(.RegistryPending)
+        assert discover.replay.read(relayer_authorize_session_signer_status, "REGISTERED")? == polymarket.AuthorizationStatus.wire(.Registered)
+        assert discover.replay.read(relayer_authorize_session_signer_status, "FAILED")? == polymarket.AuthorizationStatus.wire(.Failed)
+        assert discover.replay.read(relayer_authorize_session_signer_status, "SUPERSEDED")? == polymarket.AuthorizationStatus.wire(.Superseded)
+        assert discover.replay.read(relayer_authorize_session_signer_status, "REPAIR_REQUIRED")? == polymarket.AuthorizationStatus.wire(.RepairRequired)
+        let relayer_revoke_session_signer_status = discover.replay.need(root.get("RelayerRevokeSessionSignerStatus"))?
+        assert relayer_revoke_session_signer_status.len() == 6
+        assert discover.replay.read(relayer_revoke_session_signer_status, "PENDING")? == polymarket.RevocationStatus.wire(.Pending)
+        assert discover.replay.read(relayer_revoke_session_signer_status, "FENCED")? == polymarket.RevocationStatus.wire(.Fenced)
+        assert discover.replay.read(relayer_revoke_session_signer_status, "SWEPT")? == polymarket.RevocationStatus.wire(.Swept)
+        assert discover.replay.read(relayer_revoke_session_signer_status, "CHAIN_SUBMITTED")? == polymarket.RevocationStatus.wire(.ChainSubmitted)
+        assert discover.replay.read(relayer_revoke_session_signer_status, "CONFIRMED")? == polymarket.RevocationStatus.wire(.Confirmed)
+        assert discover.replay.read(relayer_revoke_session_signer_status, "FAILED")? == polymarket.RevocationStatus.wire(.Failed)
+        let relayer_transaction_state = discover.replay.need(root.get("RelayerTransactionState"))?
+        assert relayer_transaction_state.len() == 6
+        assert discover.replay.read(relayer_transaction_state, "STATE_NEW")? == polymarket.RelayState.wire(.New)
+        assert discover.replay.read(relayer_transaction_state, "STATE_EXECUTED")? == polymarket.RelayState.wire(.Executed)
+        assert discover.replay.read(relayer_transaction_state, "STATE_MINED")? == polymarket.RelayState.wire(.Mined)
+        assert discover.replay.read(relayer_transaction_state, "STATE_CONFIRMED")? == polymarket.RelayState.wire(.Confirmed)
+        assert discover.replay.read(relayer_transaction_state, "STATE_INVALID")? == polymarket.RelayState.wire(.Invalid)
+        assert discover.replay.read(relayer_transaction_state, "STATE_FAILED")? == polymarket.RelayState.wire(.Failed)
+        let relayer_transaction_type = discover.replay.need(root.get("RelayerTransactionType"))?
+        assert relayer_transaction_type.len() == 5
+        assert discover.replay.read(relayer_transaction_type, "SAFE")? == polymarket.RelayType.wire(.Safe)
+        assert discover.replay.read(relayer_transaction_type, "PROXY")? == polymarket.RelayType.wire(.Proxy)
+        assert discover.replay.read(relayer_transaction_type, "SAFE_CREATE")? == polymarket.RelayType.wire(.SafeCreate)
+        assert discover.replay.read(relayer_transaction_type, "WALLET")? == polymarket.RelayType.wire(.Wallet)
+        assert discover.replay.read(relayer_transaction_type, "WALLET_CREATE")? == polymarket.RelayType.wire(.WalletCreate)
+        let session_signer_known_scope = discover.replay.need(root.get("SessionSignerKnownScope"))?
+        assert session_signer_known_scope.len() == 3
+        assert discover.replay.read(session_signer_known_scope, "ALL")? == polymarket.SessionScope.text(.All)
+        assert discover.replay.read(session_signer_known_scope, "CLOB")? == polymarket.SessionScope.text(.Clob)
+        assert discover.replay.read(session_signer_known_scope, "COMBOSRFQ")? == polymarket.SessionScope.text(.CombosRfq)
+        let trade_status = discover.replay.need(root.get("TradeStatus"))?
+        assert trade_status.len() == 6
+        assert discover.replay.read(trade_status, "Matched")? == polymarket.TradeStatus.wire(.Matched)
+        assert discover.replay.read(trade_status, "MatchedNotBroadcasted")? == polymarket.TradeStatus.wire(.MatchedNotBroadcasted)
+        assert discover.replay.read(trade_status, "Mined")? == polymarket.TradeStatus.wire(.Mined)
+        assert discover.replay.read(trade_status, "Confirmed")? == polymarket.TradeStatus.wire(.Confirmed)
+        assert discover.replay.read(trade_status, "Retrying")? == polymarket.TradeStatus.wire(.Retrying)
+        assert discover.replay.read(trade_status, "Failed")? == polymarket.TradeStatus.wire(.Failed)
+        let uma_resolution_status = discover.replay.need(root.get("UmaResolutionStatus"))?
+        assert uma_resolution_status.len() == 5
+        assert discover.replay.read(uma_resolution_status, "Disputed")? == polymarket.UmaStatus.wire(.Disputed)
+        assert discover.replay.read(uma_resolution_status, "Proposed")? == polymarket.UmaStatus.wire(.Proposed)
+        assert discover.replay.read(uma_resolution_status, "Requested")? == polymarket.UmaStatus.wire(.Requested)
+        assert discover.replay.read(uma_resolution_status, "Resolved")? == polymarket.UmaStatus.wire(.Resolved)
+        assert discover.replay.read(uma_resolution_status, "Settled")? == polymarket.UmaStatus.wire(.Settled)
+    }
+}
