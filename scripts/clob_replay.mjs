@@ -1,6 +1,7 @@
 // Exercise public clients, with or without authentication, on synthetic requests.
 // No RPC, wallet signing, live HTTP or real keys are available to these cases.
 import assert from "node:assert/strict"
+import { checkpoint } from "./cursor_bridge.mjs"
 import { resolve } from "node:path"
 
 const { createPublicClient } = await import(resolve(process.argv[2], ".compare/trading/clients.js"))
@@ -70,7 +71,7 @@ export async function replay(row, sample, secure, project) {
     if (row.size !== undefined) assert.equal(page.length, row.size)
     if (resume) {
       assert.equal(page.nextCursor, row.marker ?? "new+")
-      const last = await action.from(page.nextCursor).firstPage()
+      const last = await action.from(checkpoint(op, page.nextCursor)).firstPage()
       assert.equal(last.hasMore, false)
     }
     assert.equal(requests.length, resume ? 2 : 1)

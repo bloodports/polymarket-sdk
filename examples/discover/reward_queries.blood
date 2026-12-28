@@ -19,7 +19,7 @@ priv fn filter(scenario: str) -> polymarket.RewardFilter fails { polymarket.Erro
         },
     }
 }
-priv fn invoke(row: std.json.DocNode, op: str, reply: discover.clob_replay.Reply) needs { polymarket.Http, polymarket.AccountSigner, polymarket.AccountHttp, polymarket.ScoringHttp, std.sys.Clock, http.ClientStubCtrl } fails { polymarket.Error } {
+priv fn invoke(row: std.json.DocNode, op: str, reply: discover.clob_replay.Reply) needs { discover.handoff.Checkpoints, polymarket.Http, polymarket.AccountSigner, polymarket.AccountHttp, polymarket.ScoringHttp, std.sys.Clock, http.ClientStubCtrl } fails { polymarket.Error } {
     let params = discover.replay.need(row.get("params"))?
     let scenario = discover.replay.read(row, "scenario")?
     let date = if params.get("date").is_some() {
@@ -41,8 +41,9 @@ priv fn invoke(row: std.json.DocNode, op: str, reply: discover.clob_replay.Reply
             } else { polymarket.Rewards.Current.pages(cursor, sponsored)? }
             let _ = discover.replay.need(pages.next()?)?
             if reply.resume() {
-                let _ = discover.replay.need(pages.next()?)?
-                if pages.next()?.is_some() { fail .Transport("past last page") }
+                let restored = pages.resume(discover.handoff.raw(pages.checkpoint())?)?
+                let _ = discover.replay.need(restored.next()?)?
+                if restored.next()?.is_some() { fail .Transport("past last page") }
             }
         },
         "fetchOrderScoring" => {
@@ -62,8 +63,9 @@ priv fn invoke(row: std.json.DocNode, op: str, reply: discover.clob_replay.Reply
             let pages = polymarket.daily_earning_pages(.Eoa, date, cursor)?
             let _ = discover.replay.need(pages.next()?)?
             if reply.resume() {
-                let _ = discover.replay.need(pages.next()?)?
-                if pages.next()?.is_some() { fail .Transport("past last page") }
+                let restored = pages.resume(discover.handoff.raw(pages.checkpoint())?)?
+                let _ = discover.replay.need(restored.next()?)?
+                if restored.next()?.is_some() { fail .Transport("past last page") }
             }
         },
         "listUserEarningsAndMarketsConfig" => {
@@ -73,15 +75,16 @@ priv fn invoke(row: std.json.DocNode, op: str, reply: discover.clob_replay.Reply
             let pages = q.pages(.Eoa, date)?
             let _ = discover.replay.need(pages.next()?)?
             if reply.resume() {
-                let _ = discover.replay.need(pages.next()?)?
-                if pages.next()?.is_some() { fail .Transport("past last page") }
+                let restored = pages.resume(discover.handoff.raw(pages.checkpoint())?)?
+                let _ = discover.replay.need(restored.next()?)?
+                if restored.next()?.is_some() { fail .Transport("past last page") }
             }
         },
         _ => fail .Transport("unknown reward query"),
     }
 }
 
-priv fn run_case(row: std.json.DocNode, op: str, public_rows: std.json.DocNode, account: std.json.DocNode) -> str fails { polymarket.Error } {
+priv fn run_case(row: std.json.DocNode, op: str, public_rows: std.json.DocNode, account: std.json.DocNode) -> str needs { discover.handoff.Checkpoints } fails { polymarket.Error } {
     let secure = !(op == "fetchCurrentRebates" || op == "listRewardMarkets" || op == "listMarketRewards" || op == "listCurrentRewards")
     let sample = if secure { discover.clob_replay.find(account, op)? } else { discover.clob_replay.find(public_rows, op)? }
     let method: http.Method = if op == "fetchOrdersScoring" { .Post } else { .Get }
@@ -99,24 +102,37 @@ priv fn run_case(row: std.json.DocNode, op: str, public_rows: std.json.DocNode, 
     }
 }
 
-pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+pub fn cases(input: Option<str> = .None) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
     let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/reward_queries.json")?)?
     let public_doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/depth.json")?)?
     let entries = discover.replay.need(public_doc.root().get("entries"))?
     let account = discover.replay.parse(std.sys.Fs.read_text("fixtures/account.json")?)?
     let rows = doc.root()
     let it = rows.elems()
+    let pairs = discover.handoff.load(input)?
+    let index = 0u64
     let lines = ""
     while it.next(rows) is .Some(row) {
         let op = discover.replay.read(row, "operation")?
-        let result = run_case(row, op, entries, account.root())?
+        let resumed = row.get("resume").is_some()
+        let pair: Option<discover.handoff.Pair> = .None
+        if resumed && input.is_some() {
+            pair = .Some(discover.replay.need(pairs.get_cloned(index))?)
+            index += 1
+        }
+        let result = provide { discover.handoff.Verify(pair) } {
+            let value = run_case(row, op, entries, account.root())?
+            if discover.handoff.Checkpoints.checked() != (if resumed { 1u64 } else { 0u64 }) { fail polymarket.Error.Schema("cursor count") }
+            value
+        }
         if result != discover.replay.read(row, "expected")? { fail .Schema("reward_queries replay $op $result") }
         lines.push("$op $result\n")
     }
+    if pairs.len() != index { fail .Schema("extra checkpoints") }
     lines
 }
 pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
-    provide { std.sys.Host } { std.sys.Stdio.write_out(cases()?)? }
+    provide { std.sys.Host } { std.sys.Stdio.write_out(cases(std.sys.Env.arg(0))?)? }
 }
 test "reward requests preserve HMACs, filters, continuations, validation and API failures" {
     provide { std.sys.Host } { assert !cases()?.is_empty() }

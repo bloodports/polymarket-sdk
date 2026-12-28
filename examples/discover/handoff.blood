@@ -46,3 +46,9 @@ pub fn load(path: Option<str>) -> Vec<Pair> needs { std.sys.Fs } fails { std.sys
     }
     pairs
 }
+
+pub fn raw(token: Option<str>) -> str needs { Checkpoints } fails { polymarket.Error } {
+    let local = discover.replay.need(token)?
+    let pair = Checkpoints.verify(local, local)?
+    pair.ts.clone()
+}

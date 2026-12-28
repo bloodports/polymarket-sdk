@@ -456,15 +456,13 @@ blood --frozen run discover.portfolio_queries.main -- build/portfolio_queries-cu
 diff -u fixtures/portfolio_queries-ts.txt build/ts-portfolio_queries.txt
 diff -u build/py-portfolio_queries.txt build/blood-portfolio_queries.txt
 
-node scripts/reward_queries.mjs "$ts" > build/ts-reward_queries.txt
-"$py/.venv/bin/python" -B scripts/reward_queries.py > build/py-reward_queries.txt
-blood --frozen run discover.reward_queries.main > build/blood-reward_queries.txt
+"$py/.venv/bin/python" -B scripts/compare_listing.py "$ts" reward_queries
+blood --frozen run discover.reward_queries.main -- build/reward_queries-cursors.json > build/blood-reward_queries.txt
 diff -u fixtures/reward_queries-ts.txt build/ts-reward_queries.txt
 diff -u fixtures/reward_queries-py.txt build/py-reward_queries.txt
 
-node scripts/account_queries.mjs "$ts" > build/ts-account_queries.txt
-"$py/.venv/bin/python" -B scripts/account_queries.py > build/py-account_queries.txt
-blood --frozen run discover.account_queries.main > build/blood-account_queries.txt
+"$py/.venv/bin/python" -B scripts/compare_listing.py "$ts" account_queries
+blood --frozen run discover.account_queries.main -- build/account_queries-cursors.json > build/blood-account_queries.txt
 diff -u fixtures/account_queries-ts.txt build/ts-account_queries.txt
 diff -u fixtures/account_queries-py.txt build/py-account_queries.txt
 
