@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+"""Build a standalone consumer from the README and test its public entry points."""
+import argparse
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+UPSTREAM = "https://github.com/tholu/polymarket-blood-sdk.git"
+PIN = re.compile(r'rev: "([a-f0-9]{40})"')
+ASSET = "32338220190071351435772801779725302244575775216413325951443816017994629993401"
+
+
+def snippet(source, prefix):
+    fence = chr(96) * 3
+    sections = re.findall(f"{fence}blood\\n(.*?)\\n{fence}", source, re.S)
+    blocks = [block for block in sections if block.startswith(prefix)]
+    if len(blocks) != 1:
+        raise SystemExit(f"Expected a single {prefix!r} block in README.md")
+    return blocks[0] + "\n"
+
+
+def populate(root, docs, manifest):
+    (root / "package.blood").write_text(manifest)
+    src = root / "src"
+    src.mkdir()
+    for name in ("main.blood", "curl.blood", "main_tests.blood"):
+        code = (ROOT / "examples/discover" / name).read_text()
+        (src / name).write_text(code.replace("namespace discover\n", "namespace quotes\n", 1))
+    files = root / "fixtures"
+    files.mkdir()
+    for name in ("markets.json", "book.json", "snapshot.json"):
+        shutil.copyfile(ROOT / "fixtures" / name, files / name)
+    helper = snippet(docs, "pub fn first_book(")
+    test = """
+test "README first book reads the expected asset" {
+    let config = http.ClientStubConfig.empty()
+    provide { std.sys.Host, http.Client.Stub(move config), polymarket_native.Public } {
+        http.ClientStubCtrl.on(.Get, .Url("https://gamma-api.polymarket.com/markets/keyset?limit=5&closed=false"), 200, std.sys.Fs.read_text("fixtures/markets.json")?)
+        http.ClientStubCtrl.on(.Get, .Url("https://clob.polymarket.com/book?token_id=ASSET"), 200, std.sys.Fs.read_text("fixtures/book.json")?)
+        let value = first_book()?
+        assert value.asset_id.text() == "ASSET"
+        assert value.best_bid() is .Some(bid) && bid.price.text() == "0.001"
+    }
+}
+"""
+    (src / "readme_tests.blood").write_text("namespace quotes\n\n" + helper + test.replace("ASSET", ASSET))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--remote", action="store_true", help="fetch the README revision using GitHub read access")
+    parser.add_argument("--offline", action="store_true", help="require the selected revision and dependencies in Blood's cache")
+    parser.add_argument("--public", action="store_true", help="also read public markets and a CLOB book")
+    args = parser.parse_args()
+    if args.offline and args.public:
+        parser.error("--public requires network access")
+    docs = (ROOT / "README.md").read_text()
+    manifest = snippet(docs, "Package {")
+    pins = PIN.findall(manifest)
+    if len(pins) != 2 or pins[0] != pins[1] or manifest.count(f'url: "{UPSTREAM}"') != 2:
+        raise SystemExit("Pin both SDK packages to an identical full revision")
+    env = dict(os.environ, BLOOD_NO_VERDICT_CACHE="1", GIT_TERMINAL_PROMPT="0")
+    commit = pins[0]
+    if not args.remote:
+        # Blood sanitizes Git's environment. Use the supported file URL in
+        # the disposable manifest, without relying on a host URL rewrite.
+        # The native package depends on its sibling at that same URL.
+        env["BLOOD_PKG_ALLOW_LOCAL"] = "1"
+        manifest = manifest.replace(UPSTREAM, ROOT.as_uri())
+        commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    manifest = PIN.sub(f'rev: "{commit}"', manifest)
+    with tempfile.TemporaryDirectory(prefix="blood-consumer-") as name:
+        root = Path(name)
+        populate(root, docs, manifest)
+
+        def run(*cmd):
+            subprocess.run(cmd, check=True, cwd=root, env=env)
+
+        flags = ["--offline"] if args.offline else []
+        run("blood", "pkg", "lock", *flags)
+        run("blood", "pkg", "fetch", *flags)
+        lock = (root / "package.lock").read_text()
+        if lock.count(f'commit: "{commit}"') != 2:
+            raise SystemExit(f"Consumer did not resolve both packages to {commit}")
+        for command in ("check", "lint", "test"):
+            run("blood", "--frozen", command)
+        executable = root / "read-book"
+        run("blood", "--frozen", "build", "--dev", "quotes.main", "-o", str(executable))
+        if args.public:
+            run(str(executable))
+        print(f"Consumer verified at {commit}")
+
+
+if __name__ == "__main__":
+    main()

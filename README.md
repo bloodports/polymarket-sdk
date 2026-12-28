@@ -30,7 +30,9 @@ pub fn first_book() -> polymarket.Book needs { polymarket.Http } fails { polymar
     for market in page.items {
         if market.accepting_orders == .Some(false) { continue }
         if market.book_asset(true) is .Some(id) {
-            return polymarket.fetch_book(id)?
+            let book = polymarket.fetch_book(id)?
+            if market.condition_id is .Some(cid) && cid != book.market { fail .Schema("condition mismatch") }
+            return book
         }
     }
     fail .Schema("no open book on this page")
@@ -47,8 +49,8 @@ The repository is private. Git must already have read access. Pin both packages 
 Package {
     name: "quotes"
     deps: [
-        Dep { name: "polymarket", source: .Git { url: "https://github.com/tholu/polymarket-blood-sdk.git", rev: "f4b4d57af01ac0763f34f73365c58d1da547777e", path: "sdk" }, caps: [.Clock, .Random, .Scheduler] }
-        Dep { name: "polymarket_native", source: .Git { url: "https://github.com/tholu/polymarket-blood-sdk.git", rev: "f4b4d57af01ac0763f34f73365c58d1da547777e", path: "native" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "polymarket", source: .Git { url: "https://github.com/tholu/polymarket-blood-sdk.git", rev: "40a4a140fe19c7e5c06c1db0e53857ee73e75857", path: "sdk" }, caps: [.Clock, .Random, .Scheduler] }
+        Dep { name: "polymarket_native", source: .Git { url: "https://github.com/tholu/polymarket-blood-sdk.git", rev: "40a4a140fe19c7e5c06c1db0e53857ee73e75857", path: "native" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
     ]
     grants: [
