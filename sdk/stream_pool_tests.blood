@@ -1,0 +1,103 @@
+namespace polymarket
+
+priv fn push_count(pool: StreamPool, watch: StreamWatch, count: u64) {
+    let id = watch.id
+    std.sync.Shared.with_mutex<StreamState, ()>(pool.state, |mut s: StreamState| {
+        send_watch(mut s, id, .Dropped { channel: .Sports, count })
+    })
+}
+
+priv fn registration_failure(move result: Result<StreamWatch, Error>) -> Error {
+    match move result {
+        .Err(err) => err,
+        .Ok(w) => {
+            w.close()
+            .Schema("unexpected registration")
+        },
+    }
+}
+test "stream pool isolates queues and explicitly ends only the lagging subscriber" {
+    let c = Client.production()?
+    let invalid = try c.stream_pool(0)
+    match move invalid {
+        .Err(.Invalid(_)) => {},
+        .Err(err) => fail err,
+        .Ok(p) => {
+            p.close()
+            fail Error.Schema("unexpected pool")
+        },
+    }
+    let pool = c.stream_pool()?
+    defer pool.close()
+    assert registration_failure(try pool.subscribe([.Sports], 0)) is .Invalid(_)
+    assert registration_failure(try pool.subscribe([.Sports], 65537)) is .Invalid(_)
+    assert registration_failure(try pool.subscribe([])) is .Invalid(_)
+    assert registration_failure(try pool.subscribe([.User(UserSubscription.new())])) is .Invalid(_)
+    let slow = pool.subscribe([.Sports], 1)?
+    defer slow.close()
+    let fast = pool.subscribe([.Sports], 2)?
+    defer fast.close()
+    assert pool.active_subscriptions() == 2 && pool.connections() == 1
+    assert fast.poll()?.is_none() && !fast.closed()
+    assert (try fast.poll(std.u64.MAX)) is .Err(.Invalid(_))
+    for n in 1..4 {
+        push_count(pool, slow, n)
+        push_count(pool, fast, n)
+        assert fast.poll(10)? is .Some(.Dropped { count, .. }) && count == n
+    }
+    assert slow.closed()
+    assert (try slow.next()) is .Err(.StreamOverflow(1))
+    assert (try slow.poll()) is .Err(.StreamOverflow(1))
+    assert pool.active_subscriptions() == 1 && pool.connections() == 1
+    push_count(pool, fast, 7)
+    assert fast.next()? is .Some(.Dropped { count: 7, .. })
+    fast.cancel()
+    fast.cancel()
+    assert fast.closed() && fast.poll()?.is_none() && fast.next()?.is_none()
+    assert pool.connections() == 0
+    let late = pool.subscribe([.Sports])?
+    defer late.close()
+    assert !late.closed()
+    pool.cancel()
+    assert late.closed() && pool.connections() == 0
+    assert registration_failure(try pool.subscribe([.Sports])) is .Cancelled
+}
+
+test "stream pool cancellation wakes blocked readers and handles outlive their pool safely" {
+    provide { std.tasks.PoolTasks } {
+        let c = Client.production()?
+        let pool = c.stream_pool()?
+        let w = pool.subscribe([.Sports]) catch {
+            e => {
+                pool.close()
+                fail e
+            },
+        }
+        defer w.close()
+        let result = scope {
+            let child = fork { (try w.next()) is .Ok(.None) }
+            pool.cancel()
+            std.tasks.Task.join_ok(move child)
+        }
+        pool.close()
+        assert result && w.closed()
+        assert w.next()?.is_none()
+    }
+}
+
+test "reader task cancellation leaves its watch open for another reader" {
+    provide { std.tasks.PoolTasks } {
+        let pool = Client.production()?.stream_pool()?
+        defer pool.close()
+        let watch = pool.subscribe([.Sports])?
+        defer watch.close()
+        let result = scope {
+            let reader = fork { (try watch.next()) is .Err(.Cancelled) }
+            std.tasks.scope_token().cancel()
+            std.tasks.Task.join_ok(move reader)
+        }
+        assert result && !watch.closed()
+        push_count(pool, watch, 3)
+        assert watch.next()? is .Some(.Dropped { count: 3, .. })
+    }
+}

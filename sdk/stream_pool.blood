@@ -1,0 +1,179 @@
+namespace polymarket
+
+/// Each event uses an index in this watch's topic list. Socket-wide loss
+/// signals appear once on every watch that depends on the affected socket.
+pub enum StreamMessage {
+    Event { topic: u64, event: RealtimeEvent },
+    Gap { channel: str, previous: u64, current: u64 },
+    Dropped { channel: Channel, count: u64 },
+    Disconnected { channel: Channel, attempt: u64 },
+}
+
+priv struct Outbox {
+    id: u64, capacity: u64, sink: std.sync.Sink<StreamMessage>,
+    ended: bool = false, fault: Option<Error> = .None,
+}
+priv struct StreamState {
+    client: Option<Client>, list: WatchList, outputs: Vec<Outbox>,
+    revision: u64 = 0, running: bool = false,
+}
+/// One client identity and endpoint configuration for all connections. Both
+/// the pool and each watch own a reference. Consume each with close().
+pub struct StreamPool { priv state: std.sync.Shared<std.sync.Mutex<StreamState>> }
+pub struct StreamWatch {
+    priv id: u64, priv inbox: std.sync.Channel<StreamMessage>,
+    priv state: std.sync.Shared<std.sync.Mutex<StreamState>>,
+}
+
+priv fn release_outbox(move out: Outbox) {
+    let Outbox { sink, .. } = move out
+    std.sync.Sink.close<StreamMessage>(sink)
+    std.sync.Sink.release<StreamMessage>(move sink)
+}
+priv fn release_pool(move state: std.sync.Shared<std.sync.Mutex<StreamState>>) {
+    std.sync.Shared.release_mutex_with<StreamState>(move state, |move data: StreamState| {
+        let StreamState { outputs, .. } = move data
+        for out in move outputs { release_outbox(move out) }
+    })
+}
+priv fn end_pool(mut state: StreamState, fault: Option<Error>) {
+    state.client = .None
+    state.list = WatchList {}
+    for i in 0..state.outputs.len() {
+        if state.outputs[i].ended { continue }
+        state.outputs[i].ended = true
+        state.outputs[i].fault = fault.clone()
+        std.sync.Sink.close<StreamMessage>(state.outputs[i].sink)
+    }
+}
+priv fn end_watch(mut state: StreamState, i: u64, fault: Option<Error>) {
+    if state.outputs[i].ended { return }
+    state.outputs[i].ended = true
+    state.outputs[i].fault = fault.clone()
+    std.sync.Sink.close<StreamMessage>(state.outputs[i].sink)
+    let id = state.outputs[i].id
+    let .Some(client) = state.client else { return }
+    if (try remove_watch(mut state.list, client, id)) is .Err(err) {
+        end_pool(mut state, .Some(err.clone()))
+        return
+    }
+    if state.revision == std.u64.MAX { end_pool(mut state, .Some(.Invalid("pool revision exhausted"))) }
+    else { state.revision += 1 }
+}
+priv fn send_watch(mut state: StreamState, id: u64, move message: StreamMessage) {
+    for i in 0..state.outputs.len() {
+        if state.outputs[i].id != id || state.outputs[i].ended { continue }
+        if std.sync.Sink.try_send<StreamMessage>(state.outputs[i].sink, move message) is .Err(_) {
+            let capacity = state.outputs[i].capacity
+            end_watch(mut state, i, .Some(.StreamOverflow(capacity)))
+        }
+        return
+    }
+}
+
+pub fn Client.stream_pool(client: Client, price_limit: u64 = 64) -> StreamPool fails { Error } {
+    if price_limit == 0 || price_limit > 64 { fail .Invalid("price group limits") }
+    let initial = StreamState {
+        client: .Some(client.clone()), list: WatchList { limit: price_limit }, outputs: Vec.new_linear<Outbox>(),
+    }
+    StreamPool { state: std.sync.Shared.new_mutex<StreamState>(move initial) }
+}
+pub fn StreamPool.connections(pool: StreamPool) -> u64 {
+    std.sync.Shared.with_mutex<StreamState, u64>(pool.state, |mut s: StreamState| -> u64 { s.list.routes.len() })
+}
+pub fn StreamPool.active_subscriptions(pool: StreamPool) -> u64 {
+    std.sync.Shared.with_mutex<StreamState, u64>(pool.state, |mut s: StreamState| -> u64 { s.list.entries.len() })
+}
+/// Registration is synchronous and validates every topic. The worker establishes
+/// the connection asynchronously. Each watch owns a separate bounded FIFO.
+pub fn StreamPool.subscribe(pool: StreamPool, topics: Vec<Topic>, capacity: u64 = 1024) -> StreamWatch fails { Error } {
+    if capacity == 0 || capacity > 65536 { fail .Invalid("stream queue capacity") }
+    let inbox = std.sync.Channel.new<StreamMessage>(capacity)
+    let registered = std.sync.Shared.with_mutex<StreamState, Result<u64, Error>>(pool.state, |mut s: StreamState| -> Result<u64, Error> {
+        let .Some(client) = s.client else { return .Err(.Cancelled) }
+        if s.revision == std.u64.MAX { return .Err(.Invalid("pool revision exhausted")) }
+        let id = register_watch(mut s.list, client, topics) catch { failure => return .Err(failure) }
+        let sink = std.sync.Channel.sink<StreamMessage>(inbox)
+        s.outputs.push_linear(Outbox { id, capacity, sink })
+        s.revision += 1
+        .Ok(id)
+    })
+    let id = match registered {
+        .Ok(value) => value,
+        .Err(err) => {
+            std.sync.Channel.release<StreamMessage>(move inbox)
+            fail err.clone()
+        },
+    }
+    StreamWatch { id, inbox, state: std.sync.Shared.share<std.sync.Mutex<StreamState>>(pool.state) }
+}
+pub fn StreamPool.cancel(pool: StreamPool) {
+    std.sync.Shared.with_mutex<StreamState, ()>(pool.state, |mut s: StreamState| { end_pool(mut s, .None) })
+}
+pub fn StreamPool.close(move pool: StreamPool) {
+    pool.cancel()
+    let StreamPool { state } = move pool
+    release_pool(move state)
+}
+
+pub fn StreamWatch.closed(w: StreamWatch) -> bool { std.sync.Channel.is_closed<StreamMessage>(w.inbox) }
+priv fn watch_status(w: StreamWatch) -> bool fails { Error } {
+    if std.tasks.scope_cancelled() { fail .Cancelled }
+    if !w.closed() { return true }
+    let id = w.id
+    let fault = std.sync.Shared.with_mutex<StreamState, Option<Error>>(w.state, |mut s: StreamState| -> Option<Error> {
+        for i in 0..s.outputs.len() { if s.outputs[i].id == id { return s.outputs[i].fault.clone() } }
+        .None
+    })
+    if fault is .Some(err) { fail err.clone() }
+    false
+}
+/// Wait for a message, cancellation or end of stream. Overflow ends only
+/// this watch. Rebuild local state from a fresh snapshot after any loss.
+pub fn StreamWatch.next(w: StreamWatch) -> Option<StreamMessage> fails { Error } {
+    if !watch_status(w)? { return .None }
+    let result = try std.sync.Channel.recv<StreamMessage>(w.inbox)
+    if !watch_status(w)? { return .None }
+    if result is .Ok(message) { return .Some(message.clone()) }
+    fail .Cancelled
+}
+/// None on timeout or local close. closed() distinguishes these cases.
+pub fn StreamWatch.poll(w: StreamWatch, timeout_ms: u64 = 0) -> Option<StreamMessage> fails { Error } {
+    if timeout_ms > std.u64.MAX / 1000000 { fail .Invalid("stream timeout overflow") }
+    if !watch_status(w)? { return .None }
+    let result = std.sync.Channel.recv_timeout<StreamMessage>(w.inbox, timeout_ms * 1000000)
+    if !watch_status(w)? { return .None }
+    match result {
+        .Ok(message) => .Some(message.clone()),
+        .Err(.Timeout) => .None,
+        .Err(.Closed) => fail .Cancelled,
+    }
+}
+pub fn StreamWatch.cancel(w: StreamWatch) {
+    let id = w.id
+    std.sync.Shared.with_mutex<StreamState, ()>(w.state, |mut s: StreamState| {
+        for i in 0..s.outputs.len() {
+            if s.outputs[i].id == id {
+                end_watch(mut s, i, .None)
+                break
+            }
+        }
+    })
+}
+pub fn StreamWatch.close(move w: StreamWatch) {
+    let StreamWatch { id, inbox, state } = move w
+    std.sync.Shared.with_mutex<StreamState, ()>(state, |mut s: StreamState| {
+        for i in 0..s.outputs.len() {
+            if s.outputs[i].id != id { continue }
+            end_watch(mut s, i, .None)
+            let removed = try s.outputs.swap_remove(i)
+            match move removed {
+                .Ok(out) => release_outbox(move out),
+                .Err(_) => end_pool(mut s, .Some(.Schema("subscription registry"))),
+            }
+            break
+        }
+    })
+    std.sync.Channel.release<StreamMessage>(move inbox)
+    release_pool(move state)
+}
