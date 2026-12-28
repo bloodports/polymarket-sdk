@@ -50,9 +50,13 @@ priv fn integer(n: std.json.DocNode, key: str) -> u64 fails { Error } {
     std.num.parse_u64(s) catch { _ => fail .Schema(key.clone()) }
 }
 priv fn price(s: str) -> Price fails { Error } {
+    // Most wire values already use fixed point. Parse those once and
+    // expand exponents only when the ordinary domain parser rejects them.
+    if (try Price.parse(s)) is .Ok(p) { return p }
     Price.parse(wire_decimal(s)?) catch { _ => fail .Schema("price") }
 }
 priv fn amount(s: str) -> Decimal fails { Error } {
+    if (try Decimal.parse(s)) is .Ok(d) { return d }
     Decimal.parse(wire_decimal(s)?) catch { _ => fail .Schema("amount") }
 }
 priv fn asset(s: str) -> AssetId fails { Error } {

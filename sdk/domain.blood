@@ -36,9 +36,13 @@ pub fn ConditionId.text(c: ConditionId) -> str { c.value.clone() }
 pub struct Decimal { priv value: str, priv point: u64 }
 
 pub fn Decimal.parse(s: str) -> Decimal fails { Error } {
-    let point = s.find(".") ?? s.len()
-    if !digits(s[0..point]) || (point < s.len() && !digits(s[point + 1..s.len()])) {
-        fail .Invalid("decimal")
+    if s.is_empty() { fail .Invalid("decimal") }
+    let point = s.len()
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c >= 48 && c <= 57 { continue }
+        if c != 46 || i == 0 || i + 1 == s.len() || point != s.len() { fail .Invalid("decimal") }
+        point = i
     }
     Decimal { value: s.clone(), point }
 }
