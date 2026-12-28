@@ -35,23 +35,23 @@ pub fn orders_scoring(ids: Vec<str>) -> Vec<OrderScore> needs { AccountSigner, S
 pub struct Earning { pub asset: str, pub rate: Decimal, pub earnings: Decimal }
 priv fn earning(n: std.json.DocNode) -> Earning fails { Error } {
     Earning {
-        asset: required(n, "asset_address")?, rate: amount(required(n, "asset_rate")?)?,
+        asset: text_field(n, "asset_address")?, rate: amount(required(n, "asset_rate")?)?,
         earnings: amount(required(n, "earnings")?)?,
     }
 }
-pub struct DailyEarning { pub condition_id: ConditionId, pub date: str, pub maker: str, pub value: Earning }
+pub struct DailyEarning { pub condition_id: ConditionId, pub date: std.time.Timestamp, pub maker: str, pub value: Earning }
 priv fn daily_earning(n: std.json.DocNode) -> DailyEarning fails { Error } {
     DailyEarning {
-        condition_id: condition(required(n, "condition_id")?)?, date: required(n, "date")?,
-        maker: required(n, "maker_address")?, value: earning(n)?,
+        condition_id: condition(required(n, "condition_id")?)?, date: millisecond_date(n, "date")?,
+        maker: text_field(n, "maker_address")?, value: earning(n)?,
     }
 }
 pub struct TotalEarning {
-    pub date: str, pub maker: str, pub value: Earning, pub native_earnings: Option<Decimal>, pub sponsored: Option<Decimal>,
+    pub date: std.time.Timestamp, pub maker: str, pub value: Earning, pub native_earnings: Option<Decimal>, pub sponsored: Option<Decimal>,
 }
 priv fn total_earning(n: std.json.DocNode) -> TotalEarning fails { Error } {
     TotalEarning {
-        date: required(n, "date")?, maker: required(n, "maker_address")?, value: earning(n)?,
+        date: millisecond_date(n, "date")?, maker: text_field(n, "maker_address")?, value: earning(n)?,
         native_earnings: optional_amount(n, "native_earnings")?, sponsored: optional_amount(n, "sponsored_earnings")?,
     }
 }
@@ -66,11 +66,14 @@ pub fn earnings_for_day(kind: WalletKind, date: std.time.Date, cursor: Option<st
     clob_cursor(cursor)?
     let p = earnings_query(kind, date)?
     p.maybe("next_cursor", cursor)
-    clob_page(account_read("/rewards/user", p.suffix())?, cursor, { r => try daily_earning(r) })?
+    clob_page(account_read("/rewards/user", p.suffix())?, cursor, { r => try daily_earning(r) }, true)?
 }
-pub fn total_earnings(kind: WalletKind, date: std.time.Date, sponsored: Option<bool> = .None) -> Vec<TotalEarning> needs { AccountSigner, AccountHttp, std.sys.Clock } fails { Error } {
+pub fn total_earnings(kind: WalletKind, date: std.time.Date, sponsored: Option<bool> = .None, cursor: Option<str> = .None) -> Vec<TotalEarning> needs { AccountSigner, AccountHttp, std.sys.Clock } fails { Error } {
     let p = earnings_query(kind, date)?
     p.flag("sponsored", sponsored)
+    // Unified TypeScript passes this through as cursor, without a next_cursor response.
+    check_cursor(cursor)?
+    p.maybe("cursor", cursor)
     let doc = document(account_read("/rewards/user/total", p.suffix())?)?
     collect(doc.root(), { r => try total_earning(r) })?
 }
@@ -83,8 +86,8 @@ pub struct MarketEarnings {
 }
 priv fn market_payout(n: std.json.DocNode) -> MarketEarnings fails { Error } {
     MarketEarnings {
-        market: reward(n)?, percentage: amount(required(n, "earning_percentage")?)?,
-        maker: required(n, "maker_address")?, earnings: collect(field(n, "earnings")?, { r => try earning(r) })?,
+        market: reward(n, .Earnings)?, percentage: amount(required(n, "earning_percentage")?)?,
+        maker: text_field(n, "maker_address")?, earnings: collect(field(n, "earnings")?, { r => try earning(r) })?,
     }
 }
 pub fn market_earnings(kind: WalletKind, date: std.time.Date, q: EarningsFilter = EarningsFilter {}) -> Page<MarketEarnings> needs { AccountSigner, AccountHttp, std.sys.Clock } fails { Error } {
@@ -96,7 +99,7 @@ pub fn market_earnings(kind: WalletKind, date: std.time.Date, q: EarningsFilter 
     p.add("page_size", "$limit")
     p.maybe("position", q.position)
     p.maybe("next_cursor", q.cursor)
-    clob_page(account_read("/rewards/user/markets", p.suffix())?, q.cursor, { r => try market_payout(r) })?
+    clob_page(account_read("/rewards/user/markets", p.suffix())?, q.cursor, { r => try market_payout(r) }, true)?
 }
 
 pub struct RewardShare { pub condition_id: ConditionId, pub percentage: Decimal }
