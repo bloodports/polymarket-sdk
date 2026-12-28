@@ -68,7 +68,7 @@ pub fn earnings_for_day(kind: WalletKind, date: std.time.Date, cursor: Option<st
     clob_cursor(cursor)?
     let p = earnings_query(kind, date)?
     p.maybe("next_cursor", cursor)
-    clob_page(account_read("/rewards/user", p.suffix())?, cursor, { r => try daily_earning(r) }, true)?
+    clob_page(account_read("/rewards/user", p.suffix())?, cursor, { r => try daily_earning(r) })?
 }
 pub fn total_earnings(kind: WalletKind, date: std.time.Date, sponsored: Option<bool> = .None, cursor: Option<str> = .None) -> Vec<TotalEarning> needs { AccountSigner, AccountHttp, std.sys.Clock } fails { Error } {
     let p = earnings_query(kind, date)?
@@ -101,7 +101,7 @@ pub fn market_earnings(kind: WalletKind, date: std.time.Date, q: EarningsFilter 
     p.add("page_size", "$limit")
     p.maybe("position", q.position)
     p.maybe("next_cursor", q.cursor)
-    clob_page(account_read("/rewards/user/markets", p.suffix())?, q.cursor, { r => try market_payout(r) }, true)?
+    clob_page(account_read("/rewards/user/markets", p.suffix())?, q.cursor, { r => try market_payout(r) })?
 }
 
 pub struct RewardShare { pub condition_id: ConditionId, pub percentage: Decimal }

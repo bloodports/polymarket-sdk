@@ -1,14 +1,5 @@
 namespace polymarket
 
-/// V2 CLOB uses a terminal "LTE=" sentinel and can return an empty page
-/// before the last page. Follow the cursor instead of the item count.
-priv fn clob_walk(cursor: Option<str>) -> Walk fails { Error } {
-    clob_cursor(cursor)?
-    let walk = Walk.new()
-    if cursor.is_some() { let _ = walk.advance(cursor)? }
-    walk
-}
-
 pub struct RewardPages {
     priv source: Rewards, priv filter: RewardFilter, priv sponsored: Option<bool>, priv walk: Walk,
 }

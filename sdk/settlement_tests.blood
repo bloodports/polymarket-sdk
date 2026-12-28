@@ -30,7 +30,7 @@ priv layer SettlementStub: AccountHttp {
         let status = if id == "fail" { "FAILED" } else if id == "slow" || calls.fetch_add(1, .SeqCst) == 0 { "MINED" } else { "CONFIRMED" }
         let row = "{\"id\":\"$id\",\"status\":\"$status\",\"transaction_hash\":\"$BUILDER_A\",\"market\":\"$BUILDER_A\","
         row.push(r#""asset_id":"3","bucket_index":0,"fee_rate_bps":"0","last_update":"1777996831","maker_address":"maker","maker_orders":[],"match_time":"1777996829","outcome":"Yes","owner":"sample","price":"0.4","side":"SELL","size":"1","taker_order_id":"b","trader_side":"TAKER"}"#)
-        Response { status: 200, body: "{\"next_cursor\":\"LTE=\",\"data\":[$row]}" }
+        Response { status: 200, body: "{\"limit\":1,\"count\":1,\"next_cursor\":\"LTE=\",\"data\":[$row]}" }
     }
 }
 test "wait for settlement handles pending fills timeout all failed and empty fills" {

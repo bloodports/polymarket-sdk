@@ -91,7 +91,7 @@ pub fn rewards(source: Rewards, cursor: Option<str> = .None, sponsored: Option<b
     p.flag("sponsored", sponsored)
     p.maybe("next_cursor", cursor)
     let view: RewardView = if source is .Current { .Current } else { .Market }
-    clob_page(fetch(.Clob, "/rewards/markets/$suffix${p.suffix()}")?, cursor, { n => try reward(n, view) }, true)?
+    clob_page(fetch(.Clob, "/rewards/markets/$suffix${p.suffix()}")?, cursor, { n => try reward(n, view) })?
 }
 
 @derive(Copy, Eq)
@@ -143,7 +143,7 @@ pub fn reward_markets(q: RewardFilter = RewardFilter {}) -> Page<Reward> needs {
     let size: u64 = q.limit
     p.add("page_size", "$size")
     p.maybe("next_cursor", q.cursor)
-    clob_page(fetch(.Clob, "/rewards/markets/multi${p.suffix()}")?, q.cursor, { n => try reward(n, .Directory) }, true)?
+    clob_page(fetch(.Clob, "/rewards/markets/multi${p.suffix()}")?, q.cursor, { n => try reward(n, .Directory) })?
 }
 pub struct Rebate { pub asset_address: Address, pub condition_id: ConditionId, pub maker: Address, pub date: std.time.Date, pub usdc: Decimal }
 priv fn rebate(n: std.json.DocNode) -> Rebate fails { Error } {

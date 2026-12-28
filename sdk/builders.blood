@@ -115,21 +115,6 @@ priv fn builder_trade(n: std.json.DocNode) -> BuilderTrade fails { Error } {
         message: optional_string(n, "err_msg")?, created_at: optional_millisecond_date(n, "createdAt")?, updated_at: optional_millisecond_date(n, "updatedAt")?,
     }
 }
-priv fn clob_page<T>(body: str, cursor: Option<str>, parse: std.json.DocNode -> Result<T, Error>, metadata: bool = false) -> Page<T> fails { Error } {
-    let doc = document(body)?
-    let n = doc.root()
-    if metadata {
-        let _ = wire_uint(n, "count")?
-        let _ = wire_uint(n, "limit")?
-    }
-    let c = nonempty_string(n, "next_cursor")?
-    if cursor == .Some(c.clone()) { fail .Pagination("stalled CLOB cursor") }
-    Page { items: collect(field(n, "data")?, parse)?, next: if c == "LTE=" { .None } else { .Some(c) } }
-}
-priv fn clob_cursor(c: Option<str>) fails { Error } {
-    check_cursor(c)?
-    if c == .Some("LTE=") { fail .Invalid("terminal CLOB cursor") }
-}
 pub fn builder_trades(q: BuilderTrades) -> Page<BuilderTrade> needs { Http } fails { Error } {
     clob_cursor(q.cursor)?
     let p = Query {}
@@ -140,7 +125,7 @@ pub fn builder_trades(q: BuilderTrades) -> Page<BuilderTrade> needs { Http } fai
     p.maybe("id", q.id)
     if q.condition_id is .Some(m) { p.add("market", m.text()) }
     p.maybe("next_cursor", q.cursor)
-    clob_page(fetch(.Clob, "/builder/trades${p.suffix()}")?, q.cursor, { row => try builder_trade(row) }, true)?
+    clob_page(fetch(.Clob, "/builder/trades${p.suffix()}")?, q.cursor, { row => try builder_trade(row) })?
 }
 
 pub struct BuilderTradePages { priv query: BuilderTrades, priv walk: Walk }

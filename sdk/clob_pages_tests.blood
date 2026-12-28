@@ -1,0 +1,36 @@
+namespace polymarket
+
+priv layer EmptyOrderPages: AccountHttp {
+    fn get(target: str, timestamp_s: u64, auth: Authorization) -> Response fails { Error } {
+        let body = match target {
+            "/data/wallet-open-orders" => r#"{"next_cursor":"LTE=","data":[]}"#,
+            "/data/wallet-open-orders?cursor=LTE%3D" => r#"{"next_cursor":"","data":[]}"#,
+            "/data/orders?id=42" | "/data/trades?id=42" => r#"{"limit":5,"count":0,"next_cursor":"a","data":[]}"#,
+            "/data/orders?id=42&next_cursor=a" | "/data/trades?id=42&next_cursor=a" => r#"{"limit":5,"count":0,"next_cursor":"b","data":[]}"#,
+            "/data/orders?id=42&next_cursor=b" => r#"{"limit":5,"count":0,"next_cursor":"LTE=","data":[]}"#,
+            "/data/trades?id=42&next_cursor=b" => r#"{"limit":5,"count":0,"next_cursor":"a","data":[]}"#,
+            "/data/orders" => r#"{"next_cursor":"LTE=","data":[]}"#,
+            "/data/trades" => r#"{"count":"1","limit":5,"next_cursor":"LTE=","data":[]}"#,
+            _ => fail .Transport("unexpected account page"),
+        }
+        Response { status: 200, body }
+    }
+}
+
+test "authenticated CLOB walks retain filters and distinguish the wallet terminator" {
+    provide { std.sys.Clock.Test, FixtureSigner, EmptyOrderPages } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        let orders = OrderFilter { id: .Some("42") }.pages()?
+        let trades = TradeFilter { id: .Some("42") }.pages()?
+        let wallet = WalletOrders {}.pages(.Deposit)?
+        for _ in 0..2 {
+            assert orders.next()?.is_some() && trades.next()?.is_some() && wallet.next()?.is_some()
+        }
+        assert orders.next()?.is_some() && orders.next()?.is_none()
+        assert (try trades.next()) is .Err(.Pagination(_))
+        assert wallet.next()?.is_none()
+        assert (try WalletOrders {}.pages(.Safe)) is .Err(.Invalid(_))
+        assert (try open_orders()) is .Err(.Schema(_))
+        assert (try account_trades()) is .Err(.Schema(_))
+    }
+}

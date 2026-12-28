@@ -1,0 +1,66 @@
+namespace polymarket
+
+/// Standard CLOB pages use a terminal "LTE=" sentinel and can return an empty page
+/// before the last page. Follow the cursor instead of the item count.
+priv fn clob_walk(cursor: Option<str>) -> Walk fails { Error } {
+    clob_cursor(cursor)?
+    let walk = Walk.new()
+    if cursor.is_some() { let _ = walk.advance(cursor)? }
+    walk
+}
+
+priv fn clob_page<T>(body: str, cursor: Option<str>, parse: std.json.DocNode -> Result<T, Error>) -> Page<T> fails { Error } {
+    let doc = document(body)?
+    let n = doc.root()
+    let _ = wire_uint(n, "count")?
+    let _ = wire_uint(n, "limit")?
+    let c = nonempty_string(n, "next_cursor")?
+    if cursor == .Some(c.clone()) { fail .Pagination("stalled CLOB cursor") }
+    Page { items: collect(field(n, "data")?, parse)?, next: if c == "LTE=" { .None } else { .Some(c) } }
+}
+priv fn clob_cursor(c: Option<str>) fails { Error } {
+    check_cursor(c)?
+    if c == .Some("LTE=") { fail .Invalid("terminal CLOB cursor") }
+}
+
+pub struct OpenOrderPages { priv query: OrderFilter, priv walk: Walk }
+pub fn OrderFilter.pages(q: OrderFilter) -> OpenOrderPages fails { Error } {
+    OpenOrderPages { query: q.clone(), walk: clob_walk(q.cursor)? }
+}
+pub fn OpenOrderPages.next(mut pages: OpenOrderPages) -> Option<Page<OpenOrder>> needs { AccountSigner, AccountHttp, std.sys.Clock } fails { Error } {
+    if pages.walk.done { return .None }
+    let page = open_orders(pages.query)?
+    let _ = pages.walk.advance(page.next)?
+    pages.query.cursor = page.next.clone()
+    .Some(page)
+}
+
+pub struct AccountTradePages { priv query: TradeFilter, priv walk: Walk }
+pub fn TradeFilter.pages(q: TradeFilter) -> AccountTradePages fails { Error } {
+    AccountTradePages { query: q.clone(), walk: clob_walk(q.cursor)? }
+}
+pub fn AccountTradePages.next(mut pages: AccountTradePages) -> Option<Page<AccountTrade>> needs { AccountSigner, AccountHttp, std.sys.Clock } fails { Error } {
+    if pages.walk.done { return .None }
+    let page = account_trades(pages.query)?
+    let _ = pages.walk.advance(page.next)?
+    pages.query.cursor = page.next.clone()
+    .Some(page)
+}
+
+/// Wallet-scoped orders use "cursor" and an empty-string terminator.
+/// "LTE=" is a valid opaque cursor on this route.
+pub struct WalletOrderPages { priv kind: WalletKind, priv query: WalletOrders, priv walk: Walk }
+pub fn WalletOrders.pages(q: WalletOrders, kind: WalletKind) -> WalletOrderPages fails { Error } {
+    check_cursor(q.cursor)?
+    if kind != .Deposit { fail .Invalid("wallet orders require deposit wallet") }
+    let walk = Walk.new()
+    if q.cursor.is_some() { let _ = walk.advance(q.cursor)? }
+    WalletOrderPages { kind, query: q.clone(), walk }
+}
+pub fn WalletOrderPages.next(mut pages: WalletOrderPages) -> Option<Page<WalletOrder>> needs { AccountSigner, AccountHttp, std.sys.Clock } fails { Error } {
+    if pages.walk.done { return .None }
+    let page = wallet_orders(pages.kind, pages.query)?
+    let _ = pages.walk.advance(page.next)?
+    pages.query.cursor = page.next.clone()
+    .Some(page)
+}
