@@ -2,6 +2,16 @@
 
 Start with `polymarket.Client.production()?` or pass an `Environment` to `Client.new`. The client is a value. A transport, clock, task pool and signer enter through `provide` where needed. A client on its own cannot make an authenticated request.
 
+## Measure HTTP requests
+
+Provide a `polymarket_native.HttpObserver` and place `polymarket_native.ObservedHttp(env)` above an `http.Client`. The [consumer test](../examples/discover/observation_tests.blood) counts only Gamma responses. No logger runs unless you install this layer. Use `RateUpdates` separately for account quota updates.
+
+Each `HttpSample` contains an optional endpoint group, method, phase, outcome and elapsed nanoseconds. The observer never receives a URI, address, path, body, raw error or header. If you have custom hosts, supply the environment the layer actually sees. Use the canonical environment above `Routed` and the target environment below it. An unrelated host is `.None`. When several endpoint groups share a base URL, do not use that label to infer the operation.
+
+- `.Head` measures opening a response. Status includes 4xx and 5xx. Read and close operations stay with the underlying provider. An error reading the body after the head is outside this timing.
+- `.Batch` includes the zero-based request index and batch size. The transport buffers these responses together. Every item has the same batch elapsed time, including failed items.
+- A clock that moves backwards yields `.None` for elapsed time. The observer cannot return a failure. It may run concurrently, so keep it bounded and avoid blocking a reader on output.
+
 ## Configure an environment
 
 ```blood

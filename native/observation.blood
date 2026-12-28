@@ -1,0 +1,88 @@
+namespace polymarket_native
+
+/// Closed set of outcomes. No server text, URIs or request headers can
+/// cross the observer boundary, even for an external signer or an RPC.
+@derive(Copy, Eq, Show)
+pub enum HttpOutcome {
+    Status(u16), Timeout(http.TimeoutPhase), Cancelled, RequestFailed,
+    ResponseFailed(u16), MissingResult,
+}
+
+@derive(Copy, Eq, Show)
+pub enum HttpPhase {
+    Head,
+    Batch { index: u64, size: u64 },
+}
+
+@derive(Copy, Eq, Show)
+pub struct HttpSample {
+    pub endpoint: Option<polymarket.Endpoint>, pub method: http.Method,
+    pub phase: HttpPhase, pub outcome: HttpOutcome, pub elapsed_ns: Option<u64>,
+}
+
+/// May run concurrently. Keep handlers bounded and nonblocking.
+pub shareable service HttpObserver {
+    fn observed(sample: HttpSample)
+}
+
+priv fn sample_endpoint(env: polymarket.Environment, url: str) -> Option<polymarket.Endpoint> {
+    let apis: [polymarket.Api; 6] = [.Gamma, .Clob, .Data, .Combos, .Perps, .Predictions]
+    for api in apis {
+        if same_origin(url, env.rest(api)) { return .Some(.Rest(api)) }
+    }
+    if same_origin(url, env.relayer) { return .Some(.Relayer) }
+    if same_origin(url, env.combo_builder) { return .Some(.ComboBuilder) }
+    if same_origin(url, env.collateral_return) { return .Some(.CollateralReturn) }
+    .None
+}
+
+priv fn outcome_of(err: http.ClientError) -> HttpOutcome {
+    match err {
+        .Request { kind: .Timeout { phase }, .. } => .Timeout(phase),
+        .Request { kind: .Cancelled, .. } => .Cancelled,
+        .Request { .. } => .RequestFailed,
+        .Response { status, .. } => .ResponseFailed(status),
+    }
+}
+priv fn duration_ns(start: u64) -> Option<u64> needs { std.sys.Clock } {
+    let end = std.sys.Clock.now()
+    if end >= start { .Some(end - start) } else { .None }
+}
+priv fn http_sample(env: polymarket.Environment, req: http.ClientRequest, phase: HttpPhase, outcome: HttpOutcome, elapsed: Option<u64>) needs { HttpObserver } {
+    HttpObserver.observed(HttpSample {
+        endpoint: sample_endpoint(env, req.url), method: req.method, phase, outcome, elapsed_ns: elapsed,
+    })
+}
+
+/// Observe logical request heads or complete buffered batches. Streaming
+/// body operations pass through. The layer never retries, closes or reads
+/// the caller's response body. Each batch item has the same total duration.
+pub layer ObservedHttp(env: polymarket.Environment): http.Client needs { http.Client, std.sys.Clock, HttpObserver } {
+    fn open(req: http.ClientRequest) -> http.OpenedResponse fails { http.ClientError } {
+        let start = std.sys.Clock.now()
+        let head = http.Client.open(req) catch {
+            err => {
+                http_sample(env, req, .Head, outcome_of(err), duration_ns(start))
+                fail err
+            },
+        }
+        http_sample(env, req, .Head, .Status(head.status), duration_ns(start))
+        head
+    }
+    fn execute_all(reqs: [http.ClientRequest], max_in_flight: u64) -> Vec<Result<http.ClientResponse, http.ClientError>> {
+        let start = std.sys.Clock.now()
+        let replies = http.Client.execute_all(reqs, max_in_flight)
+        let elapsed = duration_ns(start)
+        for i in 0..reqs.len() {
+            let outcome: HttpOutcome = if i >= replies.len() { HttpOutcome.MissingResult } else {
+                match replies[i] {
+                    .Ok(reply) => .Status(reply.status),
+                    .Err(err) => outcome_of(err),
+                }
+            }
+            http_sample(env, reqs[i], .Batch { index: i, size: reqs.len() }, outcome, elapsed)
+        }
+        replies
+    }
+    ..
+}

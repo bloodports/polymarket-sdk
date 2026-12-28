@@ -1,0 +1,25 @@
+namespace discover
+
+priv service Observations { fn total() -> u64 }
+priv layer ObserveGamma: polymarket_native.HttpObserver, Observations {
+    let counter: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn total() -> u64 { counter.load(.Relaxed) }
+    fn observed(sample: polymarket_native.HttpSample) {
+        if sample.endpoint == .Some(.Rest(.Gamma)) && sample.phase == .Head && sample.outcome == .Status(200) {
+            let _ = counter.fetch_add(1, .Relaxed)
+        }
+    }
+}
+
+test "consumer observes discovery through the native HTTP adapter" {
+    let env = polymarket.Environment.production()?
+    let conf = http.ClientStubConfig.empty()
+    provide {
+        std.sys.Clock.Test, http.Client.Stub(move conf), ObserveGamma,
+        polymarket_native.ObservedHttp(env), polymarket_native.Public,
+    } {
+        http.ClientStubCtrl.on_get("/tags/7", 200, r#"{"id":"7"}"#)
+        assert polymarket.fetch_tag(.Id(7))?.id == "7"
+        assert Observations.total() == 1 && http.ClientStubCtrl.open_body_count() == 0
+    }
+}

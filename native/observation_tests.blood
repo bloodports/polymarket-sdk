@@ -1,0 +1,93 @@
+namespace polymarket_native
+
+priv service SampleSequence { fn count() -> u64 }
+priv layer ExpectedSamples(samples: Vec<HttpSample>): HttpObserver, SampleSequence {
+    let events: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn count() -> u64 { events.load(.SeqCst) }
+    fn observed(sample: HttpSample) {
+        let i = events.fetch_add(1, .SeqCst)
+        assert i < samples.len() && samples[i] == sample
+        let text = "$sample"
+        assert !text.contains("secret") && !text.contains("invalid") && !text.contains("token_id")
+    }
+}
+
+priv layer SlowStub: http.Client needs { http.Client, std.sys.Clock.TestControl } {
+    fn open(req: http.ClientRequest) -> http.OpenedResponse fails { http.ClientError } {
+        std.sys.Clock.TestControl.advance(std.time.millis(4))
+        http.Client.open(req)?
+    }
+    fn execute_all(reqs: [http.ClientRequest], max_in_flight: u64) -> Vec<Result<http.ClientResponse, http.ClientError>> {
+        std.sys.Clock.TestControl.advance(std.time.millis(7))
+        if max_in_flight == 1 { return [] }
+        assert reqs.len() == 3 && max_in_flight == 2
+        http.Client.execute_all(reqs, max_in_flight)
+    }
+    ..
+}
+
+test "HTTP samples preserve status timeouts and body ownership without disclosing headers or targets" {
+    let env = polymarket.Environment.production()?
+    let expected: Vec<HttpSample> = [
+        HttpSample { endpoint: .Some(.Rest(.Clob)), method: .Get, phase: .Head, outcome: .Status(429), elapsed_ns: .Some(4000000) },
+        HttpSample { endpoint: .None, method: .Post, phase: .Head, outcome: .Timeout(.Header), elapsed_ns: .Some(4000000) },
+    ]
+    let config = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move config), std.sys.Clock.Test, SlowStub, ExpectedSamples(expected), ObservedHttp(env) } {
+        let url = "${env.clob}/book?token_id=secret"
+        let target = "${env.clob}.example.invalid/secret"
+        http.ClientStubCtrl.on(.Get, .Url(url.clone()), 429, "secret-body")
+        http.ClientStubCtrl.on_error(.Post, .Url(target.clone()), .Timeout { phase: .Header })
+        let req = http.ClientRequest.get(url).with_header("Authorization", "secret-auth")?
+        let opened = http.Client.open(req)?
+        let (status, _, handle) = opened.into_parts()
+        defer { let _ = try http.Client.close_body(move handle) }
+        assert status == 429 && http.ClientStubCtrl.open_body_count() == 1
+        let service = http.ClientRequest.post(target).with_json_body("secret-body")
+        let res = try http.Client.execute(service)
+        assert res is .Err(.Request { kind: .Timeout { phase: .Header }, .. })
+        assert SampleSequence.count() == 2 && http.ClientStubCtrl.requests().len() == 2
+        assert http.ClientStubCtrl.requests()[0].headers.get("authorization") == .Some("secret-auth")
+    }
+}
+
+test "HTTP samples forward batches once and keep result order including failures" {
+    let env = polymarket.Environment.production()?
+    let expected: Vec<HttpSample> = [
+        HttpSample { endpoint: .Some(.Rest(.Data)), method: .Get, phase: .Batch { index: 0, size: 3 }, outcome: .Status(200), elapsed_ns: .Some(7000000) },
+        HttpSample { endpoint: .Some(.Relayer), method: .Get, phase: .Batch { index: 1, size: 3 }, outcome: .Cancelled, elapsed_ns: .Some(7000000) },
+        HttpSample { endpoint: .Some(.ComboBuilder), method: .Get, phase: .Batch { index: 2, size: 3 }, outcome: .RequestFailed, elapsed_ns: .Some(7000000) },
+    ]
+    let config = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move config), std.sys.Clock.Test, SlowStub, ExpectedSamples(expected), ObservedHttp(env) } {
+        http.ClientStubCtrl.on_get("/first", 200, "ok")
+        http.ClientStubCtrl.on_error(.Get, .Exact { path: "/second" }, .Cancelled)
+        http.ClientStubCtrl.on_error(.Get, .Exact { path: "/last" }, .InvalidUrl { detail: "secret" })
+        let reqs: Vec<http.ClientRequest> = [
+            http.ClientRequest.get("${env.data}/first"), http.ClientRequest.get("${env.relayer}/second"),
+            http.ClientRequest.get("${env.combo_builder}/last"),
+        ]
+        let replies = http.Client.execute_all(reqs.view_of(), 2)
+        assert replies.len() == 3 && replies[0] is .Ok(response) && response.status == 200
+        assert replies[1].is_err() && replies[2].is_err()
+        assert SampleSequence.count() == 3 && http.ClientStubCtrl.requests().len() == 3
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+    assert sample_endpoint(env, env.collateral_return) == .Some(.CollateralReturn)
+    assert outcome_of(.Response { method: .Get, url: "secret", status: 501, headers: http.ClientHeaders.new(), body: [], kind: .Status }) == .ResponseFailed(501)
+    provide { std.sys.Clock.Test } { assert duration_ns(std.u64.MAX).is_none() }
+}
+
+test "HTTP samples do not invent a status or a reply for an incomplete host batch" {
+    let env = polymarket.Environment.production()?
+    let expected: Vec<HttpSample> = [
+        HttpSample { endpoint: .Some(.Rest(.Gamma)), method: .Get, phase: .Batch { index: 0, size: 1 }, outcome: .MissingResult, elapsed_ns: .Some(7000000) },
+    ]
+    let config = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move config), std.sys.Clock.Test, SlowStub, ExpectedSamples(expected), ObservedHttp(env) } {
+        let reqs: Vec<http.ClientRequest> = [http.ClientRequest.get("${env.gamma}/one")]
+        let replies = http.Client.execute_all(reqs.view_of(), 1)
+        assert replies.is_empty() && SampleSequence.count() == 1
+        assert http.ClientStubCtrl.requests().is_empty()
+    }
+}
