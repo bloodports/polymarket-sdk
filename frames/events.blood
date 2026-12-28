@@ -1,0 +1,256 @@
+namespace polymarket_frames
+
+priv fn optimized_cell(value: Option<polymarket.OptimizedImage>) -> Cell fails { Error } {
+    let .Some(v) = value else { return .Missing }
+    image_cell(.Some(polymarket.ImageInfo {
+        id: v.id.clone(), source: v.source.clone(), optimized: v.optimized.clone(),
+        source_kb: v.source_kb.clone(), optimized_kb: v.optimized_kb.clone(),
+        complete: v.complete, updated_at: v.last_updated.clone(),
+        relation_id: v.relation_id, field_name: v.field_name.clone(), relation: v.relation.clone(),
+    }))?
+}
+
+// Gamma sends signed display order as a number. Retain the decimal if
+// a later response contains a fraction, even though today's schema is Int64.
+priv fn display_order(value: Option<polymarket.SignedAmount>) -> Cell {
+    let .Some(v) = value else { return .Missing }
+    let magnitude = v.magnitude.normalized()
+    let literal = if v.negative { "-$magnitude" } else { magnitude }
+    let order: Option<i64> = try std.num.parse_i64(literal)
+    if order is .Some(n) { return .Integer(n) }
+    .Signed(v.clone())
+}
+
+priv fn gamma_event_state(v: polymarket.EventState) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("active", yes_no(v.active))?
+    r.add("closed", yes_no(v.closed))?
+    r.add("archived", yes_no(v.archived))?
+    r.add("new", yes_no(v.is_new))?
+    r.add("featured", yes_no(v.featured))?
+    r.add("restricted", yes_no(v.restricted))?
+    r.add("cyom", yes_no(v.cyom))?
+    r.add("live", yes_no(v.live))?
+    r.add("ended", yes_no(v.ended))?
+    r.add("automatically_active", yes_no(v.automatically_active))?
+    r.add("comments_enabled", yes_no(v.comments_enabled))?
+    r.add("requires_translation", yes_no(v.requires_translation))?
+    r
+}
+
+priv fn gamma_event_schedule(v: polymarket.EventSchedule) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("start_date", optional_date_time(v.start_date)?)?
+    r.add("creation_date", optional_date_time(v.creation_date)?)?
+    r.add("end_date", optional_date_time(v.end_date)?)?
+    r.add("closed_time", optional_date_time(v.closed_time)?)?
+    r.add("start_time", optional_date_time(v.start_time)?)?
+    r.add("event_date", day_cell(v.event_date)?)?
+    r.add("event_week", index_cell(v.event_week)?)?
+    r.add("finished_at", optional_date_time(v.finished_at)?)?
+    r
+}
+
+priv fn gamma_event_metrics(v: polymarket.EventMetrics) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("liquidity", quantity_cell(v.liquidity))?
+    r.add("liquidity_amm", quantity_cell(v.amm_liquidity))?
+    r.add("liquidity_clob", quantity_cell(v.clob_liquidity))?
+    r.add("volume", quantity_cell(v.volume))?
+    r.add("volume_24hr", quantity_cell(v.volume_24h))?
+    r.add("volume_1wk", quantity_cell(v.volume_1w))?
+    r.add("volume_1mo", quantity_cell(v.volume_1m))?
+    r.add("volume_1yr", quantity_cell(v.volume_1y))?
+    r.add("open_interest", quantity_cell(v.open_interest))?
+    r.add("competitive", quantity_cell(v.competitive))?
+    r.add("comment_count", index_cell(v.comment_count)?)?
+    r.add("tweet_count", index_cell(v.tweet_count)?)?
+    r
+}
+
+priv fn gamma_event_display(v: polymarket.EventDisplay) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("sort_by", text_cell(v.sort_by))?
+    r.add("show_all_outcomes", yes_no(v.show_all_outcomes))?
+    r.add("show_market_images", yes_no(v.show_market_images))?
+    r.add("gmp_chart_mode", text_cell(v.chart_mode))?
+    r.add("color", text_cell(v.color))?
+    r.add("featured_order", display_order(v.featured_order))?
+    r.add("country_name", text_cell(v.country))?
+    r.add("election_type", text_cell(v.election_type))?
+    r.add("image_optimized", optimized_cell(v.optimized_image)?)?
+    r.add("icon_optimized", optimized_cell(v.optimized_icon)?)?
+    r.add("featured_image_optimized", optimized_cell(v.optimized_featured_image)?)?
+    r
+}
+
+priv fn gamma_event_trading(v: polymarket.EventTrading) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("enable_order_book", yes_no(v.enable_order_book))?
+    r.add("neg_risk", yes_no(v.neg_risk))?
+    r.add("neg_risk_market_id", text_cell(v.neg_risk_market_id))?
+    r.add("neg_risk_fee_bips", quantity_cell(v.neg_risk_fee_bips))?
+    r.add("enable_neg_risk", yes_no(v.enable_neg_risk))?
+    r.add("neg_risk_augmented", yes_no(v.neg_risk_augmented))?
+    r.add("cumulative_markets", yes_no(v.cumulative_markets))?
+    r
+}
+
+priv fn gamma_event_resolution(v: polymarket.EventResolution) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("source", text_cell(v.source))?
+    r.add("automatically_resolved", yes_no(v.automatically_resolved))?
+    r
+}
+
+priv fn gamma_event_estimation(v: polymarket.EventEstimation) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("estimate_value", yes_no(v.estimate_value))?
+    r.add("cant_estimate", yes_no(v.cant_estimate))?
+    r.add("estimated_value", signed_cell(v.estimated_value))?
+    r
+}
+
+priv fn gamma_best_line(v: polymarket.Line) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("id", .Text(v.id.clone()))?
+    r.add("line_type", text_cell(v.line_type))?
+    r.add("line", signed_cell(v.line))?
+    r
+}
+
+priv fn gamma_sports_metadata(v: polymarket.Sport) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("id", numeric_id(v.id)?)?
+    r.add("sport", .Text(v.sport.clone()))?
+    r.add("name", text_cell(v.name))?
+    r.add("image", text_cell(v.image))?
+    r.add("resolution", text_cell(v.resolution))?
+    r.add("ordering", text_cell(v.ordering))?
+    r.add("tags", text_cell(v.tags))?
+    r.add("series", text_cell(v.series))?
+    r.add("created_at", optional_date_time(v.created_at)?)?
+    r.add("updated_at", optional_date_time(v.updated_at)?)?
+    r
+}
+
+priv fn gamma_event_sports_metadata(v: polymarket.EventSports) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("series_slug", text_cell(v.series_slug))?
+    r.add("score", text_cell(v.score))?
+    r.add("elapsed", text_cell(v.elapsed))?
+    r.add("period", text_cell(v.period))?
+    r.add("game_status", text_cell(v.game_status))?
+    r.add("game_id", index_cell(v.game_id)?)?
+    r.add("rescheduled_from_game_id", index_cell(v.rescheduled_from)?)?
+    r.add("sportsradar_match_id", text_cell(v.sportsradar_match_id))?
+    r.add("home_team_name", text_cell(v.home_team))?
+    r.add("away_team_name", text_cell(v.away_team))?
+    r.add("spreads_main_line", signed_cell(v.spreads_main_line))?
+    r.add("totals_main_line", signed_cell(v.totals_main_line))?
+    r.add("best_lines", struct_cells(v.best_lines, { item => try gamma_best_line(item) })?)?
+    r.add("teams", struct_cells(v.teams, { item => try gamma_team(item) })?)?
+    r.add("sport", if v.sport is .Some(item) { .Struct(gamma_sports_metadata(item)?) } else { .Missing })?
+    r.add("last_highlight", text_cell(v.last_highlight))?
+    r.add("last_highlight_type", text_cell(v.last_highlight_type))?
+    r.add("last_highlight_at", optional_date_time(v.last_highlight_at)?)?
+    r
+}
+
+priv fn gamma_partner(v: polymarket.Partner) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("id", numeric_id(v.id)?)?
+    r.add("slug", .Text(v.slug.clone()))?
+    r.add("name", .Text(v.name.clone()))?
+    r
+}
+
+priv fn gamma_event_partner(v: polymarket.Affiliation) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("id", numeric_id(v.id)?)?
+    r.add("external_id", .Text(v.external_id.clone()))?
+    r.add("partner", if v.partner is .Some(item) { .Struct(gamma_partner(item)?) } else { .Missing })?
+    r.add("created_at", optional_date_time(v.created_at)?)?
+    r.add("updated_at", optional_date_time(v.updated_at)?)?
+    r
+}
+
+priv fn gamma_event_series(v: polymarket.SeriesSummary) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("id", .Text(v.id.clone()))?
+    r.add("slug", text_cell(v.slug))?
+    r.add("title", text_cell(v.title))?
+    r.add("subtitle", text_cell(v.subtitle))?
+    r.add("description", text_cell(v.description))?
+    r.add("image", text_cell(v.image))?
+    r.add("icon", text_cell(v.icon))?
+    r.add("active", yes_no(v.active))?
+    r.add("closed", yes_no(v.closed))?
+    r.add("archived", yes_no(v.archived))?
+    r.add("volume", quantity_cell(v.volume))?
+    r.add("liquidity", quantity_cell(v.liquidity))?
+    r.add("start_date", optional_date_time(v.start_date)?)?
+    r
+}
+
+priv fn gamma_event_tag(v: polymarket.Tag) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("id", .Text(v.id.clone()))?
+    r.add("slug", text_cell(v.slug))?
+    r.add("label", text_cell(v.label))?
+    r
+}
+
+priv fn gamma_event_creator(v: polymarket.EventCreator) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("id", .Text(v.id.clone()))?
+    r.add("name", text_cell(v.name))?
+    r.add("handle", text_cell(v.handle))?
+    r.add("url", text_cell(v.url))?
+    r.add("image", text_cell(v.image))?
+    r.add("created_at", optional_date_time(v.created_at)?)?
+    r.add("updated_at", optional_date_time(v.updated_at)?)?
+    r
+}
+
+priv fn gamma_event(v: polymarket.Event) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("id", .Text(v.id.clone()))?
+    r.add("version", text_cell(v.version))?
+    r.add("parent_event_id", text_cell(v.parent_id))?
+    r.add("module_type", text_cell(v.module_type))?
+    r.add("ticker", text_cell(v.ticker))?
+    r.add("slug", text_cell(v.slug))?
+    r.add("title", text_cell(v.title))?
+    r.add("subtitle", text_cell(v.subtitle))?
+    r.add("description", text_cell(v.description))?
+    r.add("category", text_cell(v.category))?
+    r.add("subcategory", text_cell(v.subcategory))?
+    r.add("image", text_cell(v.image))?
+    r.add("icon", text_cell(v.icon))?
+    r.add("featured_image", text_cell(v.featured_image))?
+    r.add("created_at", optional_date_time(v.created_at)?)?
+    r.add("updated_at", optional_date_time(v.updated_at)?)?
+    r.add("published_at", optional_date_time(v.published_at)?)?
+    r.add("state", .Struct(gamma_event_state(v.state)?))?
+    r.add("schedule", .Struct(gamma_event_schedule(v.schedule)?))?
+    r.add("metrics", .Struct(gamma_event_metrics(v.metrics)?))?
+    r.add("display", .Struct(gamma_event_display(v.display)?))?
+    r.add("trading", .Struct(gamma_event_trading(v.trading)?))?
+    r.add("resolution", .Struct(gamma_event_resolution(v.resolution)?))?
+    r.add("estimation", .Struct(gamma_event_estimation(v.estimation)?))?
+    r.add("sports", .Struct(gamma_event_sports_metadata(v.sports)?))?
+    r.add("partners", struct_cells(v.partners, { item => try gamma_event_partner(item) })?)?
+    r.add("metadata", if v.metadata_json is .Some(s) { .Struct(Row.from_json(s)?) } else { .Missing })?
+    r.add("markets", struct_cells(v.markets, { item => try gamma_market(item) })?)?
+    r.add("series", struct_cells(v.series, { item => try gamma_event_series(item) })?)?
+    r.add("tags", struct_cells(v.tags, { item => try gamma_event_tag(item) })?)?
+    r.add("creators", struct_cells(v.creators, { item => try gamma_event_creator(item) })?)?
+    r
+}
+
+impl FrameModel for polymarket.Event {
+    fn arrow_batch(rows: [polymarket.Event], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
+        try project_rows(rows, end, { item => try gamma_event(item) })
+    }
+}

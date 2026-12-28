@@ -27,6 +27,9 @@ pub fn project(mode: str) -> arrow.RecordBatch needs { std.sys.Fs } fails { std.
     if mode == "gamma-markets" && sample("listMarkets")? is .Market(v) {
         return polymarket_frames.to_arrow<polymarket.Market>([v])?
     }
+    if mode == "gamma-events" && sample("listEvents")? is .Event(v) {
+        return polymarket_frames.to_arrow<polymarket.Event>([v])?
+    }
     fail polymarket.Error.Invalid("catalog table")
 }
 
@@ -61,5 +64,19 @@ test "discovery frames retain both market outcomes, exact ticks, fees and reward
         assert updated.num_rows() == 1
         m.rewards.incentives[0].end_date = .Some("2026-02-29")
         assert (try polymarket_frames.to_arrow<polymarket.Market>([m])) is .Err(.TimeRange)
+    }
+}
+
+test "event frames preserve metadata, schedules and nested market models" {
+    provide { std.sys.Host } {
+        let table = project("gamma-events")?
+        assert table.num_columns() == 31 && table.column_by_name("metadata") is .Some(.Struct(_))
+        let .Event(e) = sample("listEvents")? else { fail arrow.Error.TypeMismatch }
+        e.display.featured_order = .Some(polymarket.SignedAmount.parse("-3")?)
+        e.schedule.event_date = .Some("2026-03-19")
+        assert polymarket_frames.to_arrow<polymarket.Event>([e.clone()])?.num_rows() == 1
+        e.display.featured_order = .Some(polymarket.SignedAmount.parse("1.5")?)
+        e.metadata_json = .Some("[]")
+        assert (try polymarket_frames.to_arrow<polymarket.Event>([e])) is .Err(.InvalidRecord)
     }
 }

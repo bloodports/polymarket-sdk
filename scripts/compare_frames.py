@@ -137,6 +137,7 @@ def cases():
     yield "gamma-teams", [discovery["listTeams"]]
     yield "gamma-clarifications", [discovery["listMarketClarifications"]]
     yield "gamma-markets", [discovery["listMarkets"]]
+    yield "gamma-events", [discovery["listEvents"]]
     yield "traders", [TraderLeaderboardEntry.model_validate(data["listTraderLeaderboard"]["data"][0])]
     yield "builders", [BuilderStanding.model_validate(data["listBuilderLeaderboard"]["data"][0])]
     yield "winners", [MarketBiggestWinner.model_validate(data["listBiggestWinners"]["data"][0])]
@@ -227,6 +228,7 @@ def align_decimal_metrics(mode, actual, expected):
 def align_nested_metrics(mode, actual, expected):
     paths = {
         "gamma-markets": {"sports.line"},
+        "gamma-events": {"trading.neg_risk_fee_bips", "sports.best_lines.line"},
     }.get(mode)
     if not paths:
         return actual
