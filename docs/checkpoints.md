@@ -53,7 +53,35 @@ For raw CLOB walks, use `.checkpoint()` and `.resume(raw)?` without a format arg
 
 ### Perpetuals
 
-Supply the returned typed continuation to the corresponding `PerpsCursor` variant, then call `.encode(format)?`. After `PerpsCursor.parse(raw, format)?`, pattern match the expected variant before reading. This preserves IDs at inclusive boundaries, including multiple trades in a single millisecond.
+Each of the 12 perpetuals paginators also offers a reusable walk. Collect from a copy with a limit, or step one page at a time and inspect the page metadata. The [public funding example](../examples/discover/funding_tests.blood) is checked both in the workspace and from a separate package.
+
+```blood
+pub fn funding_window(instrument_id: u64, start_ms: u64, end_ms: u64, limit: u64) -> polymarket.Collected<polymarket.FundingRate> needs { polymarket.Http } fails { polymarket.Error } {
+    let range = polymarket.PerpsRange { instrument_id, start_ms, end_ms }
+    range.funding_pages().collect(.Some(limit))?
+}
+```
+
+`limit` counts items. Zero makes no request. A limit equal to the exact number of results returns `.Complete` once the reader proves the stream ended. If the last item sits on a page boundary, this can take another request. A further item produces `.ItemLimit`. Use `.None` instead of `.Some(limit)` for a full traversal.
+
+| History | Open the walk |
+| --- | --- |
+| Public candles | `candle_cursor.pages()` |
+| Public trades | `trade_cursor.pages()` |
+| Public funding | `range.funding_pages()` |
+| Private fills | `session.fill_pages(filter)?` |
+| Builder receipts | `session.builder_earnings_pages(filter, cursor)?` |
+| Private notices | `session.notification_pages(filter)?` |
+| Account funding | `session.funding_payment_pages(filter)?` |
+| Deposits, withdrawals | `session.deposit_pages(filter)?`, `session.withdrawal_pages(filter)?` |
+| Internal transfers | `session.internal_transfer_pages(window)?` |
+| Equity, PnL | `session.equity_pages(query)?`, `session.pnl_pages(query)?` |
+
+For public reads use `walk.next()?` or `walk.collect(limit)?`. For private reads use `walk.next(session)?` or `walk.collect(session, limit)?`. Private walks retain a chain and proxy address. They never store a private key, shared secret or copy of the live session. You can renew credentials for the same proxy. Reusing the walk with a different proxy or chain fails before HTTP.
+
+The current state is available as `walk.cursor()`. It advances only after a successful read and continuation check. For builder earnings, an absent cursor can mean initial or finished. Persist completion separately. For notices and builder receipts, read page by page to retain skipped notice counts, unread and durable sequence metadata, or the reporting snapshot. Collection returns the item rows and the reason it stopped.
+
+**Save the typed query.** Supply the returned typed continuation to the corresponding `PerpsCursor` variant, then call `.encode(format)?`. After `PerpsCursor.parse(raw, format)?`, pattern match the expected variant before reading. This preserves IDs at inclusive boundaries, including multiple trades in a single millisecond.
 
 | Read | Variant | Restored value |
 | --- | --- | --- |

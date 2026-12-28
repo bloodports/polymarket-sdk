@@ -19,7 +19,7 @@ def snippet(source, prefix):
     sections = re.findall(f"{fence}blood\\n(.*?)\\n{fence}", source, re.S)
     blocks = [block for block in sections if block.startswith(prefix)]
     if len(blocks) != 1:
-        raise SystemExit(f"Expected a single {prefix!r} block in README.md")
+        raise SystemExit(f"Expected a single {prefix!r} block in the selected guide")
     return blocks[0] + "\n"
 
 
@@ -47,6 +47,11 @@ def populate(root, docs, manifest, frames):
     for name in ("main.blood", "curl.blood", "main_tests.blood"):
         code = (ROOT / "examples/discover" / name).read_text()
         (src / name).write_text(code.replace("namespace discover\n", "namespace quotes\n", 1))
+    funding = (ROOT / "examples/discover/funding_tests.blood").read_text()
+    helper = snippet((ROOT / "docs/checkpoints.md").read_text(), "pub fn funding_window(")
+    if funding.count(helper) != 1:
+        raise SystemExit("The public funding example differs from its tested source")
+    (src / "funding_tests.blood").write_text(funding.replace("namespace discover\n", "namespace quotes\n", 1))
     files = root / "fixtures"
     files.mkdir()
     for name in ("markets.json", "book.json", "snapshot.json"):

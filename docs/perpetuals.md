@@ -21,6 +21,8 @@ For a saved ticker response, call `parse_perps_tickers(tickers, statistics)` wit
 
 The [45 statistics cases](../fixtures/perps_statistics.json) compare all retained fields and rejected shapes. The Blood result differs from the TypeScript projection in nine cases. Blood rejects invalid amounts, negative prices and volumes and a negative timestamp. It expands an exponent to its exact decimal value. Across 15 differences from Python, Blood requires the REST field names, a nonempty string for a supplied symbol, nonnegative integer IDs and timestamps, numeric trade counts and a seven-element candle tuple. Python also accepts some negative values, alternative field names, object-shaped candles and numeric coercions. Run `scripts/ci --upstreams ../ts-sdk ../py-sdk` to verify these auxiliary fixtures alongside the main comparison ledger.
 
+See [bounded collection](checkpoints.md#perpetuals) for all 12 history readers. The [public example](../examples/discover/funding_tests.blood) takes explicit millisecond bounds and reports whether the result was truncated.
+
 Use `PerpsRange.last_day(id)` with a supplied clock or pass explicit
 `start_ms` and `end_ms`. Candles advance by interval width. Funding history
 walks backward by one millisecond from the oldest item. Trades can share a
