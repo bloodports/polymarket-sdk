@@ -23,7 +23,7 @@ def capture(suite, language, command, names):
 
 
 def prepare(suite, upstream):
-    expected = {"gamma_queries": 13}[suite]
+    expected = {"gamma_queries": 13, "data_queries": 11}[suite]
     rows = json.loads(Path(f"fixtures/{suite}.json").read_text())
     names = [row["operation"] for row in rows if row.get("resume")]
     assert len(names) == expected

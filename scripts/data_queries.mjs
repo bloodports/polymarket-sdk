@@ -1,5 +1,6 @@
 // Compare first pages and actual resumed requests from createPublicClient.
 import assert from "node:assert/strict"
+import { checkpoint } from "./cursor_bridge.mjs"
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 
@@ -45,7 +46,7 @@ for (const { operation: op, params, resume } of cases) {
     const page = await (paging ? action.firstPage() : action)
     if (resume) {
       assert.ok(page.nextCursor)
-      const last = await action.from(page.nextCursor).firstPage()
+      const last = await action.from(checkpoint(op, page.nextCursor)).firstPage()
       assert.equal(last.hasMore, false)
     }
     assert.equal(requests.length, resume ? 2 : 1)
