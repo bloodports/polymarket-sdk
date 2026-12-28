@@ -57,6 +57,9 @@ pub fn PerpsSession.builder_attribution(s: PerpsSession) -> Option<PerpsBuilderT
 pub fn PerpsSession.malformed_messages(s: PerpsSession) -> u64 { s.malformed }
 pub fn PerpsSession.dropped_events(s: PerpsSession) -> u64 { s.dropped }
 pub fn PerpsSession.closed(s: PerpsSession) -> bool { s.ended }
+/// Local connection state only. A silent or unreachable peer can still
+/// require a heartbeat timeout. closed() indicates final local teardown.
+pub fn PerpsSession.connected(s: PerpsSession) -> bool { s.socket.connected }
 priv fn disconnect_perps(mut s: PerpsSession) needs { SessionSocket } {
     close_session_link(mut s.socket)
     s.pod = .None
@@ -238,8 +241,12 @@ priv fn open_private_socket(mut s: PerpsSession, resync: bool) needs { SessionSo
         s.builder_sent = std.sys.Clock.now()
         SessionSocket.send(id, std.Redacted.new(move msg)) catch {
             Error.Transport(_) => {
-                s.builder_request = .None
+                // The native transport retires the socket on a failed write.
+                // Preserve optional readiness semantics, but never let a
+                // command use that dead handle. A later read can reconnect.
+                disconnect_perps(mut s)
                 queue_event(mut s, .BuilderFillsUnavailable)?
+                return
             }, _ => ?,
         }
     }

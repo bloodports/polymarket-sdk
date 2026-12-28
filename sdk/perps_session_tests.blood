@@ -28,6 +28,9 @@ priv layer PerpsScript(incoming: Vec<str>, expected: Vec<str>): SessionSocket, S
         let i = count.fetch_add(1, .SeqCst)
         let doc = document(payload.expose())?
         if integer(doc.root(), "id")? != i + 1 && integer(doc.root(), "id")? != 0 { fail .Schema("request id") }
+        if i < expected.len() && expected[i] == "interrupt receipts" && payload.expose().contains("builderFills") {
+            fail .Transport("failed optional write")
+        }
         if i >= expected.len() || !payload.expose().contains(expected[i]) { fail .Schema("unexpected request") }
     }
     fn receive(id: u64, timeout_ms: u64) -> Option<str> fails { Error } {
@@ -223,5 +226,42 @@ test "private close codes during reauthentication cannot start an unbounded retr
             session.close()
             assert SocketStats.closes() == 2 && SocketStats.sends() == 3
         }
+    }
+}
+
+test "private socket state distinguishes lost receipt writes from a rejected optional subscription" {
+    let frames: Vec<str> = [
+        AUTH_OK.clone(), SUB_OK.clone(),
+        r#"{"id":4,"data":{"status":"ok"}}"#, r#"{"id":5,"data":{"status":"ok"}}"#,
+        r#"{"id":6,"data":{"status":"err","error":"not_enabled"}}"#,
+    ]
+    let sent: Vec<str> = [AUTH_SENT.clone(), SUB_SENT.clone(), "interrupt receipts", AUTH_SENT.clone(), SUB_SENT.clone(), "builderFills"]
+    provide { PerpsScript(frames, sent), PerpsAccountStub, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.Tasks.Deterministic, BloodKeccak, ProxySigner } {
+        let session = connect_perps(137, synthetic_perps()?, builder_fills: true)?
+        assert !session.connected() && !session.closed()
+        let op = PerpsOp.update_margin(7, SignedAmount.parse("12")?)
+        assert (try session.execute_command(op, { n => try wire_string(n, "status") })) is .Err(.Transport("perps socket disconnected"))
+        assert SocketStats.sends() == 3 && SocketStats.closes() == 1
+        assert session.next(0)? is .Some(.BuilderFillsUnavailable)
+        assert session.next()? is .Some(.Reconnect)
+        assert session.connected() && SocketStats.sends() == 6
+        assert session.next()? is .Some(.BuilderFillsUnavailable)
+        assert session.connected() && !session.closed()
+        session.close()
+        assert session.closed() && !session.connected() && SocketStats.closes() == 2
+    }
+}
+test "private socket state blocks all replay of a command interrupted by a peer close" {
+    let frames: Vec<str> = [AUTH_OK.clone(), SUB_OK.clone(), "service_close"]
+    let sent: Vec<str> = [AUTH_SENT.clone(), SUB_SENT.clone(), "updateMargin"]
+    provide { PerpsScript(frames, sent), PerpsAccountStub, std.sys.Clock.Test, std.sys.Random.Fixed, BloodKeccak, ProxySigner } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        let session = connect_perps(137, synthetic_perps()?)?
+        defer session.close()
+        let op = PerpsOp.update_margin(7, SignedAmount.parse("12")?)
+        assert (try session.execute_command(op, { n => try wire_string(n, "status") })) is .Err(.SocketClosed(1011))
+        assert !session.connected() && !session.closed()
+        assert (try session.execute_command(op, { n => try wire_string(n, "status") })) is .Err(.Transport("perps socket disconnected"))
+        assert SocketStats.sends() == 3 && SocketStats.closes() == 1
     }
 }
