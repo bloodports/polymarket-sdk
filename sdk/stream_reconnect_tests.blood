@@ -1,0 +1,88 @@
+namespace polymarket
+
+// Dial fails, one session completes part or all of its setup, then the
+// next dial fails. Use zero jitter so retries never require a timed sleep.
+@derive(Copy, Eq)
+priv enum RecoveryStep { Unwritten, AuthOnly, Partial, Established }
+priv layer RecoveryPeer(progress: RecoveryStep, hold: bool): SharedConnection, PoolCounts, std.sys.Random needs { std.tasks.Tasks, std.sys.Clock } {
+    let calls: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    let exits: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn opened() -> u64 { calls.load(.SeqCst) }
+    fn released() -> u64 { exits.load(.SeqCst) }
+    fn bytes(n: u64) -> Vec<u8> { if n == 2 { [0, 0] } else { [] } }
+    fn listen(mut stream: SharedFeed) fails { Error } {
+        let n = calls.fetch_add(1, .SeqCst)
+        defer { let _ = exits.fetch_add(1, .SeqCst) }
+        if n == 0 { fail .Transport("dial") }
+        let _ = stream.initial()?
+        if n == 2 && hold {
+            stream.written()
+            scope {
+                while stream.poll()? is .Some(_) {
+                    stream.written()
+                    std.tasks.sleep(std.time.millis(1)) catch { _ => fail .Cancelled }
+                }
+            }
+            return
+        }
+        if n != 1 || progress == .Unwritten { fail .Transport("write") }
+        stream.written()
+        if stream.channel() == .Realtime {
+            let _ = stream.receive(r#"{"op":"authed","rid":"1"}"#)?
+            if progress == .AuthOnly { fail .Transport("auth only") }
+            scope { std.tasks.sleep(std.time.millis(120)) catch { _ => fail .Cancelled } }
+            let .Some(batch) = stream.poll()? else { fail .Schema("no active filters") }
+            assert batch.len() == 1
+            stream.written()
+            let _ = stream.receive(CRYPTO_ACK)?
+            if progress == .Established { let _ = stream.receive(CRYPTO_ACK)? }
+        }
+        fail .Transport("lost")
+    }
+}
+
+@timeout(ms: 15000)
+test "reconnect budgets reset after a successful write or completed price subscription only" {
+    for budget in [ReconnectBudget.PerSocket, .PerOutage] {
+        for step in [RecoveryStep.Unwritten, .AuthOnly, .Partial, .Established] {
+            for prices in [true, false] {
+                if !prices && (step == .AuthOnly || step == .Partial) { continue }
+                provide { std.tasks.PoolTasks, std.sys.Clock.Live, RecoveryPeer(step, false) } {
+                    let pool = feed_client()?.stream_pool()?
+                    defer pool.close()
+                    let topics: Vec<Topic> = if prices { [one_symbol("btcusd"), one_symbol("ethusd")] } else { [.Sports] }
+                    let watch = pool.subscribe(topics)?
+                    defer watch.close()
+                    pool.run(1, true, budget)?
+                    let attempts: u64 = if step == .Established && budget == .PerOutage { 3 } else { 2 }
+                    assert PoolCounts.opened() == attempts && PoolCounts.released() == attempts
+                    assert (try watch.ready()) is .Err(.Transport(_)) && watch.closed()
+                }
+            }
+        }
+    }
+}
+
+@timeout(ms: 15000)
+test "reconnect backoff restarts at zero after a healthy session even with a per socket cap" {
+    for step in [RecoveryStep.Established, .Unwritten] {
+        provide { std.tasks.PoolTasks, std.sys.Clock.Live, RecoveryPeer(step, true) } {
+            let pool = Client.production()?.stream_pool()?
+            defer pool.close()
+            let watch = pool.subscribe([.Sports])?
+            defer watch.close()
+            scope {
+                let runner = fork { try pool.run(2, true) }
+                let first = try watch.poll(3000)
+                let second = try watch.poll(3000)
+                let ready = try watch.wait_ready(3000)
+                watch.cancel()
+                let result = std.tasks.Task.join_ok(move runner)
+                assert first is .Ok(.Some(.Disconnected { attempt: 0, .. }))
+                let expected: u64 = if step == .Established { 0 } else { 1 }
+                assert second is .Ok(.Some(.Disconnected { attempt, .. })) && attempt == expected
+                assert ready.is_ok() && result.is_ok() && PoolCounts.released() == 3
+            }
+        }
+    }
+}

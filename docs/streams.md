@@ -50,6 +50,12 @@ To control registration and readiness separately, use the following sequence.
 
 Each pool belongs to one fixed client and credential scope. Provider and Chainlink key boundaries are preserved. Removing a filter leaves unrelated price keys on their original sockets. Reconnects reset both sequence and acceptance state. The [comparative replay](../examples/discover/shared_feeds.blood) exercises wire changes and listener delivery with a separate registration and removal.
 
+### Choose a reconnect budget
+
+`pool.run(5)` allows five retries over the lifetime of each physical route. For a service that stays up across separate outages, use `pool.run(5, false, .PerOutage)`. In that mode each successful connection resets the retry budget. A connection counts after its initial write succeeds. Polybolt must also finish accepting a price filter. Authentication alone cannot renew the budget.
+
+Both modes reset the random backoff after successful establishment. The first retry in an outage reports `attempt: 0`. Fatal errors and cancellation still stop retries. On a disconnect, discard the previous book and wait for a complete new snapshot. The SDK never reposts a trading command as a result of a streaming reconnect.
+
 ### Placement after reported loss
 
 A positive Polybolt `dropped` count halves that socket's target for new filters, from 64 down to a minimum of one. Reports within five seconds count once. Polling after 60 quiet seconds restores the full target. A smaller `price_limit` on `stream_pool` remains a hard ceiling. These rules affect new keys only. Existing filters keep their sockets and another reader of the same key can still join.

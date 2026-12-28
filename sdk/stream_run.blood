@@ -1,9 +1,27 @@
 namespace polymarket
 
-priv fn stream_attempt(pool: StreamPool, socket: u64) needs { std.sys.Clock, SharedConnection } fails { Error } {
+/// PerSocket limits the total number of reconnects. PerOutage resets that
+/// budget after a successful initial write or a completed price subscription.
+@derive(Copy, Eq, Show)
+pub enum ReconnectBudget { PerSocket, PerOutage }
+
+priv fn stream_established(pool: StreamPool, socket: u64, channel: Channel) -> bool {
+    std.sync.Shared.with_mutex<StreamState, bool>(pool.state, |mut s: StreamState| -> bool {
+        for active in s.live {
+            if active.id != socket { continue }
+            if channel != .Realtime { return true }
+            for price in active.prices { if price.accepted { return true } }
+            return false
+        }
+        false
+    })
+}
+priv fn stream_attempt(pool: StreamPool, socket: u64, mut established: bool) needs { std.sys.Clock, SharedConnection } fails { Error } {
     let stream = open_shared_feed(pool, socket)?
     defer release_shared_feed(move stream)
-    SharedConnection.listen(mut stream)?
+    let result = try SharedConnection.listen(mut stream)
+    established = stream_established(pool, socket, stream.channel())
+    result?
 }
 
 // A terminal failure affects only the dependent watches. Their other
@@ -25,21 +43,29 @@ priv fn lost_route(pool: StreamPool, socket: u64, attempt: u64, fatal: Option<Er
 priv fn route_open(pool: StreamPool, socket: u64) -> bool {
     std.sync.Shared.with_mutex<StreamState, bool>(pool.state, |mut s: StreamState| -> bool { route_index(s, socket).is_some() })
 }
-priv fn run_shared_socket(pool: StreamPool, id: u64, retries: u64) needs { SharedConnection, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+priv fn run_shared_socket(pool: StreamPool, id: u64, retries: u64, budget: ReconnectBudget) needs { SharedConnection, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
     defer std.sync.Shared.with_mutex<StreamState, ()>(pool.state, |mut s: StreamState| {
         s.finished.push(id)
         wake_runner(s)
     })
     let attempt: u64 = 0
+    let spent: u64 = 0
     scope {
         let token = std.tasks.scope_token()
         while !token.is_cancelled() && route_open(pool, id) {
-            let reason = match try stream_attempt(pool, id) {
+            let established = false
+            let reason = match try stream_attempt(pool, id, mut established) {
                 .Err(err) => err.clone(),
                 .Ok(_) => Error.SocketClosed(1000),
             }
             if token.is_cancelled() || !route_open(pool, id) { return }
-            if attempt >= retries {
+            // Use full jitter from the initial range again on the first
+            // disconnect after a successful session, even with a total cap.
+            if established {
+                attempt = 0
+                if budget == .PerOutage { spent = 0 }
+            }
+            if spent >= retries {
                 let _ = lost_route(pool, id, attempt, .Some(reason))
                 return
             }
@@ -61,6 +87,7 @@ priv fn run_shared_socket(pool: StreamPool, id: u64, retries: u64) needs { Share
                 left -= slice
             }
             attempt += 1
+            spent += 1
         }
     }
 }
@@ -101,7 +128,8 @@ priv fn wanted_sockets(pool: StreamPool, until_idle: bool) -> Option<Vec<u64>> {
 /// Run one structured worker per active socket. Pass until_idle to return
 /// when no watches remain. The default permits later registrations and waits
 /// for cancel(). Watch-specific terminal errors surface on the affected readers.
-pub fn StreamPool.run(pool: StreamPool, retries: u64 = 5, until_idle: bool = false) needs { SharedConnection, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { Error } {
+/// The default budget limits all retries per socket, including across outages.
+pub fn StreamPool.run(pool: StreamPool, retries: u64 = 5, until_idle: bool = false, budget: ReconnectBudget = .PerSocket) needs { SharedConnection, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { Error } {
     let start = std.sync.Shared.with_mutex<StreamState, Result<(), Error>>(pool.state, |mut s: StreamState| -> Result<(), Error> {
         if s.client.is_none() { return .Err(.Cancelled) }
         if s.running { return .Err(.Invalid("stream pool already running")) }
@@ -119,7 +147,7 @@ pub fn StreamPool.run(pool: StreamPool, retries: u64 = 5, until_idle: bool = fal
                 let active = false
                 for i in 0..workers.len() { if workers[i].id == id { active = true } }
                 if active { continue }
-                let job = fork { run_shared_socket(pool, id, retries) }
+                let job = fork { run_shared_socket(pool, id, retries, budget) }
                 workers.push_linear(SocketWorker { id, job })
             }
             // Registration, removal, worker exit and parent cancellation
