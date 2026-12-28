@@ -11,6 +11,7 @@ class LookupTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.rows = list(LOOKUP["catalog"]())
+        cls.ts_types = list(LOOKUP["typescript_types"](cls.rows))
         cls.values = list(LOOKUP["value_catalog"]())
         cls.public = list(LOOKUP["declarations"](cls.rows))
 
@@ -72,6 +73,65 @@ class LookupTests(unittest.TestCase):
         custom, = self.find("./actions/prepareLimitOrderPosting")
         commands = LOOKUP["context_for"](custom, [], {})["argv"]
         self.assertEqual(set(commands), {"test"})
+
+    def test_all_typescript_paths_have_a_compiler_checked_target(self):
+        items = self.ts_types
+        self.assertEqual(len(items), 1151)
+        self.assertEqual(len({r["typescript"] for r in items}), 1149)
+        self.assertEqual(len({e["path"] for row in items for e in row["exports"]}), 1519)
+        self.assertTrue(all(entry["blood"] for entry in items))
+        find = LOOKUP["select_types"]
+        for term in ("FetchOrderBookRequest", "./actions/FetchOrderBookRequest",
+                     "@polymarket/client/actions#FetchOrderBookRequest", "FetchOrderBookResponse"):
+            result, = find(items, term, exact=True)
+            self.assertEqual(result["operations"], ["data/fetchOrderBook"])
+            self.assertEqual(result["blood"][0]["name"], "polymarket.fetch_book")
+        book, = find(items, "@polymarket/client#OrderBook", exact=True)
+        self.assertEqual(book["blood"][0]["name"], "polymarket.Book")
+        self.assertEqual(find(items, "OrderBo", exact=True), [])
+        self.assertIn(book, find(items, "orderbo"))
+        self.assertEqual(find(items, "./actions/OrderBook", exact=True), [])
+
+    def test_typescript_duplicates_must_be_disambiguated_by_entry(self):
+        find = LOOKUP["select_types"]
+        for name in ("MarketEvent", "BuilderApiKeyCreds"):
+            with self.assertRaisesRegex(SystemExit, "2 exact matches"):
+                LOOKUP["require_single"](find(self.ts_types, name, exact=True))
+        event, = find(self.ts_types, "./MarketEvent", exact=True)
+        update, = find(self.ts_types, "@polymarket/client/actions#MarketEvent", exact=True)
+        self.assertEqual(event["blood"][0]["name"], "polymarket.EventSummary")
+        self.assertEqual(update["blood"][0]["name"], "polymarket.MarketEvent")
+        node, = find(self.ts_types, "./node/BuilderApiKeyCreds", exact=True)
+        self.assertEqual(node["operations"], ["./node/builderApiKey"])
+        multi, = find(self.ts_types, "ExecuteCollateralReturnPlanRequest", exact=True)
+        self.assertEqual(len(multi["exports"]), 2)
+        self.assertTrue(all(e["deprecated"] for e in multi["exports"]))
+
+    def test_typescript_annotations_and_boundaries_are_queryable(self):
+        def match(term):
+            row, = LOOKUP["select_types"](self.ts_types, term, exact=True)
+            return row
+        self.assertTrue(match("PerpsStatistic")["exports"][0]["experimental"])
+        self.assertFalse(match("OrderBook")["exports"][0]["experimental"])
+        self.assertEqual(match("RfqStatus")["exports"][0]["kind"], "enum")
+        self.assertEqual(match("RfqStatus")["blood"][0]["name"], "polymarket.RfqState")
+        self.assertEqual(match("PrivateKeySignerOptions")["form"], "host")
+        self.assertEqual(match("ClientDecorator")["form"], "language")
+
+    def test_typescript_ledger_rejects_missing_overlapping_and_stale_links(self):
+        convert = LOOKUP["typescript_types"]
+        records = {r["name"]: r for r in LOOKUP["table"]("type-map.csv")}
+        event = records["./MarketEvent"]
+        with self.assertRaisesRegex(SystemExit, "Missing TypeScript mappings"):
+            list(convert(self.rows, []))
+        with self.assertRaisesRegex(SystemExit, "overlapping"):
+            list(convert(self.rows, [event, dict(event, name="MarketEvent")]))
+        with self.assertRaisesRegex(SystemExit, "operation"):
+            list(convert(self.rows, [dict(event, operations="unknown/method")]))
+        with self.assertRaisesRegex(SystemExit, "Missing migration target"):
+            list(convert(self.rows, [dict(event, blood="")]))
+        with self.assertRaisesRegex(SystemExit, "wire table"):
+            list(convert(self.rows, [dict(records["OrderSide"], blood="AssetId")]))
 
     def test_python_package_exports_are_distinct_from_method_names(self):
         items = list(LOOKUP["python_exports"]())

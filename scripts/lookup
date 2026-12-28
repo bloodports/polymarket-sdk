@@ -468,6 +468,77 @@ def describe_value(row):
         print("  " + row["note"])
 
 
+def typescript_types(rows, records=None):
+    """Resolve each public type occurrence once, keeping tags local to an entry point."""
+    index, _, _ = symbols()
+    operations = {row["id"]: row["blood"] for row in rows}
+    families = {r["typescript"]: r["blood"] for r in table("values.csv")}
+    types = json.loads((ROOT / "docs/typescript-types.json").read_text())
+    exports = defaultdict(dict)
+    for entry, groups in types.items():
+        annotations = {tag: set(groups.get(tag, "").split()) for tag in ("experimental", "deprecated")}
+        for kind in ("type", "interface", "class", "enum"):
+            for name in groups.get(kind, "").split():
+                key = entry + "/" + name
+                if key in exports[name]:
+                    raise SystemExit(f"Duplicate TypeScript export {key}")
+                exports[name][key] = {
+                    "path": key, "import": "@polymarket/client" + entry[1:] + "#" + name, "kind": kind,
+                    **{tag: name in members for tag, members in annotations.items()},
+                }
+    forms = {"type", "variant", "alias", "method", "member", "error", "provider", "language", "host"}
+    seen = set()
+    for rec in table("type-map.csv") if records is None else records:
+        key = rec["name"]
+        name = key.rsplit("/", 1)[-1]
+        paths = {k: v for k, v in exports[name].items() if key == name or key == k}
+        if not paths or seen.intersection(paths) or rec["form"] not in forms:
+            raise SystemExit(f"Unknown, overlapping or invalid TypeScript mapping {key}")
+        seen.update(paths)
+        links = rec["operations"].split()
+        if len(set(links)) != len(links) or not set(links) <= operations.keys():
+            raise SystemExit(f"Unknown or duplicate operation for TypeScript type {key}")
+        targets = [declaration(index, "polymarket." + t) for t in rec["blood"].split()]
+        if not targets:
+            for op in links:
+                for target in operations[op]:
+                    if target not in targets:
+                        targets.append(target)
+        if not targets or (rec["form"] == "method" and not links):
+            raise SystemExit(f"Missing migration target for TypeScript type {key}")
+        if any(item["kind"] == "enum" for item in paths.values()):
+            if families.get(name) not in rec["blood"].split():
+                raise SystemExit(f"TypeScript enum and wire table disagree on {key}")
+        yield {"name": key, "typescript": name, "exports": list(paths.values()), "form": rec["form"],
+               "blood": targets, "operations": links, "note": rec["note"]}
+    missing = {path for group in exports.values() for path in group} - seen
+    if missing:
+        raise SystemExit(f"Missing TypeScript mappings for {sorted(missing)}")
+
+
+def select_types(items, term, exact=False):
+    if not term:
+        return items
+    matches = [r for r in items if r["typescript"] == term
+               or any(term in (e["path"], e["import"]) for e in r["exports"])]
+    if matches or exact:
+        return matches
+    return [r for r in items if term.casefold() in r["typescript"].casefold()]
+
+
+def describe_type(row):
+    print(row["name"], row["form"])
+    for item in row["exports"]:
+        tags = [key for key in ("experimental", "deprecated") if item[key]]
+        print(" ", item["import"], item["kind"], *tags)
+    for target in row["blood"]:
+        print(f'  {target["signature"]}  {target["file"]}:{target["line"]}')
+    if row["operations"]:
+        print("  Operations", *row["operations"])
+    if row["note"]:
+        print("  " + row["note"])
+
+
 def python_exports():
     index, _, _ = symbols()
     records = table("python-exports.csv")
@@ -614,6 +685,7 @@ def main():
     parser.add_argument("--upstreams", nargs=2, type=Path, metavar=("TS", "PY"),
                         help="with --check, verify paginators against pinned client return types")
     parser.add_argument("--exact", action="store_true", help="disable substring fallback")
+    parser.add_argument("--ts-type", action="store_true", help="find TypeScript types by name or qualified entry point")
     parser.add_argument("--python-export", action="store_true", help="find Python root types, helpers, exceptions and migration notes")
     parser.add_argument("--context", action="store_true", help="one exact operation as JSON with its direct types, provider layers and commands")
     parser.add_argument("--one", action="store_true", help="require exactly one exact match or exit without output")
@@ -627,6 +699,8 @@ def main():
     output.add_argument("--json", action="store_true", help="machine-readable array with all matching records")
     output.add_argument("--check", action="store_true", help="resolve the complete catalog and its source locations")
     args = parser.parse_args()
+    if args.ts_type and (args.python_export or args.symbol or args.context or args.values or args.group or args.paginators or args.needs):
+        parser.error("--ts-type takes a TypeScript name and optional --one, --exact or --json")
     if args.python_export and (args.symbol or args.context or args.values or args.group or args.paginators or args.needs):
         parser.error("--python-export takes a Python name and optional --one, --exact or --json")
     if args.context:
@@ -672,7 +746,21 @@ def main():
                 describe_value(row)
         return
     rows = list(catalog())
+    if args.ts_type and not args.check:
+        matches = select_types(list(typescript_types(rows)), args.name, args.exact)
+        if args.one:
+            require_single(matches)
+        if args.json:
+            print(json.dumps(matches, indent=2))
+        elif not matches:
+            parser.error("no matching TypeScript type")
+        else:
+            for row in matches:
+                describe_type(row)
+        return
     if args.check:
+        types = list(typescript_types(rows))
+        print(f'{sum(len(t["exports"]) for t in types)} TypeScript exports with {len(types)} migration records')
         exports = list(python_exports())
         if args.upstreams:
             compare_python_exports(exports, args.upstreams[1])
