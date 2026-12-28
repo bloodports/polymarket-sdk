@@ -396,4 +396,11 @@ node scripts/price_socket.mjs "$ts" > build/ts-price_socket.txt
 blood --frozen run discover.price_socket.main > build/blood-price_socket.txt
 diff -u fixtures/price_socket-ts.txt build/ts-price_socket.txt
 diff -u build/py-price_socket.txt build/blood-price_socket.txt
+
+(cd "$ts" && node_modules/.bin/tsup packages/client/src/websockets/perps/subscription.ts --format esm --out-dir .compare/perps_stream --no-dts)
+node scripts/perps_stream.mjs "$ts" > build/ts-perps_stream.txt
+"$py/.venv/bin/python" scripts/perps_stream.py > build/py-perps_stream.txt
+blood --frozen run discover.perps_stream.main > build/blood-perps_stream.txt
+diff -u build/ts-perps_stream.txt build/py-perps_stream.txt
+diff -u build/ts-perps_stream.txt build/blood-perps_stream.txt
 scripts/evidence --record

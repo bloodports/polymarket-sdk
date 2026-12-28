@@ -1,0 +1,131 @@
+[
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "steps": [
+      "book:7"
+    ],
+    "expected": "[{\"id\":1,\"req\":\"sub\",\"chs\":[\"book::7\"]}]"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "steps": [
+      "trades:7",
+      "candles:7",
+      "-0"
+    ],
+    "expected": "[{\"id\":1,\"req\":\"sub\",\"chs\":[\"trades::7\"]},{\"id\":2,\"req\":\"sub\",\"chs\":[\"klines::7::1m\"]},{\"id\":3,\"req\":\"unsub\",\"chs\":[\"trades::7\"]}]"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "steps": [
+      "bbo:77",
+      "book:77",
+      "-1"
+    ],
+    "expected": "[{\"id\":1,\"req\":\"sub\",\"chs\":[\"bbo::77\"]},{\"id\":2,\"req\":\"sub\",\"chs\":[\"book::77\"]},{\"id\":3,\"req\":\"unsub\",\"chs\":[\"book::77\"]}]"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "steps": [
+      "book:42",
+      "book:42",
+      "-0"
+    ],
+    "expected": "[{\"id\":1,\"req\":\"sub\",\"chs\":[\"book::42\"]}]"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "steps": [
+      "book:42",
+      "book:42",
+      "trades:4",
+      "-0",
+      "-1"
+    ],
+    "expected": "[{\"id\":1,\"req\":\"sub\",\"chs\":[\"book::42\"]},{\"id\":2,\"req\":\"sub\",\"chs\":[\"trades::4\"]},{\"id\":3,\"req\":\"unsub\",\"chs\":[\"book::42\"]}]"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "steps": [
+      "tickers:1",
+      "tickers",
+      "-1"
+    ],
+    "expected": "[{\"id\":1,\"req\":\"sub\",\"chs\":[\"tickers::1\"]},{\"id\":2,\"req\":\"sub\",\"chs\":[\"tickers::all\"]},{\"id\":3,\"req\":\"unsub\",\"chs\":[\"tickers::1\"]},{\"id\":4,\"req\":\"sub\",\"chs\":[\"tickers::1\"]},{\"id\":5,\"req\":\"unsub\",\"chs\":[\"tickers::all\"]}]"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "steps": [
+      "tickers",
+      "tickers:7",
+      "-0"
+    ],
+    "expected": "[{\"id\":1,\"req\":\"sub\",\"chs\":[\"tickers::all\"]},{\"id\":2,\"req\":\"sub\",\"chs\":[\"tickers::7\"]},{\"id\":3,\"req\":\"unsub\",\"chs\":[\"tickers::all\"]}]"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "steps": [
+      "statistics:5",
+      "statistics",
+      "-1"
+    ],
+    "expected": "[{\"id\":1,\"req\":\"sub\",\"chs\":[\"statistics::5\"]},{\"id\":2,\"req\":\"sub\",\"chs\":[\"statistics::all\"]},{\"id\":3,\"req\":\"unsub\",\"chs\":[\"statistics::5\"]},{\"id\":4,\"req\":\"sub\",\"chs\":[\"statistics::5\"]},{\"id\":5,\"req\":\"unsub\",\"chs\":[\"statistics::all\"]}]"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "steps": [
+      "statistics",
+      "statistics:3",
+      "-0"
+    ],
+    "expected": "[{\"id\":1,\"req\":\"sub\",\"chs\":[\"statistics::all\"]},{\"id\":2,\"req\":\"sub\",\"chs\":[\"statistics::3\"]},{\"id\":3,\"req\":\"unsub\",\"chs\":[\"statistics::all\"]}]"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "steps": [
+      "statistics:1",
+      "statistics:2",
+      "statistics",
+      "-2"
+    ],
+    "expected": "[{\"id\":1,\"req\":\"sub\",\"chs\":[\"statistics::1\"]},{\"id\":2,\"req\":\"sub\",\"chs\":[\"statistics::2\"]},{\"id\":3,\"req\":\"sub\",\"chs\":[\"statistics::all\"]},{\"id\":4,\"req\":\"unsub\",\"chs\":[\"statistics::1\",\"statistics::2\"]},{\"id\":5,\"req\":\"sub\",\"chs\":[\"statistics::1\",\"statistics::2\"]},{\"id\":6,\"req\":\"unsub\",\"chs\":[\"statistics::all\"]}]"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "steps": [
+      "tickers:1",
+      "tickers:2",
+      "tickers",
+      "-2"
+    ],
+    "expected": "[{\"id\":1,\"req\":\"sub\",\"chs\":[\"tickers::1\"]},{\"id\":2,\"req\":\"sub\",\"chs\":[\"tickers::2\"]},{\"id\":3,\"req\":\"sub\",\"chs\":[\"tickers::all\"]},{\"id\":4,\"req\":\"unsub\",\"chs\":[\"tickers::1\",\"tickers::2\"]},{\"id\":5,\"req\":\"sub\",\"chs\":[\"tickers::1\",\"tickers::2\"]},{\"id\":6,\"req\":\"unsub\",\"chs\":[\"tickers::all\"]}]"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "steps": [
+      "trades:8",
+      "bbo:8",
+      "book:8",
+      "candles:8",
+      "tickers",
+      "statistics",
+      "-1",
+      "-4",
+      "-2",
+      "-0"
+    ],
+    "expected": "[{\"id\":1,\"req\":\"sub\",\"chs\":[\"trades::8\"]},{\"id\":2,\"req\":\"sub\",\"chs\":[\"bbo::8\"]},{\"id\":3,\"req\":\"sub\",\"chs\":[\"book::8\"]},{\"id\":4,\"req\":\"sub\",\"chs\":[\"klines::8::1m\"]},{\"id\":5,\"req\":\"sub\",\"chs\":[\"tickers::all\"]},{\"id\":6,\"req\":\"sub\",\"chs\":[\"statistics::all\"]},{\"id\":7,\"req\":\"unsub\",\"chs\":[\"bbo::8\"]},{\"id\":8,\"req\":\"unsub\",\"chs\":[\"tickers::all\"]},{\"id\":9,\"req\":\"unsub\",\"chs\":[\"book::8\"]},{\"id\":10,\"req\":\"unsub\",\"chs\":[\"trades::8\"]}]"
+  }
+]
