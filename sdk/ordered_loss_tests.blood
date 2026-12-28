@@ -81,3 +81,24 @@ test "ordered losses preserve valid sibling order and match sequential book reco
     assert book.apply_batch(batch)? == .Resolved
     assert book.apply_batch(decoder.decode("null")?)? == .Resolved
 }
+
+test "one-book ingestion cannot retain depth after a broken frame or refresh on a heartbeat" {
+    let decoder = MarketDecoder.new()
+    let book = local_book()?
+    assert book.ingest(OPENING, mut decoder)? == BookFrame { state: .Tracking, decoded: 1, dropped: 0 }
+    assert book.ingest("PONG", mut decoder)? == BookFrame { state: .Tracking, decoded: 0, dropped: 0 }
+    assert book.timestamp_ms() == .Some(100) && !book.fresh(102, 1)
+    assert (try book.ingest("{", mut decoder)) == .Err(.Schema("JSON"))
+    assert book.state() == .Gap && book.best_bid().is_none()
+    let recovering = "[$INCOMPLETE_CHANGE,$OPENING]"
+    assert book.ingest(recovering, mut decoder)? == BookFrame { state: .Tracking, decoded: 1, dropped: 1 }
+    assert book.fresh(101, 1)
+    assert book.ingest("[$OPENING,$INCOMPLETE_CHANGE]", mut decoder)?.state == .Gap
+    let big = " "
+    for _ in 0..4096 { big.push("                ") }
+    assert book.ingest("$big$OPENING", mut decoder)?.state == .Tracking
+    assert book.apply(feed_event(r#""event_type":"market_resolved","id":"3""#, 200)?)? == .Resolved
+    assert (try book.ingest("[", mut decoder)) is .Err(.Schema(_))
+    assert book.state() == .Resolved
+    assert book.ingest(OPENING, mut decoder)?.state == .Resolved
+}

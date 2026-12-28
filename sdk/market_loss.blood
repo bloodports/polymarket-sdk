@@ -39,3 +39,27 @@ pub fn LiveBook.apply_batch(mut book: LiveBook, batch: MarketBatch) -> BookState
     }
     book.state
 }
+
+/// A decoded event can be stale or belong to another asset. Check state and
+/// freshness separately. PONG does not change timestamps or sequence.
+@derive(Copy, Eq, Show)
+pub struct BookFrame { pub state: BookState, pub decoded: u64, pub dropped: u64 }
+
+/// Update one book from a complete public CLOB text frame. Reject broken
+/// JSON after clearing live depth. A disconnect still requires reset().
+pub fn LiveBook.ingest(mut book: LiveBook, raw: str, mut decoder: MarketDecoder) -> BookFrame fails { Error } {
+    if raw == "PONG" { return BookFrame { state: book.state, decoded: 0, dropped: 0 } }
+    errdefer {
+        if book.state != .Resolved { invalidate(mut book, .Gap) }
+    }
+    // A one-off large message must not set the steady-state buffer size.
+    if raw.len() > 65536 {
+        let batch = parse_market_batch(raw)?
+        return summarize_frame(mut book, batch)?
+    }
+    decode_rows(mut decoder.doc, raw, mut decoder.scratch, true)?
+    summarize_frame(mut book, decoder.scratch)?
+}
+priv fn summarize_frame(mut book: LiveBook, batch: MarketBatch) -> BookFrame fails { Error } {
+    BookFrame { state: book.apply_batch(batch)?, decoded: batch.events.len(), dropped: batch.dropped }
+}
