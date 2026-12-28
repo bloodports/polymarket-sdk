@@ -30,7 +30,9 @@ pub struct PerpsSession {
     priv chain_id: u64, priv auth: PerpsCredentials, priv options: PerpsSessionOptions,
     priv builder: Option<PerpsBuilderTerms> = .None,
     priv socket: Option<u64> = .None, priv ended: bool = false,
-    priv builder_request: Option<u64> = .None, priv counter: u64 = 0, priv ping: u64 = 0, priv received: u64 = 0,
+    priv pod: Option<str> = .None,
+    priv builder_request: Option<u64> = .None, priv builder_sent: u64 = 0,
+    priv counter: u64 = 0, priv ping: u64 = 0, priv received: u64 = 0,
     priv queue: Vec<PerpsEvent> = [], priv sequences: Vec<ChannelSequence> = [],
     priv dropped: u64 = 0, priv malformed: u64 = 0,
 }
@@ -45,6 +47,9 @@ pub fn PerpsSession.new(chain_id: u64, credentials: PerpsCredentials, options: P
     }
     PerpsSession { chain_id, auth: credentials.clone(), options: options.clone(), builder }
 }
+/// Optional gateway correlation metadata. It changes independently of the
+/// account identity and must never be used to address a subsequent connection.
+pub fn PerpsSession.gateway_pod(s: PerpsSession) -> Option<str> { s.pod.clone() }
 pub fn PerpsSession.credentials(s: PerpsSession) -> PerpsCredentials { s.auth.clone() }
 pub fn PerpsSession.builder_attribution(s: PerpsSession) -> Option<PerpsBuilderTerms> { s.builder.clone() }
 /// Invalid unsolicited messages are counted separately from queue evictions.
@@ -55,6 +60,7 @@ pub fn PerpsSession.closed(s: PerpsSession) -> bool { s.ended }
 priv fn disconnect_perps(mut s: PerpsSession) needs { SessionSocket } {
     if s.socket is .Some(id) { SessionSocket.close(id) }
     s.socket = .None
+    s.pod = .None
     s.builder_request = .None
     s.sequences = []
 }
@@ -97,12 +103,20 @@ priv fn observe_perps(mut s: PerpsSession, event: PerpsEvent, predicate: PerpsEv
     }
     deliver_private(mut s, event, predicate, mut matched)?
 }
-priv fn perps_receive(mut s: PerpsSession, start: u64, timeout_ms: u64) -> Option<str> needs { SessionSocket, std.sys.Clock } fails { Error } {
+priv fn expire_receipts(mut s: PerpsSession) needs { std.sys.Clock } fails { Error } {
+    if s.builder_request.is_some() && remaining_ms(s.builder_sent, 30000) == 0 {
+        s.builder_request = .None
+        queue_event(mut s, .BuilderFillsUnavailable)?
+    }
+}
+priv fn perps_receive(mut s: PerpsSession, start: u64, timeout_ms: u64, wake_on_notice: bool = false) -> Option<str> needs { SessionSocket, std.sys.Clock } fails { Error } {
     let id = perps_id(s)?
     errdefer disconnect_perps(mut s)
     let left = remaining_ms(start, timeout_ms)
     loop {
-        if left == 0 { return .None }
+        if std.tasks.scope_cancelled() { fail .Cancelled }
+        expire_receipts(mut s)?
+        if left == 0 || (wake_on_notice && !s.queue.is_empty()) { return .None }
         let now = std.sys.Clock.now()
         if now < s.received || now - s.received > 65000000000 { fail .Transport("stale perps socket") }
         if now < s.ping || now - s.ping >= 25000000000 {
@@ -110,8 +124,14 @@ priv fn perps_receive(mut s: PerpsSession, start: u64, timeout_ms: u64) -> Optio
             s.ping = now
         }
         let wait = std.num.min(left, 25000 - (now - s.ping) / 1000000)
+        wait = std.num.min(wait, 65001 - (now - s.received) / 1000000)
+        if s.builder_request.is_some() {
+            wait = std.num.min(wait, remaining_ms(s.builder_sent, 30000))
+            if wait == 0 { continue }
+        }
         if SessionSocket.receive(id, wait)? is .Some(raw) {
             s.received = std.sys.Clock.now()
+            expire_receipts(mut s)?
             return .Some(raw.clone())
         }
         left = std.num.min(left - wait, remaining_ms(start, timeout_ms))
@@ -208,7 +228,13 @@ priv fn open_private_socket(mut s: PerpsSession, resync: bool) needs { SessionSo
     let a = next_request(mut s)?
     let creds = "{\"proxy\":\"${s.auth.proxy.text()}\",\"secret\":${std.json.encode<str>(s.auth.secret.expose())}}"
     let auth = "{\"id\":$a,\"op\":{\"args\":$creds,\"type\":\"auth\"},\"req\":\"post\"}"
-    perps_ok(perps_exchange(mut s, a, std.Redacted.new(move auth))?)?
+    let greeting = perps_exchange(mut s, a, std.Redacted.new(move auth))?
+    perps_ok(greeting)?
+    let doc = document(greeting)?
+    let ack = doc.root().at(0) ?? doc.root()
+    if ack.get("pod") is .Some(v) {
+        if v.as_str() is .Some(pod) { s.pod = .Some(pod.clone()) }
+    }
     let b = next_request(mut s)?
     let channels = r#"["balances","portfolio","orders","fills","funding","deposits","withdrawals","notifications","tpsl"]"#
     let sub = "{\"id\":$b,\"req\":\"sub\",\"chs\":$channels}"
@@ -218,6 +244,7 @@ priv fn open_private_socket(mut s: PerpsSession, resync: bool) needs { SessionSo
         let msg = "{\"id\":$c,\"req\":\"sub\",\"chs\":[\"builderFills\"]}"
         // The extra channel is optional. Its ack is independent of readiness.
         s.builder_request = .Some(c)
+        s.builder_sent = std.sys.Clock.now()
         SessionSocket.send(id, std.Redacted.new(move msg)) catch {
             Error.Transport(_) => {
                 s.builder_request = .None
@@ -243,7 +270,10 @@ pub fn connect_perps(chain_id: u64, credentials: PerpsCredentials, options: Perp
 priv fn next_private_event(mut s: PerpsSession, timeout_ms: u64) -> Option<PerpsEvent> needs { SessionSocket, std.sys.Clock } fails { Error } {
     let start = std.sys.Clock.now()
     while s.queue.is_empty() {
-        let .Some(raw) = perps_receive(mut s, start, timeout_ms)? else { return .None }
+        let .Some(raw) = perps_receive(mut s, start, timeout_ms, true)? else {
+            if s.queue.is_empty() { return .None }
+            break
+        }
         let ignored: Option<PerpsEvent> = .None
         let _ = perps_frame(mut s, raw, 0, { _ => false }, mut ignored)?
     }

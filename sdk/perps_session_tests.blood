@@ -144,3 +144,44 @@ test "perps session preserves a command array and ignores stale responses inside
         assert SocketStats.closes() == 0 && s.malformed_messages() == 0
     }
 }
+
+test "optional builder receipts time out independently of core session readiness" {
+    let welcome = r#"{"id":1,"data":{"status":"ok","pod":"gateway-ws-2"}}"#
+    let late = r#"{"id":3,"data":[{"status":"err","error":"not_enabled"}]}"#
+    let frames: Vec<str> = [welcome, SUB_OK.clone(), "timeout", late, event_frame("balances", 1, FAKE_BALANCE)]
+    let sent: Vec<str> = [AUTH_SENT.clone(), SUB_SENT.clone(), "builderFills", r#""type":"ping""#]
+    provide { PerpsScript(frames, sent), PerpsAccountStub, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.Tasks.Deterministic } {
+        let s = connect_perps(137, synthetic_perps()?, builder_fills: true)?
+        assert s.gateway_pod() == .Some("gateway-ws-2")
+        std.sys.Clock.TestControl.advance(std.time.millis(29999))
+        assert s.next(1)?.is_none()
+        assert SocketStats.sends() == 4 && SocketStats.closes() == 0
+        std.sys.Clock.TestControl.advance(std.time.millis(1))
+        assert s.next(0)? is .Some(.BuilderFillsUnavailable)
+        assert s.next(100)? is .Some(.Update(_, .Balance(_)))
+        assert s.next(1)?.is_none()
+        s.close()
+        assert s.gateway_pod().is_none()
+    }
+}
+
+test "receipt acceptance suppresses timeout and reconnect changes the gateway pod" {
+    let frames: Vec<str> = [
+        AUTH_OK.clone(), SUB_OK.clone(), r#"{"id":3,"data":[{"status":"ok"}]}"#, event_frame("balances", 1, FAKE_BALANCE),
+        "eof", r#"{"id":4,"data":[{"status":"ok","pod":"other"}]}"#, r#"{"id":5,"data":[{"status":"ok"}]}"#,
+        r#"{"id":6,"data":[{"status":"ok"}]}"#, event_frame("balances", 25, FAKE_BALANCE),
+    ]
+    let sent: Vec<str> = [AUTH_SENT.clone(), SUB_SENT.clone(), "builderFills", AUTH_SENT.clone(), SUB_SENT.clone(), "builderFills"]
+    provide { PerpsScript(frames, sent), PerpsAccountStub, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.Tasks.Deterministic } {
+        let s = connect_perps(137, synthetic_perps()?, builder_fills: true)?
+        defer s.close()
+        assert s.gateway_pod().is_none()
+        assert s.next()? is .Some(.Update(_, .Balance(_)))
+        assert s.next()? is .Some(.Reconnect)
+        assert s.gateway_pod() == .Some("other")
+        assert s.next()? is .Some(.Update(_, .Balance(_)))
+        std.sys.Clock.TestControl.advance(std.time.seconds(31))
+        assert s.next(0)?.is_none()
+        assert SocketStats.sends() == 6
+    }
+}
