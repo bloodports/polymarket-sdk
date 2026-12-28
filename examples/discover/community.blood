@@ -25,11 +25,22 @@ pub enum Sample {
     ComboActivity(polymarket.ComboActivity), ComboPosition(polymarket.ComboPosition),
 }
 
+pub fn combo_user() -> polymarket.ComboUser fails { polymarket.Error } {
+    let owner = polymarket.Address.parse("0x0000000000000000000000000000000000000001")?
+    let combo = polymarket.ComboId.parse("0x03001122334455667788990011223344556677889900112233445566778899")?
+    polymarket.ComboUser { user: owner, conditions: [combo] }
+}
+
+pub fn combo_positions() -> polymarket.Page<polymarket.ComboPosition> needs { polymarket.Http } fails { polymarket.Error } {
+    polymarket.combo_positions(
+        combo_user()?, statuses: [.Open, .Partial], sort: .Some(.Updated), direction: .Some(.Descending),
+        updated_after_s: .Some(40), updated_before_s: .Some(60),
+    )?
+}
+
 priv fn call(op: str, style: str) -> Sample needs { polymarket.Http } fails { polymarket.Error } {
     let key = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     let owner = polymarket.Address.parse("0x0000000000000000000000000000000000000001")?
-    let combo = polymarket.ComboId.parse("0x03001122334455667788990011223344556677889900112233445566778899")?
-    let user = polymarket.ComboUser { user: owner.clone(), conditions: [combo] }
     match op {
         "listComments" => {
             if style == "keyset" {
@@ -62,15 +73,12 @@ priv fn call(op: str, style: str) -> Sample needs { polymarket.Http } fails { po
             .ComboMarket(page.items[0].clone())
         },
         "listComboActivity" => {
-            let page = polymarket.combo_activity(user)?
+            let page = polymarket.combo_activity(combo_user()?)?
             if page.next.is_some() { fail .Schema("combo activity cursor") }
             .ComboActivity(page.items[0].clone())
         },
         "listComboPositions" => {
-            let page = polymarket.combo_positions(
-                user, statuses: [.Open, .Partial], sort: .Some(.Updated), direction: .Some(.Descending),
-                updated_after_s: .Some(40), updated_before_s: .Some(60),
-            )?
+            let page = combo_positions()?
             if page.next.is_some() { fail .Schema("combo positions cursor") }
             .ComboPosition(page.items[0].clone())
         },

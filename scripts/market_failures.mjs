@@ -5,6 +5,9 @@ import { resolve } from "node:path"
 
 const { createPublicClient } = await import(resolve(process.argv[2], ".compare/client_auth/clients.js"))
 const cases = JSON.parse(readFileSync("fixtures/data.json"))
+for (const row of JSON.parse(readFileSync("fixtures/community.json"))) {
+  if (row.api === "data") cases.push({ ...row, paging: true })
+}
 for (const row of JSON.parse(readFileSync("fixtures/wire.json"))) {
   const request = { tokenId: "7" }
   if (["fetchPrice", "fetchPrices"].includes(row.operation)) request.side = "BUY"

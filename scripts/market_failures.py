@@ -12,6 +12,9 @@ from polymarket.errors import InsufficientLiquidityError, RequestRejectedError, 
 from polymarket.models.clob import PriceRequest
 
 CASES = json.loads(Path("fixtures/data.json").read_text())
+for item in json.loads(Path("fixtures/community.json").read_text()):
+    if item["api"] == "data":
+        CASES.append({**item, "paging": True})
 for item in json.loads(Path("fixtures/wire.json").read_text()):
     op = item["operation"]
     params = {"token_id": "7"} if item["body"] is None else {"token_ids": ["7"]}
