@@ -58,6 +58,7 @@ A raw market validates the ID, condition ID, labels, prices, token IDs and posit
 
 - `Search.pages(text)?` keeps results grouped by page. `Search.limit` applies to each category in each request. `pages.collect(.Some(3))?` returns up to three `Results` objects. Each has separate event, profile and tag lists. An empty category, or even an entirely empty page with `has_more`, does not end the search.
 - `user_comment_pages(user, q, order, ascending)?` counts replies and top-level comments toward the page size. `CommentQuery.pages(parent)?` counts only top-level comments for offset pagination. Both expose the same `CommentPages` traversal and collect individual comments.
+- `CommentQuery.holders_only` and `positions` accept `.Some(true)`, `.Some(false)` or `.None` for omission. When an offset query is required, the Python cursor distinguishes an explicit false from an omitted filter. When both flags are off and the sort is eligible, the keyset endpoint omits both. Code using the earlier boolean fields can wrap its values in `.Some(...)`.
 - Search stops after page 100 and offset comments stop when the next offset would exceed 200. If a final accessible page still reports `has_more`, the SDK returns that page with `limit_reached` and no usable continuation. The next call yields `.None`. A collection reports `.DepthLimit`. A narrower search can help. The comments-by-address endpoint has no date range filter to go deeper. This follows the TypeScript cap for search even when the pinned Python client would request another page.
 
 Read [collection semantics](market-data.md#collect-a-bounded-sample) before choosing an item cap. Collecting an exact boundary can trigger one more request.
@@ -90,7 +91,7 @@ Each number is a one-based row in its fixture. **G** is [gamma.json](../fixtures
 | `fetchPublicProfile` | G 16 | — | 31–32, 37–38 | Typed address and all public profile fields. A 404 returns None, a 403 retains the HTTP error and a successful null body is a schema failure. |
 | `listMarketClarifications` | G 17 | 33–34 | 33–34 | Repeated market, event and question filters, transaction hash, order and resumption. Status and visibility are TypeScript-only. |
 | `search` | G 18 | 35–38 | 35–36 | Page numbers start at one. Exercise every filter and resume. Stop after page 100 while exposing has_more and limit_reached. |
-| `listComments` | C 1–2 | 39–42 | 106–107, 114–118 | Keyset ordering and both offset triggers. Count root messages only. Resume prior offsets, retain filters and report the offset cap. |
+| `listComments` | C 1–2 | 39–42, 46–49 | 106–107, 114–118 | Keyset ordering and both offset triggers. Count root messages only. Resume prior offsets, retain filters and report the offset cap. |
 | `listCommentsByUserAddress` | C 3 | 43 | 110–111, 127 | A user page counts replies too. Compare creation order, ascending flag, offset string and second page. |
 | `fetchCommentsById` | C 4 | 44 | 108–109, 119–126 | Preserve opaque keys, thread replies, nested profiles, position sizes, reaction labels and media. Both settings of get_positions. |
 | `listComboMarkets` | C 6 | 45 | 112–113, 128–139 | Use the RFQ origin. Join multiple exclusions, escape continuation tokens, enforce binary lengths and require pending. A null cursor ends the walk. |

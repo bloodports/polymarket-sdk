@@ -94,7 +94,10 @@ pub enum Parent { Event(u64), Series(u64), EventKey(str), SeriesKey(str) }
 pub enum CommentCursor { Key(str), Offset(u64) }
 pub struct CommentQuery {
     pub ascending: Option<bool> = .None, pub order: Option<str> = .None,
-    pub holders_only: bool = false, pub positions: bool = false, pub limit: PageSize = 20,
+    /// Offset listings preserve the difference between absent and explicit
+    /// false flags in both the HTTP query and Python cursor fingerprint.
+    pub holders_only: Option<bool> = .None, pub positions: Option<bool> = .None,
+    pub limit: PageSize = 20,
     pub cursor: Option<CommentCursor> = .None,
 }
 pub struct CommentPage {
@@ -138,7 +141,7 @@ priv fn comment_parent(parent: Parent) -> (str, str) fails { Error } {
     }
 }
 priv fn comment_order(q: CommentQuery, offset: bool) -> Option<(str, bool)> {
-    if offset || q.holders_only || q.positions { return .None }
+    if offset || q.holders_only == .Some(true) || q.positions == .Some(true) { return .None }
     let .Some(order) = q.order else { return .Some(("createdAt", false)) }
     if order != "id" && order != "createdAt" { return .None }
     .Some((order.clone(), q.ascending ?? true))
@@ -154,8 +157,8 @@ pub fn comments(parent: Parent, q: CommentQuery = CommentQuery {}) -> CommentPag
     let .Some((order, ascending)) = comment_order(q, q.cursor is .Some(.Offset(_))) else {
         let offset = comment_offset(q.cursor)?
         p.flag("ascending", q.ascending)
-        if q.positions { p.add("get_positions", "true") }
-        if q.holders_only { p.add("holders_only", "true") }
+        p.flag("get_positions", q.positions)
+        p.flag("holders_only", q.holders_only)
         p.maybe("order", q.order)
         p.add("limit", "$limit")
         p.add("offset", "$offset")

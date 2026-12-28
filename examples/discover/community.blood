@@ -37,7 +37,7 @@ priv fn call(op: str, style: str) -> Sample needs { polymarket.Http } fails { po
                 if !page.has_more || !(page.next is .Some(.Key("next"))) { fail .Schema("keyset") }
                 return .Comment(page.items[0].clone())
             }
-            let page = polymarket.comments(.Event(3), limit: 2, positions: true, holders_only: true)?
+            let page = polymarket.comments(.Event(3), limit: 2, positions: .Some(true), holders_only: .Some(true))?
             if page.has_more || page.next.is_some() { fail .Schema("root count") }
             .Comment(page.items[0].clone())
         },

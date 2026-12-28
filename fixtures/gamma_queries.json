@@ -765,5 +765,114 @@
     "paging": "keyset",
     "resume": true,
     "expected": "/v1/rfq/combo-markets?exclude=0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb%2C0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&limit=4 /v1/rfq/combo-markets?cursor=x%2By%2F%3D&exclude=0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb%2C0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&limit=4"
+  },
+  {
+    "operation": "listComments",
+    "scenario": "explicit non-holder filter",
+    "params": {
+      "parentEntityType": "Series",
+      "parentEntityId": "0003",
+      "pageSize": 2,
+      "holdersOnly": false,
+      "getPositions": true
+    },
+    "payload": "comments",
+    "first": [
+      {
+        "id": "1"
+      },
+      {
+        "id": "2",
+        "parentCommentID": "1"
+      },
+      {
+        "id": "3"
+      }
+    ],
+    "paging": "offset",
+    "resume": true,
+    "expected": "/comments?get_positions=true&holders_only=false&limit=2&offset=0&parent_entity_id=0003&parent_entity_type=Series /comments?get_positions=true&holders_only=false&limit=2&offset=2&parent_entity_id=0003&parent_entity_type=Series"
+  },
+  {
+    "operation": "listComments",
+    "scenario": "explicit positions off",
+    "params": {
+      "parentEntityType": "Series",
+      "parentEntityId": "0003",
+      "pageSize": 2,
+      "holdersOnly": true,
+      "getPositions": false
+    },
+    "payload": "comments",
+    "first": [
+      {
+        "id": "1"
+      },
+      {
+        "id": "2",
+        "parentCommentID": "1"
+      },
+      {
+        "id": "3"
+      }
+    ],
+    "paging": "offset",
+    "resume": true,
+    "expected": "/comments?get_positions=false&holders_only=true&limit=2&offset=0&parent_entity_id=0003&parent_entity_type=Series /comments?get_positions=false&holders_only=true&limit=2&offset=2&parent_entity_id=0003&parent_entity_type=Series"
+  },
+  {
+    "operation": "listComments",
+    "scenario": "custom order with flags off",
+    "params": {
+      "parentEntityType": "Series",
+      "parentEntityId": "0003",
+      "pageSize": 2,
+      "holdersOnly": false,
+      "getPositions": false,
+      "order": "reactionCount"
+    },
+    "payload": "comments",
+    "first": [
+      {
+        "id": "1"
+      },
+      {
+        "id": "2",
+        "parentCommentID": "1"
+      },
+      {
+        "id": "3"
+      }
+    ],
+    "paging": "offset",
+    "resume": true,
+    "expected": "/comments?get_positions=false&holders_only=false&limit=2&offset=0&order=reactionCount&parent_entity_id=0003&parent_entity_type=Series /comments?get_positions=false&holders_only=false&limit=2&offset=2&order=reactionCount&parent_entity_id=0003&parent_entity_type=Series"
+  },
+  {
+    "operation": "listComments",
+    "scenario": "keyset with flags off",
+    "params": {
+      "parentEntityType": "Series",
+      "parentEntityId": "0003",
+      "pageSize": 2,
+      "holdersOnly": false,
+      "getPositions": false
+    },
+    "payload": "comments",
+    "first": {
+      "comments": [
+        {
+          "id": "1"
+        },
+        {
+          "id": "2",
+          "parentCommentID": "1"
+        }
+      ],
+      "next_cursor": "next+/"
+    },
+    "paging": "keyset",
+    "resume": true,
+    "expected": "/comments/keyset?ascending=false&limit=2&order=createdAt&parent_entity_id=0003&parent_entity_type=Series /comments/keyset?after_cursor=next%2B%2F&ascending=false&limit=2&order=createdAt&parent_entity_id=0003&parent_entity_type=Series"
   }
 ]

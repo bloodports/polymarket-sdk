@@ -357,12 +357,25 @@ priv fn invoke(scenario: str) needs { discover.handoff.Checkpoints, polymarket.H
         },
         "filtered series offset" => {
             let q = polymarket.CommentQuery {
-                limit: 2, ascending: .Some(false), order: .Some("createdAt"), holders_only: true, positions: true,
+                limit: 2, ascending: .Some(false), order: .Some("createdAt"), holders_only: .Some(true), positions: .Some(true),
             }
             thread_pages(.SeriesKey("0003"), q)?
         },
         "custom comment order" => {
             thread_pages(.SeriesKey("0003"), polymarket.CommentQuery { limit: 2, order: .Some("reactionCount") })?
+        },
+        "explicit non-holder filter" => {
+            thread_pages(.SeriesKey("0003"), polymarket.CommentQuery { limit: 2, holders_only: .Some(false), positions: .Some(true) })?
+        },
+        "explicit positions off" => {
+            thread_pages(.SeriesKey("0003"), polymarket.CommentQuery { limit: 2, holders_only: .Some(true), positions: .Some(false) })?
+        },
+        "custom order with flags off" => {
+            let q = polymarket.CommentQuery { limit: 2, order: .Some("reactionCount"), holders_only: .Some(false), positions: .Some(false) }
+            thread_pages(.SeriesKey("0003"), q)?
+        },
+        "keyset with flags off" => {
+            thread_pages(.SeriesKey("0003"), polymarket.CommentQuery { limit: 2, holders_only: .Some(false), positions: .Some(false) })?
         },
         "user threads and replies" => {
             let user = polymarket.Address.parse("0x1111111111111111111111111111111111111111")?

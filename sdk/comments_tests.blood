@@ -26,17 +26,17 @@ priv layer Threads: Http {
 }
 test "comment offsets count top level comments only and expose the limit" {
     provide { Threads } {
-        let r = comments(.Series(3), positions: true, limit: 2)?
+        let r = comments(.Series(3), positions: .Some(true), limit: 2)?
         assert r.items.len() == 2 && !r.has_more && !r.limit_reached
-        let first = comments(.Event(3), holders_only: true, limit: 1, cursor: .Some(.Offset(199)))?
+        let first = comments(.Event(3), holders_only: .Some(true), limit: 1, cursor: .Some(.Offset(199)))?
         assert first.has_more && !first.limit_reached
         assert first.next is .Some(.Offset(200))
-        let last = comments(.Event(3), holders_only: true, limit: 1, cursor: first.next)?
+        let last = comments(.Event(3), holders_only: .Some(true), limit: 1, cursor: first.next)?
         assert last.has_more && last.limit_reached && last.next.is_none()
         let u = Address.parse("0x0000000000000000000000000000000000000001")?
         let by_user = user_comments(u, Offset { limit: 1, offset: 200 }, .Some("createdAt"), .Some(false))?
         assert by_user.has_more && by_user.limit_reached
-        assert (try comments(.Event(1), holders_only: true, cursor: .Some(.Key("abc")))) is .Err(.Invalid(_))
+        assert (try comments(.Event(1), holders_only: .Some(true), cursor: .Some(.Key("abc")))) is .Err(.Invalid(_))
         assert comments(.Series(1), cursor: .Some(.Offset(0)))?.items.len() == 1
     }
 }
@@ -74,7 +74,7 @@ test "comment walk preserves filters through cursor cycles and offset ceilings" 
         assert pages.next()? is .Some(a) && a.has_more
         assert pages.next()? is .Some(b) && b.has_more
         assert (try pages.next()) is .Err(.Pagination(_))
-        let offset = CommentQuery { holders_only: true, limit: 1, cursor: .Some(.Offset(199)) }
+        let offset = CommentQuery { holders_only: .Some(true), limit: 1, cursor: .Some(.Offset(199)) }
         let last = offset.pages(.Event(3))?
         assert last.next()? is .Some(first) && !first.limit_reached
         assert last.next()? is .Some(end) && end.limit_reached

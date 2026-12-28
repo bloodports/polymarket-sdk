@@ -20,7 +20,7 @@ priv layer Capped(op: str, size: u64, max_calls: u64, body: str): polymarket.Htt
 priv fn comment_pages(op: str, size: u64) -> polymarket.CommentPages fails { polymarket.Error } {
     let .Some(limit) = polymarket.PageSize.check(size) else { fail .Invalid("size") }
     if op == "listComments" {
-        return polymarket.CommentQuery { limit, holders_only: true }.pages(.Event(7))?
+        return polymarket.CommentQuery { limit, holders_only: .Some(true) }.pages(.Event(7))?
     }
     let address = polymarket.Address.parse("0x1111111111111111111111111111111111111111")?
     polymarket.user_comment_pages(address, polymarket.Offset { limit })?

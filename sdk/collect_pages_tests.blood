@@ -103,12 +103,12 @@ test "discovery collection preserves filters, server caps and resumed traversals
         assert result.end == .Complete && result.items.len() == 1
     }
     provide { Threads } {
-        let q = CommentQuery { holders_only: true, limit: 1, cursor: .Some(.Offset(199)) }
+        let q = CommentQuery { holders_only: .Some(true), limit: 1, cursor: .Some(.Offset(199)) }
         let pages = q.pages(.Event(3))?
         let result = pages.collect(.None)?
         assert result.end == .DepthLimit && result.items.len() == 4
         assert pages.next()? is .Some(p) && p.has_more
-        let single = CommentQuery { positions: true, limit: 2 }
+        let single = CommentQuery { positions: .Some(true), limit: 2 }
         let walk = single.pages(.Series(3))?
         assert walk.collect(.None)?.end == .Complete
         assert walk.next()?.is_some() && walk.collect(.None)?.items.is_empty()

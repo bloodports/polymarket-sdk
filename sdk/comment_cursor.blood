@@ -23,8 +23,8 @@ priv fn comment_scope(p: CommentPages, format: CursorFormat, legacy: bool) -> Cu
                 return CursorSource.Comments.bind(format, filters)?
             }
             comment_offset_filters(mut filters, q)
-            if q.holders_only { filters.add("holders_only", .Flag(true)) }
-            if q.positions { filters.add("get_positions", .Flag(true)) }
+            if q.holders_only is .Some(flag) { filters.add("holders_only", .Flag(flag)) }
+            if q.positions is .Some(flag) { filters.add("get_positions", .Flag(flag)) }
             CursorSource.OffsetComments.bind(format, filters)?
         },
     }

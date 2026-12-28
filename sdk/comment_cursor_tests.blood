@@ -15,7 +15,7 @@ test "comment checkpoints preserve parent, order and inclusive cursor guards" {
             assert (try q.pages(.Series(4))?.resume(saved, f)) is .Err(.Pagination(_))
             assert (try q.pages(.EventKey("04"))?.resume(saved, f)) is .Err(.Pagination(_))
             assert (try CommentQuery {}.pages(.Event(4))?.resume(saved, f)) is .Err(.Pagination(_))
-            let filtered = CommentQuery { holders_only: true }
+            let filtered = CommentQuery { holders_only: .Some(true) }
             assert (try filtered.pages(.Event(4))?.resume(saved, f)) is .Err(.Pagination(_))
         }
         let newest = CommentQuery { ascending: .Some(true) }.pages(.SeriesKey("0003"))?
@@ -31,10 +31,10 @@ test "comment checkpoints migrate earlier offset pages without switching endpoin
             let pages = CommentQuery { limit: 1 }.pages(.Series(1))?.resume(raw, f)?
             assert pages.next()? is .Some(r) && r.items.len() == 1
             assert pages.checkpoint(f)?.is_none()
-            let last = CommentQuery { limit: 1, holders_only: true, cursor: .Some(.Offset(199)) }.pages(.Event(3))?
+            let last = CommentQuery { limit: 1, holders_only: .Some(true), cursor: .Some(.Offset(199)) }.pages(.Event(3))?
             assert last.next()?.is_some()
             let .Some(saved) = last.checkpoint(f)? else { fail Error.Pagination("offset comment") }
-            let changed = CommentQuery { holders_only: true }
+            let changed = CommentQuery { holders_only: .Some(true) }
             let next = changed.pages(.Event(3))?.resume(saved, f)?
             assert next.limit_cursor(f)?.is_none()
             assert next.next()? is .Some(t) && t.limit_reached
@@ -60,7 +60,24 @@ test "comment checkpoints bind user addresses and order in Python" {
         assert restored.next()? is .Some(r) && r.items.is_empty()
         assert restored.checkpoint(.Python)?.is_none()
     }
-    let offsets = CommentQuery { positions: true, order: .Some("createdAt"), cursor: .Some(.Offset(0)) }
+    let offsets = CommentQuery { positions: .Some(true), order: .Some("createdAt"), cursor: .Some(.Offset(0)) }
     assert offsets.pages(.Series(1))?.checkpoint(.Python)?.is_some()
     assert (try offsets.pages(.SeriesKey(""))?.checkpoint(.Python)) is .Err(.Invalid(_))
+}
+
+test "comment checkpoints preserve explicit false when an offset query is used" {
+    let q = CommentQuery { positions: .Some(true), cursor: .Some(.Offset(8)) }
+    let absent = q.pages(.Event(7))?
+    q.holders_only = .Some(false)
+    let off = q.pages(.Event(7))?
+    let .Some(raw) = off.checkpoint(.Python)? else { fail Error.Pagination("offset") }
+    assert off.checkpoint()? == absent.checkpoint()?
+    assert (try absent.resume(raw, .Python)) is .Err(.Pagination(_))
+    assert off.resume(raw, .Python)?.checkpoint(.Python)? == .Some(raw)
+    q.positions = .Some(false)
+    q.cursor = .Some(.Key("raw"))
+    let plain = CommentQuery { cursor: .Some(.Key("raw")) }
+    for f in [CursorFormat.TypeScript, CursorFormat.Python] {
+        assert plain.pages(.Event(7))?.checkpoint(f)? == q.pages(.Event(7))?.checkpoint(f)?
+    }
 }
