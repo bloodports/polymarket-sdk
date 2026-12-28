@@ -5,8 +5,7 @@ namespace polymarket
 pub struct FeedDriver {
     priv feed: Feed, priv ping: u64, priv alive: u64,
     priv perps_id: u64 = 1,
-    priv rejected: Vec<PriceKey> = [],
-    priv pending: Option<PricePending> = .None, priv subscribe_due: bool = false,
+    priv prices: PriceState = PriceState {},
     priv last_request: u64, priv sequences: Vec<ChannelSequence> = [],
 }
 pub struct FeedStep {
@@ -24,7 +23,8 @@ pub fn FeedDriver.initial(mut d: FeedDriver) -> Option<std.Redacted<str>> fails 
         .User(q, keys) => .Some(q.initial(keys)?),
         .Perps(q) => .Some(std.Redacted.new(q.frame(1, true)?)),
         .Prices(group, keys) => {
-            d.pending = .Some(PricePending.auth(1))
+            if d.prices.pending.is_some() || d.prices.authorized { fail .Invalid("price driver already started") }
+            d.prices.pending = .Some(PricePending.auth(1))
             .Some(group.authenticate(keys, 1)?)
         },
     }
@@ -41,12 +41,10 @@ pub fn FeedDriver.poll(mut d: FeedDriver) -> Option<std.Redacted<str>> needs { s
         },
         .Prices(group, _) => {
             if elapsed >= 90000000000 { fail .Transport("price stream stale") }
-            if d.pending.is_some() && now - d.last_request >= 10000000000 { fail .Transport("price acknowledgement timeout") }
-            if d.subscribe_due && now - d.last_request >= 110000000 {
-                d.subscribe_due = false
-                d.pending = .Some(group.pending(2, true))
+            if d.prices.pending.is_some() && now - d.last_request >= 10000000000 { fail .Transport("price acknowledgement timeout") }
+            if now - d.last_request >= 110000000 && next_price_frame(mut d.prices, group)? is .Some(frame) {
                 d.last_request = now
-                return .Some(std.Redacted.new(group.frame(2, true)))
+                return .Some(std.Redacted.new(frame.clone()))
             }
             if since_ping < 30000000000 { return .None }
             r#"{"op":"ping"}"#
@@ -83,42 +81,6 @@ pub fn Subscription.matches(q: Subscription, event: MarketEvent) -> bool {
         },
         .Unknown { .. } => false,
     }
-}
-priv fn process_price(mut sequences: Vec<ChannelSequence>, mut rejected: Vec<PriceKey>, mut pending: Option<PricePending>, mut due: bool, group: PriceGroup, raw: str) -> FeedStep fails { Error } {
-    if pending is .Some(before) {
-        let p = before.clone()
-        if p.accept(raw)? is .Some(ack) {
-            pending = if p.complete() { .None } else { .Some(p) }
-            match ack {
-                .Authorized => { due = true },
-                .Subscribed(key) => return FeedStep { events: [.PriceSubscribed(key.clone())] },
-                .FilterRejected(item) => {
-                    rejected.push(item.key.clone())
-                    return FeedStep { events: [.PriceRejected(item.clone())], finished: rejected.len() == group.len() }
-                },
-                .Rejected(reason) => {
-                    if reason.code == "auth_unavailable" { fail .Transport("price service unavailable") }
-                    fail .RealtimeRejected(reason.clone())
-                },
-                _ => return FeedStep {},
-            }
-            return FeedStep {}
-        }
-    }
-    let .Some(event) = PriceEvent.decode(raw)? else { return FeedStep {} }
-    // Count before local filtering. The sequence belongs to the channel,
-    // including other symbols and snapshots hidden by the event selector.
-    let step = FeedStep { dropped: event.dropped ?? 0 }
-    let channel = event.channel.wire()
-    if sequence_gap(mut sequences, channel, event.sequence) is .Some(prev) {
-        step.events.push(.SequenceGap { channel: channel.clone(), previous: prev, current: event.sequence })
-    }
-    if !group.matches(event) { return step }
-    for key in rejected {
-        if key.channel == event.channel && key.symbol == std.text.lower(event.symbol) { return step }
-    }
-    step.events.push(.Price(event.clone()))
-    step
 }
 priv fn receive_frame(mut d: FeedDriver, raw: str) -> FeedStep needs { std.sys.Clock } fails { Error } {
     let now = std.sys.Clock.now()
@@ -165,7 +127,7 @@ priv fn receive_frame(mut d: FeedDriver, raw: str) -> FeedStep needs { std.sys.C
             }
         },
         .Prices(group, _) => {
-            let out = process_price(mut d.sequences, mut d.rejected, mut d.pending, mut d.subscribe_due, group, raw)?
+            let out = process_price(mut d.sequences, mut d.prices, group, raw)?
             d.alive = now
             return out
         },

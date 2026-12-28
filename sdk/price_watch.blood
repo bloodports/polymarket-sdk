@@ -1,0 +1,106 @@
+namespace polymarket
+
+// One outstanding request per price socket. Recalculate deltas from the
+// latest desired state only after that request has been acknowledged.
+priv struct PriceState {
+    pending: Option<PricePending> = .None,
+    authorized: bool = false, dirty: bool = false, rid: u64 = 1,
+    active: Vec<PriceKey> = [], rejected: Vec<PriceKey> = [],
+}
+priv fn has_price_key(keys: Vec<PriceKey>, key: PriceKey) -> bool {
+    for old in keys {
+        if old.channel == key.channel && old.symbol == key.symbol { return true }
+    }
+    false
+}
+priv fn needed_prices(keys: Vec<PriceKey>, existing: Vec<PriceKey>, denied: Vec<PriceKey>) -> Vec<PriceKey> {
+    let out: Vec<PriceKey> = []
+    for key in keys {
+        if !has_price_key(existing, key) && !has_price_key(denied, key) { out.push(key.clone()) }
+    }
+    out
+}
+
+/// Replace this socket's desired interests. Poll emits paced unsubscribe
+/// and subscribe frames. A provider or credential change needs a new socket.
+pub fn FeedDriver.replace_prices(mut d: FeedDriver, specs: Vec<PriceSubscription>) fails { Error } {
+    let .Prices(old, credentials) = d.feed.route else { fail .Invalid("expected a price connection") }
+    let next = price_groups(specs)?
+    if next.len() != 1 || next[0].provider != old.provider || !same_provider_key(next[0].api_key, old.api_key) {
+        fail .Invalid("cannot change price socket scope")
+    }
+    let blocked: Vec<PriceKey> = []
+    for key in d.prices.rejected {
+        if has_price_key(next[0].keys, key) { blocked.push(key.clone()) }
+    }
+    d.prices.rejected = blocked
+    d.prices.dirty = true
+    d.feed.route = .Prices(next[0].clone(), credentials.clone())
+}
+priv fn next_price_frame(mut state: PriceState, wanted: PriceGroup) -> Option<str> fails { Error } {
+    if !state.authorized || state.pending.is_some() || !state.dirty { return .None }
+    let remove = needed_prices(state.active, wanted.keys, [])
+    let add = needed_prices(wanted.keys, state.active, state.rejected)
+    if remove.is_empty() && add.is_empty() {
+        state.dirty = false
+        return .None
+    }
+    // Remove first, so even a full 64-key socket never exceeds capacity.
+    let subscribe = remove.is_empty()
+    let delta = PriceGroup {
+        provider: wanted.provider, api_key: .None, keys: if subscribe { add } else { remove.clone() },
+    }
+    if state.rid == 18446744073709551615 { fail .Invalid("price request id exhausted") }
+    state.rid += 1
+    state.pending = .Some(delta.pending(state.rid, subscribe))
+    if subscribe {
+        for key in delta.keys { state.active.push(key.clone()) }
+        state.dirty = false
+    } else {
+        let remaining = needed_prices(state.active, remove, [])
+        state.active = remaining
+    }
+    .Some(delta.frame(state.rid, subscribe))
+}
+priv fn process_price(mut sequences: Vec<ChannelSequence>, mut state: PriceState, group: PriceGroup, raw: str) -> FeedStep fails { Error } {
+    if state.pending is .Some(before) {
+        let p = before.clone()
+        if p.accept(raw)? is .Some(ack) {
+            state.pending = if p.complete() { .None } else { .Some(p) }
+            match ack {
+                .Authorized => {
+                    state.authorized = true
+                    state.dirty = true
+                },
+                .Subscribed(key) => return FeedStep { events: [.PriceSubscribed(key.clone())] },
+                .FilterRejected(item) => {
+                    let remaining = needed_prices(state.active, [item.key.clone()], [])
+                    state.active = remaining
+                    if !has_price_key(group.keys, item.key) { return FeedStep {} }
+                    state.rejected.push(item.key.clone())
+                    return FeedStep { events: [.PriceRejected(item.clone())], finished: state.rejected.len() == group.len() }
+                },
+                .Rejected(reason) => {
+                    if reason.code == "auth_unavailable" { fail .Transport("price service unavailable") }
+                    fail .RealtimeRejected(reason.clone())
+                },
+                _ => return FeedStep {},
+            }
+            return FeedStep {}
+        }
+    }
+    let .Some(event) = PriceEvent.decode(raw)? else { return FeedStep {} }
+    // Count before local filtering. The sequence belongs to the channel,
+    // including other symbols and snapshots hidden by the event selector.
+    let step = FeedStep { dropped: event.dropped ?? 0 }
+    let channel = event.channel.wire()
+    if sequence_gap(mut sequences, channel, event.sequence) is .Some(prev) {
+        step.events.push(.SequenceGap { channel: channel.clone(), previous: prev, current: event.sequence })
+    }
+    if !group.matches(event) { return step }
+    for key in state.rejected {
+        if key.channel == event.channel && key.symbol == std.text.lower(event.symbol) { return step }
+    }
+    step.events.push(.Price(event.clone()))
+    step
+}

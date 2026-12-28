@@ -1,0 +1,54 @@
+namespace polymarket
+
+priv fn crypto_watch(symbols: Vec<str>) -> PriceSubscription {
+    PriceSubscription { query: .Crypto(symbols.clone()), provider: .Pyth }
+}
+priv layer PriceWatch: RealtimeControl {
+    fn poll(channel: Channel, initial: bool) -> FeedChange fails { Error } {
+        if initial { return .Prices([crypto_watch(["btcusd"])]) }
+        .Prices([crypto_watch(["solusd", "ethusd"])])
+    }
+    fn dropped(channel: Channel, count: u64) {}
+}
+test "price demand changes wait for earlier acks, coalesce and leave provider scope unchanged" {
+    let h = feed_client()?.subscribe([.Prices(crypto_watch(["ethusd"])), .Sports])?
+    defer h.close()
+    provide { PriceWatch, std.sys.Clock.Test } {
+        let d = h.driver(1)?
+        let sports = h.driver(0)?
+        assert (try sports.replace_prices([crypto_watch(["btcusd"])])) is .Err(.Invalid(_))
+        assert d.refresh(true)? is .Some(none) && none.is_empty()
+        let _ = d.initial()?
+        assert (try d.initial()) is .Err(.Invalid(_))
+        let _ = d.receive(r#"{"op":"authed","rid":"1"}"#)?
+        std.sys.Clock.TestControl.advance(std.time.millis(110))
+        let .Some(add) = d.poll()? else { fail Error.Schema("initial interest") }
+        assert add.expose().contains("btcusd") && !add.expose().contains("ethusd")
+        d.replace_prices([crypto_watch(["zecusd"])])?
+        let _ = d.refresh(false)?
+        std.sys.Clock.TestControl.advance(std.time.millis(110))
+        assert d.poll()?.is_none()
+        let _ = d.receive(r#"{"op":"subscribed","rid":"2","channel":"price.crypto"}"#)?
+        let .Some(remove) = d.poll()? else { fail Error.Schema("withdraw old") }
+        assert remove.eq_str(r#"{"op":"unsubscribe","subscriptions":[{"channel":"price.crypto","filter":{"symbol":"btcusd","provider":"pyth"}}],"rid":"3"}"#)
+        let _ = d.receive(r#"{"op":"unsubscribed","rid":"3","channel":"price.crypto"}"#)?
+        std.sys.Clock.TestControl.advance(std.time.millis(109))
+        assert d.poll()?.is_none()
+        std.sys.Clock.TestControl.advance(std.time.millis(1))
+        let .Some(next) = d.poll()? else { fail Error.Schema("add new") }
+        assert next.expose().contains("solusd") && next.expose().contains("ethusd") && !next.expose().contains("zecusd")
+        let denied = d.receive(r#"{"op":"error","rid":"4","channel":"price.crypto","code":"bad_filter"}"#)?
+        assert denied.events[0] is .PriceRejected(_) && !denied.finished
+        let accepted = d.receive(r#"{"op":"subscribed","rid":"4","channel":"price.crypto"}"#)?
+        assert accepted.events[0] is .PriceSubscribed(PriceConfirmation { symbol: "ethusd", .. })
+        let _ = d.refresh(false)?
+        std.sys.Clock.TestControl.advance(std.time.millis(500))
+        assert d.poll()?.is_none()
+        let other = PriceSubscription { query: .Crypto(["ethusd"]), provider: .Binance }
+        assert (try d.replace_prices([other])) is .Err(.Invalid(_))
+        d.replace_prices([crypto_watch(["ethusd"])])?
+        assert d.poll()?.is_none()
+        d.replace_prices([crypto_watch(["ethusd", "solusd"])])?
+        assert d.poll()?.is_some()
+    }
+}
