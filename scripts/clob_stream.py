@@ -50,6 +50,8 @@ def check(row):
     if dropped:
         return "dropped"
     (event,) = parsed
+    field = "condition_id" if event.type == "new_market" else "market"
+    assert event.payload.condition_id == row["frame"].get(field)
     dt = event.payload.timestamp
     assert timegm(dt.utctimetuple()) * 1000 + dt.microsecond // 1000 == int(row["frame"]["timestamp"])
     matches = [match_for(MarketSubscription(("1",), flag))(event) for flag in (False, True)]

@@ -30,6 +30,8 @@ function check(row) {
   const parsed = MarketEventSchema.safeParse(row.frame)
   if (!parsed.success) return "dropped"
   const { type, payload } = parsed.data
+  const source = type === "new_market" ? row.frame.condition_id : row.frame.market
+  assert.equal(payload.conditionId ?? null, source ?? null)
   assert.equal(String(payload.timestamp), row.frame.timestamp)
   return [type, ...project[type](payload), ...matches.map(f => f(parsed.data))].join(" ")
 }

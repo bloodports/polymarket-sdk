@@ -76,6 +76,21 @@ pub struct MarketEvent {
     pub market: Option<str>, pub timestamp_ms: Option<u64>, pub update: Update,
 }
 
+/// Known market updates carry a condition ID in the legacy market field.
+/// A listing's market is opaque and can differ from its optional condition_id.
+/// Unknown events make no promise about the meaning of either value.
+pub fn MarketEvent.condition_id(event: MarketEvent) -> Option<ConditionId> {
+    match event.update {
+        .Listed { details, .. } => details.condition_id.clone(),
+        .Unknown { .. } => .None,
+        _ => {
+            let .Some(s) = event.market else { return .None }
+            let .Ok(id) = try ConditionId.parse(s) else { return .None }
+            .Some(id)
+        },
+    }
+}
+
 priv fn market_event(n: std.json.DocNode) -> MarketEvent fails { Error } {
     let name = required(n, "event_type")?
     let market = optional_string(n, "market")?

@@ -1,0 +1,16 @@
+namespace polymarket
+
+test "market event identity uses the listing condition independently of its market label" {
+    let events = parse_frame(r#"[{"event_type":"new_market","market":"x","id":"91","condition_id":"0xFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFf"},{"event_type":"new_market","market":"other","id":"92"},{"event_type":"future","market":"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]"#)?
+    assert events[0].market == .Some("x")
+    assert events[0].condition_id() is .Some(id) && id.text().len() == 64 && id.text().starts_with("0xFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFf")
+    assert events[1].condition_id().is_none()
+    assert events[2].condition_id().is_none()
+    assert snapshot()?.condition_id() == .Some(local_book()?.market())
+    // User-composed events do not pass through the wire parser.
+    let manual = snapshot()?
+    manual.market = .None
+    assert manual.condition_id().is_none()
+    manual.market = .Some("unknown")
+    assert manual.condition_id().is_none()
+}
