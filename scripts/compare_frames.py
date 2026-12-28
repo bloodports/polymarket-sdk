@@ -136,6 +136,7 @@ def cases():
     yield "gamma-tags", [discovery["listTags"]]
     yield "gamma-teams", [discovery["listTeams"]]
     yield "gamma-clarifications", [discovery["listMarketClarifications"]]
+    yield "gamma-markets", [discovery["listMarkets"]]
     yield "traders", [TraderLeaderboardEntry.model_validate(data["listTraderLeaderboard"]["data"][0])]
     yield "builders", [BuilderStanding.model_validate(data["listBuilderLeaderboard"]["data"][0])]
     yield "winners", [MarketBiggestWinner.model_validate(data["listBiggestWinners"]["data"][0])]
@@ -223,11 +224,61 @@ def align_decimal_metrics(mode, actual, expected):
     return actual
 
 
+def align_nested_metrics(mode, actual, expected):
+    paths = {
+        "gamma-markets": {"sports.line"},
+    }.get(mode)
+    if not paths:
+        return actual
+
+    # Permit conversions only at explicitly named leaves. First compare
+    # every such value in decimal, including nulls below nested structures.
+    def compatible(here, left, right):
+        if left.equals(right):
+            return
+        if pa.types.is_struct(left) and pa.types.is_struct(right) and left.num_fields == right.num_fields:
+            for a, b in zip(left, right, strict=True):
+                if (a.name, a.nullable, a.metadata) != (b.name, b.nullable, b.metadata):
+                    raise AssertionError(f"{mode}/{here} changed field order or metadata")
+                compatible(f"{here}.{a.name}".lstrip("."), a.type, b.type)
+            return
+        if pa.types.is_list(left) and pa.types.is_list(right):
+            if (left.value_field.name, left.value_field.nullable) != (right.value_field.name, right.value_field.nullable):
+                raise AssertionError(f"{mode}/{here} list type")
+            compatible(here, left.value_type, right.value_type)
+            return
+        if here not in paths or not pa.types.is_decimal128(left) or not pa.types.is_float64(right):
+            raise AssertionError(f"{mode}/{here} expected {right}, got {left}")
+
+    def numbers(value, keys):
+        if value is None:
+            yield None
+        elif isinstance(value, list):
+            for item in value:
+                yield from numbers(item, keys)
+        elif keys:
+            yield from numbers(value[keys[0]], keys[1:])
+        else:
+            yield Decimal(str(value))
+
+    if actual.schema.metadata != expected.schema.metadata:
+        raise AssertionError(f"{mode} table metadata")
+    compatible("", pa.struct(actual.schema), pa.struct(expected.schema))
+    for path in sorted(paths):
+        ours = list(numbers(actual.to_pylist(), path.split(".")))
+        theirs = list(numbers(expected.to_pylist(), path.split(".")))
+        if not any(n is not None for n in ours) or ours != theirs:
+            raise AssertionError(f"{mode}/{path} decimal values differ")
+    print(mode, "checked nested decimal metrics", ", ".join(sorted(paths)))
+    return actual.cast(expected.schema)
+
+
 def check(mode, models):
     raw = subprocess.check_output([ROOT / "build/frames", mode], cwd=ROOT)
     actual = pa.ipc.open_stream(raw).read_all()
     expected = export(mode, models, to_arrow)
     actual = align_decimal_metrics(mode, actual, expected)
+    actual = align_nested_metrics(mode, actual, expected)
     if not actual.schema.equals(expected.schema, check_metadata=True):
         raise AssertionError(f"{mode} schema\n{actual.schema}\nexpected\n{expected.schema}")
     if not actual.equals(expected):

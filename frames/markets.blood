@@ -1,0 +1,199 @@
+namespace polymarket_frames
+
+priv fn day(value: str) -> Cell fails { Error } {
+    let v = std.time.parse_date(value) catch { _ => fail .TimeRange }
+    .Date(v)
+}
+priv fn day_cell(value: Option<str>) -> Cell fails { Error } {
+    if value is .Some(s) { day(s)? } else { .Missing }
+}
+priv fn asset_list(values: [polymarket.AssetId]) -> Cell {
+    let items = Vec.with_capacity<Cell>(values.len())
+    for v in values { items.push(.Text(v.text())) }
+    .List(items)
+}
+priv fn fee_exponent(value: polymarket.Decimal) -> Cell {
+    if (try value.atoms(0)) is .Ok(n) && n <= 9223372036854775807 { return .Integer(n.to_i64()) }
+    .Quantity(value.clone())
+}
+
+priv fn gamma_market_outcome(v: polymarket.Outcome) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("label", .Text(v.label.clone()))?
+    r.add("token_id", if v.token is .Some(id) { .Text(id.text()) } else { .Missing })?
+    r.add("position_id", if v.position is .Some(id) { .Text(id.text()) } else { .Missing })?
+    r.add("price", price_cell(v.price))?
+    r
+}
+
+priv fn gamma_market_outcomes(v: polymarket.Market) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("yes", .Struct(gamma_market_outcome(v.yes)?))?
+    r.add("no", .Struct(gamma_market_outcome(v.no)?))?
+    r
+}
+
+priv fn gamma_market_state(v: polymarket.Market) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("active", yes_no(v.active))?
+    r.add("closed", yes_no(v.closed))?
+    r.add("archived", yes_no(v.archived))?
+    r.add("combo_status", text_cell(v.combo_status))?
+    r.add("accepting_orders", yes_no(v.accepting_orders))?
+    r.add("enable_order_book", yes_no(v.enable_order_book))?
+    r.add("neg_risk", yes_no(v.neg_risk))?
+    r.add("start_date", optional_date_time(v.start_date)?)?
+    r.add("end_date", optional_date_time(v.end_date)?)?
+    r.add("closed_time", optional_date_time(v.closed_time)?)?
+    r
+}
+
+priv fn gamma_market_metrics(v: polymarket.MarketMetrics) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("volume", quantity_cell(v.volume))?
+    r.add("volume_num", quantity_cell(v.volume_num))?
+    r.add("volume_24hr", quantity_cell(v.volume_24h))?
+    r.add("volume_1wk", quantity_cell(v.volume_1w))?
+    r.add("volume_1mo", quantity_cell(v.volume_1m))?
+    r.add("volume_1yr", quantity_cell(v.volume_1y))?
+    r.add("volume_amm", quantity_cell(v.amm_volume))?
+    r.add("volume_clob", quantity_cell(v.clob_volume))?
+    r.add("liquidity", quantity_cell(v.liquidity))?
+    r.add("liquidity_num", quantity_cell(v.liquidity_num))?
+    r.add("liquidity_clob", quantity_cell(v.clob_liquidity))?
+    r
+}
+
+priv fn gamma_market_prices(v: polymarket.MarketPrices) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("best_bid", price_cell(v.best_bid))?
+    r.add("best_ask", price_cell(v.best_ask))?
+    r.add("last_trade_price", price_cell(v.last_trade))?
+    r.add("spread", quantity_cell(v.spread))?
+    r.add("one_hour_price_change", signed_cell(v.change_1h))?
+    r.add("one_day_price_change", signed_cell(v.change_1d))?
+    r.add("one_week_price_change", signed_cell(v.change_1w))?
+    r.add("one_month_price_change", signed_cell(v.change_1m))?
+    r.add("one_year_price_change", signed_cell(v.change_1y))?
+    r
+}
+
+priv fn gamma_fee_schedule(v: polymarket.GammaFees) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("exponent", fee_exponent(v.exponent))?
+    r.add("rate", .Quantity(v.rate.clone()))?
+    r.add("taker_only", .Flag(v.taker_only))?
+    r.add("rebate_rate", .Quantity(v.rebate_rate.clone()))?
+    r
+}
+
+priv fn gamma_market_trading(v: polymarket.TradingRules) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("minimum_order_size", quantity_cell(v.minimum_size))?
+    r.add("minimum_tick_size", if v.tick_size is .Some(t) { .Price(t.price()) } else { .Missing })?
+    r.add("seconds_delay", index_cell(v.seconds_delay)?)?
+    r.add("taker_delay_ms", index_cell(v.taker_delay_ms)?)?
+    r.add("fees_enabled", yes_no(v.fees_enabled))?
+    r.add("fee_type", text_cell(v.fee_type))?
+    r.add("fee_schedule", if v.fee_schedule is .Some(item) { .Struct(gamma_fee_schedule(item)?) } else { .Missing })?
+    r
+}
+
+priv fn gamma_market_resolution(v: polymarket.Market) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("onchain_event_id", text_cell(v.resolution.onchain_event_id))?
+    r.add("request_id", text_cell(v.resolution.request_id))?
+    r.add("resolution_status", text_cell(v.resolution_status))?
+    r.add("question_id", text_cell(v.resolution.question_id))?
+    r.add("neg_risk_request_id", text_cell(v.resolution.neg_risk_request_id))?
+    r.add("uma_resolution_status", text_cell(v.resolution.uma_status))?
+    r.add("source", text_cell(v.resolution.source))?
+    r.add("resolved_by", address_cell(v.resolution.resolved_by))?
+    r
+}
+
+priv fn gamma_clob_reward(v: polymarket.Incentive) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("id", .Text(v.id.clone()))?
+    r.add("condition_id", .Text(v.condition_id.text()))?
+    r.add("asset_address", .Text(v.asset_address.clone()))?
+    r.add("rewards_amount", .Quantity(v.amount.clone()))?
+    r.add("rewards_daily_rate", .Quantity(v.daily_rate.clone()))?
+    r.add("start_date", day(v.start_date)?)?
+    r.add("end_date", day_cell(v.end_date)?)?
+    r
+}
+
+priv fn gamma_market_rewards(v: polymarket.MarketRewards) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("clob_rewards", struct_cells(v.incentives, { item => try gamma_clob_reward(item) }, v.incentives_present)?)?
+    r.add("rewards_min_size", quantity_cell(v.min_size))?
+    r.add("rewards_max_spread", quantity_cell(v.max_spread))?
+    r.add("holding_rewards_enabled", yes_no(v.holding_enabled))?
+    r
+}
+
+priv fn gamma_market_sports_metadata(v: polymarket.MarketSports) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("sports_market_type", text_cell(v.market_type))?
+    r.add("line", signed_cell(v.line))?
+    r.add("game_id", text_cell(v.game_id))?
+    r.add("game_start_time", optional_date_time(v.game_start_time)?)?
+    r
+}
+
+priv fn gamma_market_instrument(v: polymarket.MarketInstrument) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("kind", .Text(v.kind.clone()))?
+    r.add("index", .Integer(ordinal(v.index)?))?
+    r
+}
+
+priv fn gamma_market_event(v: polymarket.EventSummary) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("id", .Text(v.id.clone()))?
+    r.add("slug", text_cell(v.slug))?
+    r.add("title", text_cell(v.title))?
+    r
+}
+
+priv fn gamma_market_tag(v: polymarket.Tag) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("id", .Text(v.id.clone()))?
+    r.add("slug", text_cell(v.slug))?
+    r.add("label", text_cell(v.label))?
+    r
+}
+
+priv fn gamma_market(v: polymarket.Market) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("id", .Text(v.id.clone()))?
+    r.add("version", text_cell(v.version))?
+    r.add("slug", text_cell(v.slug))?
+    r.add("condition_id", if v.condition_id is .Some(id) { .Text(id.text()) } else { .Missing })?
+    r.add("question", text_cell(v.question))?
+    r.add("group_item_title", text_cell(v.group_item_title))?
+    r.add("description", text_cell(v.description))?
+    r.add("category", text_cell(v.category))?
+    r.add("image", text_cell(v.image))?
+    r.add("icon", text_cell(v.icon))?
+    r.add("state", .Struct(gamma_market_state(v)?))?
+    r.add("outcomes", .Struct(gamma_market_outcomes(v)?))?
+    r.add("metrics", .Struct(gamma_market_metrics(v.metrics)?))?
+    r.add("prices", .Struct(gamma_market_prices(v.prices)?))?
+    r.add("trading", .Struct(gamma_market_trading(v.trading)?))?
+    r.add("resolution", .Struct(gamma_market_resolution(v)?))?
+    r.add("rewards", .Struct(gamma_market_rewards(v.rewards)?))?
+    r.add("sports", .Struct(gamma_market_sports_metadata(v.sports)?))?
+    r.add("instrument", if v.instrument is .Some(item) { .Struct(gamma_market_instrument(item)?) } else { .Missing })?
+    r.add("events", struct_cells(v.events, { item => try gamma_market_event(item) })?)?
+    r.add("tags", struct_cells(v.tags, { item => try gamma_market_tag(item) })?)?
+    r.add("position_ids", asset_list(v.position_ids))?
+    r
+}
+
+impl FrameModel for polymarket.Market {
+    fn arrow_batch(rows: [polymarket.Market], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
+        try project_rows(rows, end, { item => try gamma_market(item) })
+    }
+}

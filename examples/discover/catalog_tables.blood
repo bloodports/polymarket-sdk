@@ -24,6 +24,9 @@ pub fn project(mode: str) -> arrow.RecordBatch needs { std.sys.Fs } fails { std.
     if mode == "gamma-clarifications" && sample("listMarketClarifications")? is .Clarification(v) {
         return polymarket_frames.to_arrow<polymarket.Clarification>([v])?
     }
+    if mode == "gamma-markets" && sample("listMarkets")? is .Market(v) {
+        return polymarket_frames.to_arrow<polymarket.Market>([v])?
+    }
     fail polymarket.Error.Invalid("catalog table")
 }
 
@@ -40,5 +43,23 @@ test "catalog frames retain typed team IDs, templates, clarification state and s
         assert empty_batch.column_by_name("templates").is_some() && !(empty_batch.column_by_name("templates") is .Some(.Binary(_)))
         let team = polymarket.Team { id: "999999999999999999999" }
         assert (try polymarket_frames.to_arrow<polymarket.Team>([team])) is .Err(.IntegerRange)
+    }
+}
+
+test "discovery frames retain both market outcomes, exact ticks, fees and reward dates" {
+    provide { std.sys.Host } {
+        let table = project("gamma-markets")?
+        assert table.num_columns() == 22 && table.column_by_name("outcomes") is .Some(.Struct(_))
+        assert table.column_by_name("trading") is .Some(.Struct(_))
+        let .Market(m) = sample("listMarkets")? else { fail arrow.Error.TypeMismatch }
+        let .Some(fees) = m.trading.fee_schedule else { fail arrow.Error.TypeMismatch }
+        let f = fees.clone()
+        f.exponent = polymarket.Decimal.parse("1.5")?
+        m.trading.fee_schedule = .Some(f)
+        m.rewards.incentives[0].end_date = .Some("2026-03-05")
+        let updated = polymarket_frames.to_arrow<polymarket.Market>([m.clone()])?
+        assert updated.num_rows() == 1
+        m.rewards.incentives[0].end_date = .Some("2026-02-29")
+        assert (try polymarket_frames.to_arrow<polymarket.Market>([m])) is .Err(.TimeRange)
     }
 }

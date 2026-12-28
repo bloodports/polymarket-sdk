@@ -205,12 +205,14 @@ priv fn gamma_resolution(n: std.json.DocNode) -> ResolutionInfo fails { Error } 
 
 pub struct MarketRewards {
     pub incentives: Vec<Incentive> = [],
+    pub incentives_present: bool = true,
     pub min_size: Option<Decimal> = .None,
     pub max_spread: Option<Decimal> = .None,
     pub holding_enabled: Option<bool> = .None,
 }
 priv fn gamma_rewards(n: std.json.DocNode) -> MarketRewards fails { Error } {
     MarketRewards {
+        incentives_present: supplied(n, "clobRewards"),
         incentives: children(n, "clobRewards", { item => try incentive(item) })?,
         min_size: optional_amount(n, "rewardsMinSize")?,
         max_spread: optional_amount(n, "rewardsMaxSpread")?,
