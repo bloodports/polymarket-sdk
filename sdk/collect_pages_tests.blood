@@ -144,3 +144,52 @@ test "CLOB and account collection honor service-specific cursors and fail closed
         assert markets.collect(.None)?.end == .Complete
     }
 }
+
+test "data collectors read typed rows through public queries without consuming the cursor" {
+    let user = Address.parse("0x0000000000000000000000000000000000000001")?
+    let id = ConditionId.parse("0xa467b14d51f01b957109d9cbb1d6c124fab2a089d52ed8f471d23c2812e743b7")?
+    provide { Portfolio } {
+        let stream = ActivityQuery { user: user.clone() }.pages()?
+        let activity = stream.collect(.Some(1))?
+        assert activity.end == .Complete && activity.items.len() == 1
+        assert activity.items[0].kind == "SPLIT" && activity.items[0].timestamp_s == 123
+        assert stream.next()? is .Some(page) && page.items[0].timestamp_s == 123
+        assert stream.collect(.None)?.items.is_empty()
+    }
+    provide { Analytics } {
+        let positions = PositionQuery { user: .Some(user) }.pages()?.collect(.None)?
+        assert positions.end == .Complete && positions.items.len() == 1
+        assert positions.items[0].total_pnl.text() == "-0.123400"
+        let holders = HolderQuery { conditions: [id] }.pages()?.collect(.Some(1))?
+        assert holders.end == .Complete && holders.items.len() == 1
+        assert holders.items[0].holders[0].amount.text() == "2"
+        let board = Board {}
+        let traders = board.trader_pages()?.collect(.Some(1))?
+        let winners = board.winner_pages()?.collect(.None)?
+        let builders = builder_pages(.None)?.collect(.Some(2))?
+        assert traders.end == .Complete && traders.items[0].pnl.text() == "-5"
+        assert winners.end == .Complete && winners.items[0].resolved_at_s == 100
+        assert builders.end == .Complete && builders.items[0].active_users == 8
+    }
+}
+
+test "combo collectors preserve the requested key, update interval and leg precision" {
+    let id = ComboId.parse("0x03001122334455667788990011223344556677889900112233445566778899")?
+    let source = ComboUser { user: Address.parse("0x0000000000000000000000000000000000000001")?, conditions: [id.clone()] }
+    provide { ComboResponses } {
+        let fills = source.activity_pages()?.collect(.Some(1))?
+        assert fills.end == .Complete && fills.items.len() == 1
+        assert fills.items[0].holding.condition_id == id
+        assert fills.items[0].action() is .Redeem(.Some(value)) && value.text() == "1.0"
+        let pages = source.position_pages(
+            statuses: [.Open, .Partial], sort: .Some(.Updated), direction: .Some(.Descending),
+            updated_after_s: .Some(40), updated_before_s: .Some(60),
+        )?
+        let positions = pages.collect(.None)?
+        assert positions.end == .Complete && positions.items.len() == 1
+        let row = positions.items[0]
+        assert row.holding.condition_id == id && row.size.text() == "1.000"
+        assert row.updated_at_us == .Some(1791590400123456)
+        assert row.holding.legs[0].market is .Some(m) && m.line is .Some(line) && line.text() == "-1.25"
+    }
+}
