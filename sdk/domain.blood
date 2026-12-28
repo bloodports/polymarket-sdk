@@ -53,19 +53,37 @@ pub fn Decimal.scale(d: Decimal) -> u64 {
     if d.point == d.value.len() { 0 } else { d.value.len() - d.point - 1 }
 }
 
+// Read the already validated digits directly. The caller decides whether
+// a nonzero discarded suffix is allowed. Larger coefficients can fall back
+// to the same unsigned 256- or 512-bit arithmetic used for wire amounts.
+priv fn coefficient64(d: Decimal, places: u64) -> Option<u64> {
+    let n: u64 = 0
+    let end = d.point + places
+    for i in 0..end {
+        let at = if i < d.point { i } else { i + 1 }
+        let v = if at < d.value.len() { d.value.byte(at).to_u64() - 48 } else { 0 }
+        if n > std.u64.MAX / 10 || (n == std.u64.MAX / 10 && v > std.u64.MAX % 10) {
+            return .None
+        }
+        n = n * 10 + v
+    }
+    .Some(n)
+}
+
+priv fn has_remainder(d: Decimal, places: u64) -> bool {
+    if places >= d.scale() { return false }
+    for i in d.point + 1 + places..d.value.len() {
+        if d.value.byte(i) != 48 { return true }
+    }
+    false
+}
+
 /// Never truncate a fractional atomic unit or wrap a large balance.
 pub fn Decimal.atoms(d: Decimal, places: u64) -> u64 fails { Error } {
     if places > 19 { fail .Invalid("scale") }
-    let raw = d.value[0..d.point].clone()
-    for i in 0..std.num.max(places, d.scale()) {
-        if i >= d.scale() { raw.push("0") }
-        else {
-            let at = d.point + 1 + i
-            if i < places { raw.push(d.value[at..at + 1]) }
-            else if d.value.byte(at) != 48 { fail .Invalid("precision loss") }
-        }
-    }
-    std.num.parse_u64(raw) catch { _ => fail .Invalid("overflow") }
+    if has_remainder(d, places) { fail .Invalid("precision loss") }
+    let .Some(n) = coefficient64(d, places) else { fail .Invalid("overflow") }
+    n
 }
 
 @derive(Eq, Show)
