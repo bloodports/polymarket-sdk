@@ -14,10 +14,32 @@ pub enum PerpsEvent {
     SequenceGap { channel: str, previous: u64, current: u64 },
     ServerResync(PerpsEventInfo),
 }
+/// Stable names used by the unified session iterator. The optional receipt
+/// channel has a separate local lifecycle notice when it cannot be enabled.
+pub fn PerpsEvent.event_type(e: PerpsEvent) -> str {
+    match e {
+        .Update(_, payload) => match payload {
+            .Balance(_) => "balance", .Portfolio(_) => "portfolio", .Order(_) => "order",
+            .Fills(_) => "fill", .BuilderFills(_) => "builderFill", .Funding(_) => "funding",
+            .Deposit(_) => "deposit", .Withdrawal(_) => "withdrawal",
+            .Notification(_) => "notification", .Trigger { .. } => "tpsl",
+        },
+        .BuilderFillsUnavailable => "builderFillsUnavailable",
+        .Reconnect | .ServerResync(_) | .SequenceGap { .. } => "resync",
+    }
+}
+pub fn PerpsEvent.resync_reason(e: PerpsEvent) -> Option<str> {
+    match e {
+        .Reconnect => .Some("reconnect"),
+        .ServerResync(_) => .Some("server"),
+        .SequenceGap { .. } => .Some("sequence_gap"),
+        _ => .None,
+    }
+}
 priv fn event_info(n: std.json.DocNode) -> PerpsEventInfo fails { Error } {
-    let horizon = integer(n, "ets")?
+    let horizon = wire_uint(n, "ets")?
     PerpsEventInfo {
-        channel: wire_string(n, "ch")?, sequence: integer(n, "sq")?, timestamp_ms: integer(n, "ts")?,
+        channel: wire_string(n, "ch")?, sequence: wire_uint(n, "sq")?, timestamp_ms: wire_uint(n, "ts")?,
         event_ms: if horizon == 0 { .None } else { .Some(horizon) },
     }
 }
@@ -38,16 +60,18 @@ priv fn private_update(n: std.json.DocNode, ch: str) -> Option<PerpsUpdate> fail
         },
         _ => {
             if !ch.starts_with("tpsl::") || !digits(ch[6..ch.len()]) { return .None }
-            .Trigger { order_id: integer(v, "oid")?, status: required(v, "st")?, reason: optional(v, "reason")? }
+            .Trigger { order_id: wire_uint(v, "oid")?, status: nonempty_string(v, "st")?, reason: wire_optional_string(v, "reason")? }
         },
     }
     .Some(u)
 }
 pub fn PerpsEvent.decode(text: str) -> Option<PerpsEvent> fails { Error } {
     let doc = document(text)?
-    let n = doc.root()
-    let .Some(ch) = optional(n, "ch")? else { return .None }
-    if ch == "notifications" && optional(n, "type")? == .Some("resync") {
+    private_event(doc.root())?
+}
+priv fn private_event(n: std.json.DocNode) -> Option<PerpsEvent> fails { Error } {
+    let .Some(ch) = wire_optional_string(n, "ch")? else { return .None }
+    if ch == "notifications" && wire_optional_string(n, "type")? == .Some("resync") {
         return .Some(.ServerResync(event_info(n)?))
     }
     let .Some(u) = private_update(n, ch)? else { return .None }

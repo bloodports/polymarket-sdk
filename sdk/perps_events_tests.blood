@@ -1,0 +1,27 @@
+namespace polymarket
+
+test "perps event metadata separates control frames from account payloads" {
+    let e = PerpsEvent.SequenceGap { channel: "orders", previous: 2, current: 4 }
+    assert e.event_type() == "resync" && e.resync_reason() == .Some("sequence_gap")
+    assert PerpsEvent.Reconnect.resync_reason() == .Some("reconnect")
+    assert PerpsEvent.BuilderFillsUnavailable.event_type() == "builderFillsUnavailable"
+    let .Some(reset) = PerpsEvent.decode(r#"{"type":"resync","ch":"notifications","sq":33,"ets":99,"ts":100}"#)? else { fail Error.Schema("resync") }
+    assert reset.resync_reason() == .Some("server")
+    let .Some(order) = PerpsEvent.decode(event_frame("tpsl::7", 44, r#"{"oid":5,"st":"future_status","reason":"resolved"}"#))? else { fail Error.Schema("event") }
+    assert order.event_type() == "tpsl" && order.resync_reason().is_none()
+    assert order is .Update(_, .Trigger { order_id: 5, status: "future_status", reason: .Some("resolved") })
+    assert PerpsEvent.decode(event_frame("unknown", 1, FAKE_BALANCE))?.is_none()
+}
+
+test "private event fields refuse coerced sequences, timestamps and trigger IDs" {
+    for frame in [
+        r#"{"ch":"tpsl::1","sq":"1","ets":3,"ts":4,"data":{"oid":1,"st":"armed"}}"#,
+        r#"{"ch":"tpsl::1","sq":1,"ets":"3","ts":4,"data":{"oid":1,"st":"armed"}}"#,
+        r#"{"ch":"tpsl::1","sq":1,"ets":3,"ts":"4","data":{"oid":1,"st":"armed"}}"#,
+        r#"{"ch":"tpsl::1","sq":1,"ets":3,"ts":4,"data":{"oid":"1","st":"armed"}}"#,
+        r#"{"ch":"tpsl::1","sq":1,"ets":3,"ts":4,"data":{"oid":1,"st":"armed","reason":2}}"#,
+        r#"{"ch":"notifications","type":"resync","ts":4,"sq":1}"#,
+    ] {
+        assert (try PerpsEvent.decode(frame)) is .Err(.Schema(_))
+    }
+}
