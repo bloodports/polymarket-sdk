@@ -126,6 +126,9 @@ def cases():
     catalog = {op: item for op, item, _ in community.samples()}
     yield "community-builder", [catalog["listBuilderTrades"]]
     yield "community-markets", [catalog["listComboMarkets"]]
+    yield "community-activity", [catalog["listComboActivity"]]
+    yield "community-positions", [catalog["listComboPositions"]]
+    yield "community-legs", catalog["listComboPositions"].legs
     yield "traders", [TraderLeaderboardEntry.model_validate(data["listTraderLeaderboard"]["data"][0])]
     yield "builders", [BuilderStanding.model_validate(data["listBuilderLeaderboard"]["data"][0])]
     yield "winners", [MarketBiggestWinner.model_validate(data["listBiggestWinners"]["data"][0])]

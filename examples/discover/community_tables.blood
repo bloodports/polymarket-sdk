@@ -19,6 +19,15 @@ pub fn project(mode: str) -> arrow.RecordBatch needs { std.sys.Fs } fails { std.
     if mode == "community-markets" && sample("listComboMarkets")? is .ComboMarket(v) {
         return polymarket_frames.combo_markets([v], .Python)?
     }
+    if mode == "community-activity" && sample("listComboActivity")? is .ComboActivity(v) {
+        return polymarket_frames.to_arrow<polymarket.ComboActivity>([v])?
+    }
+    if mode == "community-positions" && sample("listComboPositions")? is .ComboPosition(v) {
+        return polymarket_frames.to_arrow<polymarket.ComboPosition>([v])?
+    }
+    if mode == "community-legs" && sample("listComboPositions")? is .ComboPosition(v) {
+        return polymarket_frames.to_arrow<polymarket.ComboLeg>(v.holding.legs)?
+    }
     fail polymarket.Error.Invalid("community table")
 }
 
@@ -44,5 +53,29 @@ test "combo frames retain the pending flag unless selecting the Python columns" 
         assert full.column_by_name("outcomes") is .Some(.Struct(_))
         listing.no.position = .None
         assert (try polymarket_frames.combo_markets([listing])) is .Err(.InvalidRecord)
+    }
+}
+
+test "combo position frames preserve nested markets, calendar times and optional payouts" {
+    provide { std.sys.Host } {
+        assert project("community-activity")?.num_columns() == 11
+        assert project("community-positions")?.num_columns() == 20
+        assert project("community-legs")?.num_columns() == 9
+        let .ComboActivity(v) = sample("listComboActivity")? else { fail arrow.Error.TypeMismatch }
+        v.kind = "SPLIT"
+        let .Some(market) = v.holding.legs[0].market else { fail arrow.Error.TypeMismatch }
+        let closed = market.clone()
+        closed.event = .None
+        closed.outcomes = ["Yes", "No"]
+        closed.tags_present = true
+        closed.end_date = .Some("2026-03-05T00:00:00Z")
+        v.holding.legs[0].market = .Some(closed)
+        let split = polymarket_frames.to_arrow<polymarket.ComboActivity>([v.clone()])?
+        assert split.num_columns() == 10 && split.column_by_name("payout").is_none()
+        v.holding.legs[0].market = .None
+        let single = polymarket_frames.to_arrow<polymarket.ComboLeg>(v.holding.legs)?
+        assert single.column_by_name("market") is .Some(.Binary(_))
+        v.holding.legs[0].resolved_at = .Some("not a timestamp")
+        assert (try polymarket_frames.to_arrow<polymarket.ComboLeg>(v.holding.legs)) is .Err(.TimeRange)
     }
 }

@@ -1,0 +1,120 @@
+namespace polymarket_frames
+
+priv fn date_time(s: str) -> Cell fails { Error } {
+    let v = polymarket.clob_time(s) catch { _ => fail .TimeRange }
+    micros(v)?
+}
+priv fn optional_date_time(v: Option<str>) -> Cell fails { Error } {
+    if v is .Some(s) { date_time(s)? } else { .Missing }
+}
+priv fn optional_text_list(items: [str], present: bool) -> Cell {
+    if !present && items.is_empty() { .Missing } else { text_list(items) }
+}
+
+priv fn leg_event(value: Option<polymarket.LegEvent>) -> Cell fails { Error } {
+    let .Some(v) = value else { return .Missing }
+    let r = Row.new()
+    r.add("event_id", text_cell(v.id))?
+    r.add("event_slug", text_cell(v.slug))?
+    r.add("event_title", text_cell(v.title))?
+    r.add("event_image", text_cell(v.image))?
+    .Struct(r)
+}
+
+priv fn leg_market(value: Option<polymarket.LegMarket>) -> Cell fails { Error } {
+    let .Some(v) = value else { return .Missing }
+    let r = Row.new()
+    r.add("market_id", text_cell(v.id))?
+    r.add("slug", text_cell(v.slug))?
+    r.add("title", text_cell(v.title))?
+    r.add("question", text_cell(v.question))?
+    r.add("group_item_title", text_cell(v.group_item))?
+    r.add("sports_market_type", text_cell(v.sports_type))?
+    r.add("line", signed_cell(v.line))?
+    r.add("outcomes", optional_text_list(v.outcomes, v.outcomes_present))?
+    r.add("outcome", text_cell(v.outcome))?
+    r.add("image_url", text_cell(v.image))?
+    r.add("icon_url", text_cell(v.icon))?
+    r.add("category", text_cell(v.category))?
+    r.add("subcategory", text_cell(v.subcategory))?
+    r.add("tags", optional_text_list(v.tags, v.tags_present))?
+    r.add("end_date", optional_date_time(v.end_date)?)?
+    r.add("event", leg_event(v.event)?)?
+    .Struct(r)
+}
+
+priv fn leg_row(v: polymarket.ComboLeg) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("leg_index", .Integer(ordinal(v.index)?))?
+    r.add("leg_position_id", .Text(v.position_id.text()))?
+    r.add("leg_condition_id", .Text(v.condition_id.text()))?
+    r.add("leg_outcome_index", .Integer(ordinal(v.outcome_index)?))?
+    r.add("leg_outcome_label", text_cell(v.label))?
+    r.add("leg_status", .Text(v.status.clone()))?
+    r.add("leg_resolved_at", optional_date_time(v.resolved_at)?)?
+    r.add("leg_current_price", price_cell(v.current_price))?
+    r.add("market", leg_market(v.market)?)?
+    r
+}
+priv fn combo_legs(items: [polymarket.ComboLeg]) -> Cell fails { Error } {
+    let cells = Vec.with_capacity<Cell>(items.len())
+    for item in items { cells.push(.Struct(leg_row(item)?)) }
+    .List(cells)
+}
+
+priv fn combo_activity_row(v: polymarket.ComboActivity) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("id", .Text(v.id.clone()))?
+    r.add("wallet", .Text(v.holding.wallet.text()))?
+    r.add("condition_id", .Text(v.holding.condition_id.text()))?
+    r.add("position_id", .Text(v.holding.position_id.text()))?
+    r.add("amount", quantity_cell(v.amount))?
+    r.add("timestamp", .EpochSeconds(v.timestamp_s))?
+    r.add("transaction_hash", .Text(v.transaction_hash.clone()))?
+    r.add("block_number", .Integer(ordinal(v.block)?))?
+    r.add("legs", combo_legs(v.holding.legs)?)?
+    r.add("type", .Text(v.kind.clone()))?
+    if v.action() is .Redeem(payout) { r.add("payout", quantity_cell(payout))? }
+    r
+}
+
+priv fn combo_position_row(v: polymarket.ComboPosition) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("condition_id", .Text(v.holding.condition_id.text()))?
+    r.add("position_id", .Text(v.holding.position_id.text()))?
+    r.add("wallet", .Text(v.holding.wallet.text()))?
+    r.add("outcome_index", .Integer(ordinal(v.outcome_index)?))?
+    r.add("outcome_label", .Text(v.outcome.clone()))?
+    r.add("current_size", .Quantity(v.size.clone()))?
+    r.add("entry_avg_price_usdc", .Quantity(v.average_price.clone()))?
+    r.add("entry_cost_usdc", .Quantity(v.cost.clone()))?
+    r.add("gross_entry_cost_usdc", .Quantity(v.gross_cost.clone()))?
+    r.add("entry_fees_usdc", .Quantity(v.fees.clone()))?
+    r.add("realized_payout_usdc", .Quantity(v.realized_payout.clone()))?
+    r.add("status", .Text(v.status.clone()))?
+    r.add("redeemable", .Flag(v.redeemable))?
+    r.add("first_entry_at", date_time(v.first_entry_at)?)?
+    r.add("resolved_at", optional_date_time(v.resolved_at)?)?
+    r.add("updated_at", date_time(v.updated_at)?)?
+    r.add("legs_total", .Integer(ordinal(v.legs_total)?))?
+    r.add("legs_resolved", .Integer(ordinal(v.legs_resolved)?))?
+    r.add("legs_pending", .Integer(ordinal(v.legs_pending)?))?
+    r.add("legs", combo_legs(v.holding.legs)?)?
+    r
+}
+
+impl FrameModel for polymarket.ComboLeg {
+    fn arrow_batch(rows: [polymarket.ComboLeg], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
+        try project_rows(rows, end, { item => try leg_row(item) })
+    }
+}
+impl FrameModel for polymarket.ComboActivity {
+    fn arrow_batch(rows: [polymarket.ComboActivity], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
+        try project_rows(rows, end, { item => try combo_activity_row(item) })
+    }
+}
+impl FrameModel for polymarket.ComboPosition {
+    fn arrow_batch(rows: [polymarket.ComboPosition], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
+        try project_rows(rows, end, { item => try combo_position_row(item) })
+    }
+}
