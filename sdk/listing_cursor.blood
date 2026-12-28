@@ -102,7 +102,10 @@ pub fn CursorScope.parse(s: CursorScope, raw: str) -> ListingCursor fails { Erro
     if raw.is_empty() { fail .Pagination("empty cursor") }
     if s.kind == .Raw { return .Key(raw.clone()) }
     let doc = cursor_document(cursor_text(raw)?)?
-    let result = if s.format == .Python { try python_cursor(s, doc.root()) } else { try typescript_cursor(s, doc.root()) }
+    parse_listing(s, doc.root())?
+}
+priv fn parse_listing(s: CursorScope, n: std.json.DocNode) -> ListingCursor fails { Error } {
+    let result = if s.format == .Python { try python_cursor(s, n) } else { try typescript_cursor(s, n) }
     match result {
         .Ok(v) => v.clone(),
         .Err(.Pagination(reason)) => fail .Pagination(reason.clone()),

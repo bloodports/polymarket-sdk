@@ -1,0 +1,60 @@
+namespace polymarket
+
+priv fn comment_offset_filters(mut filters: CursorFilters, q: CommentQuery) {
+    if q.ascending is .Some(v) { filters.add("ascending", .Flag(v)) }
+    if q.order is .Some(order) { filters.add("order", .Text(order.clone())) }
+}
+
+priv fn comment_scope(p: CommentPages, format: CursorFormat, legacy: bool) -> CursorScope fails { Error } {
+    let filters = CursorFilters.new()
+    let q = p.query.clone()
+    match p.source {
+        .User(user) => {
+            comment_offset_filters(mut filters, q)
+            CursorSource.UserComments(user.clone()).bind(format, filters)?
+        },
+        .Thread(parent) => {
+            let (kind, id) = comment_parent(parent)?
+            filters.add(cursor_name(format, "parentEntityType", "parent_entity_type"), .Text(kind))
+            filters.add(cursor_name(format, "parentEntityId", "parent_entity_id"), .Text(id))
+            if comment_order(q, legacy) is .Some((order, ascending)) {
+                filters.add("order", .Text(order.clone()))
+                filters.add("ascending", .Flag(ascending))
+                return CursorSource.Comments.bind(format, filters)?
+            }
+            comment_offset_filters(mut filters, q)
+            if q.holders_only { filters.add("holders_only", .Flag(true)) }
+            if q.positions { filters.add("get_positions", .Flag(true)) }
+            CursorSource.OffsetComments.bind(format, filters)?
+        },
+    }
+}
+pub fn CommentPages.cursor_scope(p: CommentPages, format: CursorFormat = .TypeScript) -> CursorScope fails { Error } {
+    comment_scope(p, format, p.query.cursor is .Some(.Offset(_)))?
+}
+pub fn CommentPages.checkpoint(p: CommentPages, format: CursorFormat = .TypeScript) -> Option<str> fails { Error } {
+    let .Some(cursor) = p.query.cursor else { return .None }
+    let position: ListingCursor = match cursor {
+        .Offset(n) => .Offset(Offset { offset: n, limit: p.query.limit }),
+        .Key(v) => .Key(v.clone()),
+    }
+    .Some(p.cursor_scope(format)?.encode(position)?)
+}
+
+/// A saved offset continues on the offset endpoint, even for filters that
+/// now default to keyset pages. Validate the entire selected envelope.
+pub fn CommentPages.resume(p: CommentPages, raw: str, format: CursorFormat = .TypeScript) -> CommentPages fails { Error } {
+    let doc = cursor_document(cursor_text(raw)?)?
+    let offset = doc.root().get(cursor_name(format, "offset", "o")).is_some()
+    let scope = comment_scope(p, format, offset)?
+    let q = p.query.clone()
+    match parse_listing(scope, doc.root())? {
+        .Key(key) => q.cursor = .Some(.Key(key.clone())),
+        .Offset(page) => {
+            q.limit = page.limit
+            q.cursor = .Some(.Offset(page.offset))
+        },
+        .Search { .. } => fail .Pagination("expected comment cursor"),
+    }
+    comment_pages(p.source.clone(), q)?
+}
