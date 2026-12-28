@@ -62,7 +62,7 @@ priv fn verify(expected: Vec<Request>, nonce: u64) needs { http.ClientStubCtrl }
     }
 }
 
-priv fn action(op: str, nonce: u64) -> str needs { Counter, polymarket.AccountContext, polymarket.CredentialStore, polymarket.WalletSigner, polymarket.KeyExchange, polymarket.AccountSigner, polymarket.AccountHttp, polymarket.AccountCommands, polymarket.BuilderAuthority, std.sys.Clock } fails { polymarket.Error } {
+priv fn action(op: str, nonce: u64, transcript: Vec<Request>) -> str needs { http.ClientStubCtrl, Counter, polymarket.AccountContext, polymarket.CredentialStore, polymarket.WalletSigner, polymarket.KeyExchange, polymarket.AccountSigner, polymarket.AccountHttp, polymarket.AccountCommands, polymarket.BuilderAuthority, std.sys.Clock } fails { polymarket.Error } {
     let public = polymarket.Client.production()?
     let auth = public.authenticate(nonce) catch {
         polymarket.Error.AccountStatus(403) => return "denied", _ => ?,
@@ -70,6 +70,11 @@ priv fn action(op: str, nonce: u64) -> str needs { Counter, polymarket.AccountCo
     let s = auth.client
     let a = discover.replay.need(s.account())?
     if !a.credentials().key.eq_str("fixture") { fail .Signing }
+    if op == "fetch_api_keys" {
+        http.ClientStubCtrl.clear_routes()
+        let next = transcript[1]
+        http.ClientStubCtrl.on(next.method, .Url(next.url.clone()), next.status, next.body)
+    }
     match op {
         "beginAuthentication" => {
             if auth.status == .Reused && Counter.total() == 0 { return "reused" }
@@ -77,13 +82,27 @@ priv fn action(op: str, nonce: u64) -> str needs { Counter, polymarket.AccountCo
             "activated"
         },
         "endAuthentication" => {
-            polymarket.end_authentication()?
-            if polymarket.AccountContext.current().is_some() || !s.public_only().is_public() { fail .Signing }
+            let session = s.open_session()
+            let watch = session.subscribe([.Sports]) catch { e => {
+                session.close()
+                fail e
+            } }
+            defer watch.close()
+            let result = try session.end_authentication()
+            if !watch.cancelled() || polymarket.AccountContext.current().is_some() { fail .Signing }
+            let returned = match move result { .Ok(value) => move value, .Err(err) => fail err }
+            if !returned.is_public() { fail .Signing }
             "public"
         },
         "closeSubscriptions" => {
-            let group = s.subscribe([.Sports])?
-            group.close()
+            let session = s.open_session()
+            defer session.close()
+            let a = session.subscribe([.Sports])?
+            defer a.close()
+            let b = session.subscribe([.User(polymarket.UserSubscription.new())])?
+            defer b.close()
+            session.close_subscriptions()
+            if !a.cancelled() || !b.cancelled() || session.active_subscriptions() != 0 { fail .Schema("session cleanup") }
             "closed"
         },
         "isPublicClient" => "${public.is_public()} ${s.is_public()}",
@@ -94,8 +113,14 @@ priv fn action(op: str, nonce: u64) -> str needs { Counter, polymarket.AccountCo
         "wallet" => a.wallet().text(),
         "wallet_type" => if a.wallet_type() == .Eoa { "EOA" } else { fail .Schema("wallet type") },
         "fetch_api_keys" => {
-            if !polymarket.api_keys()?[0].eq_str("fixture") { fail .Signing }
-            "fixture"
+            let names = polymarket.api_keys()?
+            if names.is_empty() { return "empty" }
+            let result = ""
+            for name in names {
+                if !result.is_empty() { result.push(" ") }
+                result.push(name.expose())
+            }
+            result
         },
         "delete_api_key" => {
             polymarket.delete_api_key()?
@@ -107,8 +132,11 @@ priv fn action(op: str, nonce: u64) -> str needs { Counter, polymarket.AccountCo
         },
         "fetch_builder_api_keys" => {
             let list = polymarket.builder_keys()?
-            if !list[0].key.eq_str("first") || !list[1].key.eq_str("second") { fail .Signing }
-            "first second ${discover.replay.need(list[1].created_at)?.ns / 1000000}"
+            if list.is_empty() { return "empty" }
+            if list.len() != 2 || !list[0].key.eq_str("first") || !list[1].key.eq_str("second") { fail .Signing }
+            let out = "first second ${discover.replay.need(list[1].created_at)?.ns / 1000000}"
+            if list[1].revoked_at is .Some(t) { out.push(" ${t.ns / 1000000}") }
+            out
         },
         "revoke_builder_api_key" => {
             polymarket.revoke_builder_key()?
@@ -119,7 +147,7 @@ priv fn action(op: str, nonce: u64) -> str needs { Counter, polymarket.AccountCo
 }
 priv fn run_case(row: std.json.DocNode, op: str) -> str fails { polymarket.Error } {
     let fresh = discover.replay.read(row, "mode")? == "fresh"
-    let nonce: u64 = if fresh { 9 } else { 0 }
+    let nonce: u64 = if fresh || discover.replay.read(row, "mode")? == "conflict" { 9 } else { 0 }
     let signer = polymarket.Address.parse(ADDRESS)?
     let wallet = polymarket.Wallet { signer: signer.clone(), funder: signer.clone(), kind: .Eoa }
     let initial: Option<polymarket.Credentials> = if fresh { .None } else { .Some(keys("fixture")) }
@@ -132,7 +160,11 @@ priv fn run_case(row: std.json.DocNode, op: str) -> str fails { polymarket.Error
     } {
         std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
         for q in list { http.ClientStubCtrl.on(q.method, .Url(q.url.clone()), q.status, q.body) }
-        let result = action(op, nonce)?
+        let result = action(op, nonce, list) catch {
+            polymarket.Error.Invalid(_) => "invalid", polymarket.Error.Schema(_) => "schema",
+            polymarket.Error.AccountStatus(code) => "api $code", _ => ?,
+        }
+        if http.ClientStubCtrl.open_body_count() != 0 { fail .Transport("unreleased authentication response") }
         verify(list, nonce)?
         return result
     }

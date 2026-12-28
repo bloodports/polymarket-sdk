@@ -456,5 +456,670 @@
       }
     ],
     "expected": "ok"
+  },
+  {
+    "operation": "beginAuthentication",
+    "key": "base/beginAuthentication",
+    "mode": "conflict",
+    "requests": [],
+    "expected": "invalid"
+  },
+  {
+    "operation": "beginAuthentication",
+    "key": "base/beginAuthentication",
+    "mode": "fresh",
+    "requests": [
+      {
+        "method": "POST",
+        "path": "/auth/api-key",
+        "status": 422,
+        "body": {
+          "error": "unavailable"
+        }
+      }
+    ],
+    "expected": "api 422"
+  },
+  {
+    "operation": "beginAuthentication",
+    "key": "base/beginAuthentication",
+    "mode": "fresh",
+    "requests": [
+      {
+        "method": "POST",
+        "path": "/auth/api-key",
+        "status": 200,
+        "body": {
+          "key": "missing"
+        }
+      }
+    ],
+    "expected": "schema"
+  },
+  {
+    "operation": "beginAuthentication",
+    "key": "base/beginAuthentication",
+    "mode": "fresh",
+    "requests": [
+      {
+        "method": "POST",
+        "path": "/auth/api-key",
+        "status": 400,
+        "body": {
+          "error": "rejected"
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/auth/derive-api-key",
+        "status": 422,
+        "body": {
+          "error": "unavailable"
+        }
+      }
+    ],
+    "expected": "api 422"
+  },
+  {
+    "operation": "beginAuthentication",
+    "key": "base/beginAuthentication",
+    "mode": "fresh",
+    "requests": [
+      {
+        "method": "POST",
+        "path": "/auth/api-key",
+        "status": 400,
+        "body": {
+          "error": "rejected"
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/auth/derive-api-key",
+        "status": 200,
+        "body": {
+          "key": "missing"
+        }
+      }
+    ],
+    "expected": "schema"
+  },
+  {
+    "operation": "beginAuthentication",
+    "key": "base/beginAuthentication",
+    "mode": "reuse",
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/auth/api-keys",
+        "status": 422,
+        "body": {
+          "error": "unavailable"
+        },
+        "hmac": "Gxzzyak5iW9YNMcgUjtCnGa5ycb3qyGjVZgL9RKgMjU="
+      }
+    ],
+    "expected": "api 422"
+  },
+  {
+    "operation": "beginAuthentication",
+    "key": "base/beginAuthentication",
+    "mode": "reuse",
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/auth/api-keys",
+        "status": 200,
+        "body": {
+          "key": "missing"
+        },
+        "hmac": "Gxzzyak5iW9YNMcgUjtCnGa5ycb3qyGjVZgL9RKgMjU="
+      }
+    ],
+    "expected": "schema"
+  },
+  {
+    "operation": "endAuthentication",
+    "key": "base/endAuthentication",
+    "mode": "reuse",
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/auth/api-keys",
+        "status": 200,
+        "body": {
+          "apiKeys": [
+            "fixture"
+          ]
+        },
+        "hmac": "Gxzzyak5iW9YNMcgUjtCnGa5ycb3qyGjVZgL9RKgMjU="
+      },
+      {
+        "method": "DELETE",
+        "path": "/auth/api-key",
+        "status": 422,
+        "body": {
+          "error": "rejected"
+        },
+        "hmac": "-31L1UN6C_uM8QKmEXNbca9Wjqfy8q7yV3ILSZ6_SUs="
+      }
+    ],
+    "expected": "api 422"
+  },
+  {
+    "operation": "endAuthentication",
+    "key": "base/endAuthentication",
+    "mode": "reuse",
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/auth/api-keys",
+        "status": 200,
+        "body": {
+          "apiKeys": [
+            "fixture"
+          ]
+        },
+        "hmac": "Gxzzyak5iW9YNMcgUjtCnGa5ycb3qyGjVZgL9RKgMjU="
+      },
+      {
+        "method": "DELETE",
+        "path": "/auth/api-key",
+        "status": 200,
+        "body": "NOT_OK",
+        "hmac": "-31L1UN6C_uM8QKmEXNbca9Wjqfy8q7yV3ILSZ6_SUs="
+      }
+    ],
+    "expected": "schema"
+  },
+  {
+    "operation": "fetch_api_keys",
+    "key": "python/fetch_api_keys",
+    "mode": "reuse",
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/auth/api-keys",
+        "status": 200,
+        "body": {
+          "apiKeys": [
+            "fixture"
+          ]
+        },
+        "hmac": "Gxzzyak5iW9YNMcgUjtCnGa5ycb3qyGjVZgL9RKgMjU="
+      },
+      {
+        "method": "GET",
+        "path": "/auth/api-keys",
+        "status": 422,
+        "body": {
+          "error": "rejected"
+        },
+        "hmac": "Gxzzyak5iW9YNMcgUjtCnGa5ycb3qyGjVZgL9RKgMjU="
+      }
+    ],
+    "expected": "api 422"
+  },
+  {
+    "operation": "fetch_api_keys",
+    "key": "python/fetch_api_keys",
+    "mode": "reuse",
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/auth/api-keys",
+        "status": 200,
+        "body": {
+          "apiKeys": [
+            "fixture"
+          ]
+        },
+        "hmac": "Gxzzyak5iW9YNMcgUjtCnGa5ycb3qyGjVZgL9RKgMjU="
+      },
+      {
+        "method": "GET",
+        "path": "/auth/api-keys",
+        "status": 200,
+        "body": {
+          "apiKeys": [
+            {}
+          ]
+        },
+        "hmac": "Gxzzyak5iW9YNMcgUjtCnGa5ycb3qyGjVZgL9RKgMjU="
+      }
+    ],
+    "expected": "schema"
+  },
+  {
+    "operation": "delete_api_key",
+    "key": "python/delete_api_key",
+    "mode": "reuse",
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/auth/api-keys",
+        "status": 200,
+        "body": {
+          "apiKeys": [
+            "fixture"
+          ]
+        },
+        "hmac": "Gxzzyak5iW9YNMcgUjtCnGa5ycb3qyGjVZgL9RKgMjU="
+      },
+      {
+        "method": "DELETE",
+        "path": "/auth/api-key",
+        "status": 422,
+        "body": {
+          "error": "rejected"
+        },
+        "hmac": "-31L1UN6C_uM8QKmEXNbca9Wjqfy8q7yV3ILSZ6_SUs="
+      }
+    ],
+    "expected": "api 422"
+  },
+  {
+    "operation": "delete_api_key",
+    "key": "python/delete_api_key",
+    "mode": "reuse",
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/auth/api-keys",
+        "status": 200,
+        "body": {
+          "apiKeys": [
+            "fixture"
+          ]
+        },
+        "hmac": "Gxzzyak5iW9YNMcgUjtCnGa5ycb3qyGjVZgL9RKgMjU="
+      },
+      {
+        "method": "DELETE",
+        "path": "/auth/api-key",
+        "status": 200,
+        "body": "NOT_OK",
+        "hmac": "-31L1UN6C_uM8QKmEXNbca9Wjqfy8q7yV3ILSZ6_SUs="
+      }
+    ],
+    "expected": "schema"
+  },
+  {
+    "operation": "create_builder_api_key",
+    "key": "python/create_builder_api_key",
+    "mode": "reuse",
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/auth/api-keys",
+        "status": 200,
+        "body": {
+          "apiKeys": [
+            "fixture"
+          ]
+        },
+        "hmac": "Gxzzyak5iW9YNMcgUjtCnGa5ycb3qyGjVZgL9RKgMjU="
+      },
+      {
+        "method": "POST",
+        "path": "/auth/builder-api-key",
+        "status": 422,
+        "body": {
+          "error": "rejected"
+        },
+        "hmac": "zyf-VN1UeKyfxBO5flwhTQWpvrLerhT4JZSt2NA1BXQ="
+      }
+    ],
+    "expected": "api 422"
+  },
+  {
+    "operation": "create_builder_api_key",
+    "key": "python/create_builder_api_key",
+    "mode": "reuse",
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/auth/api-keys",
+        "status": 200,
+        "body": {
+          "apiKeys": [
+            "fixture"
+          ]
+        },
+        "hmac": "Gxzzyak5iW9YNMcgUjtCnGa5ycb3qyGjVZgL9RKgMjU="
+      },
+      {
+        "method": "POST",
+        "path": "/auth/builder-api-key",
+        "status": 200,
+        "body": {
+          "key": "sample",
+          "passphrase": "mock"
+        },
+        "hmac": "zyf-VN1UeKyfxBO5flwhTQWpvrLerhT4JZSt2NA1BXQ="
+      }
+    ],
+    "expected": "schema"
+  },
+  {
+    "operation": "fetch_builder_api_keys",
+    "key": "python/fetch_builder_api_keys",
+    "mode": "reuse",
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/auth/api-keys",
+        "status": 200,
+        "body": {
+          "apiKeys": [
+            "fixture"
+          ]
+        },
+        "hmac": "Gxzzyak5iW9YNMcgUjtCnGa5ycb3qyGjVZgL9RKgMjU="
+      },
+      {
+        "method": "GET",
+        "path": "/auth/builder-api-key",
+        "status": 422,
+        "body": {
+          "error": "rejected"
+        },
+        "hmac": "Dm-pRM5IAkyfcDvj3rh65oSsgUlVBT03_klLFakrMZQ="
+      }
+    ],
+    "expected": "api 422"
+  },
+  {
+    "operation": "fetch_builder_api_keys",
+    "key": "python/fetch_builder_api_keys",
+    "mode": "reuse",
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/auth/api-keys",
+        "status": 200,
+        "body": {
+          "apiKeys": [
+            "fixture"
+          ]
+        },
+        "hmac": "Gxzzyak5iW9YNMcgUjtCnGa5ycb3qyGjVZgL9RKgMjU="
+      },
+      {
+        "method": "GET",
+        "path": "/auth/builder-api-key",
+        "status": 200,
+        "body": [
+          {
+            "key": "second",
+            "createdAt": "not-a-date"
+          }
+        ],
+        "hmac": "Dm-pRM5IAkyfcDvj3rh65oSsgUlVBT03_klLFakrMZQ="
+      }
+    ],
+    "expected": "schema",
+    "typescriptExpected": "unparsed date"
+  },
+  {
+    "operation": "revoke_builder_api_key",
+    "key": "python/revoke_builder_api_key",
+    "mode": "reuse",
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/auth/api-keys",
+        "status": 200,
+        "body": {
+          "apiKeys": [
+            "fixture"
+          ]
+        },
+        "hmac": "Gxzzyak5iW9YNMcgUjtCnGa5ycb3qyGjVZgL9RKgMjU="
+      },
+      {
+        "method": "DELETE",
+        "path": "/auth/builder-api-key",
+        "status": 422,
+        "body": {
+          "error": "rejected"
+        },
+        "hmac": "5XHF4CmWRQBLldw7RdMbqPQcmIsr2kKZaXs5cDI6sqw="
+      }
+    ],
+    "expected": "api 422"
+  },
+  {
+    "operation": "revoke_builder_api_key",
+    "key": "python/revoke_builder_api_key",
+    "mode": "reuse",
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/auth/api-keys",
+        "status": 200,
+        "body": {
+          "apiKeys": [
+            "fixture"
+          ]
+        },
+        "hmac": "Gxzzyak5iW9YNMcgUjtCnGa5ycb3qyGjVZgL9RKgMjU="
+      },
+      {
+        "method": "DELETE",
+        "path": "/auth/builder-api-key",
+        "status": 200,
+        "body": "NOT_OK",
+        "hmac": "5XHF4CmWRQBLldw7RdMbqPQcmIsr2kKZaXs5cDI6sqw="
+      }
+    ],
+    "expected": "schema"
+  },
+  {
+    "operation": "endAuthentication",
+    "key": "base/endAuthentication",
+    "mode": "reuse",
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/auth/api-keys",
+        "status": 200,
+        "body": {
+          "apiKeys": [
+            "fixture"
+          ]
+        },
+        "hmac": "Gxzzyak5iW9YNMcgUjtCnGa5ycb3qyGjVZgL9RKgMjU="
+      },
+      {
+        "method": "DELETE",
+        "path": "/auth/api-key",
+        "status": 401,
+        "body": {
+          "error": "expired"
+        },
+        "hmac": "-31L1UN6C_uM8QKmEXNbca9Wjqfy8q7yV3ILSZ6_SUs="
+      }
+    ],
+    "expected": "api 401",
+    "pythonExpected": "public"
+  },
+  {
+    "operation": "endAuthentication",
+    "key": "base/endAuthentication",
+    "mode": "reuse",
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/auth/api-keys",
+        "status": 200,
+        "body": {
+          "apiKeys": [
+            "fixture"
+          ]
+        },
+        "hmac": "Gxzzyak5iW9YNMcgUjtCnGa5ycb3qyGjVZgL9RKgMjU="
+      },
+      {
+        "method": "DELETE",
+        "path": "/auth/api-key",
+        "status": 404,
+        "body": {
+          "error": "expired"
+        },
+        "hmac": "-31L1UN6C_uM8QKmEXNbca9Wjqfy8q7yV3ILSZ6_SUs="
+      }
+    ],
+    "expected": "api 404",
+    "pythonExpected": "public"
+  },
+  {
+    "operation": "fetch_api_keys",
+    "key": "python/fetch_api_keys",
+    "mode": "reuse",
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/auth/api-keys",
+        "status": 200,
+        "body": {
+          "apiKeys": [
+            "fixture"
+          ]
+        },
+        "hmac": "Gxzzyak5iW9YNMcgUjtCnGa5ycb3qyGjVZgL9RKgMjU="
+      },
+      {
+        "method": "GET",
+        "path": "/auth/api-keys",
+        "status": 200,
+        "body": {
+          "apiKeys": []
+        },
+        "hmac": "Gxzzyak5iW9YNMcgUjtCnGa5ycb3qyGjVZgL9RKgMjU="
+      }
+    ],
+    "expected": "empty"
+  },
+  {
+    "operation": "fetch_api_keys",
+    "key": "python/fetch_api_keys",
+    "mode": "reuse",
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/auth/api-keys",
+        "status": 200,
+        "body": {
+          "apiKeys": [
+            "fixture"
+          ]
+        },
+        "hmac": "Gxzzyak5iW9YNMcgUjtCnGa5ycb3qyGjVZgL9RKgMjU="
+      },
+      {
+        "method": "GET",
+        "path": "/auth/api-keys",
+        "status": 200,
+        "body": {
+          "apiKeys": [
+            "additional",
+            "fixture",
+            "duplicate"
+          ]
+        },
+        "hmac": "Gxzzyak5iW9YNMcgUjtCnGa5ycb3qyGjVZgL9RKgMjU="
+      }
+    ],
+    "expected": "additional fixture duplicate"
+  },
+  {
+    "operation": "fetch_builder_api_keys",
+    "key": "python/fetch_builder_api_keys",
+    "mode": "reuse",
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/auth/api-keys",
+        "status": 200,
+        "body": {
+          "apiKeys": [
+            "fixture"
+          ]
+        },
+        "hmac": "Gxzzyak5iW9YNMcgUjtCnGa5ycb3qyGjVZgL9RKgMjU="
+      },
+      {
+        "method": "GET",
+        "path": "/auth/builder-api-key",
+        "status": 200,
+        "body": [],
+        "hmac": "Dm-pRM5IAkyfcDvj3rh65oSsgUlVBT03_klLFakrMZQ="
+      }
+    ],
+    "expected": "empty"
+  },
+  {
+    "operation": "fetch_builder_api_keys",
+    "key": "python/fetch_builder_api_keys",
+    "mode": "reuse",
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/auth/api-keys",
+        "status": 200,
+        "body": {
+          "apiKeys": [
+            "fixture"
+          ]
+        },
+        "hmac": "Gxzzyak5iW9YNMcgUjtCnGa5ycb3qyGjVZgL9RKgMjU="
+      },
+      {
+        "method": "GET",
+        "path": "/auth/builder-api-key",
+        "status": 200,
+        "body": [
+          "first",
+          {
+            "key": "second",
+            "createdAt": "2023-11-14T22:13:20.123Z",
+            "revokedAt": 1700000123456
+          }
+        ],
+        "hmac": "Dm-pRM5IAkyfcDvj3rh65oSsgUlVBT03_klLFakrMZQ="
+      }
+    ],
+    "expected": "first second 1700000000123 1700000123456"
+  },
+  {
+    "operation": "fetch_builder_api_keys",
+    "key": "python/fetch_builder_api_keys",
+    "mode": "reuse",
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/auth/api-keys",
+        "status": 200,
+        "body": {
+          "apiKeys": [
+            "fixture"
+          ]
+        },
+        "hmac": "Gxzzyak5iW9YNMcgUjtCnGa5ycb3qyGjVZgL9RKgMjU="
+      },
+      {
+        "method": "GET",
+        "path": "/auth/builder-api-key",
+        "status": 200,
+        "body": [
+          {
+            "createdAt": 1
+          }
+        ],
+        "hmac": "Dm-pRM5IAkyfcDvj3rh65oSsgUlVBT03_klLFakrMZQ="
+      }
+    ],
+    "expected": "schema"
   }
 ]

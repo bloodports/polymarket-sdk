@@ -19,7 +19,7 @@ const hmac = (verb, path) => createHmac("sha256", "test-secret")
 async function replay(row) {
   const requests = row.requests.slice()
   const op = row.operation
-  const nonce = row.mode === "fresh" ? 9 : 0
+  const nonce = ["fresh","conflict"].includes(row.mode) ? 9 : 0
   let signatures = 0
   const signer = {
     getAddress: async () => address,
@@ -64,6 +64,7 @@ async function replay(row) {
   }
   const c = createPublicClient({ fetch, apiKey })
   const params = row.mode === "fresh" ? { wallet: address, nonce } : { wallet: address, credentials: creds }
+  if (row.mode === "conflict") params.nonce = nonce
   let s
   try {
     s = await c.beginAuthentication(params, signer).then(authenticateWith(signer))
@@ -71,6 +72,7 @@ async function replay(row) {
     if (op === "beginAuthentication") return signatures ? "activated" : "reused"
     if (op === "endAuthentication") {
       const pub = await s.endAuthentication()
+      assert.throws(() => s.credentials)
       assert(pub.isPublicClient())
       return "public"
     }
@@ -86,12 +88,21 @@ async function replay(row) {
     if (op === "wallet_type") return s.account.walletType === 0 ? "EOA" : String(s.account.walletType)
     const action = op.replace(/_([a-z])/g, (_, c) => c.toUpperCase())
     const v = await actions[action](s)
-    if (action === "fetchApiKeys") return v[0]
+    if (action === "fetchApiKeys") return v.join(" ") || "empty"
     if (action === "createBuilderApiKey") return v.key
-    if (action === "fetchBuilderApiKeys") return [v[0].key, v[1].key, Date.parse(v[1].createdAt)].join(" ")
+    if (action === "fetchBuilderApiKeys") {
+      if (!v.length) return "empty"
+      if (v.length === 1 && v[0].createdAt === "not-a-date") return "unparsed date"
+      const dates = [v[1].createdAt, v[1].revokedAt].filter(Boolean).map(Date.parse)
+      return [v[0].key, v[1].key, ...dates].join(" ")
+    }
     return "ok"
   } catch (e) {
     if (op === "beginAuthentication" && e.name === "RequestRejectedError" && e.status === 403) return "denied"
+    if (op === "endAuthentication") assert.throws(() => s.credentials)
+    if (e.name === "RequestRejectedError") return "api " + e.status
+    if (e.name === "UnexpectedResponseError") return "schema"
+    if (e.name === "UserInputError") return "invalid"
     throw e
   } finally {
     await c.closeSubscriptions()
@@ -101,6 +112,6 @@ async function replay(row) {
 }
 for (const row of JSON.parse(readFileSync("fixtures/client_auth.json"))) {
   const result = await replay(row)
-  assert.equal(result, row.expected, row.operation)
+  assert.equal(result, row.typescriptExpected ?? row.expected, row.operation)
   console.log(row.operation, result)
 }

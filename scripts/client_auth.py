@@ -12,7 +12,7 @@ import httpx
 from polymarket.auth import BuilderApiKey
 from polymarket.clients.async_public import AsyncPublicClient
 from polymarket.clients.async_secure import AsyncSecureClient
-from polymarket.errors import RequestRejectedError
+from polymarket.errors import RequestRejectedError, UnexpectedResponseError, UserInputError
 from polymarket.models.clob.api_key import ApiKeyCreds
 
 ADDRESS = "0x" + "0" * 39 + "1"
@@ -25,10 +25,64 @@ def mac(method, path):
     return urlsafe_b64encode(hmac.digest(b"test-secret", raw, "sha256")).decode()
 
 
+def check_environment(env):
+    expected = json.loads(Path("fixtures/environments.json").read_text())["production"]
+    fields = {
+        "chainId": "chain_id",
+        "clob.market.ws": "clob_market_ws_url",
+        "clob.rest": "clob_url",
+        "clob.user.ws": "clob_user_ws_url",
+        "combos.builderGateway.rest": "builder_gateway_url",
+        "combos.collateralReturn.rest": "collateral_return_url",
+        "combos.rest": "rfq_url",
+        "combos.ws": "rfq_quoter_ws_url",
+        "contracts.autoRedeemOperator": "auto_redeem_operator",
+        "contracts.binaryModule": "binary_module",
+        "contracts.collateralAdapter": "collateral_adapter",
+        "contracts.collateralToken": "collateral_token",
+        "contracts.combinatorialModule": "combinatorial_module",
+        "contracts.conditionalTokens": "conditional_tokens",
+        "contracts.exchangeV3": "exchange_v3",
+        "contracts.negRiskAdapter": "neg_risk_adapter",
+        "contracts.negRiskCollateralAdapter": "neg_risk_collateral_adapter",
+        "contracts.negRiskExchange": "neg_risk_exchange",
+        "contracts.negRiskModule": "neg_risk_module",
+        "contracts.perpsDepositContract": "perps_deposit_contract",
+        "contracts.positionManager": "position_manager",
+        "contracts.protocolV2Router": "protocol_v2_router",
+        "contracts.relayHub": "relay_hub",
+        "contracts.safeMultisend": "safe_multisend",
+        "contracts.safeMultisendCallOnly": "safe_multisend_call_only",
+        "contracts.standardExchange": "standard_exchange",
+        "data.rest": "data_url",
+        "gamma.rest": "gamma_url",
+        "perps.rest": "perps_url",
+        "perps.ws": "perps_ws_url",
+        "realtime.ws": "realtime_ws_url",
+        "relayer.rest": "relayer_url",
+        "relayerMaxPolls": "relayer_max_polls",
+        "relayerPollFrequencyMs": "relayer_poll_frequency_ms",
+        "rpc": "rpc_url",
+        "sports.ws": "sports_ws_url",
+        "walletDerivation.depositWalletBeacon": "wallet_derivation.deposit_wallet_beacon",
+        "walletDerivation.depositWalletFactory": "wallet_derivation.deposit_wallet_factory",
+        "walletDerivation.depositWalletImplementation": "wallet_derivation.deposit_wallet_implementation",
+        "walletDerivation.proxyFactory": "wallet_derivation.proxy_factory",
+        "walletDerivation.proxyImplementation": "wallet_derivation.proxy_implementation",
+        "walletDerivation.safeFactory": "wallet_derivation.safe_factory",
+        "walletDerivation.safeInitCodeHash": "wallet_derivation.safe_init_code_hash",
+    }
+    for key, path in fields.items():
+        value = env._config
+        for part in path.split("."):
+            value = getattr(value, part)
+        assert expected[key] == str(value).lower(), key
+
+
 async def replay(row):
     op, mode = row["operation"], row["mode"]
     requests, signatures = row["requests"].copy(), []
-    nonce = 9 if mode == "fresh" else 0
+    nonce = 9 if mode in ("fresh", "conflict") else 0
 
     def sign(*, full_message):
         assert not signatures
@@ -91,22 +145,30 @@ async def replay(row):
             if op == "credentials":
                 return s.credentials.key
             if op == "environment":
+                check_environment(s.environment)
                 return s.environment.name
             if op in ("signer", "wallet", "wallet_type"):
                 return getattr(s, op)
             v = await getattr(s, op)()
             if op == "fetch_api_keys":
-                return v[0]
+                return " ".join(v) or "empty"
             if op == "create_builder_api_key":
                 return v.key
             if op == "fetch_builder_api_keys":
-                t = v[1].created_at
-                return f"{v[0].key} {v[1].key} {timegm(t.utctimetuple()) * 1000 + t.microsecond // 1000}"
+                if not v:
+                    return "empty"
+                dates = [str(timegm(t.utctimetuple()) * 1000 + t.microsecond // 1000)
+                         for t in (v[1].created_at, v[1].revoked_at) if t]
+                return " ".join([v[0].key, v[1].key, *dates])
             return "ok"
         except RequestRejectedError as exc:
             if op == "beginAuthentication" and exc.status == 403:
                 return "denied"
-            raise
+            return f"api {exc.status}"
+        except UnexpectedResponseError:
+            return "schema"
+        except UserInputError:
+            return "invalid"
         finally:
             if s:
                 await s.close()
@@ -116,7 +178,7 @@ async def replay(row):
 async def main():
     for row in json.loads(Path("fixtures/client_auth.json").read_text()):
         result = await replay(row)
-        assert result == row["expected"], (row["operation"], result)
+        assert result == row.get("pythonExpected", row["expected"]), row["operation"]
         print(row["operation"], result)
 
 
