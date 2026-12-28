@@ -26,6 +26,8 @@ priv layer AccountSequence(mode: str): AccountReadTransport, AccountReadCounts {
         if i == 0 { fail .Transport("unavailable") }
         if i == 1 { return ReadReply { response: Response { status: 429, body: "", retry_after_s: .Some(1) } } }
         let value = match read {
+            .Get("/auth/api-keys") => r#"{"apiKeys":["fixture"]}"#,
+            .Get("/auth/builder-api-key") => r#"[{"key":"builder"}]"#,
             .Get(_) => r#"{"scoring":true}"#,
             .Scores(_) => r#"{"a\"b":false}"#,
         }
@@ -63,7 +65,7 @@ test "account retries exclude mutating GETs, unknown routes, deadlines and cance
         assert (try order_scoring("test")) is .Err(.Cancelled)
         assert AccountReadCounts.calls() == 1
     }
-    for path in ["/auth/api-keys", "/balance-allowance/update", "/new-endpoint", "/data/order/../x", "/data/order/.."] {
+    for path in ["/auth/derive-api-key", "/auth/api-key", "/balance-allowance/update", "/new-endpoint", "/data/order/../x", "/data/order/.."] {
         assert !replayable_read(.Get(path.clone()))
     }
     assert replayable_read(.Get("/data/order/abc%2F123"))
@@ -80,5 +82,19 @@ test "builder and account headers cover the same bytes across retries" {
         assert order_scoring("x+y")?
         assert !orders_scoring(["a\"b"])?[0].scoring
         assert AccountReadCounts.calls() == 4
+    }
+}
+
+test "the two key listing GETs share the public retry budget without retrying exchanges" {
+    let policy = ReadPolicy { timeout_ms: .Some(50) }
+    provide { std.sys.Clock.Test, FixtureSigner, AccountSequence("get"), ReadSequence("stable"), RetryingAccountReads(policy) } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        assert api_keys()?[0].eq_str("fixture")
+        assert AccountReadCounts.calls() == 3 && ReadCounts.waits() == 1300
+    }
+    provide { std.sys.Clock.Test, FixtureSigner, AccountSequence("get"), ReadSequence("stable"), RetryingAccountReads(policy) } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        assert builder_keys()?[0].key.eq_str("builder")
+        assert AccountReadCounts.calls() == 3 && ReadCounts.waits() == 1300
     }
 }

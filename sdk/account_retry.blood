@@ -13,7 +13,8 @@ priv fn replayable_read(read: AccountRead) -> bool {
     let .Get(target) = read else { return true }
     let path = target[0..(target.find("?") ?? target.len())]
     match path {
-        "/auth/ban-status/closed-only" | "/balance-allowance" | "/notifications" |
+        "/auth/api-keys" | "/auth/builder-api-key" | "/auth/ban-status/closed-only" |
+        "/balance-allowance" | "/notifications" |
         "/data/orders" | "/data/trades" | "/data/wallet-open-orders" | "/order-scoring" |
         "/rewards/user" | "/rewards/user/markets" | "/rewards/user/percentages" |
         "/rewards/user/total" | "/v1/user/session-signers" => true,
