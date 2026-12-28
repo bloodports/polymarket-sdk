@@ -47,8 +47,10 @@ priv fn route_event(mut state: StreamState, socket: u64, event: RealtimeEvent) {
         return
     }
     let .Some(index) = route_index(state, socket) else { return }
+    let max_watch = if event is .PriceSubscribed(ack) { cache_ack(mut state, socket, ack) } else { 0 }
     let recipients: Vec<WatchTarget> = []
     for owner in state.list.routes[index].owners {
+        if max_watch != 0 && owner.watch > max_watch { continue }
         for listener in owner.listeners {
             if accepts_event(listener.interest, event) {
                 recipients.push(WatchTarget { id: owner.watch, index: listener.index })
@@ -68,25 +70,26 @@ priv fn route_event(mut state: StreamState, socket: u64, event: RealtimeEvent) {
 /// for the duration of a single listening attempt. Never log the wire frames.
 pub struct SharedFeed {
     priv state: std.sync.Shared<std.sync.Mutex<StreamState>>, priv socket: u64,
-    priv driver: FeedDriver, priv revision: u64, priv started: bool = false,
+    priv driver: FeedDriver, priv revision: u64, priv through: u64, priv started: bool = false,
 }
 pub shareable service SharedConnection {
     fn listen(mut stream: SharedFeed) fails { Error }
 }
 
 priv fn open_shared_feed(pool: StreamPool, socket: u64) -> SharedFeed needs { std.sys.Clock } fails { Error } {
-    let saved = std.sync.Shared.with_mutex<StreamState, Option<(u64, Feed)>>(pool.state, |mut s: StreamState| -> Option<(u64, Feed)> {
+    let saved = std.sync.Shared.with_mutex<StreamState, Option<(u64, u64, Feed)>>(pool.state, |mut s: StreamState| -> Option<(u64, u64, Feed)> {
         let .Some(i) = route_index(s, socket) else { return .None }
-        .Some((s.revision, s.list.routes[i].feed.clone()))
+        .Some((s.revision, s.list.last_watch, s.list.routes[i].feed.clone()))
     })
-    let .Some((revision, feed)) = saved else { fail .Cancelled }
+    let .Some((revision, through, feed)) = saved else { fail .Cancelled }
     SharedFeed {
         state: std.sync.Shared.share<std.sync.Mutex<StreamState>>(pool.state), socket,
-        driver: FeedDriver.start(feed), revision,
+        driver: FeedDriver.start(feed), revision, through,
     }
 }
 priv fn release_shared_feed(move stream: SharedFeed) {
-    let SharedFeed { state, .. } = move stream
+    let SharedFeed { state, socket, .. } = move stream
+    std.sync.Shared.with_mutex<StreamState, ()>(state, |mut s: StreamState| { forget_stream(mut s, socket) })
     release_pool(move state)
 }
 pub fn SharedFeed.url(stream: SharedFeed) -> str { stream.driver.feed.url() }
@@ -102,15 +105,16 @@ pub fn SharedFeed.closed(stream: SharedFeed) -> bool {
 priv fn sync_route(mut stream: SharedFeed) -> Option<Vec<str>> fails { Error } {
     let id = stream.socket
     let current = stream.revision
-    let changed = std.sync.Shared.with_mutex<StreamState, Option<(u64, Option<Feed>)>>(stream.state, |mut s: StreamState| -> Option<(u64, Option<Feed>)> {
+    let changed = std.sync.Shared.with_mutex<StreamState, Option<(u64, u64, Option<Feed>)>>(stream.state, |mut s: StreamState| -> Option<(u64, u64, Option<Feed>)> {
         let .Some(i) = route_index(s, id) else { return .None }
-        if s.revision == current { return .Some((current, .None)) }
-        .Some((s.revision, .Some(s.list.routes[i].feed.clone())))
+        if s.revision == current { return .Some((current, s.list.last_watch, .None)) }
+        .Some((s.revision, s.list.last_watch, .Some(s.list.routes[i].feed.clone())))
     })
-    let .Some((revision, next)) = changed else { return .None }
+    let .Some((revision, through, next)) = changed else { return .None }
     let .Some(feed) = next else { return .Some([]) }
     let frames = apply_route(mut stream.driver, feed)?
     stream.revision = revision
+    stream.through = through
     .Some(frames)
 }
 
@@ -154,6 +158,9 @@ pub fn SharedFeed.receive(mut stream: SharedFeed, raw: str) -> Option<std.Redact
     let id = stream.socket
     stream.dropped(step.dropped)
     for event in step.events {
+        // The rejected owners are removed below. A future, independently
+        // registered watch may request the filter again.
+        if event is .PriceRejected(_) { stream.driver.prices.rejected = [] }
         std.sync.Shared.with_mutex<StreamState, ()>(stream.state, |mut s: StreamState| {
             route_event(mut s, id, event)
         })

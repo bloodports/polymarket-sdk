@@ -15,7 +15,7 @@ priv struct Outbox {
 }
 priv struct StreamState {
     client: Option<Client>, list: WatchList, outputs: Vec<Outbox>,
-    revision: u64 = 0, running: bool = false,
+    revision: u64 = 0, running: bool = false, live: Vec<ActiveStream> = [],
 }
 /// One client identity and endpoint configuration for all connections. Both
 /// the pool and each watch own a reference. Consume each with close().
@@ -39,6 +39,7 @@ priv fn release_pool(move state: std.sync.Shared<std.sync.Mutex<StreamState>>) {
 priv fn end_pool(mut state: StreamState, fault: Option<Error>) {
     state.client = .None
     state.list = WatchList {}
+    state.live = []
     for i in 0..state.outputs.len() {
         if state.outputs[i].ended { continue }
         state.outputs[i].ended = true

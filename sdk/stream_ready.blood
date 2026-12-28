@@ -1,0 +1,121 @@
+namespace polymarket
+
+// Confirmations belong to one physical connection. On a reconnect the
+// client waits for fresh replies even if the same topics were requested.
+priv struct ActiveStream {
+    id: u64, through: u64 = 0, confirmed: Vec<PriceConfirmation> = [],
+}
+priv fn is_confirmed(active: ActiveStream, key: PriceKey) -> bool {
+    for ack in active.confirmed {
+        if ack.channel == key.channel && ack.symbol == key.symbol { return true }
+    }
+    false
+}
+priv fn acknowledged(state: StreamState, socket: u64, owner: Audience) -> bool {
+    for stream in state.live {
+        if stream.id != socket || stream.through < owner.watch { continue }
+        for listener in owner.listeners {
+            if listener.interest is .Prices(keys) {
+                for key in keys { if !is_confirmed(stream, key) { return false } }
+            }
+        }
+        return true
+    }
+    false
+}
+/// True after the transport has applied the watch on every socket and each
+/// Polybolt filter has been positively acknowledged. False during reconnects.
+pub fn StreamWatch.ready(w: StreamWatch) -> bool fails { Error } {
+    if !watch_status(w)? { return false }
+    let id = w.id
+    std.sync.Shared.with_mutex<StreamState, bool>(w.state, |mut s: StreamState| -> bool {
+        let found = false
+        for route in s.list.routes {
+            for owner in route.owners {
+                if owner.watch != id { continue }
+                if !acknowledged(s, route.id, owner) { return false }
+                found = true
+            }
+        }
+        found
+    })
+}
+/// Optional subscription barrier. A timeout does not terminate the watch.
+pub fn StreamWatch.wait_ready(w: StreamWatch, timeout_ms: u64 = 10000) needs { std.sys.Clock, std.tasks.Tasks } fails { Error } {
+    let start = std.sys.Clock.now()
+    scope {
+        while !w.ready()? {
+            if w.closed() { fail .Cancelled }
+            let now = std.sys.Clock.now()
+            if now < start || (now - start) / 1000000 >= timeout_ms { fail .Timeout("stream readiness") }
+            std.tasks.sleep(std.time.millis(1)) catch { _ => fail .Cancelled }
+        }
+    }
+}
+priv fn forget_stream(mut state: StreamState, id: u64) {
+    for i in 0..state.live.len() {
+        if state.live[i].id == id {
+            if (try state.live.swap_remove(i)).is_err() { end_pool(mut state, .Some(.Schema("active streams"))) }
+            return
+        }
+    }
+}
+priv fn cache_ack(mut state: StreamState, id: u64, ack: PriceConfirmation) -> u64 {
+    for i in 0..state.live.len() {
+        if state.live[i].id != id { continue }
+        state.live[i].confirmed.push(ack.clone())
+        return state.live[i].through
+    }
+    // A manually driven transport without a write barrier can still
+    // deliver events. Readiness remains false until it reports the write.
+    0
+}
+
+priv struct ConfirmationDelivery { watch: u64, topic: u64, ack: PriceConfirmation }
+// Replay cached confirmations only to newly registered listeners. Never
+// replay historical prices or snapshots as if they were fresh market data.
+priv fn record_write(mut state: StreamState, id: u64, through: u64, active: Vec<PriceKey>) {
+    let .Some(index) = route_index(state, id) else { return }
+    let before: u64 = 0
+    let retained: Vec<PriceConfirmation> = []
+    for current in state.live {
+        if current.id != id { continue }
+        before = current.through
+        for ack in current.confirmed {
+            for key in active {
+                if ack.channel == key.channel && ack.symbol == key.symbol { retained.push(ack.clone()) }
+            }
+        }
+        break
+    }
+    let replay: Vec<ConfirmationDelivery> = []
+    if before < through && !retained.is_empty() {
+        for owner in state.list.routes[index].owners {
+            if owner.watch <= before || owner.watch > through { continue }
+            for listener in owner.listeners {
+                for ack in retained {
+                    if accepts_event(listener.interest, .PriceSubscribed(ack.clone())) {
+                        replay.push(ConfirmationDelivery { watch: owner.watch, topic: listener.index, ack: ack.clone() })
+                    }
+                }
+            }
+        }
+    }
+    forget_stream(mut state, id)
+    state.live.push(ActiveStream { id, through, confirmed: retained })
+    for delivery in replay {
+        send_watch(mut state, delivery.watch, .Event { topic: delivery.topic, event: .PriceSubscribed(delivery.ack.clone()) })
+    }
+}
+
+/// Report a successful initial write or poll batch, including a no-op batch.
+/// Never call this if a write failed. Drop the socket and reconnect instead.
+pub fn SharedFeed.written(stream: SharedFeed) {
+    if !stream.started { return }
+    let id = stream.socket
+    let through = stream.through
+    let keys = stream.driver.prices.active.clone()
+    std.sync.Shared.with_mutex<StreamState, ()>(stream.state, |mut s: StreamState| {
+        record_write(mut s, id, through, keys)
+    })
+}

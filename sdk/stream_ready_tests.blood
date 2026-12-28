@@ -1,0 +1,81 @@
+namespace polymarket
+
+test "mixed watch readiness waits for every write and replays cached price confirmations exactly once" {
+    provide { std.sys.Clock.Test, std.tasks.Tasks.Deterministic } {
+        let pool = feed_client()?.stream_pool()?
+        defer pool.close()
+        let w = pool.subscribe([.Sports, one_symbol("btcusd")])?
+        defer w.close()
+        let sports = open_shared_feed(pool, 1)?
+        defer release_shared_feed(move sports)
+        assert !w.ready()?
+        let _ = sports.initial()?
+        sports.written()
+        {
+            let price = open_shared_feed(pool, 2)?
+            defer release_shared_feed(move price)
+            price.written()
+            let _ = price.initial()?
+            price.written()
+            assert (try w.wait_ready(0)) is .Err(.Timeout(_))
+            let _ = price.receive(r#"{"op":"authed","rid":"1"}"#)?
+            std.sys.Clock.TestControl.advance(std.time.millis(110))
+            let _ = price.poll()?
+            price.written()
+            assert !w.ready()?
+            let extra = pool.subscribe([one_symbol("btcusd")])?
+            defer extra.close()
+            let ack = r#"{"op":"subscribed","rid":"2","channel":"price.crypto","provider":"pyth"}"#
+            let _ = price.receive(ack)?
+            assert w.ready()? && !extra.ready()?
+            w.wait_ready(0)?
+            assert w.poll()? is .Some(.Event { topic: 1, event: .PriceSubscribed(_) })
+            assert extra.poll()?.is_none()
+            assert price.poll()? is .Some(batch) && batch.is_empty()
+            price.written()
+            price.written()
+            assert extra.ready()? && extra.poll()? is .Some(.Event { topic: 0, event: .PriceSubscribed(_) })
+            assert w.poll()?.is_none() && extra.poll()?.is_none()
+        }
+        assert !w.ready()?
+        let fresh = open_shared_feed(pool, 2)?
+        defer release_shared_feed(move fresh)
+        let _ = fresh.initial()?
+        fresh.written()
+        assert !w.ready()?
+        w.cancel()
+        assert !w.ready()? && (try w.wait_ready(0)) is .Err(.Cancelled)
+    }
+}
+
+test "a rejected price key can be registered again without replaying another listener's denial" {
+    provide { std.sys.Clock.Test } {
+        let pool = feed_client()?.stream_pool()?
+        defer pool.close()
+        let first = pool.subscribe([one_symbol("btcusd")])?
+        defer first.close()
+        let other = pool.subscribe([one_symbol("ethusd")])?
+        defer other.close()
+        let price = open_shared_feed(pool, 1)?
+        defer release_shared_feed(move price)
+        let _ = price.initial()?
+        price.written()
+        let _ = price.receive(r#"{"op":"authed","rid":"1"}"#)?
+        std.sys.Clock.TestControl.advance(std.time.millis(110))
+        let _ = price.poll()?
+        price.written()
+        let _ = price.receive(r#"{"op":"error","rid":"2","channel":"price.crypto","code":"denied","status":4012}"#)?
+        assert (try first.ready()) is .Err(.RealtimeRejected(_))
+        let retry = pool.subscribe([one_symbol("btcusd")])?
+        defer retry.close()
+        let _ = price.receive(r#"{"op":"subscribed","rid":"2","channel":"price.crypto","provider":"pyth"}"#)?
+        assert other.ready()? && !retry.ready()?
+        std.sys.Clock.TestControl.advance(std.time.millis(110))
+        let .Some(add) = price.poll()? else { fail Error.Schema("missing retry") }
+        price.written()
+        assert add.len() == 1 && add[0].expose().contains("btcusd") && !add[0].expose().contains("ethusd")
+        let _ = price.receive(r#"{"op":"subscribed","rid":"3","channel":"price.crypto","provider":"pyth"}"#)?
+        assert retry.ready()?
+        assert retry.poll()? is .Some(.Event { event: .PriceSubscribed(confirmed), .. }) && confirmed.symbol == "btcusd"
+    }
+}
