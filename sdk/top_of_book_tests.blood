@@ -58,3 +58,21 @@ test "top of book reports locked and crossed quotes without rounding or clipping
     let wide = test_top("0", "0.${zeros}1")?
     assert wide.midpoint()?.text() == "0.${zeros}05" && wide.spread()?.text() == "0.${zeros}1"
 }
+
+test "top of book is invariant across the 18 to 19 fractional place boundary" (seed: u64) {
+    for x in [seed % 1000000000000000001, 1000000000000000000u64, 0u64, 1u64] {
+        for y in [seed / 2 % 1000000000000000001, 1000000000000000000u64, 0u64] {
+            let a = from_small(x, 18)?.text()
+            let b = from_small(y, 18)?.text()
+            let short = test_top(a, b)?
+            let wide = test_top("000${a}0", "00${b}0")?
+            let canonical = short.midpoint()?
+            assert canonical.atoms(19)? == (x + y) * 5
+            assert wide.midpoint()? == canonical
+            let diff = short.spread()?
+            assert diff.negative == (x > y)
+            assert diff.magnitude.atoms(18)? == std.num.max(x, y) - std.num.min(x, y)
+            assert wide.spread()?.text() == diff.text()
+        }
+    }
+}
