@@ -154,3 +154,42 @@ to `execute_delete_with`. Use `execute_delete_command` for the default
 acknowledgement check. Only supported trade routes can carry proxy headers.
 The [offline consumer](../examples/discover/session_rest.blood) exercises
 these methods with synthetic signatures, including unsuccessful responses.
+
+## Private socket lifecycle
+
+1. Use `connect_perps` to authenticate and subscribe with a saved proxy, or
+   use `open_perps_session` to handle the owner and proxy workflow as well.
+   Use `defer session.close()` as soon as the session opens.
+2. Drive the socket with `next(timeout_ms)` in a scoped task. Each command
+   and read takes exclusive access to the session. A pending command also
+   drives reads. Keep polling between commands so the SDK can send the
+   25-second ping and detect a stale connection after 65 seconds of silence.
+   The native provider closes sockets that remain when its scope exits.
+3. Match `.Update(info, payload)` for account changes. A zero event horizon
+   decodes to `info.event_ms == .None`. Use `event_type()` or pattern match
+   the typed variant. The optional `session.gateway_pod()` is diagnostic
+   metadata for the current connection only.
+4. On `.SequenceGap`, `.Reconnect` or `.ServerResync`, reconcile with a fresh
+   snapshot or a durable history before acting on new state. See
+   `resync_reason()`. Sequences on notifications and builder fills are
+   sparse. Deduplicate by notification ID or earning ID, never by sequence
+   alone. If the optional receipt subscription fails or expires, the core
+   session remains available and emits `.BuilderFillsUnavailable`.
+5. Check `dropped_events()` for eviction of the oldest queued events and
+   `malformed_messages()` for invalid input. The default queue holds 1,024
+   events. Even loss of a gap marker counts as an eviction. Backfill after
+   either count increases. Direct `PerpsEvent.decode` reports schema errors.
+6. Close is idempotent. Inspect `closed()` for local teardown. Broker
+   credentials remain accessible after close. Delete or revoke them
+   separately if required. Never log the full credential object.
+
+The session checks authentication and required channel acknowledgements
+before returning. Reads may reconnect within `reconnect_attempts`. A lost
+command response leaves the outcome uncertain. Reconcile with the venue
+before deciding how to continue. A command in flight is never re-signed on
+a new socket.
+
+[Session cases](../fixtures/session_lifecycle.json) use a synthetic transport
+and compare handshake traffic, iterator delivery and teardown. The
+[overflow cases](../fixtures/perps_overflow.json) also run through Python's
+bounded iterator.
