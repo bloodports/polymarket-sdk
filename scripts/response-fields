@@ -39,7 +39,7 @@ def render(typ, var, queue):
 def program():
     # Build projections from declared public fields only, independently of
     # the path aliases being checked. No source modifications in the SDK.
-    queue = list(SAMPLES)
+    queue = [*SAMPLES, 'Comment', 'ComboMarket']
     functions = {}
     while queue:
         name = queue.pop()
@@ -59,6 +59,24 @@ priv fn value(item: discover.gamma.Sample) -> str {
         .Types(v) => std.json.encode(v),
     }
 }
+priv fn community() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/community.json")?)?
+    let rows = doc.root()
+    let it = rows.elems()
+    while it.next(rows) is .Some(row) {
+        let api = discover.replay.read(row, "api")?
+        if api != "gamma" && api != "rfq" { continue }
+        let op = discover.replay.read(row, "operation")?
+        let body = discover.replay.raw(row, "response")?
+        let item = match discover.community.sample(row, body)? {
+            .Comment(x) => encode_Comment(x),
+            .ComboMarket(x) => encode_ComboMarket(x),
+            _ => fail polymarket.Error.Schema("unexpected discovery item"),
+        }
+        std.sys.Stdio.write_out("{\"operation\":\"$op\",\"value\":$item}\n")?
+    }
+}
+
 pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
     provide { std.sys.Host } {
         let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/gamma.json")?)?
@@ -72,6 +90,7 @@ pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
             let item = discover.gamma.sample(op, target, body)?
             std.sys.Stdio.write_out("{\"operation\":\"$op\",\"value\":${value(item)}}\n")?
         }
+        community()?
     }
 }
 '''
@@ -107,7 +126,7 @@ def canonical(value, typ, source, who):
         return nested(value, lambda item: Decimal(item) if divisor == 1 else Decimal(item) / divisor)
     if source.split(".")[-1] == "metadata" and who == "blood":
         return nested(value, lambda raw: json.loads(raw, parse_float=Decimal, parse_int=Decimal))
-    if source.split(".")[-1] == "id" and kind == "str":
+    if source.split(".")[-1] in ("id", "positionSize") and kind == "str":
         return nested(value, str)
     return value
 
@@ -197,6 +216,7 @@ def compare(samples, paths):
     if len(set(map(len, samples.values()))) != 1 or not samples["blood"]:
         raise SystemExit("Unequal or missing model responses")
     checked = {lang: [] for lang in languages}
+    pending = {lang: [] for lang in languages if lang != "py"}
     for group in zip(*samples.values()):
         op = group[0]["operation"]
         if any(record["operation"] != op for record in group):
@@ -214,20 +234,25 @@ def compare(samples, paths):
                 dest = []
             routes = dict(ts=fields, py=[python_key(f) for f in fields], blood=dest)
             for lang, item in zip(languages, group):
+                # Python does not expose the pending state of combo listings.
+                out = pending if op == "listComboMarkets" and source == "pending" else checked
+                if lang not in out:
+                    continue
                 raw = read(item["value"], routes[lang])
                 data = canonical(raw, typ, source, lang)
                 if empty(data):
                     raise SystemExit(f"{lang} has no populated value for {op} {source}")
                 value = json.dumps(data, sort_keys=True, default=number, separators=(",", ":"))
-                checked[lang].append(f"{op} {source} {value}")
-    for lang in languages:
-        for i, line in enumerate(checked[lang]):
-            if line != checked["blood"][i]:
-                raise SystemExit(f"{lang}: {line}\nBlood: {checked['blood'][i]}")
-    if len(languages) > 1:
-        for lang, lines in checked.items():
-            (ROOT / "build" / f"{lang}-gamma-fields.txt").write_text("\n".join(lines) + "\n")
-    print(f"{len(checked['blood'])} populated Gamma results across {len(samples['blood'])} responses ({', '.join(languages)})")
+                out[lang].append(f"{op} {source} {value}")
+    for name, group in (("gamma-fields", checked), ("combo-pending", pending)):
+        for lang, lines in group.items():
+            for i, line in enumerate(lines):
+                if line != group["blood"][i]:
+                    raise SystemExit(f"{lang}: {line}\nBlood: {group['blood'][i]}")
+            if len(group) > 1:
+                (ROOT / "build" / f"{lang}-{name}.txt").write_text("\n".join(lines) + "\n")
+    print(f"{len(checked['blood'])} shared discovery results and {len(pending['blood'])} combo availability check(s) "
+          f"across {len(samples['blood'])} responses ({', '.join(languages)})")
 
 
 def prepare(work):
@@ -240,6 +265,15 @@ def prepare(work):
     p["series"]["tags"] = p["tags"] = [p["tag"]]
     p["seriesList"] = [p["series"]]
     (work / "fixtures/gamma.json").write_text(json.dumps(examples))
+    community = work / "fixtures/community.json"
+    cases = json.loads(community.read_text())
+    comment = json.loads((work / "fixtures/comment.json").read_text())
+    for row in cases:
+        if row["api"] == "gamma":
+            body = row["response"]
+            items = body["comments"] if row["page"] == "keyset" else body
+            items[0] = comment
+    community.write_text(json.dumps(cases))
     (work / "examples/discover/inspect.blood").write_text(program())
 
 
@@ -265,6 +299,12 @@ def main():
             lang: load_records(subprocess.check_output(cmd, cwd=work, text=True))
             for lang, cmd in commands.items()
         }
+        if args.upstreams:
+            for lang, cmd in {
+                "ts": ["node", ROOT / "scripts/community.mjs", ts, "--fields"],
+                "py": [py / ".venv/bin/python", "-B", ROOT / "scripts/community.py", "--fields"],
+            }.items():
+                samples[lang].extend(load_records(subprocess.check_output(cmd, cwd=work, text=True)))
         compare(samples, paths)
         compare_python(samples, paths)
 
