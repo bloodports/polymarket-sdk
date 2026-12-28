@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+"""Find Blood signatures, provider requirements and offline evidence by SDK name."""
+import argparse
+from collections import defaultdict
+import csv
+from functools import lru_cache
+import json
+from pathlib import Path
+import re
+import runpy
+import subprocess
+
+ROOT = Path(__file__).resolve().parents[1]
+GUIDES = {
+    "account": "account", "trading": "account", "rewards": "account",
+    "base": "clients", "discovery": "discovery", "subscriptions": "streams",
+    "data": "market-data", "analytics": "market-data", "perps": "perpetuals",
+    "perps-session": "perpetuals", "wallet": "wallet", "session-keys": "wallet",
+    "rfq": "rfq", "rfq-session": "rfq",
+}
+
+
+def table(name):
+    with (ROOT / "docs" / name).open(newline="") as stream:
+        return list(csv.DictReader(stream))
+
+
+@lru_cache(maxsize=None)
+def source(path):
+    return (ROOT / path).read_text().splitlines()
+
+
+def line(path, pattern):
+    locations = [i for i, s in enumerate(source(path), 1) if pattern.search(s)]
+    if len(locations) != 1:
+        raise SystemExit(f"ambiguous or missing declaration in {path} for {pattern.pattern}")
+    return locations[0]
+
+
+def effects(sig, clause):
+    match = re.search(r"\b" + clause + r"\s*\{([^}]*)\}", sig)
+    return [s.strip() for s in match[1].split(",") if s.strip()] if match else []
+
+
+def symbols():
+    try:
+        result = subprocess.check_output(
+            ["blood", "--frozen", "--json", "map", "sdk", "native", "examples", "--all"], cwd=ROOT,
+        )
+    except FileNotFoundError:
+        raise SystemExit("Install the pinned Blood release first. See CONTRIBUTING.md.") from None
+    tests, public = [], defaultdict(list)
+    for entry in json.loads(result):
+        if entry["kind"] == "test":
+            tests.append(entry)
+        elif entry["sig"].startswith("pub ") and entry["file"].startswith(("sdk/", "native/")):
+            key = entry["name"].split(".", 1)[1]
+            public[key].append(entry)
+    return public, tests
+
+
+def declaration(index, name):
+    if len(index[name]) != 1:
+        raise SystemExit(f"ambiguous or missing Blood symbol {name}")
+    entry = index[name][0]
+    pattern = re.compile(r"^pub (?:(?:linear|shareable) )?\w+ " + re.escape(name) + r"(?![\w.])")
+    return {
+        "name": entry["name"], "kind": entry["kind"], "file": entry["file"],
+        "line": line(entry["file"], pattern), "signature": entry["sig"],
+        "needs": effects(entry["sig"], "needs"), "fails": effects(entry["sig"], "fails"),
+        "doc": entry.get("doc", ""),
+    }
+
+
+def evidence(tests, title):
+    matched = [item for item in tests if item["name"].endswith("." + title)]
+    if len(matched) != 1:
+        raise SystemExit(f"ambiguous or missing Blood test: {title}")
+    file = matched[0]["file"]
+    return {"name": title, "file": file, "line": line(file, re.compile(r'^test "' + re.escape(title) + '"'))}
+
+
+def cases():
+    ledger = runpy.run_path(str(ROOT / "scripts/evidence"))
+    refs = defaultdict(list)
+    for suite, number, _, key in ledger["direct_cases"]():
+        refs[key].append(f"{suite}:{number}")
+    for name, info in ledger["action_cases"]().items():
+        if info["via"] == "standalone":
+            refs["./actions/" + name] = info["cases"]
+    for name, rows in ledger["prediction_cases"]().items():
+        refs["predictions/" + name] = rows
+    differences = defaultdict(list)
+    for key in ledger["checked_decisions"]():
+        differences[key.rsplit(":", 1)[0]].append(key)
+    return refs, differences
+
+
+def catalog():
+    public, tests = symbols()
+    refs, differences = cases()
+    fields = json.loads((ROOT / "docs/typescript-fields.json").read_text())
+    seen = set()
+    for row in table("methods.csv") + table("standalone.csv"):
+        group = row.get("group", row.get("surface"))
+        name = row["typescript"] or row["python"]
+        key = group + "/" + name
+        if key in seen:
+            raise SystemExit(f"duplicate operation {key}")
+        seen.add(key)
+        guide = "docs/" + GUIDES.get(group, "parity") + ".md"
+        if not (ROOT / guide).is_file():
+            raise SystemExit(f"missing guide {guide}")
+        yield {
+            "id": key, "group": group, "typescript": row["typescript"], "python": row.get("python", ""),
+            "blood": [declaration(public, symbol) for symbol in row["blood"].split()],
+            "status": row.get("status", row.get("coverage")),
+            "guide": guide, "test": evidence(tests, row["evidence"]), "cases": refs.get(key, []),
+            "differences": [item for ref in refs.get(key, []) for item in differences[ref]],
+            "field_count": sum(len(values.split()) for values in fields.get(key, {}).values()),
+        }
+    unknown = (refs.keys() | fields.keys()) - seen
+    if unknown:
+        raise SystemExit(f"unresolved inventory keys: {sorted(unknown)}")
+
+
+def names(row):
+    return {row["id"], row["typescript"], row["python"],
+            *(item["name"] for item in row["blood"]), *(item["name"].split(".", 1)[1] for item in row["blood"])}
+
+
+def select(rows, term, group, effect):
+    if group:
+        rows = [r for r in rows if r["group"] == group]
+    if effect:
+        rows = [r for r in rows if any(effect in f["needs"] for f in r["blood"])]
+    if not term:
+        return rows
+    exact = [r for r in rows if term in names(r)]
+    return exact or [r for r in rows if any(term.casefold() in n.casefold() for n in names(r))]
+
+
+def describe(row):
+    print(f'{row["id"]}  {row["status"]}  {row["guide"]}')
+    for entry in row["blood"]:
+        print(f'  {entry["file"]}:{entry["line"]}  {entry["signature"]}')
+        if entry["doc"]:
+            print("  " + entry["doc"].replace("\n", "\n  "))
+    t = row["test"]
+    print(f'  {t["file"]}:{t["line"]}  {t["name"]}')
+    if row["field_count"]:
+        print(f'  {row["field_count"]} fields  scripts/fields {row["id"]}')
+    if row["cases"]:
+        print(f'  {len(row["cases"])} comparison rows  {", ".join(row["cases"][:4])}' +
+              (" …" if len(row["cases"]) > 4 else ""))
+    if row["differences"]:
+        print("  Review " + ", ".join(sorted({k.rsplit(":", 1)[0] for k in row["differences"]})))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("name", nargs="?", help="upstream spelling, Blood symbol, qualified ID or substring")
+    parser.add_argument("--group", help="e.g. data, trading, perps-session or ./actions")
+    parser.add_argument("--needs", help="filter by a direct provider in the public signature")
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument("--json", action="store_true", help="machine-readable array with all matching records")
+    output.add_argument("--check", action="store_true", help="resolve the complete catalog and its source locations")
+    args = parser.parse_args()
+    rows = list(catalog())
+    if args.check:
+        print(f'{len(rows)} SDK mappings | {sum(r["field_count"] for r in rows)} field paths | all signatures and tests resolved')
+        return
+    matches = select(rows, args.name, args.group, args.needs)
+    if args.json:
+        print(json.dumps(matches, indent=2))
+    elif not matches:
+        parser.error("no matching operation")
+    elif not args.name or len(matches) > 5:
+        for row in matches:
+            print(row["id"], " ".join(entry["name"] for entry in row["blood"]))
+    else:
+        for row in matches:
+            describe(row)
+
+
+if __name__ == "__main__":
+    main()

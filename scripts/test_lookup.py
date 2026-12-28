@@ -1,0 +1,49 @@
+#!/usr/bin/env python3
+"""Check all agent lookups against the pinned compiler and exercise ambiguous names."""
+from pathlib import Path
+import runpy
+import unittest
+
+LOOKUP = runpy.run_path(str(Path(__file__).with_name("lookup")))
+
+
+class LookupTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.rows = list(LOOKUP["catalog"]())
+
+    def find(self, term, group=None, effect=None):
+        return LOOKUP["select"](self.rows, term, group, effect)
+
+    def test_exact_names_precede_partial_matches(self):
+        for name in ("fetchOrderBook", "get_order_book", "fetch_book", "polymarket.fetch_book"):
+            with self.subTest(name=name):
+                row, = self.find(name)
+                self.assertEqual(row["id"], "data/fetchOrderBook")
+                self.assertEqual(row["blood"][0]["needs"], ["Http"])
+                self.assertEqual(row["blood"][0]["fails"], ["Error"])
+                self.assertGreater(row["field_count"], 0)
+                self.assertIn("market_failures:66:ts", row["differences"])
+                self.assertIn("market_failures:66", row["cases"])
+
+    def test_ambiguous_names_stay_distinct(self):
+        ids = {row["id"] for row in self.find("cancelOrder")}
+        self.assertEqual(ids, {"perps-session/cancelOrder", "trading/cancelOrder"})
+        self.assertEqual(self.find("cancel_order", group="trading"), self.find("trading/cancelOrder"))
+        self.assertEqual(self.find("cancelOrder", effect="SessionSocket"), self.find("perps-session/cancelOrder"))
+        self.assertFalse(self.find("cancelOrder", group="data"))
+
+    def test_standalone_workflow_order(self):
+        row, = self.find("./actions/prepareLimitOrderPosting")
+        self.assertEqual([e["name"] for e in row["blood"]], [
+            "polymarket.OrderCache.prepare_limit", "polymarket.UnsignedOrder.sign", "polymarket.post_order",
+        ])
+        self.assertTrue(row["cases"])
+        self.assertTrue(all(case.startswith("order_preparation:") for case in row["cases"]))
+
+    def test_unknown_method(self):
+        self.assertEqual(self.find("does-not-exist"), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

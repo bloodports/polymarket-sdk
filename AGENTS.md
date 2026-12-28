@@ -2,6 +2,23 @@
 
 Use this file for code changes. For an integration, start with [README.md](README.md) and [docs/methods.csv](docs/methods.csv).
 
+## Query the SDK offline
+
+Run these commands from a checkout with the pinned compiler and packages installed. All of them are read-only.
+
+```bash
+scripts/lookup get_order_book --json
+scripts/lookup trading/cancelOrder
+scripts/lookup --group data --needs Http
+scripts/fields data/fetchOrderBook --json
+scripts/differences market_failures:66 --json
+```
+
+- `scripts/lookup` returns the compiler signature, direct effects, file and line, test, guide and one-based fixture references. Select by TypeScript, Python or Blood name. A JSON query always returns an array. Resolve an empty array or multiple matches before generating a call. For instance, `cancelOrder` names both a CLOB operation and a perpetuals session operation.
+- `needs` lists only direct providers. Inspect the provider layers too. `AccountCommands`, `RelayCommands` and wallet execution are distinct capabilities. A signed GET may have side effects. Keep private workflows offline during development.
+- Use `scripts/fields GROUP/METHOD` for operations with a nonzero `field_count`. Look up `SUITE:ROW` in `scripts/differences` to see why a reference behaves differently. Fixture links represent test coverage. Only `scripts/evidence --require-current` checks for a completed run against this checkout.
+- To rerun a single contract, pass its exact test name as one argument to `blood --frozen test -k`. Check the picked and failed counts. When using JSON output in a subprocess, pass an argument vector without a shell.
+
 ## Find the operation
 
 - Search by either upstream method spelling in `docs/methods.csv`. The Blood symbol and test name identify the implementation and its contract. The status definitions and pinned references are in [docs/parity.md](docs/parity.md).
