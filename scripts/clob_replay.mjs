@@ -1,0 +1,67 @@
+// Exercise public clients, with or without authentication, on synthetic requests.
+// No RPC, wallet signing, live HTTP or real keys are available to these cases.
+import assert from "node:assert/strict"
+import { resolve } from "node:path"
+
+const { createPublicClient } = await import(resolve(process.argv[2], ".compare/trading/clients.js"))
+const { authenticateWith } = await import(resolve(process.argv[2], ".compare/trading/workflow.js"))
+const address = "0x" + "0".repeat(39) + "1"
+const creds = { key: "fixture", secret: "dGVzdC1zZWNyZXQ=", passphrase: "mock" }
+const signer = {
+  getAddress: async () => address,
+  signTypedData: async () => { throw Error("unexpected wallet access") },
+}
+
+Date.now = () => 1700000000000
+globalThis.fetch = () => { throw Error("external fetch forbidden") }
+
+function target(route) {
+  const url = new URL(route, "https://fixture.invalid")
+  const escape = s => encodeURIComponent(s).replace(/[!'()*]/g, c =>
+    "%" + c.charCodeAt(0).toString(16).toUpperCase())
+  url.searchParams.sort()
+  const items = [...url.searchParams].map(([k, v]) => escape(k) + "=" + escape(v))
+  return url.pathname + (items.length ? "?" + items.join("&") : "")
+}
+
+export async function replay(row, sample, secure) {
+  const { operation: op, params, resume, status = 200 } = row
+  const requests = []
+  const fetch = async (input, init) => {
+    const req = new Request(input, init)
+    const url = new URL(req.url)
+    assert.equal(url.origin, "https://clob.polymarket.com")
+    if (url.pathname === "/auth/api-keys" && secure) return Response.json({ apiKeys: [creds.key] })
+    assert.equal(req.method, sample.method ?? "GET")
+    assert.equal(req.headers.get("poly_api_key"), secure ? creds.key : null)
+    const signature = req.headers.get("poly_signature")
+    if (secure) assert.ok(signature && req.headers.get("poly_timestamp") === "1700000000")
+    requests.push(target(req.url) + (secure ? "#" + signature : ""))
+    assert.ok(requests.length <= (resume ? 2 : 1))
+    if ("body" in row) return Response.json(row.body, { status })
+    if (!resume) return Response.json(sample.response)
+    return Response.json({ ...sample.response, next_cursor: requests.length === 1 ? "new+" : "LTE=" })
+  }
+  const c = createPublicClient({ fetch })
+  const client = secure
+    ? await c.beginAuthentication({ wallet: address, credentials: creds }, signer).then(authenticateWith(signer))
+    : c
+  try {
+    const action = client[op](params)
+    const page = await (op.startsWith("list") ? action.firstPage() : action)
+    if (resume) {
+      assert.equal(page.nextCursor, "new+")
+      const last = await action.from(page.nextCursor).firstPage()
+      assert.equal(last.hasMore, false)
+    }
+    assert.equal(requests.length, resume ? 2 : 1)
+    return requests.join(" ")
+  } catch (e) {
+    if (e.name === "RequestRejectedError") return "api " + e.status
+    if (e.name === "UnexpectedResponseError") return "schema"
+    if (e.name === "UserInputError" && !requests.length) return "invalid"
+    throw e
+  } finally {
+    await client.closeSubscriptions()
+  }
+}

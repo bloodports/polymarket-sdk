@@ -2,7 +2,7 @@ namespace discover.requests
 
 // Canonicalize only the order of query keys. Repeated values keep their
 // original order. Paths and escaped octets are compared byte for byte.
-priv fn canonical(path: str) -> str {
+pub fn canonical(path: str) -> str {
     let pos = path.find("?") ?? path.len()
     if pos == path.len() { return path.clone() }
     let parts = std.text.split(path[pos + 1..path.len()].clone(), "&")

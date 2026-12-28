@@ -1,0 +1,81 @@
+namespace discover.clob_replay
+
+priv const CLOB: str = "https://clob.polymarket.com"
+
+pub fn credentials() -> polymarket.Credentials {
+    polymarket.Credentials {
+        key: std.Redacted.new("fixture"), secret: std.Redacted.new("dGVzdC1zZWNyZXQ="), passphrase: std.Redacted.new("mock"),
+    }
+}
+
+pub fn wallet() -> polymarket.Wallet fails { polymarket.Error } {
+    let signer = polymarket.Address.parse(discover.offline_wallet.ADDRESS)?
+    polymarket.Wallet { signer: signer.clone(), funder: signer.clone(), kind: .Eoa }
+}
+
+pub fn find(rows: std.json.DocNode, op: str) -> str fails { polymarket.Error } {
+    let it = rows.elems()
+    while it.next(rows) is .Some(entry) {
+        if discover.replay.read(entry, "operation")? == op { return discover.replay.raw(entry, "response")? }
+    }
+    fail .Schema("missing CLOB response for $op")
+}
+
+pub struct Reply {
+    pub method: http.Method, pub status: u16, pub body: str, pub last: Option<str> = .None,
+}
+priv fn page(n: std.json.DocNode, cursor: str) -> str fails { polymarket.Error } {
+    let data = discover.replay.raw(n, "data")?
+    let count = discover.replay.number(n, "count")?
+    let limit = discover.replay.number(n, "limit")?
+    "{\"count\":$count,\"limit\":$limit,\"data\":$data,\"next_cursor\":\"$cursor\"}"
+}
+pub fn reply(row: std.json.DocNode, method: http.Method, sample: str) -> Reply fails { polymarket.Error } {
+    let status: u64 = if row.get("status").is_some() { discover.replay.number(row, "status")? } else { 200 }
+    if status < 100 || status > 599 { fail .Schema("invalid status") }
+    if row.get("resume").is_some() {
+        let doc = discover.replay.parse(sample)?
+        return Reply { method, status: 200, body: page(doc.root(), "new+")?, last: .Some(page(doc.root(), "LTE=")?) }
+    }
+    let body = if row.get("body").is_some() { discover.replay.raw(row, "body")? } else { sample.clone() }
+    Reply { method, status: status.to_u16(), body }
+}
+pub fn Reply.install(r: Reply) needs { http.ClientStubCtrl } {
+    http.ClientStubCtrl.on(r.method, .Any, r.status, r.body)
+}
+pub fn Reply.resume(r: Reply) -> bool needs { http.ClientStubCtrl } {
+    let .Some(last) = r.last else { return false }
+    http.ClientStubCtrl.clear_routes()
+    http.ClientStubCtrl.on(r.method, .Any, r.status, last)
+    true
+}
+
+pub fn Reply.verify(r: Reply, secure: bool, result: Result<(), polymarket.Error>) -> str needs { http.ClientStubCtrl } fails { polymarket.Error } {
+    if http.ClientStubCtrl.open_body_count() != 0 { fail .Transport("unclosed response") }
+    let sent = http.ClientStubCtrl.requests()
+    if result is .Err(.Invalid(_)) {
+        if !sent.is_empty() { fail .Transport("invalid input reached HTTP") }
+        return "invalid"
+    }
+    let count: u64 = if r.last.is_some() { 2 } else { 1 }
+    if sent.len() != count { fail .Transport("unexpected call count") }
+    let paths: Vec<str> = []
+    for req in sent {
+        if req.method != r.method || !req.url.starts_with("$CLOB/") { fail .Transport("unexpected CLOB request") }
+        let path = discover.requests.canonical(req.url[CLOB.len()..req.url.len()].clone())
+        if secure {
+            let h = req.headers
+            if h.get("POLY_API_KEY") != .Some("fixture") || h.get("POLY_PASSPHRASE") != .Some("mock") { fail .Signing }
+            if h.get("POLY_TIMESTAMP") != .Some("1700000000") || h.get("POLY_ADDRESS") != .Some(discover.offline_wallet.ADDRESS) { fail .Signing }
+            path.push("#${discover.replay.need(h.get("POLY_SIGNATURE"))?}")
+        } else if req.headers.contains("POLY_API_KEY") { fail .Signing }
+        paths.push(path)
+    }
+    match result {
+        .Ok(_) => std.text.join(paths, " "),
+        .Err(.AccountStatus(code)) => "api $code",
+        .Err(.Api { status, .. }) => "api $status",
+        .Err(.Schema(_)) => "schema",
+        .Err(e) => fail e.clone(),
+    }
+}

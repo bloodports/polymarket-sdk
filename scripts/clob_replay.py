@@ -1,0 +1,80 @@
+"""Reference requests from AsyncPublicClient and AsyncSecureClient with closed HTTP."""
+from types import SimpleNamespace
+import re
+from unittest.mock import patch
+from urllib.parse import quote, urlencode
+
+import httpx
+from polymarket.clients.async_public import AsyncPublicClient
+from polymarket.clients.async_secure import AsyncSecureClient
+from polymarket.models.clob.api_key import ApiKeyCreds
+from polymarket.errors import RequestRejectedError, UnexpectedResponseError, UserInputError
+
+ADDRESS = "0x" + "0" * 39 + "1"
+CREDS = ApiKeyCreds(apiKey="fixture", secret="dGVzdC1zZWNyZXQ=", passphrase="mock")
+
+
+def snake(key):
+    return re.sub(r"(?<!^)(?=[A-Z])", "_", key).lower().replace("volume24hr", "volume_24hr")
+
+
+async def replay(row, sample, secure):
+    op = row["operation"]
+    args = {snake(k): v for k, v in row["params"].items()}
+    name = snake(op).replace("fetch_", "get_")
+    cursor = args.pop("cursor", None)
+    if op == "fetchTotalEarningsForUserForDay" and cursor:
+        return "unsupported"
+    requests = []
+
+    def send(request):
+        url = request.url
+        assert url.host == "clob.polymarket.com" and url.scheme == "https"
+        if url.path == "/auth/api-keys" and secure:
+            return httpx.Response(200, json={"apiKeys": [CREDS.key]})
+        assert request.method == sample.get("method", "GET")
+        assert request.headers.get("poly_api_key") == (CREDS.key if secure else None)
+        sig = request.headers.get("poly_signature")
+        if secure:
+            assert sig and request.headers["poly_timestamp"] == "1700000000"
+        query = urlencode(sorted(url.params.multi_items(), key=lambda p: p[0]), quote_via=quote)
+        path = url.raw_path.split(b"?")[0].decode() + ("?" + query if query else "")
+        requests.append(path + ("#" + sig if secure else ""))
+        assert len(requests) <= (2 if row.get("resume") else 1)
+        body = row.get("body", sample["response"])
+        if row.get("resume"):
+            body = {**body, "next_cursor": "new+" if len(requests) == 1 else "LTE="}
+        if body is None:
+            return httpx.Response(200, content=b"null", headers={"content-type": "application/json"})
+        return httpx.Response(row.get("status", 200), json=body)
+
+    init = httpx.AsyncClient.__init__
+
+    def offline(self, *args, **kwargs):
+        kwargs["transport"] = httpx.MockTransport(send)
+        init(self, *args, **kwargs)
+
+    signer = SimpleNamespace(address=ADDRESS)
+    with patch("time.time", return_value=1700000000), patch.object(httpx.AsyncClient, "__init__", offline), \
+            patch("polymarket.clients.async_secure.Account.from_key", return_value=signer):
+        client = (await AsyncSecureClient.create(private_key="unused", wallet=ADDRESS, credentials=CREDS)
+                  if secure else AsyncPublicClient())
+        async with client:
+            try:
+                action = getattr(client, name)(**args)
+                if cursor:
+                    action = action.from_cursor(cursor)
+                first = await (action.first_page() if op.startswith("list") else action)
+                if row.get("resume"):
+                    assert first.next_cursor == "new+"
+                    last = await action.from_cursor(first.next_cursor).first_page()
+                    assert not last.has_more
+                assert len(requests) == (2 if row.get("resume") else 1)
+                return " ".join(requests)
+            except UserInputError:
+                assert not requests
+                return "invalid"
+            except UnexpectedResponseError:
+                return "schema"
+            except RequestRejectedError as err:
+                return f"api {err.status}"

@@ -1,0 +1,729 @@
+[
+  {
+    "operation": "fetchCurrentRebates",
+    "scenario": "all filters",
+    "params": {
+      "date": "2026-12-27",
+      "makerAddress": "0x1111111111111111111111111111111111111111"
+    },
+    "expected": "/rebates/current?date=2026-12-27&maker_address=0x1111111111111111111111111111111111111111"
+  },
+  {
+    "operation": "fetchCurrentRebates",
+    "scenario": "empty",
+    "params": {
+      "date": "2026-12-27",
+      "makerAddress": "0x1111111111111111111111111111111111111111"
+    },
+    "body": null,
+    "expected": "/rebates/current?date=2026-12-27&maker_address=0x1111111111111111111111111111111111111111"
+  },
+  {
+    "operation": "fetchCurrentRebates",
+    "scenario": "invalid date",
+    "params": {
+      "date": "2026-02-31",
+      "makerAddress": "0x1111111111111111111111111111111111111111"
+    },
+    "expected": "invalid"
+  },
+  {
+    "operation": "fetchCurrentRebates",
+    "scenario": "zero maker",
+    "params": {
+      "date": "2026-12-27",
+      "makerAddress": "0x0000000000000000000000000000000000000000"
+    },
+    "expected": "invalid"
+  },
+  {
+    "operation": "fetchCurrentRebates",
+    "scenario": "bad envelope",
+    "params": {
+      "date": "2026-12-27",
+      "makerAddress": "0x1111111111111111111111111111111111111111"
+    },
+    "body": false,
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchCurrentRebates",
+    "scenario": "rejected",
+    "params": {
+      "date": "2026-12-27",
+      "makerAddress": "0x1111111111111111111111111111111111111111"
+    },
+    "body": {
+      "error": "request rejected"
+    },
+    "status": 422,
+    "expected": "api 422"
+  },
+  {
+    "operation": "fetchOrderScoring",
+    "scenario": "all filters",
+    "params": {
+      "orderId": "a+b"
+    },
+    "expected": "/order-scoring?order_id=a%2Bb#VxHf65EVqWdwXb91dWRe_wfzAdNA63G2xH2AQg0cm2A="
+  },
+  {
+    "operation": "fetchOrderScoring",
+    "scenario": "empty id",
+    "params": {
+      "orderId": ""
+    },
+    "expected": "invalid"
+  },
+  {
+    "operation": "fetchOrderScoring",
+    "scenario": "wrong bool",
+    "params": {
+      "orderId": "a+b"
+    },
+    "body": {
+      "scoring": "yes"
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchOrderScoring",
+    "scenario": "bad envelope",
+    "params": {
+      "orderId": "a+b"
+    },
+    "body": false,
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchOrderScoring",
+    "scenario": "rejected",
+    "params": {
+      "orderId": "a+b"
+    },
+    "body": {
+      "error": "request rejected"
+    },
+    "status": 422,
+    "expected": "api 422"
+  },
+  {
+    "operation": "fetchOrdersScoring",
+    "scenario": "all filters",
+    "params": {
+      "orderIds": [
+        "a\"b",
+        "c"
+      ]
+    },
+    "expected": "/orders-scoring#Hc7zADxwXXkUqeh4IGUuNGa7ADNVgSg12ZQ3Nn7B2Os="
+  },
+  {
+    "operation": "fetchOrdersScoring",
+    "scenario": "empty list",
+    "params": {
+      "orderIds": []
+    },
+    "body": {},
+    "expected": "invalid"
+  },
+  {
+    "operation": "fetchOrdersScoring",
+    "scenario": "unexpected score",
+    "params": {
+      "orderIds": [
+        "a\"b",
+        "c"
+      ]
+    },
+    "body": {
+      "alien": true
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchOrdersScoring",
+    "scenario": "wrong score",
+    "params": {
+      "orderIds": [
+        "a\"b",
+        "c"
+      ]
+    },
+    "body": {
+      "c": 5
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchOrdersScoring",
+    "scenario": "bad envelope",
+    "params": {
+      "orderIds": [
+        "a\"b",
+        "c"
+      ]
+    },
+    "body": false,
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchOrdersScoring",
+    "scenario": "rejected",
+    "params": {
+      "orderIds": [
+        "a\"b",
+        "c"
+      ]
+    },
+    "body": {
+      "error": "request rejected"
+    },
+    "status": 422,
+    "expected": "api 422"
+  },
+  {
+    "operation": "fetchRewardPercentages",
+    "scenario": "all filters",
+    "params": {},
+    "expected": "/rewards/user/percentages?signature_type=0#5edBB-ftAXCXjm9WJwxD9WHGoGod5RzaD4qyEMMhdFA="
+  },
+  {
+    "operation": "fetchRewardPercentages",
+    "scenario": "malformed condition",
+    "params": {},
+    "body": {
+      "invalid": 0.1
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchRewardPercentages",
+    "scenario": "bad percentage",
+    "params": {},
+    "body": {
+      "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": "bad"
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchRewardPercentages",
+    "scenario": "bad envelope",
+    "params": {},
+    "body": false,
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchRewardPercentages",
+    "scenario": "rejected",
+    "params": {},
+    "body": {
+      "error": "request rejected"
+    },
+    "status": 422,
+    "expected": "api 422"
+  },
+  {
+    "operation": "fetchTotalEarningsForUserForDay",
+    "scenario": "all filters",
+    "params": {
+      "date": "2026-12-27",
+      "sponsored": true
+    },
+    "expected": "/rewards/user/total?date=2026-12-27&signature_type=0&sponsored=true#WYo0RPHmMqSm_du5zrlUPlXjridG4BWZoUrvWU4or1g="
+  },
+  {
+    "operation": "fetchTotalEarningsForUserForDay",
+    "scenario": "cursor",
+    "params": {
+      "date": "2026-12-27",
+      "sponsored": true,
+      "cursor": "q+"
+    },
+    "expected": "/rewards/user/total?cursor=q%2B&date=2026-12-27&signature_type=0&sponsored=true#WYo0RPHmMqSm_du5zrlUPlXjridG4BWZoUrvWU4or1g="
+  },
+  {
+    "operation": "fetchTotalEarningsForUserForDay",
+    "scenario": "false sponsored",
+    "params": {
+      "date": "2026-12-27",
+      "sponsored": false
+    },
+    "expected": "/rewards/user/total?date=2026-12-27&signature_type=0&sponsored=false#WYo0RPHmMqSm_du5zrlUPlXjridG4BWZoUrvWU4or1g="
+  },
+  {
+    "operation": "fetchTotalEarningsForUserForDay",
+    "scenario": "bad calendar",
+    "params": {
+      "date": "2026-02-31"
+    },
+    "expected": "invalid"
+  },
+  {
+    "operation": "fetchTotalEarningsForUserForDay",
+    "scenario": "bad envelope",
+    "params": {
+      "date": "2026-12-27",
+      "sponsored": true
+    },
+    "body": false,
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchTotalEarningsForUserForDay",
+    "scenario": "rejected",
+    "params": {
+      "date": "2026-12-27",
+      "sponsored": true
+    },
+    "body": {
+      "error": "request rejected"
+    },
+    "status": 422,
+    "expected": "api 422"
+  },
+  {
+    "operation": "listCurrentRewards",
+    "scenario": "all filters",
+    "params": {
+      "sponsored": true,
+      "cursor": "YQ=="
+    },
+    "resume": true,
+    "expected": "/rewards/markets/current?next_cursor=YQ%3D%3D&sponsored=true /rewards/markets/current?next_cursor=new%2B&sponsored=true"
+  },
+  {
+    "operation": "listCurrentRewards",
+    "scenario": "defaults",
+    "params": {},
+    "resume": true,
+    "expected": "/rewards/markets/current /rewards/markets/current?next_cursor=new%2B"
+  },
+  {
+    "operation": "listCurrentRewards",
+    "scenario": "bad envelope",
+    "params": {
+      "sponsored": true,
+      "cursor": "YQ=="
+    },
+    "body": false,
+    "expected": "schema"
+  },
+  {
+    "operation": "listCurrentRewards",
+    "scenario": "malformed item",
+    "params": {
+      "sponsored": true,
+      "cursor": "YQ=="
+    },
+    "body": {
+      "count": 1,
+      "limit": 10,
+      "data": [
+        {
+          "condition_id": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "rewards_config": [
+            {}
+          ]
+        }
+      ],
+      "next_cursor": "LTE="
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "listCurrentRewards",
+    "scenario": "rejected",
+    "params": {
+      "sponsored": true,
+      "cursor": "YQ=="
+    },
+    "body": {
+      "error": "request rejected"
+    },
+    "status": 422,
+    "expected": "api 422"
+  },
+  {
+    "operation": "listMarketRewards",
+    "scenario": "all filters",
+    "params": {
+      "conditionId": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "sponsored": false,
+      "cursor": "YQ=="
+    },
+    "resume": true,
+    "expected": "/rewards/markets/0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa?next_cursor=YQ%3D%3D&sponsored=false /rewards/markets/0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa?next_cursor=new%2B&sponsored=false"
+  },
+  {
+    "operation": "listMarketRewards",
+    "scenario": "defaults",
+    "params": {
+      "conditionId": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "resume": true,
+    "expected": "/rewards/markets/0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa /rewards/markets/0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa?next_cursor=new%2B"
+  },
+  {
+    "operation": "listMarketRewards",
+    "scenario": "bad envelope",
+    "params": {
+      "conditionId": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "sponsored": false,
+      "cursor": "YQ=="
+    },
+    "body": false,
+    "expected": "schema"
+  },
+  {
+    "operation": "listMarketRewards",
+    "scenario": "malformed item",
+    "params": {
+      "conditionId": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "sponsored": false,
+      "cursor": "YQ=="
+    },
+    "body": {
+      "count": 1,
+      "limit": 10,
+      "data": [
+        {
+          "condition_id": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "rewards_config": [
+            {}
+          ]
+        }
+      ],
+      "next_cursor": "LTE="
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "listMarketRewards",
+    "scenario": "rejected",
+    "params": {
+      "conditionId": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "sponsored": false,
+      "cursor": "YQ=="
+    },
+    "body": {
+      "error": "request rejected"
+    },
+    "status": 422,
+    "expected": "api 422"
+  },
+  {
+    "operation": "listRewardMarkets",
+    "scenario": "all filters",
+    "params": {
+      "query": "one two",
+      "tagSlugs": [
+        "us",
+        "eu"
+      ],
+      "marketId": 123,
+      "eventIds": [
+        1,
+        2
+      ],
+      "eventTitle": "test",
+      "orderBy": "volume_24hr",
+      "sortDirection": "DESC",
+      "minVolume24hr": 5,
+      "maxVolume24hr": 500,
+      "minSpread": 0.01,
+      "maxSpread": 0.1,
+      "minPrice": 0.1,
+      "maxPrice": 0.9,
+      "pageSize": 2,
+      "cursor": "YQ=="
+    },
+    "resume": true,
+    "expected": "/rewards/markets/multi?event_id=1&event_id=2&event_title=test&market_id=123&max_price=0.9&max_spread=0.1&max_volume_24hr=500&min_price=0.1&min_spread=0.01&min_volume_24hr=5&next_cursor=YQ%3D%3D&order_by=volume_24hr&page_size=2&position=DESC&q=one%20two&tag_slug=us&tag_slug=eu /rewards/markets/multi?event_id=1&event_id=2&event_title=test&market_id=123&max_price=0.9&max_spread=0.1&max_volume_24hr=500&min_price=0.1&min_spread=0.01&min_volume_24hr=5&next_cursor=new%2B&order_by=volume_24hr&page_size=2&position=DESC&q=one%20two&tag_slug=us&tag_slug=eu"
+  },
+  {
+    "operation": "listRewardMarkets",
+    "scenario": "defaults",
+    "params": {},
+    "resume": true,
+    "expected": "/rewards/markets/multi?page_size=100 /rewards/markets/multi?next_cursor=new%2B&page_size=100"
+  },
+  {
+    "operation": "listRewardMarkets",
+    "scenario": "range limits",
+    "params": {
+      "minPrice": 0,
+      "maxPrice": 1,
+      "pageSize": 500,
+      "orderBy": "max_spread"
+    },
+    "resume": true,
+    "expected": "/rewards/markets/multi?max_price=1&min_price=0&order_by=max_spread&page_size=500 /rewards/markets/multi?max_price=1&min_price=0&next_cursor=new%2B&order_by=max_spread&page_size=500"
+  },
+  {
+    "operation": "listRewardMarkets",
+    "scenario": "invalid event",
+    "params": {
+      "eventIds": [
+        0
+      ]
+    },
+    "expected": "invalid"
+  },
+  {
+    "operation": "listRewardMarkets",
+    "scenario": "empty tag",
+    "params": {
+      "tagSlugs": [
+        ""
+      ]
+    },
+    "expected": "invalid"
+  },
+  {
+    "operation": "listRewardMarkets",
+    "scenario": "bad envelope",
+    "params": {
+      "query": "one two",
+      "tagSlugs": [
+        "us",
+        "eu"
+      ],
+      "marketId": 123,
+      "eventIds": [
+        1,
+        2
+      ],
+      "eventTitle": "test",
+      "orderBy": "volume_24hr",
+      "sortDirection": "DESC",
+      "minVolume24hr": 5,
+      "maxVolume24hr": 500,
+      "minSpread": 0.01,
+      "maxSpread": 0.1,
+      "minPrice": 0.1,
+      "maxPrice": 0.9,
+      "pageSize": 2,
+      "cursor": "YQ=="
+    },
+    "body": false,
+    "expected": "schema"
+  },
+  {
+    "operation": "listRewardMarkets",
+    "scenario": "malformed item",
+    "params": {
+      "query": "one two",
+      "tagSlugs": [
+        "us",
+        "eu"
+      ],
+      "marketId": 123,
+      "eventIds": [
+        1,
+        2
+      ],
+      "eventTitle": "test",
+      "orderBy": "volume_24hr",
+      "sortDirection": "DESC",
+      "minVolume24hr": 5,
+      "maxVolume24hr": 500,
+      "minSpread": 0.01,
+      "maxSpread": 0.1,
+      "minPrice": 0.1,
+      "maxPrice": 0.9,
+      "pageSize": 2,
+      "cursor": "YQ=="
+    },
+    "body": {
+      "count": 1,
+      "limit": 10,
+      "data": [
+        {
+          "condition_id": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "rewards_config": [
+            {}
+          ]
+        }
+      ],
+      "next_cursor": "LTE="
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "listRewardMarkets",
+    "scenario": "rejected",
+    "params": {
+      "query": "one two",
+      "tagSlugs": [
+        "us",
+        "eu"
+      ],
+      "marketId": 123,
+      "eventIds": [
+        1,
+        2
+      ],
+      "eventTitle": "test",
+      "orderBy": "volume_24hr",
+      "sortDirection": "DESC",
+      "minVolume24hr": 5,
+      "maxVolume24hr": 500,
+      "minSpread": 0.01,
+      "maxSpread": 0.1,
+      "minPrice": 0.1,
+      "maxPrice": 0.9,
+      "pageSize": 2,
+      "cursor": "YQ=="
+    },
+    "body": {
+      "error": "request rejected"
+    },
+    "status": 422,
+    "expected": "api 422"
+  },
+  {
+    "operation": "listUserEarningsAndMarketsConfig",
+    "scenario": "all filters",
+    "params": {
+      "date": "2026-12-27",
+      "noCompetition": false,
+      "orderBy": "volume",
+      "pageSize": 10,
+      "position": "ASC",
+      "cursor": "YQ=="
+    },
+    "resume": true,
+    "expected": "/rewards/user/markets?date=2026-12-27&next_cursor=YQ%3D%3D&no_competition=false&order_by=volume&page_size=10&position=ASC&signature_type=0#HcDvypb1HYv_4kkd0fyuBPDJnLP9EWQvlxj6uVLUCBs= /rewards/user/markets?date=2026-12-27&next_cursor=new%2B&no_competition=false&order_by=volume&page_size=10&position=ASC&signature_type=0#HcDvypb1HYv_4kkd0fyuBPDJnLP9EWQvlxj6uVLUCBs="
+  },
+  {
+    "operation": "listUserEarningsAndMarketsConfig",
+    "scenario": "defaults",
+    "params": {
+      "date": "2026-12-27"
+    },
+    "resume": true,
+    "expected": "/rewards/user/markets?date=2026-12-27&page_size=100&signature_type=0#HcDvypb1HYv_4kkd0fyuBPDJnLP9EWQvlxj6uVLUCBs= /rewards/user/markets?date=2026-12-27&next_cursor=new%2B&page_size=100&signature_type=0#HcDvypb1HYv_4kkd0fyuBPDJnLP9EWQvlxj6uVLUCBs="
+  },
+  {
+    "operation": "listUserEarningsAndMarketsConfig",
+    "scenario": "bad envelope",
+    "params": {
+      "date": "2026-12-27",
+      "noCompetition": false,
+      "orderBy": "volume",
+      "pageSize": 10,
+      "position": "ASC",
+      "cursor": "YQ=="
+    },
+    "body": false,
+    "expected": "schema"
+  },
+  {
+    "operation": "listUserEarningsAndMarketsConfig",
+    "scenario": "malformed item",
+    "params": {
+      "date": "2026-12-27",
+      "noCompetition": false,
+      "orderBy": "volume",
+      "pageSize": 10,
+      "position": "ASC",
+      "cursor": "YQ=="
+    },
+    "body": {
+      "count": 1,
+      "limit": 10,
+      "data": [
+        {
+          "condition_id": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "rewards_config": [
+            {}
+          ]
+        }
+      ],
+      "next_cursor": "LTE="
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "listUserEarningsAndMarketsConfig",
+    "scenario": "rejected",
+    "params": {
+      "date": "2026-12-27",
+      "noCompetition": false,
+      "orderBy": "volume",
+      "pageSize": 10,
+      "position": "ASC",
+      "cursor": "YQ=="
+    },
+    "body": {
+      "error": "request rejected"
+    },
+    "status": 422,
+    "expected": "api 422"
+  },
+  {
+    "operation": "listUserEarningsForDay",
+    "scenario": "all filters",
+    "params": {
+      "date": "2026-12-27",
+      "cursor": "YQ=="
+    },
+    "resume": true,
+    "expected": "/rewards/user?date=2026-12-27&next_cursor=YQ%3D%3D&signature_type=0#62pNCRNrqypvK65b8ca6uxEaMAbcaVtWG5smGcjxIKI= /rewards/user?date=2026-12-27&next_cursor=new%2B&signature_type=0#62pNCRNrqypvK65b8ca6uxEaMAbcaVtWG5smGcjxIKI="
+  },
+  {
+    "operation": "listUserEarningsForDay",
+    "scenario": "defaults",
+    "params": {
+      "date": "2026-12-27"
+    },
+    "resume": true,
+    "expected": "/rewards/user?date=2026-12-27&signature_type=0#62pNCRNrqypvK65b8ca6uxEaMAbcaVtWG5smGcjxIKI= /rewards/user?date=2026-12-27&next_cursor=new%2B&signature_type=0#62pNCRNrqypvK65b8ca6uxEaMAbcaVtWG5smGcjxIKI="
+  },
+  {
+    "operation": "listUserEarningsForDay",
+    "scenario": "bad envelope",
+    "params": {
+      "date": "2026-12-27",
+      "cursor": "YQ=="
+    },
+    "body": false,
+    "expected": "schema"
+  },
+  {
+    "operation": "listUserEarningsForDay",
+    "scenario": "malformed item",
+    "params": {
+      "date": "2026-12-27",
+      "cursor": "YQ=="
+    },
+    "body": {
+      "count": 1,
+      "limit": 10,
+      "data": [
+        {
+          "condition_id": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "rewards_config": [
+            {}
+          ]
+        }
+      ],
+      "next_cursor": "LTE="
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "listUserEarningsForDay",
+    "scenario": "rejected",
+    "params": {
+      "date": "2026-12-27",
+      "cursor": "YQ=="
+    },
+    "body": {
+      "error": "request rejected"
+    },
+    "status": 422,
+    "expected": "api 422"
+  }
+]

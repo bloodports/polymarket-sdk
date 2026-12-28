@@ -1,0 +1,123 @@
+namespace discover.reward_queries
+
+priv fn filter(scenario: str) -> polymarket.RewardFilter fails { polymarket.Error } {
+    match scenario {
+        "defaults" => polymarket.RewardFilter {},
+        "invalid event" => polymarket.RewardFilter { event_ids: [0] },
+        "empty tag" => polymarket.RewardFilter { tags: [""] },
+        "range limits" => polymarket.RewardFilter {
+            min_price: .Some(polymarket.Decimal.parse("0")?), max_price: .Some(polymarket.Decimal.parse("1")?),
+            order_by: .Some(.MaxSpread), limit: 500,
+        },
+        _ => polymarket.RewardFilter {
+            text: .Some("one two"), tags: ["us", "eu"], market_id: .Some(123), event_ids: [1, 2],
+            event_title: .Some("test"), order_by: .Some(.Volume), direction: .Some(.Descending),
+            min_volume: .Some(polymarket.Decimal.parse("5")?), max_volume: .Some(polymarket.Decimal.parse("500")?),
+            min_spread: .Some(polymarket.Decimal.parse("0.01")?), max_spread: .Some(polymarket.Decimal.parse("0.1")?),
+            min_price: .Some(polymarket.Decimal.parse("0.1")?), max_price: .Some(polymarket.Decimal.parse("0.9")?),
+            limit: 2, cursor: .Some("YQ=="),
+        },
+    }
+}
+priv fn invoke(row: std.json.DocNode, op: str, reply: discover.clob_replay.Reply) needs { polymarket.Http, polymarket.AccountSigner, polymarket.AccountHttp, polymarket.ScoringHttp, std.sys.Clock, http.ClientStubCtrl } fails { polymarket.Error } {
+    let params = discover.replay.need(row.get("params"))?
+    let scenario = discover.replay.read(row, "scenario")?
+    let date = if params.get("date").is_some() {
+        std.time.parse_date(discover.replay.read(params, "date")?) catch { _ => fail polymarket.Error.Invalid("date") }
+    } else { std.time.date(2026, 12, 27) catch { _ => fail polymarket.Error.Invalid("date") } }
+    let cursor: Option<str> = if params.get("cursor").is_some() { .Some(discover.replay.read(params, "cursor")?) } else { .None }
+    let sponsored: Option<bool> = if params.get("sponsored") is .Some(b) { b.as_bool() } else { .None }
+    match op {
+        "fetchCurrentRebates" => {
+            let maker = polymarket.Address.parse(discover.replay.read(params, "makerAddress")?)?
+            let _ = polymarket.rebates(maker, date)?
+        },
+        "listRewardMarkets" | "listCurrentRewards" | "listMarketRewards" => {
+            let pages = if op == "listRewardMarkets" {
+                filter(scenario)?.pages()?
+            } else if op == "listMarketRewards" {
+                let key = polymarket.ConditionId.parse(discover.replay.read(params, "conditionId")?)?
+                polymarket.Rewards.Market(key).pages(cursor, sponsored)?
+            } else { polymarket.Rewards.Current.pages(cursor, sponsored)? }
+            let _ = discover.replay.need(pages.next()?)?
+            if reply.resume() {
+                let _ = discover.replay.need(pages.next()?)?
+                if pages.next()?.is_some() { fail .Transport("past last page") }
+            }
+        },
+        "fetchOrderScoring" => {
+            let _ = polymarket.order_scoring(discover.replay.read(params, "orderId")?)?
+        },
+        "fetchOrdersScoring" => {
+            let ids: Vec<str> = if scenario == "empty list" { [] } else { ["a\"b", "c"] }
+            let _ = polymarket.orders_scoring(ids)?
+        },
+        "fetchRewardPercentages" => {
+            let _ = polymarket.reward_percentages(.Eoa)?
+        },
+        "fetchTotalEarningsForUserForDay" => {
+            let _ = polymarket.total_earnings(.Eoa, date, sponsored, cursor)?
+        },
+        "listUserEarningsForDay" => {
+            let pages = polymarket.daily_earning_pages(.Eoa, date, cursor)?
+            let _ = discover.replay.need(pages.next()?)?
+            if reply.resume() {
+                let _ = discover.replay.need(pages.next()?)?
+                if pages.next()?.is_some() { fail .Transport("past last page") }
+            }
+        },
+        "listUserEarningsAndMarketsConfig" => {
+            let q = if scenario == "defaults" { polymarket.EarningsFilter {} } else {
+                polymarket.EarningsFilter { no_competition: .Some(false), order_by: .Some("volume"), limit: 10, position: .Some("ASC"), cursor }
+            }
+            let pages = q.pages(.Eoa, date)?
+            let _ = discover.replay.need(pages.next()?)?
+            if reply.resume() {
+                let _ = discover.replay.need(pages.next()?)?
+                if pages.next()?.is_some() { fail .Transport("past last page") }
+            }
+        },
+        _ => fail .Transport("unknown reward query"),
+    }
+}
+
+priv fn run_case(row: std.json.DocNode, op: str, public_rows: std.json.DocNode, account: std.json.DocNode) -> str fails { polymarket.Error } {
+    let secure = !(op == "fetchCurrentRebates" || op == "listRewardMarkets" || op == "listMarketRewards" || op == "listCurrentRewards")
+    let sample = if secure { discover.clob_replay.find(account, op)? } else { discover.clob_replay.find(public_rows, op)? }
+    let method: http.Method = if op == "fetchOrdersScoring" { .Post } else { .Get }
+    let reply = discover.clob_replay.reply(row, method, sample)?
+    let conf = http.ClientStubConfig.empty()
+    let w = discover.clob_replay.wallet()?
+    let creds = discover.clob_replay.credentials()
+    provide {
+        std.sys.Clock.Test, std.tasks.Tasks.Deterministic, http.Client.Stub(move conf),
+        polymarket_native.SignedReads, polymarket_native.Public, polymarket.BloodHmac(w, .Some(creds)),
+    } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        reply.install()
+        return reply.verify(secure, try invoke(row, op, reply))?
+    }
+}
+
+pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/reward_queries.json")?)?
+    let public_doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/depth.json")?)?
+    let entries = discover.replay.need(public_doc.root().get("entries"))?
+    let account = discover.replay.parse(std.sys.Fs.read_text("fixtures/account.json")?)?
+    let rows = doc.root()
+    let it = rows.elems()
+    let lines = ""
+    while it.next(rows) is .Some(row) {
+        let op = discover.replay.read(row, "operation")?
+        let result = run_case(row, op, entries, account.root())?
+        if result != discover.replay.read(row, "expected")? { fail .Schema("reward_queries replay $op $result") }
+        lines.push("$op $result\n")
+    }
+    lines
+}
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } { std.sys.Stdio.write_out(cases()?)? }
+}
+test "reward requests preserve HMACs, filters, continuations, validation and API failures" {
+    provide { std.sys.Host } { assert !cases()?.is_empty() }
+}

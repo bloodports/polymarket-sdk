@@ -444,4 +444,10 @@ node scripts/portfolio_queries.mjs "$ts" > build/ts-portfolio_queries.txt
 blood --frozen run discover.portfolio_queries.main > build/blood-portfolio_queries.txt
 diff -u fixtures/portfolio_queries-ts.txt build/ts-portfolio_queries.txt
 diff -u build/py-portfolio_queries.txt build/blood-portfolio_queries.txt
+
+node scripts/reward_queries.mjs "$ts" > build/ts-reward_queries.txt
+"$py/.venv/bin/python" -B scripts/reward_queries.py > build/py-reward_queries.txt
+blood --frozen run discover.reward_queries.main > build/blood-reward_queries.txt
+diff -u fixtures/reward_queries-ts.txt build/ts-reward_queries.txt
+diff -u fixtures/reward_queries-py.txt build/py-reward_queries.txt
 scripts/evidence --record
