@@ -1,0 +1,61 @@
+namespace polymarket
+
+priv layer EndOfLedger: PerpsReads {
+    fn get(target: str, auth: PerpsCredentials) -> Response fails { Error } {
+        if target != "/v1/account/deposits?start_timestamp=10&end_timestamp=35&deposit_status=confirmed&hash=$BUILDER_A" &&
+            target != "/v1/account/withdrawals?start_timestamp=10&end_timestamp=41&withdrawal_status=future" {
+            fail .Transport("unexpected continuation")
+        }
+        Response { status: 200, body: r#"{"data":[],"more":false}"# }
+    }
+}
+
+test "perps ledger pages keep filters and exact boundary keys for deposits and withdrawals" {
+    let s = PerpsSession.new(137, synthetic_perps()?)?
+    let deposits = s.deposit_pages(window: history_window(), status: .Some(.Confirmed), hash: .Some(BUILDER_A.clone()))?
+    let withdrawals = s.withdrawal_pages(window: history_window(), status: .Some("future"))?
+    provide { LedgerStub(false), std.sys.Clock.Test } {
+        assert deposits.next(s)? is .Some(page) && page.items.len() == 1
+        assert withdrawals.next(s)? is .Some(page) && page.items.len() == 1
+        assert deposits.cursor() is .Some(q) && q.hash == .Some(BUILDER_A.clone()) && q.window.end_ms == .Some(35)
+        assert withdrawals.cursor() is .Some(q) && q.status == .Some("future") && q.window.end_ms == .Some(41)
+        assert (try deposits.collect(s, .None)) is .Err(.Transport(_))
+        assert (try withdrawals.next(s)) is .Err(.Transport(_))
+    }
+    provide { EndOfLedger, std.sys.Clock.Test } {
+        assert deposits.collect(s, .None)?.end == .Complete
+        assert withdrawals.collect(s, .Some(1))?.items.is_empty()
+        assert deposits.next(s)?.is_some() && withdrawals.next(s)?.is_some()
+        assert deposits.next(s)?.is_none() && withdrawals.next(s)?.is_none()
+    }
+}
+test "perps ledger pages preserve funding duplicates at the boundary without re-emitting them" {
+    let s = PerpsSession.new(137, synthetic_perps()?)?
+    let pages = s.funding_payment_pages(window: history_window(), instrument_id: .Some(7))?
+    provide { LedgerStub(false), std.sys.Clock.Test } {
+        assert pages.collect(s, .Some(1))?.end == .ItemLimit
+        let rows = pages.collect(s, .None)?
+        assert rows.end == .Complete && rows.items.len() == 2
+        assert rows.items[0].id == 81 && rows.items[1].id == 80
+        assert pages.cursor() is .Some(q) && q.window.end_ms == .Some(100)
+        assert pages.next(s)?.is_some()
+        let .Some(q) = pages.cursor() else { fail Error.Pagination("funding cursor") }
+        assert q.instrument_id == .Some(7) && q.window.end_ms == .Some(90)
+        assert s.funding_payment_pages(q)?.collect(s, .None)?.items.len() == 1
+    }
+}
+test "perps ledger pages retry an exclusive transfer boundary without losing the saved range" {
+    let s = PerpsSession.new(137, synthetic_perps()?)?
+    let pages = s.internal_transfer_pages(history_window())?
+    provide { LedgerStub(true), std.sys.Clock.Test } {
+        assert pages.next(s)? is .Some(page) && page.items[0].id == 1
+        assert (try pages.next(s)) is .Err(.Pagination(_))
+        assert pages.cursor() is .Some(q) && q.end_ms == .Some(91)
+    }
+    provide { LedgerStub(false), std.sys.Clock.Test } {
+        let rest = pages.collect(s, .Some(2))?
+        assert rest.end == .Complete && rest.items[0].id == 2 && rest.items[1].id == 3
+        assert pages.next(s)?.is_some() && pages.next(s)?.is_some()
+        assert pages.cursor().is_none() && pages.collect(s, .None)?.end == .Complete
+    }
+}

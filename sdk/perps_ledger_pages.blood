@@ -1,0 +1,65 @@
+namespace polymarket
+
+// Use each existing single-page read as the only source of continuation
+// rules. The query stays put when validation, transport or decoding fails.
+priv struct BoundWindow<C> { owner: HistoryOwner, query: Option<C> }
+@inline(always)
+priv fn BoundWindow.advance<T, C: std.Clone>(mut state: BoundWindow<C>, s: PerpsSession, read: C -> Result<HistoryPage<T, C>, Error>) -> Option<HistoryPage<T, C>> fails { Error } {
+    let .Some(q) = state.query else { return .None }
+    check_history_owner(state.owner, s)?
+    let page = read(q)?
+    state.query = page.next.clone()
+    .Some(page)
+}
+
+pub struct FundingPaymentPages { priv state: BoundWindow<PaymentsQuery> }
+pub fn PerpsSession.funding_payment_pages(s: PerpsSession, filter: PaymentsQuery = PaymentsQuery {}) -> FundingPaymentPages fails { Error } {
+    FundingPaymentPages { state: BoundWindow { owner: history_owner(s)?, query: .Some(filter.clone()) } }
+}
+pub fn FundingPaymentPages.cursor(p: FundingPaymentPages) -> Option<PaymentsQuery> { p.state.query.clone() }
+pub fn FundingPaymentPages.next(mut p: FundingPaymentPages, s: PerpsSession) -> Option<HistoryPage<FundingPayment, PaymentsQuery>> needs { PerpsReads, std.sys.Clock } fails { Error } {
+    p.state.advance<FundingPayment, PaymentsQuery>(s, { q => try s.list_funding_payments(q) })?
+}
+pub fn FundingPaymentPages.collect(source: FundingPaymentPages, s: PerpsSession, limit: Option<u64>) -> Collected<FundingPayment> needs { PerpsReads, std.sys.Clock } fails { Error } {
+    let pages = source.clone()
+    collect_history<FundingPayment, PaymentsQuery>(limit, { => try pages.next(s) })?
+}
+
+pub struct DepositPages { priv state: BoundWindow<DepositsQuery> }
+pub fn PerpsSession.deposit_pages(s: PerpsSession, filter: DepositsQuery = DepositsQuery {}) -> DepositPages fails { Error } {
+    DepositPages { state: BoundWindow { owner: history_owner(s)?, query: .Some(filter.clone()) } }
+}
+pub fn DepositPages.cursor(p: DepositPages) -> Option<DepositsQuery> { p.state.query.clone() }
+pub fn DepositPages.next(mut p: DepositPages, s: PerpsSession) -> Option<HistoryPage<PerpsDeposit, DepositsQuery>> needs { PerpsReads, std.sys.Clock } fails { Error } {
+    p.state.advance<PerpsDeposit, DepositsQuery>(s, { q => try s.list_deposits(q) })?
+}
+pub fn DepositPages.collect(source: DepositPages, s: PerpsSession, limit: Option<u64>) -> Collected<PerpsDeposit> needs { PerpsReads, std.sys.Clock } fails { Error } {
+    let pages = source.clone()
+    collect_history<PerpsDeposit, DepositsQuery>(limit, { => try pages.next(s) })?
+}
+
+pub struct WithdrawalPages { priv state: BoundWindow<WithdrawalsQuery> }
+pub fn PerpsSession.withdrawal_pages(s: PerpsSession, filter: WithdrawalsQuery = WithdrawalsQuery {}) -> WithdrawalPages fails { Error } {
+    WithdrawalPages { state: BoundWindow { owner: history_owner(s)?, query: .Some(filter.clone()) } }
+}
+pub fn WithdrawalPages.cursor(p: WithdrawalPages) -> Option<WithdrawalsQuery> { p.state.query.clone() }
+pub fn WithdrawalPages.next(mut p: WithdrawalPages, s: PerpsSession) -> Option<HistoryPage<PerpsWithdrawal, WithdrawalsQuery>> needs { PerpsReads, std.sys.Clock } fails { Error } {
+    p.state.advance<PerpsWithdrawal, WithdrawalsQuery>(s, { q => try s.list_withdrawals(q) })?
+}
+pub fn WithdrawalPages.collect(source: WithdrawalPages, s: PerpsSession, limit: Option<u64>) -> Collected<PerpsWithdrawal> needs { PerpsReads, std.sys.Clock } fails { Error } {
+    let pages = source.clone()
+    collect_history<PerpsWithdrawal, WithdrawalsQuery>(limit, { => try pages.next(s) })?
+}
+
+pub struct InternalTransferPages { priv state: BoundWindow<LedgerWindow> }
+pub fn PerpsSession.internal_transfer_pages(s: PerpsSession, filter: LedgerWindow = LedgerWindow {}) -> InternalTransferPages fails { Error } {
+    InternalTransferPages { state: BoundWindow { owner: history_owner(s)?, query: .Some(filter.clone()) } }
+}
+pub fn InternalTransferPages.cursor(p: InternalTransferPages) -> Option<LedgerWindow> { p.state.query.clone() }
+pub fn InternalTransferPages.next(mut p: InternalTransferPages, s: PerpsSession) -> Option<HistoryPage<InternalTransfer, LedgerWindow>> needs { PerpsReads, std.sys.Clock } fails { Error } {
+    p.state.advance<InternalTransfer, LedgerWindow>(s, { q => try s.list_internal_transfers(q) })?
+}
+pub fn InternalTransferPages.collect(source: InternalTransferPages, s: PerpsSession, limit: Option<u64>) -> Collected<InternalTransfer> needs { PerpsReads, std.sys.Clock } fails { Error } {
+    let pages = source.clone()
+    collect_history<InternalTransfer, LedgerWindow>(limit, { => try pages.next(s) })?
+}

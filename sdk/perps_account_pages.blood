@@ -7,7 +7,7 @@ priv fn history_owner(s: PerpsSession) -> HistoryOwner fails { Error } {
     ensure_perps(s)?
     HistoryOwner { chain: s.chain_id, proxy: s.auth.proxy.clone() }
 }
-priv fn HistoryOwner.check(owner: HistoryOwner, s: PerpsSession) fails { Error } {
+priv fn check_history_owner(owner: HistoryOwner, s: PerpsSession) fails { Error } {
     ensure_perps(s)?
     if owner.chain != s.chain_id || !same_address(owner.proxy, s.auth.proxy) {
         fail .Invalid("perpetuals cursor owner")
@@ -32,7 +32,7 @@ pub fn PerpsFillPages.cursor(p: PerpsFillPages) -> Option<PerpsFillsQuery> {
 }
 pub fn PerpsFillPages.next(mut p: PerpsFillPages, s: PerpsSession) -> Option<Page<PerpsFill>> needs { PerpsReads } fails { Error } {
     if p.walk.done { return .None }
-    p.owner.check(s)?
+    check_history_owner(p.owner, s)?
     let page = s.list_fills(p.query)?
     let _ = p.walk.advance(page.next)?
     p.query.cursor = page.next.clone()
@@ -55,7 +55,7 @@ pub fn PerpsSession.builder_earnings_pages(s: PerpsSession, filter: PerpsEarning
 pub fn BuilderEarningsPages.cursor(p: BuilderEarningsPages) -> Option<str> { p.current.clone() }
 pub fn BuilderEarningsPages.next(mut p: BuilderEarningsPages, s: PerpsSession) -> Option<BuilderEarningsPage> needs { PerpsReads } fails { Error } {
     if p.walk.done { return .None }
-    p.owner.check(s)?
+    check_history_owner(p.owner, s)?
     let page = s.list_builder_earnings(p.filter, p.current)?
     let _ = p.walk.advance(page.next)?
     p.current = page.next.clone()
@@ -86,7 +86,7 @@ pub fn PerpsNoticePages.cursor(p: PerpsNoticePages) -> Option<NoticeQuery> {
 }
 pub fn PerpsNoticePages.next(mut p: PerpsNoticePages, s: PerpsSession) -> Option<NoticePage> needs { PerpsReads } fails { Error } {
     if p.walk.done { return .None }
-    p.owner.check(s)?
+    check_history_owner(p.owner, s)?
     let page = s.list_notifications(p.query)?
     let cursor: Option<str> = match page.next { .Some(q) => q.cursor.clone(), .None => .None }
     let _ = p.walk.advance(cursor)?

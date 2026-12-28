@@ -54,9 +54,14 @@ pub fn PerpsMarketPages.next<T: MarketHistoryRecord<C>, C: std.Clone>(mut p: Per
 }
 pub fn PerpsMarketPages.collect<T: MarketHistoryRecord<C> + std.Clone, C: std.Clone>(source: PerpsMarketPages<T, C>, limit: Option<u64>) -> Collected<T> needs { Http } fails { Error } {
     let pages = source.clone()
+    collect_history<T, C>(limit, { => try pages.next() })?
+}
+
+@inline(always)
+priv fn collect_history<T: std.Clone, C>(limit: Option<u64>, read: () -> Result<Option<HistoryPage<T, C>>, Error>) -> Collected<T> fails { Error } {
     let c = Collector.new<T>(limit)
     while c.pending() {
-        let .Some(page) = pages.next()? else {
+        let .Some(page) = read()? else {
             c.append([], .Final)?
             break
         }
