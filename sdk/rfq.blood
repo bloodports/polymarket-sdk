@@ -101,14 +101,13 @@ priv fn rfq_rejection(n: std.json.DocNode, status: u64) -> Error {
     }
     .RfqRejected { status, code: "REQUEST_FAILED" }
 }
-priv fn rfq_body(move r: Response) -> str fails { Error } {
-    if r.status >= 200 && r.status < 300 { return r.body }
+priv fn rfq_document(r: Response) -> std.json.Doc fails { Error } {
+    if r.status >= 200 && r.status < 300 { return command_document(r.body, r.status)? }
     let transient = r.status == 429 || r.status >= 500
     if (try document(r.body)) is .Ok(doc) {
         let n = doc.root()
         if uncertain_command(n, r.status) is .Some(err) { fail err.clone() }
         if n.get("error") is .Some(e) {
-            if uncertain_command(e, r.status) is .Some(err) { fail err.clone() }
             if !transient && e.get("code").is_some() { fail rfq_rejection(e, r.status) }
         }
         if !transient { fail rfq_rejection(n, r.status) }
@@ -128,8 +127,10 @@ priv fn quote_failure(n: std.json.DocNode, rfq_id: str) -> QuoteResult fails { E
     .Unavailable { rfq_id: rfq_id.clone(), reason }
 }
 pub fn ComboRequest.decode(q: ComboRequest, body: str) -> QuoteResult fails { Error } {
-    let doc = document(body)?
-    let n = doc.root()
+    let doc = command_document(body, 200)?
+    decode_combo_quote(q, doc.root())?
+}
+priv fn decode_combo_quote(q: ComboRequest, n: std.json.DocNode) -> QuoteResult fails { Error } {
     let id = wire_string(n, "rfq_id")?
     if id.is_empty() { fail .Schema("rfq_id") }
     if wire_string(n, "status")? != "AWAITING_REQUESTER_ACCEPTANCE" { return quote_failure(n, id)? }
@@ -163,5 +164,6 @@ pub fn request_combo_quote(w: Wallet, q: ComboRequest) -> QuoteResult needs { Rf
     if std.tasks.scope_cancelled() { fail .Cancelled }
     let body = q.payload(w)?
     let response = RfqRequester.request(RFQ_PATH, body, 30000)?
-    q.decode(rfq_body(move response)?)?
+    let doc = rfq_document(response)?
+    decode_combo_quote(q, doc.root())?
 }

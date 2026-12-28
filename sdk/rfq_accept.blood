@@ -36,16 +36,20 @@ pub fn ComboQuote.signed_acceptance(q: ComboQuote, c: Contracts, w: Wallet) -> s
 priv fn post_acceptance(id: str, body: std.Redacted<str>) -> RfqStatus needs { RfqAcceptance } fails { Error } {
     if std.tasks.scope_cancelled() { fail .Cancelled }
     let r = RfqAcceptance.accept("${rfq_path(id)?}/accept", body, 30000)?
-    // An expired window is a terminal result. Keep the gateway's actual
-    // reason in the result. Never attach the signed request to an error.
-    if r.status >= 400 && r.status < 500 && r.status != 429 {
-        let detail = api_failure_details(r)
-        if detail.code == .Some("EXPIRED_RFQ") && detail.message is .Some(message) {
-            let error = RfqProblem { code: "EXPIRED_RFQ", message: message.clone() }
-            return RfqStatus { id: id.clone(), state: .Expired, error: .Some(error), taker_order_hash: .None, transaction_hash: .None }
-        }
+    // Check uncertainty before expiry. A non-JSON success may be
+    // replayable, but an explicit unknown outcome always requires review.
+    let doc = rfq_document(r) catch {
+        Error.RfqRejected { code: "EXPIRED_RFQ", .. } => {
+            let detail = api_failure_details(r)
+            if detail.code == .Some("EXPIRED_RFQ") && detail.message is .Some(message) {
+                let error = RfqProblem { code: "EXPIRED_RFQ", message: message.clone() }
+                return RfqStatus { id: id.clone(), state: .Expired, error: .Some(error), taker_order_hash: .None, transaction_hash: .None }
+            }
+            fail .RfqRejected { status: r.status, code: "EXPIRED_RFQ" }
+        },
+        _ => ?,
     }
-    RfqStatus.decode(rfq_body(move r)?, id)?
+    decoded_rfq_status(doc.root(), id)?
 }
 /// Only RFQ acceptance is idempotent on this gateway. Replay its signed
 /// bytes at most once on an interrupted request or unparseable response.

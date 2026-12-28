@@ -38,8 +38,10 @@ priv fn parse_problem(n: std.json.DocNode) -> RfqProblem fails { Error } {
     RfqProblem { code: wire_string(n, "code")?, message: wire_string(n, "message")? }
 }
 pub fn RfqStatus.decode(body: str, expected: str) -> RfqStatus fails { Error } {
-    let doc = document(body)?
-    let n = doc.root()
+    let doc = command_document(body, 200)?
+    decoded_rfq_status(doc.root(), expected)?
+}
+priv fn decoded_rfq_status(n: std.json.DocNode, expected: str) -> RfqStatus fails { Error } {
     let id = wire_string(n, "rfq_id")?
     if id.is_empty() || id != expected { fail .Schema("RFQ status id mismatch") }
     let state: RfqState = match wire_string(n, "status")? {
@@ -57,7 +59,8 @@ pub fn fetch_rfq_status(w: Wallet, id: str) -> RfqStatus needs { RfqStatusReader
     rfq_owner(w)?
     if std.tasks.scope_cancelled() { fail .Cancelled }
     let r = RfqStatusReader.get(rfq_path(id)?)?
-    RfqStatus.decode(rfq_body(move r)?, id)?
+    let doc = rfq_document(r)?
+    decoded_rfq_status(doc.root(), id)?
 }
 priv fn rfq_terminal(s: RfqState) -> bool {
     match s { .Failed | .Expired | .Canceled => true, _ => false }

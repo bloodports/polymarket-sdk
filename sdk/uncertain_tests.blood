@@ -37,5 +37,49 @@ test "uncertain command blocks allowance recovery and preserves cancellation amb
     assert Error.Timeout("read").gateway_code().is_none()
     assert trading_status(503, "[]") == .AccountStatus(503)
     let nested = Response { status: 503, body: r#"{"error":{"code":"rfq_outcome_unknown"}}"# }
-    assert (try rfq_body(nested)) is .Err(.CommandUncertain { code: .RfqOutcomeUnknown, .. })
+    assert (try rfq_document(nested)) is .Err(.CommandUncertain { code: .RfqOutcomeUnknown, .. })
+}
+
+priv layer AmbiguousRfq(reply: Response): RfqAcceptance, RfqStatusReader, TypedSigner, RetryStats {
+    let count: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    let n: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn attempts() -> u64 { count.load(.SeqCst) }
+    fn reads() -> u64 { n.load(.SeqCst) }
+    fn get(path: str) -> Response fails { Error } {
+        let _ = n.fetch_add(1, .SeqCst)
+        fail .Transport("unexpected poll")
+    }
+    fn sign_typed_data(signer: Address, typed_data: str) -> std.Redacted<str> fails { Error } {
+        std.Redacted.new(EVM_FIXTURE.clone())
+    }
+    fn accept(path: str, body: std.Redacted<str>, timeout_ms: u64) -> Response fails { Error } {
+        let _ = count.fetch_add(1, .SeqCst)
+        reply.clone()
+    }
+}
+
+test "uncertain RFQ replies prevent a second acceptance even on apparent success or expiry" {
+    let c = Contracts.polygon()?
+    let w = demo_wallet()?
+    let .Ready(q) = quote_query()?.decode(ready_body(.Buy, false))? else { fail Error.Schema("quote") }
+    provide { BloodKeccak, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.Tasks.Deterministic } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        for status in [200u64, 202u64, 400u64, 429u64, 502u64] {
+            for body in [
+                r#"{"code":"rfq_outcome_unknown"}"#,
+                r#"{"error":"rfq_outcome_unknown"}"#,
+                r#"[null,{"error":{"code":"rfq_outcome_unknown"}}]"#,
+                r#"{"rfq_id":"r/1","status":"FAILED","error":{"code":"rfq_outcome_unknown","message":"conflicting"}}"#,
+                r#"{"code":"EXPIRED_RFQ","message":"expired","error":{"code":"rfq_outcome_unknown"}}"#,
+                r#"{"error":{"code":"EXPIRED_RFQ","message":"expired"},"error":{"code":"rfq_outcome_unknown"}}"#,
+                r#"{"error":{"code":"rfq_outcome_unknown"},"error":{"code":"EXPIRED_RFQ","message":"expired"}}"#,
+            ] {
+                provide { AmbiguousRfq(Response { status, body: body.clone() }) } {
+                    let result = try accept_combo_quote(c, w, q)
+                    assert RetryStats.attempts() == 1 && RetryStats.reads() == 0
+                    assert result is .Err(.CommandUncertain { status: actual, code: .RfqOutcomeUnknown }) && actual == status
+                }
+            }
+        }
+    }
 }

@@ -109,17 +109,41 @@ pub fn Error.gateway_code(e: Error) -> Option<GatewayCode> {
     }
 }
 
-// Inspect each occurrence. A duplicate field must not hide an uncertain
-// outcome behind a second code or a message mentioning an allowance.
-priv fn uncertain_command(n: std.json.DocNode, status: u64) -> Option<Error> {
+
+// Inspect every occurrence in a gateway envelope, including duplicate keys.
+// Only recognized codes in 'code' or 'error' count. Do not infer the result
+// of a command from a free-form message or recurse through user data.
+priv fn uncertain_entry(n: std.json.DocNode, status: u64, nested: bool) -> Option<Error> {
     if !n.is_object() { return .None }
     let it = n.fields()
     while it.next(n) is .Some(kv) {
-        if kv.key_eq("code") && kv.value.as_str() is .Some(raw) {
+        let error = kv.key_eq("error")
+        if !error && !kv.key_eq("code") { continue }
+        if kv.value.as_str() is .Some(raw) {
             if GatewayCode.parse(raw) is .Some(code) && code.outcome_unknown() {
                 return .Some(.CommandUncertain { status, code })
             }
+        } else if error && nested {
+            let outcome = uncertain_entry(kv.value, status, false)
+            if outcome.is_some() { return outcome }
         }
     }
     .None
+}
+
+priv fn uncertain_command(n: std.json.DocNode, status: u64) -> Option<Error> {
+    if !n.is_array() { return uncertain_entry(n, status, true) }
+    // A batch can have a malformed leading item and a later unknown result.
+    let it = n.elems()
+    while it.next(n) is .Some(item) {
+        let outcome = uncertain_entry(item, status, true)
+        if outcome.is_some() { return outcome }
+    }
+    .None
+}
+
+priv fn command_document(body: str, status: u64) -> std.json.Doc fails { Error } {
+    let doc = document(body)?
+    if uncertain_command(doc.root(), status) is .Some(err) { fail err.clone() }
+    doc
 }
