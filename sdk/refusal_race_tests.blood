@@ -1,0 +1,68 @@
+namespace polymarket
+
+test "shared price refusals reach every listener on the denied key only" {
+    provide { std.sys.Clock.Test } {
+        let pool = feed_client()?.stream_pool()?
+        defer pool.close()
+        let first = pool.subscribe([one_symbol("btcusd")])?
+        defer first.close()
+        let second = pool.subscribe([one_symbol("btcusd")])?
+        defer second.close()
+        let survivor = pool.subscribe([one_symbol("ethusd")])?
+        defer survivor.close()
+        let stream = open_shared_feed(pool, 1)?
+        defer release_shared_feed(move stream)
+        start_prices(mut stream)?
+        let denial = r#"{"op":"error","rid":"2","channel":"price.crypto","code":"bad_filter"}"#
+        let _ = stream.receive(denial)?
+        let _ = stream.receive(CRYPTO_ACK)?
+        assert (try first.poll()) is .Err(.RealtimeRejected(PriceRefusal { code: "bad_filter", .. }))
+        assert (try second.ready()) is .Err(.RealtimeRejected(PriceRefusal { code: "bad_filter", .. }))
+        assert first.closed() && second.closed() && survivor.ready()?
+        assert pool.active_subscriptions() == 1 && pool.connections() == 1
+        assert survivor.poll()? is .Some(.Event { event: .PriceSubscribed(ack), .. }) && ack.symbol == "ethusd"
+        assert survivor.poll()?.is_none()
+    }
+}
+
+test "a subscription cancelled during dial retires its socket before authentication" {
+    provide { std.sys.Clock.Test } {
+        let pool = feed_client()?.stream_pool()?
+        defer pool.close()
+        let first = pool.subscribe([one_symbol("btcusd")])?
+        defer first.close()
+        let dialing = open_shared_feed(pool, 1)?
+        defer release_shared_feed(move dialing)
+        first.cancel()
+        assert dialing.closed() && first.closed()
+        assert (try dialing.initial()) is .Err(.Cancelled)
+        dialing.dropped(2)
+        assert pool.connections() == 0
+        match try open_shared_feed(pool, 1) {
+            .Ok(old) => { release_shared_feed(move old); assert false },
+            .Err(e) => assert e == .Cancelled,
+        }
+        let other = pool.subscribe([.Sports])?
+        defer other.close()
+        assert !other.closed() && pool.connections() == 1
+        assert other.poll()?.is_none()
+    }
+}
+
+test "price sockets retain provider scope and distinguish transient authorization failures" {
+    provide { std.sys.Clock.Test } {
+        let key = crypto_watch(["btcusd"])
+        let route = plan_feeds(feed_client()?, [.Prices(key.clone())])?
+        let d = FeedDriver.start(route[0])
+        let _ = d.initial()?
+        assert (try d.receive(r#"{"op":"error","rid":"1","code":"auth_unavailable"}"#)) is .Err(.Transport(_))
+        let retry = FeedDriver.start(route[0])
+        let sports = plan_feeds(Client.production()?, [.Sports])?
+        assert (try apply_route(mut retry, sports[0])) is .Err(.Invalid(_))
+        let alt = key.clone()
+        alt.provider = .Binance
+        assert (try retry.replace_prices([key, alt])) is .Err(.Invalid(_))
+        let _ = retry.initial()?
+        assert (try retry.receive(r#"{"op":"error","rid":"1","code":"auth_invalid"}"#)) is .Err(.RealtimeRejected(_))
+    }
+}
