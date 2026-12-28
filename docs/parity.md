@@ -44,6 +44,15 @@ Run `scripts/response-fields` to check populated discovery results through Blood
 
 The method count excludes model-only exports, generated accessors, internal helpers and platform-specific third-party wallet adapters. It cannot certify field coverage. In particular, single-method subscription overloads represent multiple independent protocols. The lower-level experimental TypeScript `predictions` getter is an internal UI surface. Treat it as unstable. Track deprecated aliases separately from current behavior, including legacy token identifiers, obsolete order book hash usage and `executeCollateralReturnPlan`.
 
+## HTTP controls
+
+For TypeScript-style per-call options, scope `RetryingReads(ReadPolicy { ... })` around a call or page. Provide `DataTransport(env)` in the native adapter, `ReadDelay.Scoped` and an implementation of `RateUpdates` such as `RateUpdates.Ignore`. The basic `Public` and `Batches` adapters perform one attempt. Python has no equivalent per-call retry option on the public client. The `read_policy` suite compares the TypeScript client directly.
+
+- `ReadPolicy.retries` allows 0 through 5 retries, default 2. A network failure and an HTTP 429 share that budget. Retry delays start at 300 ms for transport failures and 1 s for a rate limit without a header. A 429 with a delay over 5 s returns immediately.
+- `timeout_ms` is a fresh 30,000 ms per attempt by default. `.None` disables the SDK timeouts. A timeout ends the read. Cancelling its native task scope cancels HTTP and retry waits. Injected transports must interrupt their own in-flight work.
+- The unified client returns HTTP 408 and 5xx immediately. Set `retry_transient_status` to true to opt into retrying 408, 500, 502, 503 and 504 for these public reads. The policy cannot wrap a signed command. Read-only batch POSTs have a closed route list.
+- Inspect `Error.api_problem()` for status, code, message, response kind and exact retry delay. A valid Retry-After header takes precedence. Treat raw bodies as untrusted. Authenticated endpoints do not expose potentially sensitive response bodies through this API.
+
 ## Ranking markets
 
 Use `MarketQuery` with `common.page.order = .Some("volume,liquidity")` and `common.page.ascending = .Some(false)` for the largest markets first. Gamma has both text and numeric columns. Blood follows the Python SDK and emits `volumeNum` and `liquidityNum` for these names. A read-only check on 2026-12-28 returned HTTP 200 for both numeric fields, lexicographic results for `volume` and HTTP 422 for the spec's `volume_num` and `liquidity_num` examples. Blood also accepts those two snake-case aliases. Set `raw_order = true` to send the literal order string like the TypeScript action. Event orders pass through unchanged.

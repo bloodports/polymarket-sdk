@@ -1,0 +1,132 @@
+namespace discover.read_policy
+
+priv service Counts {
+    fn calls() -> u64
+    fn notices() -> u64
+}
+priv struct Step {
+    status: u64, body: str, kind: str, proxy: bool, delay: Option<u64>,
+    remaining: Option<str>, failure: Option<str>,
+}
+priv fn steps(row: std.json.DocNode, op: str) -> Vec<Step> fails { polymarket.Error } {
+    let list = discover.replay.need(row.get("steps"))?
+    let it = list.elems()
+    let replies: Vec<Step> = []
+    while it.next(list) is .Some(r) {
+        let signal = discover.replay.need(r.get("status"))?.as_str()
+        let status: u64 = if signal.is_none() { discover.replay.number(r, "status")? } else { 0 }
+        let kind = if r.get("type").is_some() { discover.replay.read(r, "type")? } else { "application/json" }
+        let body = if r.get("body").is_some() {
+            if kind == "application/json" { discover.replay.raw(r, "body")? } else { discover.replay.read(r, "body")? }
+        } else if status != 200 { r#"{"error":"Busy now"}"# } else {
+            match op {
+                "fetchTag" => r#"{"id":"7"}"#,
+                "fetchMidpoint" => r#"{"mid":"0.5"}"#,
+                _ => r#"{"7":"0.5"}"#,
+            }
+        }
+        let delay: Option<u64> = if r.get("retry").is_some() { .Some(discover.replay.number(r, "retry")?) } else { .None }
+        let remaining: Option<str> = if r.get("remaining").is_some() { .Some(discover.replay.raw(r, "remaining")?) } else { .None }
+        replies.push(Step { status, body, kind, proxy: r.get("proxy").is_some(), delay, remaining, failure: signal.clone() })
+    }
+    replies
+}
+
+priv layer Script(replies: Vec<Step>, policy: polymarket.ReadPolicy, stop: bool): polymarket.ReadTransport, polymarket.ReadDelay, polymarket.RateUpdates, Counts {
+    let issued: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    let events: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn calls() -> u64 { issued.load(.SeqCst) }
+    fn notices() -> u64 { events.load(.SeqCst) }
+    fn wait_ms(ms: u64) fails { polymarket.Error } {
+        if stop { fail .Cancelled }
+    }
+    fn observed(limit: polymarket.RateLimit) { let _ = events.fetch_add(1, .SeqCst) }
+    fn attempt(request: polymarket.ReadRequest, timeout_ms: Option<u64>) -> polymarket.ReadReply fails { polymarket.Error } {
+        let index = issued.fetch_add(1, .SeqCst)
+        if index >= replies.len() || timeout_ms != policy.timeout_ms { fail .Schema("request budget") }
+        match request {
+            .Get { api: .Gamma, path: "/tags/7" } => {},
+            .Get { api: .Clob, path: "/midpoint?token_id=7" } => {},
+            .BatchPost { route: .Midpoints, body } => {
+                if body != r#"[{"token_id":"7"}]"# { fail .Schema("batch payload changed") }
+            },
+            _ => fail .Schema("request target"),
+        }
+        let step = replies[index]
+        if step.failure == .Some("network") { fail .Transport("connection reset") }
+        if step.failure == .Some("timeout") { fail .Timeout("HTTP") }
+        let headers = polymarket.RateHeaders { remaining: step.remaining.clone() }
+        let response = polymarket.Response {
+            status: step.status, body: step.body.clone(), via_cloudflare: step.proxy, content_type: .Some(step.kind.clone()),
+        }
+        polymarket.ReadReply { response, rate: headers.parse(), retry_after_s: step.delay }
+    }
+}
+
+priv fn request(op: str) -> str needs { polymarket.Http, polymarket.BatchHttp } fails { polymarket.Error } {
+    let token = polymarket.AssetId.parse("7")?
+    match op {
+        "fetchTag" => { let _ = polymarket.fetch_tag(.Id(7))? },
+        "fetchMidpoint" => { let _ = polymarket.fetch_midpoint(token)? },
+        "fetchMidpoints" => { let _ = polymarket.fetch_midpoints([token])? },
+        _ => fail .Schema("operation"),
+    }
+    "ok"
+}
+
+priv fn outcome(e: polymarket.Error) -> str fails { polymarket.Error } {
+    let retry = if e.retry_after() is .Some(d) { d.text() } else { "-" }
+    if e.api_problem() is .Some(info) {
+        let description = match info.kind {
+            .Cloudflare => "cloudflare", .Html => "html", .Unrecognized => "unknown",
+            _ => discover.replay.need(info.message)?,
+        }
+        return "api ${info.status} $description ${info.code ?? "-"} $retry"
+    }
+    match e {
+        .RateLimited { .. } => "limited $retry",
+        .Transport(_) => "transport",
+        .Timeout(_) => "timeout",
+        .Schema(_) => "schema",
+        .Cancelled => "cancelled",
+        _ => fail e.clone(),
+    }
+}
+
+priv fn run_case(row: std.json.DocNode, op: str) -> str fails { polymarket.Error } {
+    let retry = if row.get("retries").is_some() { discover.replay.number(row, "retries")? } else { 2 }
+    let .Some(retries) = polymarket.ReadRetries.check(retry) else { return "invalid 0 0" }
+    let policy = polymarket.ReadPolicy { retries }
+    if row.get("timeout") is .Some(t) {
+        policy.timeout_ms = if t.as_bool() == .Some(false) { .None } else { .Some(discover.replay.number(row, "timeout")?) }
+    }
+    let cancel = if row.get("cancel").is_some() { discover.replay.read(row, "cancel")? } else { "" }
+    let script = steps(row, op)?
+    provide { Script(script, policy, cancel == "backoff"), polymarket.RetryingReads(policy), std.tasks.Tasks.Deterministic } {
+        let result = scope {
+            if cancel == "before" { std.tasks.scope_token().cancel() }
+            request(op) catch { e => outcome(e)? }
+        }
+        return "$result ${Counts.calls()} ${Counts.notices()}"
+    }
+}
+
+pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/read_policy.json")?)?
+    let rows = doc.root()
+    let it = rows.elems()
+    let lines = ""
+    while it.next(rows) is .Some(row) {
+        let op = discover.replay.read(row, "operation")?
+        let result = run_case(row, op)?
+        if result != discover.replay.read(row, "expected")? { fail .Schema("read_policy replay $op $result") }
+        lines.push("$op $result\n")
+    }
+    lines
+}
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } { std.sys.Stdio.write_out(cases()?)? }
+}
+test "unified public request options preserve status, timeout and retry budgets" {
+    provide { std.sys.Host } { assert !cases()?.is_empty() }
+}
