@@ -54,6 +54,12 @@ A positive Polybolt `dropped` count halves that socket's target for new filters,
 
 A malformed message or an unrecognized binary frame is reported to readers as a loss. It does not lower the target. For a manually managed driver, use `PriceCapacity.record_loss()` on server reports and `.target()` when placing new filters.
 
+### Handle a refused price operation
+
+A channel-specific rejection ends the readers of that filter. A request-wide rejection affects the new batch, including any filters confirmed earlier within that same request. The SDK keeps older listeners alive. It sends a cleanup unsubscribe before retrying a symbol. If removal itself fails, the transport cannot establish the remaining server filters. It reconnects within the chosen retry budget and requests only the surviving filters.
+
+For a custom socket, `FeedDriver.receive` exposes one `PriceRejected` per affected key. `receive_checked` instead fails the whole operation on the first refusal. Authorization rejections are terminal except for `auth_unavailable`.
+
 ### Join an active Polybolt filter
 
 A new reader on a shared price key receives its current confirmation, then the latest `PriceData.Snapshot` when available. `.Updates` readers skip the snapshot. The SDK maintains the same two-minute history even if earlier readers selected only updates. Equal timestamps replace a point, a new source starts a new history and an older equity quote can still change market status. A new snapshot keeps the data timestamp, never the reader's join time. Check freshness separately.

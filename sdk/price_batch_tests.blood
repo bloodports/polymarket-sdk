@@ -1,0 +1,74 @@
+namespace polymarket
+
+test "a batch price refusal isolates prior readers and cleans up before retrying a symbol" {
+    provide { std.sys.Clock.Test } {
+        let pool = feed_client()?.stream_pool()?
+        defer pool.close()
+        let live = pool.subscribe([one_symbol("btcusd")])?
+        defer live.close()
+        let stream = open_shared_feed(pool, 1)?
+        defer release_shared_feed(move stream)
+        start_prices(mut stream)?
+        let _ = stream.receive(CRYPTO_ACK)?
+        assert live.poll()? is .Some(.Event { event: .PriceSubscribed(_), .. })
+        let first = pool.subscribe([one_symbol("ethusd")])?
+        defer first.close()
+        let second = pool.subscribe([one_symbol("solusd")])?
+        defer second.close()
+        std.sys.Clock.TestControl.advance(std.time.millis(110))
+        let .Some(add) = stream.poll()? else { fail Error.Schema("missing batch") }
+        stream.written()
+        assert add[0].expose().contains("ethusd") && add[0].expose().contains("solusd")
+        let _ = stream.receive(r#"{"op":"subscribed","rid":"3","channel":"price.crypto"}"#)?
+        let _ = stream.receive(r#"{"op":"error","rid":"3","code":"bad_op"}"#)?
+        assert (try first.poll()) is .Err(.RealtimeRejected(PriceRefusal { code: "bad_op", .. }))
+        assert (try second.ready()) is .Err(.RealtimeRejected(PriceRefusal { code: "bad_op", .. }))
+        assert live.ready()? && pool.connections() == 1 && pool.active_subscriptions() == 1
+        let _ = stream.receive(crypto_message(1, 200))?
+        assert live.poll()? is .Some(.Event { event: .Price(_), .. })
+        let fresh = pool.subscribe([one_symbol("ethusd")])?
+        defer fresh.close()
+        join_prices(mut stream)?
+        assert !fresh.ready()? && fresh.poll()?.is_none()
+        std.sys.Clock.TestControl.advance(std.time.millis(110))
+        let .Some(clean) = stream.poll()? else { fail Error.Schema("missing cleanup") }
+        stream.written()
+        assert clean.len() == 1 && clean[0].expose().contains("unsubscribe")
+        for symbol in ["ethusd", "solusd"] { assert clean[0].expose().contains(symbol) }
+        assert !clean[0].expose().contains("btcusd")
+        for _ in 0..2 {
+            let _ = stream.receive(r#"{"op":"unsubscribed","rid":"4","channel":"price.crypto"}"#)?
+        }
+        std.sys.Clock.TestControl.advance(std.time.millis(110))
+        let .Some(retry) = stream.poll()? else { fail Error.Schema("missing retry") }
+        stream.written()
+        assert retry.len() == 1 && retry[0].expose().contains("ethusd") && !retry[0].expose().contains("solusd")
+        assert !fresh.ready()?
+        let _ = stream.receive(r#"{"op":"subscribed","rid":"5","channel":"price.crypto","provider":"pyth"}"#)?
+        assert fresh.ready()? && live.ready()?
+    }
+}
+
+test "batch price refusals return one event per outstanding key or fail an all or nothing subscription" {
+    let h = feed_client()?.subscribe([.Prices(crypto_watch(["btcusd", "ethusd"]))])?
+    defer h.close()
+    provide { std.sys.Clock.Test } {
+        for checked in [true, false] {
+            let d = h.driver(0)?
+            let _ = d.initial()?
+            let _ = d.receive(r#"{"op":"authed","rid":"1"}"#)?
+            std.sys.Clock.TestControl.advance(std.time.millis(110))
+            assert d.poll()?.is_some()
+            let denied = r#"{"op":"error","rid":"2","code":"rate_limited","status":4010}"#
+            if checked {
+                assert (try d.receive_checked(denied)) is .Err(.RealtimeRejected(PriceRefusal { code: "rate_limited", .. }))
+            } else {
+                let step = d.receive(denied)?
+                assert step.finished && step.events.len() == 2
+                assert step.events[0] is .PriceRejected(item) && item.key.symbol == "btcusd"
+                assert step.events[1] is .PriceRejected(item) && item.key.symbol == "ethusd"
+                assert d.receive(crypto_message(2, 200))?.events.is_empty()
+            }
+        }
+    }
+}

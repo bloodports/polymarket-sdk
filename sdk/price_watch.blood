@@ -7,6 +7,9 @@ priv struct PriceState {
     pending: Option<PricePending> = .None,
     authorized: bool = false, dirty: bool = false, rid: u64 = 1,
     active: Vec<PriceKey> = [], rejected: Vec<PriceKey> = [],
+    // Request-wide errors can arrive after individual confirmations.
+    // Keep the sent batch separate from the pending acknowledgement queue.
+    batch: Vec<PriceKey> = [], cleanup: Vec<PriceKey> = [],
 }
 priv fn has_price_key(keys: Vec<PriceKey>, key: PriceKey) -> bool {
     for old in keys {
@@ -45,6 +48,7 @@ priv fn replace_price_group(mut d: FeedDriver, next: PriceGroup) fails { Error }
 priv fn next_price_frame(mut state: PriceState, wanted: PriceGroup) -> Option<str> fails { Error } {
     if !state.authorized || state.pending.is_some() || !state.dirty { return .None }
     let remove = needed_prices(state.active, wanted.keys, [])
+    for key in state.cleanup { remove.push(key.clone()) }
     let add = needed_prices(wanted.keys, state.active, state.rejected)
     if remove.is_empty() && add.is_empty() {
         state.dirty = false
@@ -59,18 +63,42 @@ priv fn next_price_frame(mut state: PriceState, wanted: PriceGroup) -> Option<st
     state.rid += 1
     state.pending = .Some(delta.pending(state.rid, subscribe))
     if subscribe {
+        state.batch = delta.keys.clone()
         for key in delta.keys { state.active.push(key.clone()) }
         state.dirty = false
     } else {
+        state.cleanup = []
+        state.batch = []
         let remaining = needed_prices(state.active, remove, [])
         state.active = remaining
     }
     .Some(delta.frame(state.rid, subscribe))
 }
+// A refusal without a channel applies to one new subscribe request, not
+// every filter on this socket. Clean up the possibly accepted keys before
+// allowing any future registration of those symbols.
+priv fn reject_price_batch(mut state: PriceState, group: PriceGroup, reason: PriceRefusal) -> FeedStep {
+    let step = FeedStep {}
+    for key in state.batch {
+        if !has_price_key(state.active, key) { continue }
+        state.cleanup.push(key.clone())
+        if !has_price_key(group.keys, key) { continue }
+        state.rejected.push(key.clone())
+        let item = RejectedPrice { key: key.clone(), reason: reason.clone() }
+        step.events.push(.PriceRejected(item))
+    }
+    let keep = needed_prices(state.active, state.batch, [])
+    state.active = keep
+    state.batch = []
+    state.dirty = true
+    step.finished = state.rejected.len() == group.len()
+    step
+}
 priv fn process_price(mut sequences: Vec<ChannelSequence>, mut state: PriceState, group: PriceGroup, raw: str) -> FeedStep fails { Error } {
     state.reported_loss = false
     if state.pending is .Some(before) {
         let removing = before.operation == "unsubscribed"
+        let adding = before.operation == "subscribed"
         let p = before.clone()
         if p.accept(raw)? is .Some(ack) {
             state.pending = if p.complete() { .None } else { .Some(p) }
@@ -91,6 +119,7 @@ priv fn process_price(mut sequences: Vec<ChannelSequence>, mut state: PriceState
                     // A refused removal leaves the peer's filter set uncertain.
                     // Retry by opening a clean connection for surviving readers.
                     if removing { fail .Transport("price removal not acknowledged") }
+                    if adding { return reject_price_batch(mut state, group, reason) }
                     if reason.code == "auth_unavailable" { fail .Transport("price service unavailable") }
                     fail .RealtimeRejected(reason.clone())
                 },
@@ -112,7 +141,7 @@ priv fn process_price(mut sequences: Vec<ChannelSequence>, mut state: PriceState
         // Shared feeds cache both snapshots and updates. Only the final
         // per-listener dispatch applies the requested equity event selector.
         let symbol = std.text.lower(event.symbol)
-        let tracked = for key in group.keys {
+        let tracked = for key in state.active {
             if key.channel == event.channel && key.symbol == symbol { break true }
         } else { false }
         if !tracked { return step }
