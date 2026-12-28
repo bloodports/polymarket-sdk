@@ -12,25 +12,29 @@ pub struct AccountTrade {
     pub taker_order_id: str, pub trader_side: str, pub transaction_hash: Option<str>,
 }
 priv fn maker_order(n: std.json.DocNode) -> MakerOrder fails { Error } {
+    let fee_bps: Option<Decimal> = .None
+    if optional_string(n, "fee_rate_bps")? is .Some(fee) && !fee.is_empty() { fee_bps = .Some(amount(fee)?) }
     MakerOrder {
-        asset_id: exchange_asset(n)?, fee_bps: optional_amount(n, "fee_rate_bps")?,
-        maker: required(n, "maker_address")?, matched: amount(required(n, "matched_amount")?)?,
-        order_id: required(n, "order_id")?, outcome: scalar(field(n, "outcome")?)?, owner: required(n, "owner")?,
-        price: price(required(n, "price")?)?, side: trade_side(required(n, "side")?),
+        asset_id: exchange_asset(n)?, fee_bps,
+        maker: nonempty_string(n, "maker_address")?, matched: amount(nonempty_string(n, "matched_amount")?)?,
+        order_id: nonempty_string(n, "order_id")?, outcome: text_field(n, "outcome")?, owner: nonempty_string(n, "owner")?,
+        price: price(nonempty_string(n, "price")?)?, side: trade_side(nonempty_string(n, "side")?),
     }
 }
 priv fn account_trade(n: std.json.DocNode) -> AccountTrade fails { Error } {
-    let matched = required(n, "match_time")?
-    if nonempty(n, "match_time_micro")? is .Some(micro) { matched = micro.clone() }
+    let matched_at = clob_time(required(n, "match_time")?)?
+    if n.get("match_time_micro").is_some() { matched_at = clob_time(required(n, "match_time_micro")?)? }
+    let transaction_hash = optional_string(n, "transaction_hash")?
+    if transaction_hash == .Some("") { transaction_hash = .None }
     AccountTrade {
-        asset_id: exchange_asset(n)?, condition_id: condition(required(n, "market")?)?,
-        bucket: integer(n, "bucket_index")?, fee_bps: amount(required(n, "fee_rate_bps")?)?,
-        id: required(n, "id")?, updated_at: clob_time(required(n, "last_update")?)?,
-        maker: required(n, "maker_address")?, maker_orders: collect(field(n, "maker_orders")?, { r => try maker_order(r) })?,
-        matched_at: clob_time(matched)?, outcome: scalar(field(n, "outcome")?)?, owner: required(n, "owner")?,
-        price: price(required(n, "price")?)?, side: trade_side(required(n, "side")?), size: amount(required(n, "size")?)?,
-        status: required(n, "status")?, taker_order_id: required(n, "taker_order_id")?,
-        trader_side: required(n, "trader_side")?, transaction_hash: nonempty(n, "transaction_hash")?,
+        asset_id: exchange_asset(n)?, condition_id: condition(nonempty_string(n, "market")?)?,
+        bucket: wire_uint(n, "bucket_index")?, fee_bps: amount(nonempty_string(n, "fee_rate_bps")?)?,
+        id: nonempty_string(n, "id")?, updated_at: clob_time(required(n, "last_update")?)?,
+        maker: nonempty_string(n, "maker_address")?, maker_orders: collect(field(n, "maker_orders")?, { r => try maker_order(r) })?,
+        matched_at, outcome: text_field(n, "outcome")?, owner: nonempty_string(n, "owner")?,
+        price: price(nonempty_string(n, "price")?)?, side: trade_side(nonempty_string(n, "side")?), size: amount(nonempty_string(n, "size")?)?,
+        status: nonempty_string(n, "status")?, taker_order_id: nonempty_string(n, "taker_order_id")?,
+        trader_side: nonempty_string(n, "trader_side")?, transaction_hash,
     }
 }
 pub struct TradeFilter {

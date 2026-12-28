@@ -62,3 +62,19 @@ test "invalid account filters fail before reading the clock or signing" {
         assert (try account_trades(id: .Some(""))) is .Err(.Invalid(_))
     }
 }
+
+test "account order identifiers must agree and money stays textual" {
+    let row = document(r#"{"asset_id":"3","token_id":"3"}"#)?
+    assert exchange_asset(row.root())?.text() == "3"
+    for raw in [r#"{"asset_id":"3","token_id":"4"}"#, r#"{"asset_id":3}"#, r#"{"token_id":false}"#] {
+        let n = document(raw)?
+        assert (try exchange_asset(n.root())) is .Err(.Schema(_))
+    }
+    let prefix = r#"{"asset_id":"3","created_at":"1777996829000","id":"a","maker_address":"maker","market":"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","order_type":"GTC","original_size":"2","outcome":"Yes","side":"BUY","size_matched":"1.0","status":"LIVE","#
+    let valid = document("${prefix}\"owner\":\"sample\",\"price\":\"0.4\"}")?
+    assert open_order(valid.root())?.trades.is_empty()
+    for bad in [r#""owner":"sample","price":0.4"#, r#""price":"0.4""#, r#""price":"0.4","owner":"sample","associate_trades":[1]"#] {
+        let n = document("$prefix$bad}")?
+        assert (try open_order(n.root())) is .Err(.Schema(_))
+    }
+}

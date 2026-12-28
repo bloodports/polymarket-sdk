@@ -21,20 +21,32 @@ priv fn address_field(n: std.json.DocNode, key: str) -> Address fails { Error } 
     Address.parse(required(n, key)?) catch { _ => fail .Schema(key.clone()) }
 }
 priv fn exchange_asset(n: std.json.DocNode) -> AssetId fails { Error } {
-    if n.get("asset_id").is_some() { return asset(required(n, "asset_id")?)? }
-    asset(required(n, "token_id")?)?
+    let current = optional_string(n, "asset_id")?
+    let legacy = optional_string(n, "token_id")?
+    if current is .Some(a) {
+        if legacy is .Some(b) && a != b { fail .Schema("asset conflict") }
+        return asset(a)?
+    }
+    let .Some(alias) = legacy else { fail .Schema("asset_id") }
+    asset(alias)?
 }
-priv fn open_order(n: std.json.DocNode) -> OpenOrder fails { Error } {
+priv fn open_order(n: std.json.DocNode, wallet: bool = false) -> OpenOrder fails { Error } {
     let expiration: Option<std.time.Timestamp> = .None
     if nonempty(n, "expiration")? is .Some(v) && v != "0" { expiration = .Some(clob_time(v)?) }
+    let owner = optional_string(n, "owner")?
+    if wallet {
+        if owner == .Some("") { owner = .None }
+    } else if owner.is_none() { fail .Schema("owner") }
+    let trades: Vec<str> = []
+    if n.get("associate_trades") is .Some(ids) { trades = string_list(ids)? }
     OpenOrder {
-        id: required(n, "id")?, asset_id: exchange_asset(n)?,
-        condition_id: condition(required(n, "market")?)?, price: price(required(n, "price")?)?,
-        original_size: amount(required(n, "original_size")?)?, size_matched: amount(required(n, "size_matched")?)?,
-        status: required(n, "status")?, side: trade_side(required(n, "side")?),
-        created_at: clob_time(required(n, "created_at")?)?, expiration, maker: required(n, "maker_address")?,
-        outcome: scalar(field(n, "outcome")?)?, order_type: required(n, "order_type")?,
-        owner: nonempty(n, "owner")?, trades: strings(n, "associate_trades")?,
+        id: nonempty_string(n, "id")?, asset_id: exchange_asset(n)?,
+        condition_id: condition(nonempty_string(n, "market")?)?, price: price(nonempty_string(n, "price")?)?,
+        original_size: amount(nonempty_string(n, "original_size")?)?, size_matched: amount(nonempty_string(n, "size_matched")?)?,
+        status: nonempty_string(n, "status")?, side: trade_side(nonempty_string(n, "side")?),
+        created_at: clob_time(required(n, "created_at")?)?, expiration, maker: nonempty_string(n, "maker_address")?,
+        outcome: text_field(n, "outcome")?, order_type: nonempty_string(n, "order_type")?,
+        owner, trades,
     }
 }
 pub struct OrderFilter {
@@ -61,7 +73,7 @@ pub struct WalletOrders {
 }
 pub struct WalletOrder { pub order: OpenOrder, pub signer: Address, pub maker: Address }
 priv fn wallet_order(n: std.json.DocNode) -> WalletOrder fails { Error } {
-    WalletOrder { order: open_order(n)?, signer: address_field(n, "signer_address")?, maker: address_field(n, "maker_address")? }
+    WalletOrder { order: open_order(n, true)?, signer: address_field(n, "signer_address")?, maker: address_field(n, "maker_address")? }
 }
 /// Omit session_keys for every signer. Supplying an empty filter is an error.
 pub fn wallet_orders(kind: WalletKind, q: WalletOrders = WalletOrders {}) -> Page<WalletOrder> needs { AccountSigner, AccountHttp, std.sys.Clock } fails { Error } {
