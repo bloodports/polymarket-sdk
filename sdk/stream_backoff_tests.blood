@@ -1,0 +1,66 @@
+namespace polymarket
+
+// A PolyBolt server drain can schedule a ten second retry. Choose the top
+// of its jitter window, then synchronize on the actual disconnect notice.
+// No timing assumption about the first worker's start is necessary.
+priv layer DrainingPricePeer: SharedConnection, PoolCounts, std.sys.Random needs { std.sys.Clock } {
+    let calls: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    let exits: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn opened() -> u64 { calls.load(.SeqCst) }
+    fn released() -> u64 { exits.load(.SeqCst) }
+    fn bytes(n: u64) -> Vec<u8> { if n == 2 { [255, 255] } else { [] } }
+    fn listen(mut feed: SharedFeed) fails { Error } {
+        let _ = calls.fetch_add(1, .SeqCst)
+        defer { let _ = exits.fetch_add(1, .SeqCst) }
+        assert feed.channel() == .Realtime
+        let _ = feed.initial()?
+        feed.written()
+        fail .SocketClosed(4003)
+    }
+}
+
+@timeout(ms: 6500)
+test "cancelling the final price reader interrupts server-drain backoff without another connection" {
+    provide { std.tasks.PoolTasks, std.sys.Clock.Live, DrainingPricePeer } {
+        let pool = feed_client()?.stream_pool()?
+        defer pool.close()
+        let reader = pool.subscribe([one_symbol("btcusd")])?
+        defer reader.close()
+        scope {
+            let work = fork { try pool.run(5, true) }
+            let event = try reader.read(.Some(3000))
+            reader.cancel()
+            let result = std.tasks.Task.join_ok(move work)
+            assert event is .Ok(.Message(.Disconnected { channel: .Realtime, attempt: 0 }))
+            assert result.is_ok()
+        }
+        assert reader.closed() && reader.read()? is .Closed
+        assert pool.connections() == 0 && pool.active_subscriptions() == 0
+        assert PoolCounts.opened() == 1 && PoolCounts.released() == 1
+    }
+}
+
+@timeout(ms: 6500)
+test "scope cancellation interrupts server-drain backoff for every price reader" {
+    provide { std.tasks.PoolTasks, std.sys.Clock.Live, DrainingPricePeer } {
+        let pool = feed_client()?.stream_pool()?
+        defer pool.close()
+        let first = pool.subscribe([one_symbol("btcusd")])?
+        defer first.close()
+        let second = pool.subscribe([one_symbol("ethusd")])?
+        defer second.close()
+        scope {
+            let work = fork { try pool.run(5) }
+            let a = try first.read(.Some(2500))
+            let b = try second.read(.Some(2500))
+            std.tasks.scope_token().cancel()
+            let result = std.tasks.Task.join_ok(move work)
+            assert a is .Ok(.Message(.Disconnected { channel: .Realtime, attempt: 0 }))
+            assert b is .Ok(.Message(.Disconnected { channel: .Realtime, attempt: 0 }))
+            assert result is .Err(.Cancelled)
+        }
+        assert first.closed() && second.closed()
+        assert pool.connections() == 0 && pool.active_subscriptions() == 0
+        assert PoolCounts.opened() == 1 && PoolCounts.released() == 1
+    }
+}
