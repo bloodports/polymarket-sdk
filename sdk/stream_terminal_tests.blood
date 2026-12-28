@@ -1,0 +1,34 @@
+namespace polymarket
+
+// Leave the reader queue exactly full, then fail before another event is
+// due. A non-retryable close must end the watch with its original cause.
+priv layer FilledWatchPeer(policy: bool): SharedConnection, std.sys.Random needs { std.sys.Clock } {
+    fn bytes(n: u64) -> Vec<u8> {
+        assert n == 2
+        []
+    }
+    fn listen(mut stream: SharedFeed) fails { Error } {
+        let _ = stream.initial()?
+        stream.written()
+        let _ = stream.receive(BEST_ONE)?
+        if policy { fail .SocketClosed(1008) }
+        fail .Transport("connection lost")
+    }
+}
+
+@timeout(ms: 6000)
+test "terminal refusal and unavailable jitter keep their own cause with a full reader queue" {
+    for policy in [true, false] {
+        provide { std.tasks.PoolTasks, std.sys.Clock.Live, FilledWatchPeer(policy) } {
+            let pool = Client.production()?.stream_pool()?
+            defer pool.close()
+            let watch = pool.subscribe([market_interest("1")?], 1)?
+            defer watch.close()
+            pool.run(3, true)?
+            assert watch.closed() && pool.connections() == 0
+            let expected = if policy { Error.SocketClosed(1008) } else { Error.Transport("jitter source") }
+            assert (try watch.ready()) == .Err(expected.clone())
+            assert (try watch.next()) is .Err(err) && err == expected
+        }
+    }
+}

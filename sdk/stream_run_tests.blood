@@ -109,7 +109,6 @@ test "shared runner terminal errors reach only dependent watches and respect the
                 let runner = fork { try pool.run(budget) }
                 let ready = try other.wait_ready(3000)
                 let reply = try failed.poll(3000)
-                if reply is .Ok(.Some(.Disconnected { .. })) { reply = try failed.poll(3000) }
                 let active = pool.active_subscriptions()
                 pool.cancel()
                 let result = std.tasks.Task.join_ok(move runner)

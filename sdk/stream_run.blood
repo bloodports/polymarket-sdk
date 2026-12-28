@@ -40,8 +40,11 @@ priv fn lost_route(pool: StreamPool, socket: u64, attempt: u64, fatal: Option<Er
         .Some(channel)
     })
 }
-priv fn route_open(pool: StreamPool, socket: u64) -> bool {
-    std.sync.Shared.with_mutex<StreamState, bool>(pool.state, |mut s: StreamState| -> bool { route_index(s, socket).is_some() })
+priv fn route_channel(pool: StreamPool, socket: u64) -> Option<Channel> {
+    std.sync.Shared.with_mutex<StreamState, Option<Channel>>(pool.state, |mut s: StreamState| -> Option<Channel> {
+        let .Some(index) = route_index(s, socket) else { return .None }
+        .Some(s.list.routes[index].feed.channel())
+    })
 }
 priv fn run_shared_socket(pool: StreamPool, id: u64, retries: u64, budget: ReconnectBudget) needs { SharedConnection, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
     defer std.sync.Shared.with_mutex<StreamState, ()>(pool.state, |mut s: StreamState| {
@@ -52,13 +55,13 @@ priv fn run_shared_socket(pool: StreamPool, id: u64, retries: u64, budget: Recon
     let spent: u64 = 0
     scope {
         let token = std.tasks.scope_token()
-        while !token.is_cancelled() && route_open(pool, id) {
+        while !token.is_cancelled() && route_channel(pool, id) is .Some(channel) {
             let established = false
             let reason = match try stream_attempt(pool, id, mut established) {
                 .Err(err) => err.clone(),
                 .Ok(_) => Error.SocketClosed(1000),
             }
-            if token.is_cancelled() || !route_open(pool, id) { return }
+            if token.is_cancelled() || route_channel(pool, id).is_none() { return }
             // Use full jitter from the initial range again on the first
             // disconnect after a successful session, even with a total cap.
             if established {
@@ -69,7 +72,6 @@ priv fn run_shared_socket(pool: StreamPool, id: u64, retries: u64, budget: Recon
                 let _ = lost_route(pool, id, attempt, .Some(reason))
                 return
             }
-            let .Some(channel) = lost_route(pool, id, attempt, .None) else { return }
             let delay = channel.retry_delay_ms(reason, attempt) catch {
                 err => {
                     let _ = lost_route(pool, id, attempt, .Some(err))
@@ -80,10 +82,13 @@ priv fn run_shared_socket(pool: StreamPool, id: u64, retries: u64, budget: Recon
                 let _ = lost_route(pool, id, attempt, .Some(reason))
                 return
             }
+            // Only a scheduled retry emits Disconnected. Otherwise a full
+            // queue could replace the terminal reason with StreamOverflow.
+            if lost_route(pool, id, attempt, .None).is_none() { return }
             let left = ms
             while left != 0 {
                 let slice = std.num.min(left, 10)
-                if token.wait_timeout(slice * 1000000) || !route_open(pool, id) { return }
+                if token.wait_timeout(slice * 1000000) || route_channel(pool, id).is_none() { return }
                 left -= slice
             }
             attempt += 1
