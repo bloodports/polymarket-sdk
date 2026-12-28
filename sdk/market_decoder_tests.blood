@@ -33,7 +33,7 @@ test "market decoder preserves escaped fields and rejects ambiguous asset aliase
     let decoder = MarketDecoder.new()
     let seq = seed % 9007199254740992
     let row = "\"epoch\":\"g\",\"seq\":\"$seq\",\"extra\":[{},false],\"token_id\":\"3\""
-    let fields = r#""asset\u005fid":"3","s\u0069de":"sELL","price":1.5250e-1,"size":"42","best_bid":null,"best_ask":"0.19""#
+    let fields = r#""asset\u005fid":"3","s\u0069de":"sELL","price":"1.5250e-1","size":"42","best_bid":null,"best_ask":"0.19""#
     for body in ["{$row,$fields}", "{$fields,$row}"] {
         let wire = "{\"event_type\":\"price_change\",\"market\":\"0xabababababababababababababababababababababababababababababababab\",\"price_changes\":[$body]}"
         let batch = decoder.decode(wire)?

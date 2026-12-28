@@ -1,0 +1,17 @@
+namespace polymarket
+
+test "market messages map blank optional decimals to absence and retain the original scale" {
+    let details = feed_event(r#""event_type":"new_market","id":"77","line":"","order_price_min_tick_size":"","taker_base_fee":"""#, 10)?
+    if details.update is .Listed { details: d, .. } {
+        assert d.line.is_none() && d.min_tick.is_none() && d.taker_base_fee.is_none()
+    } else { assert false }
+    let trade = feed_event(r#""event_type":"last_trade_price","price":"0.0800","side":"buy","asset_id":"3","fee_rate_bps":"","size":null"#, 11)?
+    if trade.update is .Trade { price, size, fee_bps, .. } {
+        assert price.text() == "0.0800" && size.is_none() && fee_bps.is_none()
+    } else { assert false }
+    let book = feed_event(r#""event_type":"book","asset_id":"3","min_order_size":"","tick_size":null,"bids":[],"asks":[],"last_trade_price":"0.200000000000000000000001""#, 12)?
+    if book.update is .Snapshot { info, .. } {
+        assert info.tick.is_none() && info.minimum.is_none()
+        assert info.last_trade is .Some(p) && p.text() == "0.200000000000000000000001"
+    } else { assert false }
+}

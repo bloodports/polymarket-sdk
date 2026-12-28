@@ -6,11 +6,21 @@ pub struct SnapshotInfo {
     pub hash: Option<str>, pub minimum: Option<Decimal>, pub tick: Option<Price>,
     pub neg_risk: Option<bool>, pub last_trade: Option<Price>,
 }
+// The CLOB serializes absent optional decimals as empty strings. Only
+// the market transport requires strings here. Other APIs accept numbers.
+priv fn market_price(n: std.json.DocNode, key: str) -> Option<Price> fails { Error } {
+    if optional_string(n, key)? is .Some(s) && !s.is_empty() { return .Some(price(s)?) }
+    .None
+}
+priv fn market_amount(n: std.json.DocNode, key: str) -> Option<Decimal> fails { Error } {
+    if optional_string(n, key)? is .Some(s) && !s.is_empty() { return .Some(amount(s)?) }
+    .None
+}
 priv fn snapshot_info(n: std.json.DocNode) -> SnapshotInfo fails { Error } {
     SnapshotInfo {
-        hash: legacy_book_hash(n), minimum: optional_amount(n, "min_order_size")?,
-        tick: maybe_price(n, "tick_size")?, neg_risk: flag(n, "neg_risk")?,
-        last_trade: maybe_price(n, "last_trade_price")?,
+        hash: legacy_book_hash(n), minimum: market_amount(n, "min_order_size")?,
+        tick: market_price(n, "tick_size")?, neg_risk: flag(n, "neg_risk")?,
+        last_trade: market_price(n, "last_trade_price")?,
     }
 }
 
@@ -65,14 +75,16 @@ priv fn listing(n: std.json.DocNode) -> Listing fails { Error } {
     }
     let condition_id: Option<ConditionId> = .None
     if optional_string(n, "condition_id")? is .Some(id) { condition_id = .Some(condition(id)?) }
+    let line: Option<SignedAmount> = .None
+    if optional_string(n, "line")? is .Some(s) && !s.is_empty() { line = .Some(signed(s)?) }
     Listing {
         announcement: announcement(n)?, active: flag(n, "active")?, slug: optional_string(n, "slug")?,
         condition_id, description: optional_string(n, "description")?,
         outcomes: message_strings(n, "outcomes")?, clob_token_ids: message_strings(n, "clob_token_ids")?,
         sports_market_type: optional_string(n, "sports_market_type")?, game_start: game_start(n)?,
-        line: optional_signed(n, "line")?, group_title: optional_string(n, "group_item_title")?,
-        min_tick: maybe_price(n, "order_price_min_tick_size")?,
-        taker_base_fee: optional_amount(n, "taker_base_fee")?, fees_enabled: flag(n, "fees_enabled")?,
+        line, group_title: optional_string(n, "group_item_title")?,
+        min_tick: market_price(n, "order_price_min_tick_size")?,
+        taker_base_fee: market_amount(n, "taker_base_fee")?, fees_enabled: flag(n, "fees_enabled")?,
         fee_schedule_json: schedule,
     }
 }
