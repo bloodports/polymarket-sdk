@@ -2,6 +2,7 @@
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import assert from "node:assert/strict"
+import { checkpoint } from "./cursor_bridge.mjs"
 
 const fixtures = JSON.parse(readFileSync("fixtures/perps_info.json"))
 const ticker = t => [t.symbol, t.markPrice, t.fundingRate, t.openPrice, t.volume24h]
@@ -49,7 +50,7 @@ for (const { operation: op, module, requests, params, expected } of fixtures) {
       output.push(...page.items)
       if (!page.hasMore) break
       assert.ok(page.nextCursor && count < requests.length, op)
-      query = { cursor: page.nextCursor }
+      query = { cursor: checkpoint(op, page.nextCursor) }
     }
     assert.equal(count, requests.length)
     return output

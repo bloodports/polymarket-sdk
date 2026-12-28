@@ -2,6 +2,7 @@
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 import assert from "node:assert/strict"
+import { checkpoint } from "./cursor_bridge.mjs"
 
 const fixtures = JSON.parse(readFileSync("fixtures/session_pages.json"))
 const { PerpsSession } = await import(resolve(process.argv[2], ".compare/session_pages/session.js"))
@@ -48,7 +49,7 @@ async function run({ operation: op, requests, params }) {
       const page = await query.firstPage()
       pages.push(page.items.map(project[op]).join(",") || "-")
       if (!page.hasMore) break
-      const cursor = page.nextCursor
+      const cursor = checkpoint(op, page.nextCursor)
       assert.ok(cursor && count < requests.length, op)
       if (op === "listBuilderEarnings") query = query.from(cursor)
       else query = session[op](op === "listFills" ? { ...params, cursor } : { cursor })

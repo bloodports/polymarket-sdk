@@ -10,6 +10,7 @@ import sys
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
+import cursor_bridge
 from polymarket.clients.async_public import AsyncPublicClient
 from polymarket.errors import UnexpectedResponseError
 from polymarket.models.perps.position_snapshots import PerpsPositionSnapshotFill
@@ -80,7 +81,7 @@ async def run(row, malformed):
         ]
     result = method(client, **params)
     if row["operation"].startswith("list"):
-        value = [item async for page in result for item in page.items]
+        value = [item async for page in cursor_bridge.pages(result, row["operation"]) for item in page.items]
     else:
         value = await result
     assert not replay.requests
@@ -108,3 +109,4 @@ async def main():
 
 
 asyncio.run(main())
+cursor_bridge.consumed()

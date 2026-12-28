@@ -1,0 +1,29 @@
+namespace discover.cursors
+
+// Offline differential harness. Only synthetic fixture cursors belong in argv.
+pub fn exchange(raw: str, origin: polymarket.CursorFormat) -> str fails { polymarket.Error } {
+    let cursor = polymarket.PerpsCursor.parse(raw, origin)?
+    let ts = cursor.encode(.TypeScript)?
+    let py = cursor.encode(.Python)?
+    "$ts $py"
+}
+
+pub fn main() fails { std.sys.IoError, polymarket.Error } {
+    provide { std.sys.Host } {
+        let origin: polymarket.CursorFormat = match std.sys.Env.arg(0) {
+            .Some("ts") => .TypeScript,
+            .Some("py") => .Python,
+            _ => fail polymarket.Error.Invalid("cursor format"),
+        }
+        let .Some(raw) = std.sys.Env.arg(1) else { fail polymarket.Error.Invalid("missing cursor") }
+        std.sys.Stdio.write_out("${exchange(raw, origin)?}\n")?
+    }
+}
+
+test "consumer exchanges saved funding history without account capabilities" {
+    let range = polymarket.PerpsRange { instrument_id: 3, start_ms: 10, end_ms: 12 }
+    let raw = polymarket.PerpsCursor.FundingHistory(range).encode(.Python)?
+    let cursors = std.text.split(exchange(raw, .Python)?, " ")
+    assert cursors[1] == raw
+    assert polymarket.PerpsCursor.parse(cursors[0])? is .FundingHistory(r) && r == range
+}

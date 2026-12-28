@@ -8,6 +8,7 @@ import re
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
+import cursor_bridge
 from polymarket._internal.perps_session import PerpsSession
 from polymarket.clients._transport import AsyncTransport
 from polymarket.errors import UnexpectedResponseError, UserInputError
@@ -75,7 +76,7 @@ async def run(row):
                 await session.mark_notifications_read(**params)
                 return "ok"
             pages = []
-            async for page in getattr(session, snake(op))(**params):
+            async for page in cursor_bridge.pages(getattr(session, snake(op))(**params), op):
                 pages.append(",".join(str(PROJECT[op](item)) for item in page.items) or "-")
             return "|".join(pages)
         except UnexpectedResponseError:
@@ -94,3 +95,4 @@ async def main():
 
 
 asyncio.run(main())
+cursor_bridge.consumed()
