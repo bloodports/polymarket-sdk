@@ -34,3 +34,46 @@ test "perps statistics validate every public candle and optional symbol" {
         assert (try polymarket.parse_perps_statistics("[$row]")) is .Err(.Schema(_))
     }
 }
+
+// Projections have exact string values so a test never converts a price,
+// timestamp or identifier through binary floating point.
+priv fn compare(row: polymarket.PerpsStatistic, expected: std.json.DocNode) fails { polymarket.Error } {
+    assert expected.len() == 5
+    assert discover.replay.need(expected.at(0))?.as_str() == .Some("${row.instrument_id}")
+    let symbol = discover.replay.need(expected.at(1))?
+    assert symbol.is_null() == row.symbol.is_none() && symbol.as_str() == row.symbol
+    assert discover.replay.need(expected.at(2))?.as_str() == .Some(row.volume.text())
+    assert discover.replay.need(expected.at(3))?.as_str() == .Some(row.open_price.text())
+    let bars = discover.replay.need(expected.at(4))?
+    assert bars.is_array() && bars.len() == row.candles.len()
+    for i in 0..bars.len() {
+        let v = row.candles[i]
+        let cells = discover.replay.need(bars.at(i))?
+        let got: Vec<str> = ["${v.timestamp_ms}", v.open.text(), v.high.text(), v.low.text(),
+                             v.close.text(), v.volume.text(), "${v.trades}"]
+        assert cells.len() == got.len()
+        for j in 0..got.len() {
+            assert discover.replay.need(cells.at(j))?.as_str() == .Some(got[j].clone())
+        }
+    }
+}
+test "perps statistics differential cases check REST schemas and every public field" {
+    provide { std.sys.Host } {
+        let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/perps_statistics.json")?)?
+        let rows = doc.root()
+        let it = rows.elems()
+        assert rows.len() == 45
+        while it.next(rows) is .Some(row) {
+            let expected = discover.replay.need(row.get("blood"))?
+            let raw = discover.replay.raw(row, "body")?
+            let result = try polymarket.parse_perps_statistics(raw)
+            if expected.is_null() {
+                assert result is .Err(.Schema(_))
+            } else {
+                let values = result?
+                assert expected.is_array() && values.len() == expected.len()
+                for i in 0..values.len() { compare(values[i], discover.replay.need(expected.at(i))?)? }
+            }
+        }
+    }
+}
