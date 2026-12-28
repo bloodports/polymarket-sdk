@@ -15,6 +15,7 @@ Run these commands from the repository root after installing the compiler and de
 
 ```bash
 scripts/lookup get_order_book --context
+scripts/lookup --context ./actions/cancelOrder PerpsSession.cancelOrder
 scripts/lookup --public-http --context list_markets get_order_book fetchOrderBooks
 scripts/lookup --symbol Book --package polymarket --one --source --json
 scripts/lookup --ts-type ./actions/MarketEvent --one --json
@@ -24,6 +25,8 @@ scripts/lookup market_failures:66:ts --exact --json
 ```
 
 `--context` resolves one or more exact operations in order. A missing or ambiguous name fails the whole request with empty stdout. With `--public-http`, each target must require a public GET or read-only batch transport, optionally with task scheduling. A match describes the signature. Verify provider behavior separately. Read `context.types` for direct model fields and provider choices. `context.argv` contains the offline test command and any mapping lookups. Use a group-qualified ID for shared names. Verify the direct providers in `needs`, the recoverable errors in `fails` and the capabilities of each provider. Keep identifiers as strings, money exact and timestamps in their declared units. Use `blood --frozen check` and pass `context.argv.test` as an argument vector to run exactly the linked offline case.
+
+Use [qualified names](docs/parity.md#locate-an-upstream-declaration) such as `PublicClient.get_order_book`, `createSecureClient.fetchOrderBook` or `./actions/fetchOrderBook` for the same book query. Read `origins.typescript` and `origins.python` for pinned declaration links and stability annotations.
 
 ## Public data
 

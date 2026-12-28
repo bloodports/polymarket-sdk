@@ -340,6 +340,8 @@ def catalog():
     public, tests, models = symbols()
     pagination = paginators(public, models)
     refs, differences = cases()
+    locations = runpy.run_path(str(ROOT / "scripts/origins.py"))
+    origins = dict(locations["links"](locations["load"]()))
     commands = replay_catalog()
     fields = json.loads((ROOT / "docs/typescript-fields.json").read_text())
     seen = set()
@@ -356,7 +358,7 @@ def catalog():
         targets = [declaration(public, symbol) for symbol in row["blood"].split()]
         yield {
             "id": key, "group": group, "typescript": row["typescript"], "python": row.get("python", ""),
-            "pagination": pagination.get(key),
+            "pagination": pagination.get(key), "origins": origins[key],
             "blood": targets, "public_http_only": public_http_only(targets),
             "status": row.get("status", row.get("coverage")),
             "guide": guide, "test": evidence(tests, row["evidence"]), "cases": refs.get(key, []),
@@ -434,8 +436,16 @@ def describe_symbol(row):
         print("  Operations  " + " ".join(row["operations"]))
 
 
+def qualified_origins(row):
+    for language, sites in row["origins"].items():
+        for site in sites:
+            surface = site["surface"]
+            joiner = "/" if surface.startswith(".") or surface == "predictions" else "."
+            yield surface + joiner + row[language]
+
+
 def names(row):
-    return {row["id"], row["typescript"], row["python"],
+    return {*qualified_origins(row), row["id"], row["typescript"], row["python"],
             *(item["name"] for item in row["blood"]), *(item["name"].split(".", 1)[1] for item in row["blood"])}
 
 
@@ -457,6 +467,10 @@ def select(rows, term, group, effect, strict=False):
 
 def describe(row):
     print(f'{row["id"]}  {row["status"]}  {row["guide"]}')
+    for language, sites in row["origins"].items():
+        if sites:
+            print(f'  {language}  ' + ", ".join(dict.fromkeys(
+                s["surface"] + "".join(" @" + tag for tag in s["annotations"]) for s in sites)))
     for entry in row["blood"]:
         print(f'  {entry["file"]}:{entry["line"]}  {entry["signature"]}')
         if entry["doc"]:
@@ -909,6 +923,8 @@ def main():
         print(f'{len(values)} values | {len({r["typescript"] for r in values})} families | all Blood variants and encoders resolved')
         count = len(list(declarations(rows)))
         if args.upstreams:
+            runpy.run_path(str(ROOT / "scripts/origins.py"))["check"](*args.upstreams)
+            print("TypeScript and Python source declarations and lifecycle annotations checked")
             total = compare_paginators(rows, *args.upstreams)
             print(f"{total} shared paginators with typed Arrow projections verified against TypeScript and Python return types")
         print(f'{len(rows)} SDK mappings | {sum(r["field_count"] for r in rows)} field paths | {count} public declarations | all signatures and tests resolved')

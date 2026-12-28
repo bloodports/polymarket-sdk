@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check all agent lookups against the pinned compiler and exercise ambiguous names."""
 from pathlib import Path
+from copy import deepcopy
 import runpy
 import subprocess
 import sys
@@ -19,6 +20,60 @@ class LookupTests(unittest.TestCase):
 
     def find(self, term, group=None, effect=None):
         return LOOKUP["select"](self.rows, term, group, effect)
+
+    def test_pinned_origin_spelling_round_trips_including_shared_actions(self):
+        by_name = {}
+        for row in self.rows:
+            for name in set(LOOKUP["qualified_origins"](row)):
+                with self.subTest(name=name):
+                    self.assertNotIn(name, by_name)
+                    self.assertIn(name, LOOKUP["names"](row))
+                    by_name[name] = row["id"]
+            for lang, locations in row["origins"].items():
+                self.assertEqual(bool(row[lang]), bool(locations))
+                for loc in locations:
+                    self.assertTrue(loc["url"].endswith("/" + loc["path"] + "#L" + str(loc["line"])))
+                    self.assertRegex(loc["url"], r"^https://github.com/Polymarket/(ts|py)-sdk/blob/[a-f0-9]{40}/")
+        for alias in ("createPublicClient.fetchOrderBook", "createSecureClient.fetchOrderBook",
+                      "AsyncSecureClient.get_order_book", "PublicClient.get_order_book", "./actions/fetchOrderBook"):
+            row, = self.find(alias)
+            self.assertEqual(row["id"], "data/fetchOrderBook")
+        for name, expected in [("./actions/cancelOrder", "trading/cancelOrder"),
+                               ("PerpsSession.cancelOrder", "perps-session/cancelOrder"),
+                               ("PerpsSession.cancel_order", "perps-session/cancelOrder")]:
+            row, = self.find(name)
+            self.assertEqual(row["id"], expected)
+        self.assertEqual(self.find("createPublicClient.cancelOrder"), [])
+
+    def test_declarations_preserve_receiver_annotations_and_overloads(self):
+        row, = self.find("PerpsSession.cancelOrder")
+        self.assertEqual(row["origins"]["typescript"][0]["annotations"], ["experimental"])
+        self.assertEqual(len(row["origins"]["python"]), 3)
+        self.assertEqual(len({r["line"] for r in row["origins"]["python"]}), 3)
+        row, = self.find("wallet/executeCollateralReturnPlan")
+        self.assertTrue(all(it["annotations"] == ["deprecated"] for arr in row["origins"].values() for it in arr))
+        row, = self.find("predictions/post")
+        self.assertEqual(row["origins"]["typescript"][0]["annotations"], ["experimental"])
+
+    def test_origin_index_refuses_stale_links_and_missing_surfaces(self):
+        api = runpy.run_path(str(Path(__file__).with_name("origins.py")))
+        original = api["load"]()
+        op = "data/fetchOrderBook"
+        for field, bad in (("path", "packages/client/src/../.env.ts"), ("line", 0),
+                           ("annotations", ["unknown"]), ("surface", "PerpsSession")):
+            copy = deepcopy(original)
+            copy[op]["typescript"][0][field] = bad
+            with self.assertRaises(SystemExit):
+                api["validate"](copy)
+        for lang in ("python", "typescript"):
+            copy = deepcopy(original)
+            copy[op][lang].pop()
+            with self.assertRaises(SystemExit):
+                api["validate"](copy)
+            copy = deepcopy(original)
+            copy[op][lang].append(copy[op][lang][0])
+            with self.assertRaises(SystemExit):
+                api["validate"](copy)
 
     def test_one_accepts_only_unique_exact_matches(self):
         one = LOOKUP["require_single"]

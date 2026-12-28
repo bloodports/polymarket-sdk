@@ -13,6 +13,27 @@ Run `scripts/parity` offline to validate mappings. Run `scripts/parity --upstrea
 
 See [saving and resuming pages](checkpoints.md) for worker handoffs, cursor formats and replay limits.
 
+## Locate an upstream declaration
+
+```bash
+scripts/lookup --context ./actions/cancelOrder PerpsSession.cancelOrder
+scripts/lookup AsyncSecureClient.get_order_book --one --json
+scripts/lookup --one createPublicClient.fetchOrderBook
+scripts/lookup --one wallet/executeCollateralReturnPlan
+```
+
+Qualifying `cancelOrder` distinguishes the CLOB action from cancellation within a perpetuals session. The [source index](operation-origins.json) links all 293 mappings to the receivers or package entry points that expose them. In the JSON returned by `scripts/lookup`, each declaration under `origins.typescript` or `origins.python` has a `url` pinned to a file and line. The lookup works offline. A link can lead to a factory binding, a shared mixin, a type declaration or an overload. Python's `async` flag describes the declaration at that line.
+
+The TypeScript checker finds 76 public client methods, 132 secure client methods, 52 session methods and 214 callable exports, including the four predictions operations. Some names appear on multiple surfaces. The Python index retains 562 declarations across six client and session classes, including overloads. At these revisions 71 mappings have at least one experimental declaration and two have a deprecated declaration. The annotations come from explicit upstream tags, including those on a receiver, or a Python deprecation decorator. An empty list makes no promise of stability. Use the Blood signature and its direct effects to decide which capabilities a caller needs.
+
+To check the index against the [pinned checkouts](../CONTRIBUTING.md#compare-against-upstream), run the following from the SDK root.
+
+```bash
+scripts/lookup --check --upstreams ../ts-sdk ../py-sdk
+```
+
+When updating the pins, regenerate with `python3 -B scripts/origins.py ../ts-sdk ../py-sdk > build/operation-origins.json` and review the diff before replacing the checked-in index.
+
 ## Check standalone functions
 
 [The additional API table](standalone.csv) covers package functions without a same-named client action, plus the four experimental predictions methods. Read multiple symbols in the Blood column in workflow order or choose the matching overload. For example, `prepareMarketOrderPosting` splits into preparation, delegated signing and an explicit command. Preparing alone cannot post an order.
@@ -263,7 +284,7 @@ In `offline_comparisons` mode the strict check also requires a current local com
 | [Python](https://github.com/Polymarket/py-sdk/tree/8d7f6a75524375a5fcbf08cea9d137c0d262021a) | `8d7f6a75524375a5fcbf08cea9d137c0d262021a` | Precision, validation, serialized requests, pagination |
 | [Rust](https://github.com/Polymarket/rs-clob-client-v2/tree/2a608dbbc5884be7076e2b33635318ceec2c5975) | `2a608dbbc5884be7076e2b33635318ceec2c5975` | Domain types, capability separation, CLOB cross-checks |
 | [Blood v0.0.26](https://github.com/anomalyco/blood/tree/5e39bf1df33b6f948a10ad29dc8060682bf0233d) | `5e39bf1df33b6f948a10ad29dc8060682bf0233d` | Compiler, standard library and first-party packages |
-| [Blood skill](https://github.com/anomalyco/blood/blob/2cae2b6ab22a3710ff4e448bb35976c1530f93b4/skills/blood/SKILL.md) | `2cae2b6ab22a3710ff4e448bb35976c1530f93b4` | Authoring guide |
+| [Blood skill](https://github.com/anomalyco/blood/blob/5e39bf1df33b6f948a10ad29dc8060682bf0233d/skills/blood/SKILL.md) | `5e39bf1df33b6f948a10ad29dc8060682bf0233d` | Authoring guide |
 
 Official API documentation takes precedence on wire behavior. The [migration guide](https://docs.polymarket.com/migrate/clob-sdk-to-unified-sdk) explains the change from legacy clients. For example, discovery uses Gamma keyset pagination and history uses the Data v2 envelope. Market WebSocket book ordering uses the per-asset cursor.
 

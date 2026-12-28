@@ -1,7 +1,7 @@
 // Read the actual factory return types. A textual scan of top-level methods
 // can miss nested intersections and methods inherited from other decorators.
 import { createRequire } from "node:module"
-import { resolve, basename } from "node:path"
+import { resolve, basename, relative, sep } from "node:path"
 const pkg = resolve(process.argv[2], "packages/client")
 const ts = createRequire(resolve(pkg, "package.json"))("typescript")
 const configPath = resolve(pkg, "tsconfig.build.json")
@@ -65,6 +65,20 @@ function collect(key, signatures, node) {
   }
 }
 
+// Link to the exact declaration behind each client, session and package
+// entry point. Receiver annotations also apply to the methods it exposes.
+const findOrigins = process.argv[3] === "--origins"
+const origins = {}
+function origin(id, surface, declaration, tags) {
+  const file = declaration.getSourceFile()
+  const path = relative(resolve(process.argv[2]), file.fileName).split(sep).join("/")
+  if (!path.startsWith("packages/client/src/")) throw Error("Unexpected client source " + path)
+  const line = file.getLineAndCharacterOfPosition(declaration.getStart(file)).line + 1
+  const annotations = ["deprecated", "experimental"].filter(tag => tags.includes(tag))
+  const sites = origins[id] ??= []
+  sites.push({surface, path, line, annotations})
+}
+
 const actions = {}
 for (const path of ["clients.ts", "websockets/perps/session.ts", "websockets/rfq/quoter.ts"]) {
   const file = program.getSourceFile(resolve(pkg, "src", path))
@@ -87,6 +101,11 @@ for (const path of ["clients.ts", "websockets/perps/session.ts", "websockets/rfq
       const group = name === "PerpsSession" ? "perps-session" : name === "RfqWebSocketSession" ? "rfq-session" :
         source.includes("/decorators/") ? basename(source, ".ts") : "base"
       methods[p.name] = group
+      if (findOrigins) {
+        const tags = [...p.getJsDocTags(checker).map(t => t.name),
+          ...ts.getJSDocTags(node).map(t => t.tagName.text)]
+        origin(group + "/" + p.name, name, d ?? signatures[0].declaration, tags)
+      }
       if (process.argv[3] === "--paginators" && signatures.some(sig => {
         const result = sig.getReturnType()
         return ["from", "firstPage"].every(key => result.getProperty(key))
@@ -96,7 +115,8 @@ for (const path of ["clients.ts", "websockets/perps/session.ts", "websockets/rfq
     actions[name] = methods
   }
 }
-console.log(JSON.stringify(process.argv[3] === "--exports" ? await packageExports() :
+if (findOrigins) await packageExports()
+console.log(JSON.stringify(findOrigins ? origins : process.argv[3] === "--exports" ? await packageExports() :
   process.argv[3] === "--types" ? packageTypes() :
   process.argv[3] === "--types-and-enums" ? packageTypes(true) :
   process.argv[3] === "--paginators" ? [...paginators].sort() : inspect ? contracts : actions))
@@ -134,6 +154,7 @@ async function packageExports() {
       if (tags.includes("internal")) group = "internal"
       const groupNames = groups[group] ??= []
       groupNames.push(key)
+      if (findOrigins && group === "functions") origin(name + "/" + key, name, symbol.valueDeclaration, tags)
       for (const tag of ["experimental", "deprecated"]) if (tags.includes(tag)) (groups[tag] ??= []).push(key)
     }
     results[name] = groups
@@ -148,6 +169,12 @@ async function packageExports() {
     if (ts.getCombinedModifierFlags(node) & (ts.ModifierFlags.Private | ts.ModifierFlags.Protected)) return false
     return checker.getTypeOfSymbolAtLocation(p, node).getCallSignatures().length > 0
   }).map(p => p.name).sort()
+  if (findOrigins) for (const key of functions) {
+    const sym = instance.getProperty(key)
+    origin("predictions/" + key, "predictions", sym.valueDeclaration, [
+      ...sym.getJsDocTags(checker).map(t => t.name), ...ts.getJSDocTags(decl).map(t => t.tagName.text),
+    ])
+  }
   results.predictions = { functions, experimental: functions }
   return results
 }

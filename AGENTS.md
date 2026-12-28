@@ -11,7 +11,8 @@ scripts/parity --json
 scripts/lookup get_order_book --context
 scripts/lookup --public-http --context list_markets get_order_book fetchOrderBooks
 scripts/lookup --symbol polymarket.AssetId.parse --one --json
-scripts/lookup trading/cancelOrder
+scripts/lookup --context ./actions/cancelOrder PerpsSession.cancelOrder
+scripts/lookup AsyncSecureClient.get_order_book --one --json
 scripts/lookup market_failures:66:ts --exact --json
 scripts/lookup --fixture streams:11:ts --one --json
 scripts/lookup --group data --needs Http
@@ -30,6 +31,7 @@ scripts/differences market_failures:66 --json
 
 - `scripts/parity --json` checks the inventory and returns `comparisons: null`. For current evidence run `scripts/parity --require-complete --json` after the [local comparison](CONTRIBUTING.md#compare-against-upstream). Require a successful exit and `mode` equal to `offline_comparisons`. A declared status does not prove a run happened. See [counts and failure behavior](docs/parity.md#use-a-parity-report-from-an-agent).
 - `scripts/lookup` returns the compiler signature, direct effects, file and line, test, guide and one-based fixture references. Select by TypeScript, Python or Blood name. A JSON query always returns an array. Resolve an empty array or multiple matches before generating a call. For instance, `cancelOrder` names both a CLOB operation and a perpetuals session operation.
+- Qualify an ambiguous upstream name by receiver or export path. The [source index](docs/parity.md#locate-an-upstream-declaration) maps each `origins.typescript` and `origins.python` entry to its own pinned `url`, source location, `surface` and `annotations`. Check every declaration for `deprecated` or `experimental`. Python overloads have separate lines and an `async` flag. A method exposed by a secure client can still be a public read. Check effects before choosing a provider.
 - Start with `scripts/lookup NAME --context` when generating a call. Pass several names to resolve them in one compiler query. Each must match exactly one operation. The JSON array preserves the order and length of the input, including repeated aliases. Any miss or ambiguity fails the whole request with empty stdout. `context.types` includes the SDK types named directly in the signatures, their source declarations and member names. For a service, `layers` lists matching SDK providers and their own requirements. An empty list means the application supplies it. Resolve additional payload fields through `--symbol`. External types such as `std.sys.Clock` stay in the signature.
 - Use `--public-http` to narrow a lookup to signatures where each target needs a public GET or a read-only batch and may also need `std.tasks.Tasks`. Check `public_http_only` in JSON. A plain `--needs Http` also matches order placement and wallet execution. The filter describes direct effects. Always inspect the provider and its authority before allowing any network access.
 - `context.argv.test` runs the exact fully qualified offline test in `test.qualified_name`. `context.argv.fields` and `context.argv.parameters` exist when the operation has TypeScript fields or a Python spelling. Pass these vectors directly to a process in a trusted checkout. Inspect the records before deciding which call to generate.

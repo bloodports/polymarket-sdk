@@ -56,7 +56,7 @@ def signature(node):
     return " ".join(parts)
 
 
-def snapshot(root, rows, paginators=None):
+def snapshot(root, rows, paginators=None, origins=None):
     actual = subprocess.check_output(["git", "-C", root, "rev-parse", "HEAD"], text=True).strip()
     if actual != PIN:
         raise ValueError(f"Use Python revision {PIN}")
@@ -78,6 +78,17 @@ def snapshot(root, rows, paginators=None):
                     result = str(node.returns.value) if isinstance(node.returns, ast.Constant) else ast.unparse(node.returns)
                     if result.split("[", 1)[0].endswith("Paginator"):
                         paginators.add(rows[key][0])
+                if origins is not None and node.name != "__init__":
+                    tags = set()
+                    for item in node.decorator_list:
+                        target = item.func if isinstance(item, ast.Call) else item
+                        name = getattr(target, "id", getattr(target, "attr", None))
+                        if name in {"deprecated", "experimental"}:
+                            tags.add(name)
+                    origins[rows[key][0]].append({
+                        "surface": cls.name, "path": file.relative_to(root).as_posix(), "line": node.lineno,
+                        "annotations": sorted(tags), "async": isinstance(node, ast.AsyncFunctionDef),
+                    })
                 shapes[rows[key][0]][signature(node)].add(cls.name)
     return {op: {shape: sorted(classes) for shape, classes in variants.items()}
             for op, variants in shapes.items()}
