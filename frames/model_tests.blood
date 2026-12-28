@@ -1,0 +1,18 @@
+namespace polymarket_frames
+
+test "type directed Arrow projections never drain a cursor and support empty sequences" {
+    assert to_arrow<polymarket.Book>([])?.num_columns() == 0
+    assert to_arrow<polymarket.Point>([])?.num_columns() == 0
+    assert to_arrow<polymarket.Trade>([])?.num_columns() == 0
+    assert to_arrow<polymarket.Activity>([])?.num_columns() == 0
+    assert to_arrow<polymarket.Position>([])?.num_columns() == 0
+    assert to_arrow<Row>([])?.num_columns() == 0
+    let row = Row.new()
+    row.add("count", .Integer(3))?
+    let input = polymarket.Collected<Row> { items: [row], end: .DepthLimit }
+    let batch = collected<Row>(input)?
+    assert batch.num_rows() == 1 && batch.schema().metadata.len() == 2
+    let invalid = Row.new()
+    invalid.add("count", .Text("3"))?
+    assert (try to_arrow<Row>([input.items[0].clone(), invalid])) is .Err(.Arrow(.TypeMismatch))
+}

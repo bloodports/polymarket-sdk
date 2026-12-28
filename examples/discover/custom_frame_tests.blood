@@ -1,0 +1,29 @@
+namespace discover.frames
+
+// Each app can choose its own columns, names and layout for its models.
+priv struct Reading { market: str, valid: bool }
+impl polymarket_frames.FrameModel for Reading {
+    fn arrow_batch(rows: [Reading], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, polymarket_frames.Error> {
+        try project_readings(rows, end)
+    }
+}
+priv fn project_readings(rows: [Reading], end: polymarket.CollectionEnd) -> arrow.RecordBatch fails { polymarket_frames.Error } {
+    let output: Vec<polymarket_frames.Row> = []
+    for value in rows {
+        let row = polymarket_frames.Row.new()
+        row.add("market", .Text(value.market.clone()))?
+        row.add("valid", .Flag(value.valid))?
+        output.push(move row)
+    }
+    polymarket_frames.records(output, end)?
+}
+
+test "consumer defined frame models work without registration and preserve metadata" {
+    let values = polymarket.Collected<Reading> {
+        items: [Reading { market: "example", valid: false }], end: .ItemLimit,
+    }
+    let table = polymarket_frames.collected<Reading>(values)?
+    assert table.schema().metadata.len() == 1 && table.schema().metadata[0].key == "polymarket_truncated"
+    assert table.schema().fields[0].name == "market" && table.schema().fields[1].name == "valid"
+    assert table.num_rows() == 1 && table.column(1).null_count() == 0
+}

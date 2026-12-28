@@ -53,7 +53,7 @@ priv fn paginated(mode: str) -> arrow.RecordBatch needs { std.sys.Fs } fails { s
         let result = pages.collect(limit)?
         let expected: u64 = match mode { "page-skip" => 0, "page-one" => 1, _ => 2 }
         if PageCount.reads() != expected { fail polymarket.Error.Pagination("wrong request count") }
-        return polymarket_frames.history(result.items, result.end)?
+        return polymarket_frames.collected<polymarket.Point>(result)?
     }
 }
 /// Export only a checked-in public fixture. stdout contains one Arrow IPC stream.
@@ -68,7 +68,7 @@ priv fn calendar_projection() -> arrow.RecordBatch fails { std.Malformed, polyma
     b.add("day", .Date(std.time.parse_date("2024-02-29")?))?
     b.add("observed", .EpochSeconds(1))?
     c.add("observed", .EpochMillis(1234))?
-    polymarket_frames.records([a, b, c])?
+    polymarket_frames.to_arrow<polymarket_frames.Row>([a, b, c])?
 }
 
 priv fn promoted_projection() -> arrow.RecordBatch fails { polymarket.Error, polymarket_frames.Error } {
@@ -113,7 +113,7 @@ priv fn project(mode: str) -> arrow.RecordBatch needs { std.sys.Fs } fails { std
     if mode == "nested" { return nested_projection()? }
     if mode.starts_with("page-") { return paginated(mode)? }
     if mode == "future" { return polymarket_frames.activities(activity_page(26, 1)?.items)? }
-    if mode == "extended" { return polymarket_frames.activities(activity_page(0, 27)?.items)? }
+    if mode == "extended" { return polymarket_frames.to_arrow<polymarket.Activity>(activity_page(0, 27)?.items)? }
     if mode == "activities" { return polymarket_frames.activities(activity_page(0, 26)?.items)? }
     if mode == "credits" { return polymarket_frames.activities(activity_page(9, 11)?.items)? }
     if mode == "directions" { return polymarket_frames.activities(activity_page(20, 6)?.items)? }
@@ -134,7 +134,7 @@ priv fn project(mode: str) -> arrow.RecordBatch needs { std.sys.Fs } fails { std
         missing.market.event_id = .Some("0")
         if mode == "absent" { return polymarket_frames.positions([missing])? }
         if mode == "binary" { return polymarket_frames.positions([missing, other])? }
-        return polymarket_frames.positions([missing, value, other])?
+        return polymarket_frames.to_arrow<polymarket.Position>([missing, value, other])?
     }
     if mode == "trades" || mode == "trade" {
         let .Trade(t) = data_sample("listTrades")? else { fail polymarket.Error.Schema("trade") }
@@ -146,7 +146,7 @@ priv fn project(mode: str) -> arrow.RecordBatch needs { std.sys.Fs } fails { std
         other.market.outcome_index = .Some(0)
         other.market.slug = .Some("yes-no")
         other.profile.bio = .Some("Trader α")
-        return polymarket_frames.trades([t, other])?
+        return polymarket_frames.to_arrow<polymarket.Trade>([t, other])?
     }
     if mode == "history" {
         let page = polymarket.parse_history(std.sys.Fs.read_text("fixtures/history.json")?)?

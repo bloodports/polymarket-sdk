@@ -4,6 +4,12 @@
 
 Use the same pinned revision as the core SDK with package path `frames` and name `polymarket_frames`. Add a direct dependency on the first-party `arrow` package when calling its IPC, array or compute functions.
 
+## Select the projection by type
+
+Use `polymarket_frames.to_arrow<polymarket.Trade>(page.items)?` for a materialized sequence. Use `polymarket_frames.collected<polymarket.Trade>(result)?` on the result of `pages.collect(.Some(200))?` to carry its truncation metadata into the schema automatically. Both operations are pure with respect to network access. Neither accepts a paginator directly.
+
+The `FrameModel` trait supports `Book`, `Point`, `Trade`, `Position`, `Activity` and `polymarket_frames.Row`. Implement it on a local type to provide a custom projection at compile time. See the [complete consumer example](../examples/discover/custom_frame_tests.blood). Use the specialized functions below when you need extra options, such as a single book without identifying columns.
+
 ## Export order books
 
 | Input | Call | Output |

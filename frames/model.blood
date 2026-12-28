@@ -1,0 +1,48 @@
+namespace polymarket_frames
+
+/// Compile-time projection for a sequence or a bounded page collection.
+/// Consumers can implement this for a local model without a global registry.
+pub trait FrameModel {
+    fn arrow_batch(rows: [Self], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error>
+}
+impl FrameModel for polymarket.Book {
+    fn arrow_batch(rows: [polymarket.Book], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
+        try books(rows, end)
+    }
+}
+impl FrameModel for polymarket.Point {
+    fn arrow_batch(rows: [polymarket.Point], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
+        try history(rows, end)
+    }
+}
+impl FrameModel for polymarket.Trade {
+    fn arrow_batch(rows: [polymarket.Trade], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
+        try trades(rows, end)
+    }
+}
+impl FrameModel for polymarket.Activity {
+    fn arrow_batch(rows: [polymarket.Activity], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
+        try activities(rows, end)
+    }
+}
+impl FrameModel for polymarket.Position {
+    fn arrow_batch(rows: [polymarket.Position], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
+        try positions(rows, end)
+    }
+}
+impl FrameModel for Row {
+    fn arrow_batch(rows: [Row], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
+        try records(rows, end)
+    }
+}
+
+/// Convert an already materialized sequence. A list containing one order
+/// book still includes the identifying columns of the multi-book projection.
+pub fn to_arrow<T: FrameModel>(values: [T], end: polymarket.CollectionEnd = .Complete) -> arrow.RecordBatch fails { Error } {
+    T.arrow_batch(values, end)?
+}
+
+/// Preserve both kinds of truncation when converting a collector result.
+pub fn collected<T: FrameModel>(values: polymarket.Collected<T>) -> arrow.RecordBatch fails { Error } {
+    to_arrow<T>(values.items, values.end)?
+}
