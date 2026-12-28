@@ -84,6 +84,26 @@ priv fn entry_arg(q: PerpsOrderInput, builder: Option<PerpsBuilderTerms>, now: u
 priv struct ExitContext {
     iid: u64, buy: bool, entry_size: Option<Decimal>, builder: Option<PerpsBuilderTerms>,
 }
+priv fn validate_leg(leg: ExitLeg, trailing: bool, attached: bool) fails { Error } {
+    match leg.trigger {
+        .Fixed { limit, .. } => {
+            if limit.is_some() && !attached { fail .Invalid("position exit limit") }
+        },
+        .Trailing { bps, activation } => {
+            if !trailing || bps < 10 || bps > 2000 { fail .Invalid("trailing stop") }
+            if activation is .Some(price) { validate_perps_decimal(price)? }
+        },
+    }
+    if leg.quantity is .Some(q) {
+        if attached { fail .Invalid("attached exit uses the entry quantity") }
+        validate_perps_decimal(q)?
+    }
+}
+priv fn validate_exits(exits: ExitOrders, attached: bool) fails { Error } {
+    if exits.take_profit.is_none() && exits.stop_loss.is_none() { fail .Invalid("empty exit orders") }
+    if exits.take_profit is .Some(leg) { validate_leg(leg, false, attached)? }
+    if exits.stop_loss is .Some(leg) { validate_leg(leg, true, attached)? }
+}
 priv fn exit_arg(ctx: ExitContext, leg: ExitLeg, kind: str) -> OpArg fails { Error } {
     let o = OpObject {}
     op_field(mut o, "iid", op_number(ctx.iid))
@@ -92,28 +112,23 @@ priv fn exit_arg(ctx: ExitContext, leg: ExitLeg, kind: str) -> OpArg fails { Err
     match leg.trigger {
         .Fixed { trigger: px, limit } => {
             if limit is .Some(p) {
-                if ctx.entry_size.is_none() { fail .Invalid("position exit limit") }
                 op_field(mut o, "p", op_text(p.text()))
             } else { op_field(mut trigger, "market", op_bool(true)) }
             op_field(mut trigger, "trp", op_text(px.text()))
             op_field(mut trigger, "tpsl", op_text(kind))
         },
         .Trailing { bps, activation } => {
-            if kind != "sl" || bps < 10 || bps > 2000 { fail .Invalid("trailing stop") }
             op_field(mut trigger, "market", op_bool(true))
             op_field(mut trigger, "tpsl", op_text(kind))
             op_field(mut trigger, "trail_bps", op_number(bps))
             if activation is .Some(p) {
-                validate_perps_decimal(p)?
                 op_field(mut trigger, "act", op_text(p.text()))
             }
         },
     }
     let size = if ctx.entry_size is .Some(q) {
-        if leg.quantity.is_some() { fail .Invalid("attached exit uses the entry quantity") }
         q.text()
     } else if leg.quantity is .Some(q) {
-        validate_perps_decimal(q)?
         q.text()
     } else { "0" }
     op_field(mut o, "qty", op_text(size))
@@ -124,7 +139,6 @@ priv fn exit_arg(ctx: ExitContext, leg: ExitLeg, kind: str) -> OpArg fails { Err
     op_object(o)
 }
 priv fn append_exits(mut args: Vec<OpArg>, ctx: ExitContext, exits: ExitOrders) fails { Error } {
-    if exits.take_profit.is_none() && exits.stop_loss.is_none() { fail .Invalid("empty exit orders") }
     if exits.take_profit is .Some(leg) { args.push(exit_arg(ctx, leg, "tp")?) }
     if exits.stop_loss is .Some(leg) { args.push(exit_arg(ctx, leg, "sl")?) }
 }
@@ -135,6 +149,7 @@ pub fn PerpsOp.create_orders(orders: Vec<PerpsOrderInput>, builder: Option<Perps
     for order in orders { args.push(entry_arg(order, builder, now)?) }
     if exits is .Some(pair) {
         if orders.len() != 1 { fail .Invalid("one entry for attached exits") }
+        validate_exits(pair, true)?
         let ctx = ExitContext {
             iid: orders[0].instrument_id, buy: orders[0].side == .Sell,
             entry_size: .Some(orders[0].quantity.clone()), builder: builder.clone(),
@@ -145,6 +160,10 @@ pub fn PerpsOp.create_orders(orders: Vec<PerpsOrderInput>, builder: Option<Perps
     perps_command("createOrders", op_array(args))
 }
 pub fn PerpsOp.position_exits(instrument_id: u64, size: SignedAmount, exits: ExitOrders, builder: Option<PerpsBuilderTerms> = .None) -> PerpsOp fails { Error } {
+    validate_exits(exits, false)?
+    position_orders(instrument_id, size, exits, builder)?
+}
+priv fn position_orders(instrument_id: u64, size: SignedAmount, exits: ExitOrders, builder: Option<PerpsBuilderTerms>) -> PerpsOp fails { Error } {
     if size.magnitude.normalized() == "0" { fail .Invalid("no open position") }
     let ctx = ExitContext { iid: instrument_id, buy: size.negative, entry_size: .None, builder: builder.clone() }
     let args: Vec<OpArg> = []

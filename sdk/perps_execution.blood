@@ -89,11 +89,12 @@ pub fn PerpsSession.place_order(mut s: PerpsSession, order: PerpsOrderInput, exi
     PerpsPlacement { order: update.clone(), exits: placed }
 }
 pub fn PerpsSession.place_position_tp_sl(mut s: PerpsSession, instrument_id: u64, exits: ExitOrders, expires_at_ms: Option<u64> = .None) -> PlacedExits needs { PerpsReads, SessionSocket, EthereumHash, TypedSigner, std.sys.Clock, std.sys.Random } fails { Error } {
-    if exit_count(exits) == 0 { fail .Invalid("empty exits") }
+    validate_exits(exits, false)?
+    if expires_at_ms == .Some(0) { fail .Invalid("perps command expiration") }
     let portfolio = s.fetch_portfolio()?
     for p in portfolio.positions {
         if p.instrument_id == instrument_id {
-            let op = PerpsOp.position_exits(instrument_id, p.size, exits, s.builder)?
+            let op = position_orders(instrument_id, p.size, exits, s.builder)?
             let acks = s.execute_command(op, { n => try perps_acks(n, exit_count(exits), true) }, expires_at_ms)?
             return placed_exits(exits, acks, 0)?
         }

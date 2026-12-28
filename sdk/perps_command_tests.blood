@@ -107,3 +107,20 @@ test "TWAP interval bounds and chase distance methods are mutually constrained" 
     assert PerpsOp.schedule(.CancelChase, 9)?.body().contains("\"chid\":9")
     assert (try PerpsOp.schedule(.CancelTwap, 0)).is_err()
 }
+
+test "perps trigger validation distinguishes attached and position exits" {
+    let bad_trail = ExitLeg { trigger: .Trailing { bps: 2001, activation: .None } }
+    let trail = ExitLeg { trigger: .Trailing { bps: 10, activation: .Some(amount("1.5")?) } }
+    let limit = ExitLeg { trigger: .Fixed { trigger: amount("1.5")?, limit: .Some(amount("1.4")?) } }
+    let partial = ExitLeg { trigger: .Trailing { bps: 2000, activation: .None }, quantity: .Some(amount("1")?) }
+    let zero = ExitLeg { trigger: .Trailing { bps: 200, activation: .Some(amount("0")?) } }
+    for attached in [true, false] {
+        assert (try validate_exits(ExitOrders {}, attached)) is .Err(.Invalid(_))
+        assert (try validate_exits(ExitOrders { take_profit: .Some(trail.clone()) }, attached)) is .Err(.Invalid(_))
+        assert (try validate_exits(ExitOrders { stop_loss: .Some(bad_trail.clone()) }, attached)) is .Err(.Invalid(_))
+        assert (try validate_exits(ExitOrders { stop_loss: .Some(zero.clone()) }, attached)) is .Err(.Invalid(_))
+        validate_exits(ExitOrders { stop_loss: .Some(trail.clone()) }, attached)?
+        assert (try validate_exits(ExitOrders { take_profit: .Some(limit.clone()) }, attached)).is_ok() == attached
+        assert (try validate_exits(ExitOrders { stop_loss: .Some(partial.clone()) }, attached)).is_ok() != attached
+    }
+}
