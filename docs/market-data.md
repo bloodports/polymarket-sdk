@@ -4,6 +4,31 @@ This review covers 29 public operations in the pinned clients. The checks run of
 
 See [saving and resuming pages](checkpoints.md) for worker handoffs, cursor formats and replay limits.
 
+## Read a local quote
+
+`Book.top_of_book()` and `LiveBook.top_of_book()` return both best levels with their original sizes. A missing side gives `.None`. For decisions based on live depth, ask for a sequenced, timestamped book and supply your own maximum age. Call `book.reset()` on a disconnect.
+
+```blood
+pub fn current_quote(mut book: polymarket.LiveBook, mut decoder: polymarket.MarketDecoder,
+    frame: str, now_ms: u64, max_age_ms: u64) -> Option<polymarket.TopOfBook> fails { polymarket.Error } {
+    let _ = book.ingest(frame, mut decoder)?
+    book.fresh_top(now_ms, max_age_ms)
+}
+```
+
+This function takes a complete CLOB text frame and epoch milliseconds. Pass the same book and decoder between calls. It returns the current quote even when a duplicate frame or PONG leaves it unchanged. To decide whether to publish a new quote, compare the book's sequence before and after the call. If you connect through the [shared pool](streams.md#share-connections-between-readers), use `book.apply_message(message)?` followed by `book.fresh_top(now_ms, max_age_ms)` instead.
+
+Run `blood --frozen run discover.quote.main` to [replay four synthetic frames](../examples/discover/quote.blood) offline. Sequence 9 is missing. Update 10 invalidates both sides and snapshot 11 restores them.
+
+```text
+0.4950 / 0.5000  mid 0.4975  spread 0.005
+0.4975 / 0.5000  mid 0.49875  spread 0.0025
+BookState.Gap  waiting for a fresh book
+0.4910 / 0.4980  mid 0.4945  spread 0.007
+```
+
+`quote.midpoint()?` is the arithmetic mean. It can sit between ticks. `quote.spread()?` is ask minus bid. A negative value indicates a crossed book, even when both sides pass the age check. Neither value accounts for fees or available depth beyond the best levels. For the marginal price at a particular size, use `book.estimate(.Buy(collateral))?` or `book.estimate(.Sell(shares))?`. For a separate venue observation, use `fetch_midpoint(asset)?` or `fetch_spread(asset)?`.
+
 ## Collect a bounded sample
 
 Call `.collect(.Some(n))` on a Data API paginator to collect at most `n` items from its current cursor. Choose `.None` explicitly to materialize every remaining item. This is available for trades, activity, positions, price history, holders, trader rankings, winners, builder rankings, combo activity and combo positions. It also works on market, event, combo, comment, builder trade and reward cursors. The same method on open orders, account trades, wallet orders and earnings preserves the authenticated provider requirements.

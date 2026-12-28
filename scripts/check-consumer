@@ -47,6 +47,11 @@ def populate(root, docs, manifest, frames):
     for name in ("main.blood", "curl.blood", "main_tests.blood"):
         code = (ROOT / "examples/discover" / name).read_text()
         (src / name).write_text(code.replace("namespace discover\n", "namespace quotes\n", 1))
+    quote = (ROOT / "examples/discover/quote.blood").read_text()
+    helper = snippet((ROOT / "docs/market-data.md").read_text(), "pub fn current_quote(")
+    if quote.count(helper) != 1:
+        raise SystemExit("The public quote example differs from its tested source")
+    (src / "quote.blood").write_text(quote.replace("namespace discover.quote\n", "namespace quotes.ticks\n", 1))
     funding = (ROOT / "examples/discover/funding_tests.blood").read_text()
     helper = snippet((ROOT / "docs/checkpoints.md").read_text(), "pub fn funding_window(")
     if funding.count(helper) != 1:
