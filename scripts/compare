@@ -509,4 +509,10 @@ node scripts/session_lifecycle.mjs "$ts" > build/ts-session_lifecycle.txt
 blood --frozen run discover.session_lifecycle.main > build/blood-session_lifecycle.txt
 diff -u fixtures/session_lifecycle-ts.txt build/ts-session_lifecycle.txt
 diff -u build/py-session_lifecycle.txt build/blood-session_lifecycle.txt
+
+node scripts/session_events.mjs "$ts" > build/ts-session_events.txt
+"$py/.venv/bin/python" -B scripts/session_events.py > build/py-session_events.txt
+blood --frozen run discover.session_events.main > build/blood-session_events.txt
+diff -u build/ts-session_events.txt build/py-session_events.txt
+diff -u build/ts-session_events.txt build/blood-session_events.txt
 scripts/evidence --record

@@ -4,15 +4,22 @@ pub struct Fixture {
     pub op: str, pub hash: str = "", pub wire: str = "", pub expiry: Option<u64> = .None,
     pub portfolio: str = "", pub frames: Vec<str>, pub receipts: bool = false,
 }
-priv fn fixture(row: std.json.DocNode, malformed: bool) -> Fixture fails { polymarket.Error } {
+pub fn fixture(row: std.json.DocNode, malformed: bool) -> Fixture fails { polymarket.Error } {
     let frames: Vec<str> = [r#"{"id":1,"data":{"status":"ok"}}"#, r#"{"id":2,"data":[{"status":"ok"}]}"#]
     let f = Fixture { op: discover.replay.read(row, "operation")?, frames }
     if row.get("wire").is_none() { return f }
     f.hash = discover.replay.read(row, "hash")?
     f.wire = discover.replay.read(row, "wire")?
     let params = discover.replay.need(row.get("params"))?
-    if params.get("expiresAt").is_some() { f.expiry = .Some(1700000030000) }
+    if params.get("expiresAt").is_some() { f.expiry = .Some(discover.replay.number(params, "expiresAt")?) }
     if row.get("portfolio").is_some() { f.portfolio = discover.replay.raw(row, "portfolio")? }
+    if row.get("prefix") is .Some(prior) {
+        let it = prior.elems()
+        while it.next(prior) is .Some(frame) {
+            let raw = std.bytes.to_str(frame.raw_bytes()) catch { _ => fail .Schema("prefix") }
+            f.frames.push(raw)
+        }
+    }
     let before = row.get("before").is_some() && discover.replay.raw(row, "before")? == "true"
     if before { f.frames.push(discover.replay.raw(row, "event")?) }
     let reply = if malformed { "{}" } else { discover.replay.raw(row, "response")? }

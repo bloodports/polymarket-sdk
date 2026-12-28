@@ -1,0 +1,919 @@
+[
+  {
+    "operation": "executeCommandWithEvent",
+    "key": "perps-session/executeCommandWithEvent",
+    "wire": "{\"type\":\"updateMargin\",\"args\":{\"iid\":7,\"amt\":\"-1.25\"}}",
+    "hash": "0xcf621031f1f14f403387e3330b76adc32babda03e0377baf5fab3c8000c61380",
+    "response": {
+      "status": "ok"
+    },
+    "params": {
+      "op": [
+        "updateMargin",
+        [
+          7,
+          "-1.25"
+        ]
+      ],
+      "expiresAt": 1700000030000
+    },
+    "select": "balance",
+    "before": true,
+    "event": {
+      "ch": "balances",
+      "ts": 1700000000000,
+      "ets": 1699999999000,
+      "sq": 8,
+      "data": {
+        "asset": "USDC",
+        "balance": "100.00000000000000001",
+        "value": "98.700"
+      }
+    },
+    "expected": "0xcf621031f1f14f403387e3330b76adc32babda03e0377baf5fab3c8000c61380 ok balance"
+  },
+  {
+    "operation": "executeCommandWithEvent",
+    "key": "perps-session/executeCommandWithEvent",
+    "wire": "{\"type\":\"updateMargin\",\"args\":{\"iid\":7,\"amt\":\"-1.25\"}}",
+    "hash": "0xcf621031f1f14f403387e3330b76adc32babda03e0377baf5fab3c8000c61380",
+    "response": {
+      "status": "ok"
+    },
+    "params": {
+      "op": [
+        "updateMargin",
+        [
+          7,
+          "-1.25"
+        ]
+      ]
+    },
+    "select": "portfolio",
+    "before": false,
+    "event": {
+      "ch": "portfolio",
+      "ts": 1700000000000,
+      "ets": 1699999999000,
+      "sq": 8,
+      "data": {
+        "positions": [
+          {
+            "instrument_id": 7,
+            "symbol": "BTC",
+            "size": "-3.0",
+            "entry_price": "90",
+            "leverage": 4,
+            "cross": false,
+            "initial_margin": "80",
+            "maintenance_margin": "30",
+            "position_value": "-270",
+            "liquidation_price": "110",
+            "unrealized_pnl": "-0.1234",
+            "return_on_equity": "-0.01",
+            "cumulative_funding": "-5",
+            "adl_index": 3
+          }
+        ],
+        "margin": {
+          "total_account_value": "120",
+          "available_order_margin": "40",
+          "total_initial_margin": "80",
+          "total_maintenance_margin": "30",
+          "total_position_value": "270"
+        },
+        "withdrawable": "35",
+        "in_liquidation": false,
+        "fee_tier": 2,
+        "timestamp": 800
+      }
+    },
+    "expected": "0xcf621031f1f14f403387e3330b76adc32babda03e0377baf5fab3c8000c61380 ok portfolio"
+  },
+  {
+    "operation": "executeCommandWithEvent",
+    "key": "perps-session/executeCommandWithEvent",
+    "wire": "{\"type\":\"updateMargin\",\"args\":{\"iid\":7,\"amt\":\"-1.25\"}}",
+    "hash": "0xcf621031f1f14f403387e3330b76adc32babda03e0377baf5fab3c8000c61380",
+    "response": {
+      "status": "ok"
+    },
+    "params": {
+      "op": [
+        "updateMargin",
+        [
+          7,
+          "-1.25"
+        ]
+      ]
+    },
+    "select": "order",
+    "before": true,
+    "event": {
+      "ch": "orders",
+      "ts": 1700000000000,
+      "ets": 1699999999000,
+      "sq": 8,
+      "data": {
+        "oid": 21,
+        "iid": 7,
+        "buy": true,
+        "p": "70.1",
+        "qty": "2.30",
+        "tif": "gtc",
+        "po": false,
+        "ro": true,
+        "status": "open",
+        "rest": "1.0",
+        "fill": "1.30",
+        "cts": 9,
+        "uts": 10,
+        "tpsl": {
+          "kind": "sl",
+          "scope": "position",
+          "trp": "70",
+          "trail_active": false,
+          "parent_oid": 18,
+          "armed_qty": "1.25",
+          "slip_bps": 20,
+          "trail_bps": 17,
+          "act": "71.50",
+          "trail_anchor": "3.1"
+        },
+        "builder": {
+          "address": "0x0000000000000000000000000000000000000002",
+          "fee_rate": "0.001"
+        },
+        "coid": "00abcdef00abcdef00abcdef00abcdef",
+        "chid": 50
+      }
+    },
+    "expected": "0xcf621031f1f14f403387e3330b76adc32babda03e0377baf5fab3c8000c61380 ok order"
+  },
+  {
+    "operation": "executeCommandWithEvent",
+    "key": "perps-session/executeCommandWithEvent",
+    "wire": "{\"type\":\"updateMargin\",\"args\":{\"iid\":7,\"amt\":\"-1.25\"}}",
+    "hash": "0xcf621031f1f14f403387e3330b76adc32babda03e0377baf5fab3c8000c61380",
+    "response": {
+      "status": "ok"
+    },
+    "params": {
+      "op": [
+        "updateMargin",
+        [
+          7,
+          "-1.25"
+        ]
+      ],
+      "expiresAt": 1700000030000
+    },
+    "select": "fill",
+    "before": false,
+    "event": {
+      "ch": "fills",
+      "ts": 1700000000000,
+      "ets": 1699999999000,
+      "sq": 8,
+      "data": [
+        {
+          "tid": 41234567,
+          "oid": 21,
+          "iid": 7,
+          "side": "long",
+          "p": "65",
+          "qty": "1",
+          "taker": false,
+          "fee": "-0.000000000000000029",
+          "builder_fee": "0.000000000000000001",
+          "fea": "USDC",
+          "psz": "-4",
+          "pep": "90",
+          "pnl": "25",
+          "liq": true,
+          "adl": false,
+          "liquidation_details": {
+            "mark": "65.0001",
+            "method": "market",
+            "liquidated_user": "traderX"
+          },
+          "ts": 16,
+          "hash": "0xbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbc",
+          "builder": {
+            "address": "0x0000000000000000000000000000000000000002",
+            "fee_rate": "0.001"
+          },
+          "coid": "00abcdef00abcdef00abcdef00abcdef",
+          "settlement": true
+        }
+      ]
+    },
+    "expected": "0xcf621031f1f14f403387e3330b76adc32babda03e0377baf5fab3c8000c61380 ok fill"
+  },
+  {
+    "operation": "executeCommandWithEvent",
+    "key": "perps-session/executeCommandWithEvent",
+    "wire": "{\"type\":\"updateMargin\",\"args\":{\"iid\":7,\"amt\":\"-1.25\"}}",
+    "hash": "0xcf621031f1f14f403387e3330b76adc32babda03e0377baf5fab3c8000c61380",
+    "response": {
+      "status": "ok"
+    },
+    "params": {
+      "op": [
+        "updateMargin",
+        [
+          7,
+          "-1.25"
+        ]
+      ]
+    },
+    "select": "builderFill",
+    "before": true,
+    "event": {
+      "ch": "builderFills",
+      "ts": 1700000000000,
+      "ets": 1699999999000,
+      "sq": 8,
+      "data": [
+        {
+          "earning_id": "earn-1",
+          "trade_id": 2,
+          "order_id": 5,
+          "instrument_id": 7,
+          "trader": "0x0000000000000000000000000000000000000001",
+          "buy": false,
+          "price": "80000",
+          "quantity": "0.01",
+          "side": "maker",
+          "timestamp": 50,
+          "sequence": 97,
+          "notional": "800",
+          "fee_asset": "USDC",
+          "fee": "-0.01",
+          "builder_fee": "0.02",
+          "total_fee": "0.01",
+          "fee_rate": "0.000025",
+          "client_order_id": "00abcdef00abcdef00abcdef00abcdef"
+        }
+      ]
+    },
+    "expected": "0xcf621031f1f14f403387e3330b76adc32babda03e0377baf5fab3c8000c61380 ok builderFill"
+  },
+  {
+    "operation": "executeCommandWithEvent",
+    "key": "perps-session/executeCommandWithEvent",
+    "wire": "{\"type\":\"updateMargin\",\"args\":{\"iid\":7,\"amt\":\"-1.25\"}}",
+    "hash": "0xcf621031f1f14f403387e3330b76adc32babda03e0377baf5fab3c8000c61380",
+    "response": {
+      "status": "ok"
+    },
+    "params": {
+      "op": [
+        "updateMargin",
+        [
+          7,
+          "-1.25"
+        ]
+      ]
+    },
+    "select": "funding",
+    "before": false,
+    "event": {
+      "ch": "funding",
+      "ts": 1700000000000,
+      "ets": 1699999999000,
+      "sq": 8,
+      "data": {
+        "id": 81,
+        "iid": 7,
+        "sz": "-0.5000",
+        "fr": "0.00025",
+        "fua": "USDC",
+        "fund": "-1.00009",
+        "ts": 90
+      }
+    },
+    "expected": "0xcf621031f1f14f403387e3330b76adc32babda03e0377baf5fab3c8000c61380 ok funding"
+  },
+  {
+    "operation": "executeCommandWithEvent",
+    "key": "perps-session/executeCommandWithEvent",
+    "wire": "{\"type\":\"updateMargin\",\"args\":{\"iid\":7,\"amt\":\"-1.25\"}}",
+    "hash": "0xcf621031f1f14f403387e3330b76adc32babda03e0377baf5fab3c8000c61380",
+    "response": {
+      "status": "ok"
+    },
+    "params": {
+      "op": [
+        "updateMargin",
+        [
+          7,
+          "-1.25"
+        ]
+      ],
+      "expiresAt": 1700000030000
+    },
+    "select": "deposit",
+    "before": true,
+    "event": {
+      "ch": "deposits",
+      "ts": 1700000000000,
+      "ets": 1699999999000,
+      "sq": 8,
+      "data": {
+        "hash": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "asset": "USDC",
+        "amount": "9900000000000000000001",
+        "status": "confirmed"
+      }
+    },
+    "expected": "0xcf621031f1f14f403387e3330b76adc32babda03e0377baf5fab3c8000c61380 ok deposit"
+  },
+  {
+    "operation": "executeCommandWithEvent",
+    "key": "perps-session/executeCommandWithEvent",
+    "wire": "{\"type\":\"updateMargin\",\"args\":{\"iid\":7,\"amt\":\"-1.25\"}}",
+    "hash": "0xcf621031f1f14f403387e3330b76adc32babda03e0377baf5fab3c8000c61380",
+    "response": {
+      "status": "ok"
+    },
+    "params": {
+      "op": [
+        "updateMargin",
+        [
+          7,
+          "-1.25"
+        ]
+      ]
+    },
+    "select": "withdrawal",
+    "before": false,
+    "event": {
+      "ch": "withdrawals",
+      "ts": 1700000000000,
+      "ets": 1699999999000,
+      "sq": 8,
+      "data": {
+        "withdraw_id": 2,
+        "hash": "0xbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbc",
+        "asset": "USDC",
+        "amount": "129",
+        "fee": "0.2",
+        "status": "confirmed",
+        "to": "0x0000000000000000000000000000000000000001"
+      }
+    },
+    "expected": "0xcf621031f1f14f403387e3330b76adc32babda03e0377baf5fab3c8000c61380 ok withdrawal"
+  },
+  {
+    "operation": "executeCommandWithEvent",
+    "key": "perps-session/executeCommandWithEvent",
+    "wire": "{\"type\":\"updateMargin\",\"args\":{\"iid\":7,\"amt\":\"-1.25\"}}",
+    "hash": "0xcf621031f1f14f403387e3330b76adc32babda03e0377baf5fab3c8000c61380",
+    "response": {
+      "status": "ok"
+    },
+    "params": {
+      "op": [
+        "updateMargin",
+        [
+          7,
+          "-1.25"
+        ]
+      ]
+    },
+    "select": "tpsl",
+    "before": true,
+    "event": {
+      "ch": "tpsl::7",
+      "ts": 1700000000000,
+      "ets": 1699999999000,
+      "sq": 8,
+      "data": {
+        "oid": 21,
+        "st": "armed",
+        "reason": "triggered"
+      }
+    },
+    "expected": "0xcf621031f1f14f403387e3330b76adc32babda03e0377baf5fab3c8000c61380 ok tpsl"
+  },
+  {
+    "operation": "executeCommandWithEvent",
+    "key": "perps-session/executeCommandWithEvent",
+    "wire": "{\"type\":\"updateMargin\",\"args\":{\"iid\":7,\"amt\":\"-1.25\"}}",
+    "hash": "0xcf621031f1f14f403387e3330b76adc32babda03e0377baf5fab3c8000c61380",
+    "response": {
+      "status": "ok"
+    },
+    "params": {
+      "op": [
+        "updateMargin",
+        [
+          7,
+          "-1.25"
+        ]
+      ],
+      "expiresAt": 1700000030000
+    },
+    "select": "notification",
+    "before": false,
+    "event": {
+      "ch": "notifications",
+      "ts": 1700000000000,
+      "ets": 1699999999000,
+      "sq": 8,
+      "data": {
+        "type": "liquidation_warning",
+        "id": "01950000-1234-7123-8123-000000000001",
+        "margin_type": "cross",
+        "mark_price": "80000.123",
+        "affected_instruments": [
+          1,
+          3
+        ],
+        "instrument_id": null
+      }
+    },
+    "expected": "0xcf621031f1f14f403387e3330b76adc32babda03e0377baf5fab3c8000c61380 ok notification"
+  },
+  {
+    "operation": "executeCommandWithEvent",
+    "key": "perps-session/executeCommandWithEvent",
+    "wire": "{\"type\":\"updateMargin\",\"args\":{\"iid\":7,\"amt\":\"-1.25\"}}",
+    "hash": "0xcf621031f1f14f403387e3330b76adc32babda03e0377baf5fab3c8000c61380",
+    "response": {
+      "status": "ok"
+    },
+    "params": {
+      "op": [
+        "updateMargin",
+        [
+          7,
+          "-1.25"
+        ]
+      ]
+    },
+    "select": "notification",
+    "before": true,
+    "event": {
+      "ch": "notifications",
+      "ts": 1700000000000,
+      "ets": 1699999999000,
+      "sq": 8,
+      "data": {
+        "type": "position_opened",
+        "id": "01950000-1234-7123-8123-000000000002",
+        "instrument_id": 7,
+        "side": "short",
+        "size": "2.005",
+        "avg_price": "14.90",
+        "leverage": 4,
+        "order_type": "market"
+      }
+    },
+    "expected": "0xcf621031f1f14f403387e3330b76adc32babda03e0377baf5fab3c8000c61380 ok notification"
+  },
+  {
+    "operation": "executeCommandWithEvent",
+    "key": "perps-session/executeCommandWithEvent",
+    "wire": "{\"type\":\"updateMargin\",\"args\":{\"iid\":7,\"amt\":\"-1.25\"}}",
+    "hash": "0xcf621031f1f14f403387e3330b76adc32babda03e0377baf5fab3c8000c61380",
+    "response": {
+      "status": "ok"
+    },
+    "params": {
+      "op": [
+        "updateMargin",
+        [
+          7,
+          "-1.25"
+        ]
+      ]
+    },
+    "select": "notification",
+    "before": false,
+    "event": {
+      "ch": "notifications",
+      "ts": 1700000000000,
+      "ets": 1699999999000,
+      "sq": 8,
+      "data": {
+        "type": "position_increased",
+        "id": "01950000-1234-7123-8123-000000000003",
+        "instrument_id": 7,
+        "side": "short",
+        "size": "2.005",
+        "avg_price": "14.90",
+        "leverage": 4,
+        "order_type": "market"
+      }
+    },
+    "expected": "0xcf621031f1f14f403387e3330b76adc32babda03e0377baf5fab3c8000c61380 ok notification"
+  },
+  {
+    "operation": "executeCommandWithEvent",
+    "key": "perps-session/executeCommandWithEvent",
+    "wire": "{\"type\":\"updateMargin\",\"args\":{\"iid\":7,\"amt\":\"-1.25\"}}",
+    "hash": "0xcf621031f1f14f403387e3330b76adc32babda03e0377baf5fab3c8000c61380",
+    "response": {
+      "status": "ok"
+    },
+    "params": {
+      "op": [
+        "updateMargin",
+        [
+          7,
+          "-1.25"
+        ]
+      ],
+      "expiresAt": 1700000030000
+    },
+    "select": "notification",
+    "before": true,
+    "event": {
+      "ch": "notifications",
+      "ts": 1700000000000,
+      "ets": 1699999999000,
+      "sq": 8,
+      "data": {
+        "type": "position_reduced",
+        "id": "01950000-1234-7123-8123-000000000004",
+        "instrument_id": 7,
+        "side": "short",
+        "size": "2.005",
+        "avg_price": "14.90",
+        "leverage": 4,
+        "order_type": "market"
+      }
+    },
+    "expected": "0xcf621031f1f14f403387e3330b76adc32babda03e0377baf5fab3c8000c61380 ok notification"
+  },
+  {
+    "operation": "executeCommandWithEvent",
+    "key": "perps-session/executeCommandWithEvent",
+    "wire": "{\"type\":\"updateMargin\",\"args\":{\"iid\":7,\"amt\":\"-1.25\"}}",
+    "hash": "0xcf621031f1f14f403387e3330b76adc32babda03e0377baf5fab3c8000c61380",
+    "response": {
+      "status": "ok"
+    },
+    "params": {
+      "op": [
+        "updateMargin",
+        [
+          7,
+          "-1.25"
+        ]
+      ]
+    },
+    "select": "notification",
+    "before": false,
+    "event": {
+      "ch": "notifications",
+      "ts": 1700000000000,
+      "ets": 1699999999000,
+      "sq": 8,
+      "data": {
+        "type": "position_closed",
+        "id": "01950000-1234-7123-8123-000000000005",
+        "instrument_id": 7,
+        "side": "long",
+        "size": "2.05",
+        "avg_price": "13.4",
+        "pnl": "-2.125",
+        "order_type": "take_profit"
+      }
+    },
+    "expected": "0xcf621031f1f14f403387e3330b76adc32babda03e0377baf5fab3c8000c61380 ok notification"
+  },
+  {
+    "operation": "executeCommandWithEvent",
+    "key": "perps-session/executeCommandWithEvent",
+    "wire": "{\"type\":\"updateMargin\",\"args\":{\"iid\":7,\"amt\":\"-1.25\"}}",
+    "hash": "0xcf621031f1f14f403387e3330b76adc32babda03e0377baf5fab3c8000c61380",
+    "response": {
+      "status": "ok"
+    },
+    "params": {
+      "op": [
+        "updateMargin",
+        [
+          7,
+          "-1.25"
+        ]
+      ]
+    },
+    "select": "notification",
+    "before": true,
+    "event": {
+      "ch": "notifications",
+      "ts": 1700000000000,
+      "ets": 1699999999000,
+      "sq": 8,
+      "data": {
+        "type": "limit_order_canceled",
+        "id": "01950000-1234-7123-8123-000000000006",
+        "instrument_id": 7,
+        "side": "long",
+        "size": "9.21",
+        "price": "20"
+      }
+    },
+    "expected": "0xcf621031f1f14f403387e3330b76adc32babda03e0377baf5fab3c8000c61380 ok notification"
+  },
+  {
+    "operation": "executeCommandWithEvent",
+    "key": "perps-session/executeCommandWithEvent",
+    "wire": "{\"type\":\"updateMargin\",\"args\":{\"iid\":7,\"amt\":\"-1.25\"}}",
+    "hash": "0xcf621031f1f14f403387e3330b76adc32babda03e0377baf5fab3c8000c61380",
+    "response": {
+      "status": "ok"
+    },
+    "params": {
+      "op": [
+        "updateMargin",
+        [
+          7,
+          "-1.25"
+        ]
+      ],
+      "expiresAt": 1700000030000
+    },
+    "select": "notification",
+    "before": false,
+    "event": {
+      "ch": "notifications",
+      "ts": 1700000000000,
+      "ets": 1699999999000,
+      "sq": 8,
+      "data": {
+        "type": "liquidation_warning",
+        "id": "01950000-1234-7123-8123-000000000007",
+        "instrument_id": 7,
+        "margin_type": "isolated",
+        "mark_price": "90",
+        "liq_price": "76.54"
+      }
+    },
+    "expected": "0xcf621031f1f14f403387e3330b76adc32babda03e0377baf5fab3c8000c61380 ok notification"
+  },
+  {
+    "operation": "executeCommandWithEvent",
+    "key": "perps-session/executeCommandWithEvent",
+    "wire": "{\"type\":\"updateMargin\",\"args\":{\"iid\":7,\"amt\":\"-1.25\"}}",
+    "hash": "0xcf621031f1f14f403387e3330b76adc32babda03e0377baf5fab3c8000c61380",
+    "response": {
+      "status": "ok"
+    },
+    "params": {
+      "op": [
+        "updateMargin",
+        [
+          7,
+          "-1.25"
+        ]
+      ]
+    },
+    "select": "notification",
+    "before": true,
+    "event": {
+      "ch": "notifications",
+      "ts": 1700000000000,
+      "ets": 1699999999000,
+      "sq": 8,
+      "data": {
+        "type": "position_liquidated",
+        "id": "01950000-1234-7123-8123-000000000008",
+        "instrument_id": 7,
+        "side": "short",
+        "size_closed": "30",
+        "pnl": "-1.0001",
+        "margin_type": "cross",
+        "via_backstop": true
+      }
+    },
+    "expected": "0xcf621031f1f14f403387e3330b76adc32babda03e0377baf5fab3c8000c61380 ok notification"
+  },
+  {
+    "operation": "executeCommandWithEvent",
+    "key": "perps-session/executeCommandWithEvent",
+    "wire": "{\"type\":\"updateMargin\",\"args\":{\"iid\":7,\"amt\":\"-1.25\"}}",
+    "hash": "0xcf621031f1f14f403387e3330b76adc32babda03e0377baf5fab3c8000c61380",
+    "response": {
+      "status": "ok"
+    },
+    "params": {
+      "op": [
+        "updateMargin",
+        [
+          7,
+          "-1.25"
+        ]
+      ]
+    },
+    "select": "notification",
+    "before": false,
+    "event": {
+      "ch": "notifications",
+      "ts": 1700000000000,
+      "ets": 1699999999000,
+      "sq": 8,
+      "data": {
+        "type": "position_deleveraged",
+        "id": "01950000-1234-7123-8123-000000000009",
+        "instrument_id": 7,
+        "side": "short",
+        "size_closed": "0.011",
+        "pnl": "1.0002",
+        "margin_type": "isolated",
+        "price": "3.02"
+      }
+    },
+    "expected": "0xcf621031f1f14f403387e3330b76adc32babda03e0377baf5fab3c8000c61380 ok notification"
+  },
+  {
+    "operation": "executeCommandWithEvent",
+    "key": "perps-session/executeCommandWithEvent",
+    "wire": "{\"type\":\"updateMargin\",\"args\":{\"iid\":7,\"amt\":\"-1.25\"}}",
+    "hash": "0xcf621031f1f14f403387e3330b76adc32babda03e0377baf5fab3c8000c61380",
+    "response": {
+      "status": "ok"
+    },
+    "params": {
+      "op": [
+        "updateMargin",
+        [
+          7,
+          "-1.25"
+        ]
+      ],
+      "expiresAt": 1700000030000
+    },
+    "select": "resync",
+    "before": true,
+    "event": {
+      "ch": "notifications",
+      "ts": 1700000000000,
+      "ets": 1699999999000,
+      "sq": 8,
+      "type": "resync"
+    },
+    "expected": "0xcf621031f1f14f403387e3330b76adc32babda03e0377baf5fab3c8000c61380 ok resync"
+  },
+  {
+    "operation": "executeCommandWithEvent",
+    "key": "perps-session/executeCommandWithEvent",
+    "wire": "{\"type\":\"updateMargin\",\"args\":{\"iid\":7,\"amt\":\"-1.25\"}}",
+    "hash": "0xcf621031f1f14f403387e3330b76adc32babda03e0377baf5fab3c8000c61380",
+    "response": {
+      "status": "ok"
+    },
+    "params": {
+      "op": [
+        "updateMargin",
+        [
+          7,
+          "-1.25"
+        ]
+      ]
+    },
+    "select": "resync",
+    "before": false,
+    "event": {
+      "ch": "balances",
+      "ts": 1700000000000,
+      "ets": 1699999999000,
+      "sq": 8,
+      "data": {
+        "asset": "USDC",
+        "balance": "100.00000000000000001",
+        "value": "98.700"
+      }
+    },
+    "prefix": [
+      {
+        "ch": "balances",
+        "ts": 1700000000000,
+        "ets": 1699999999000,
+        "sq": 1,
+        "data": {
+          "asset": "USDC",
+          "balance": "100.00000000000000001",
+          "value": "98.700"
+        }
+      }
+    ],
+    "expected": "0xcf621031f1f14f403387e3330b76adc32babda03e0377baf5fab3c8000c61380 ok resync"
+  },
+  {
+    "operation": "executeCommandWithEvent",
+    "key": "perps-session/executeCommandWithEvent",
+    "wire": "{\"type\":\"updateMargin\",\"args\":{\"iid\":7,\"amt\":\"-1.25\"}}",
+    "hash": "0xcf621031f1f14f403387e3330b76adc32babda03e0377baf5fab3c8000c61380",
+    "response": {
+      "status": "ok"
+    },
+    "params": {
+      "op": [
+        "updateMargin",
+        [
+          7,
+          "-1.25"
+        ]
+      ]
+    },
+    "select": "order",
+    "before": false,
+    "event": {
+      "ch": "orders",
+      "ts": 1700000000000,
+      "ets": 1699999999000,
+      "sq": 8,
+      "data": {
+        "oid": 21,
+        "iid": 7,
+        "buy": true,
+        "p": "70.1",
+        "qty": "2.30",
+        "tif": "gtc",
+        "po": false,
+        "ro": true,
+        "status": "open",
+        "rest": "1.0",
+        "fill": "1.30",
+        "cts": 9,
+        "uts": 10,
+        "tpsl": {
+          "kind": "sl",
+          "scope": "position",
+          "trp": "70",
+          "trail_active": false,
+          "parent_oid": 18,
+          "armed_qty": "1.25",
+          "slip_bps": 20,
+          "trail_bps": 17,
+          "act": "71.50",
+          "trail_anchor": "3.1"
+        },
+        "builder": {
+          "address": "0x0000000000000000000000000000000000000002",
+          "fee_rate": "0.001"
+        },
+        "coid": "00abcdef00abcdef00abcdef00abcdef",
+        "chid": 50
+      }
+    },
+    "prefix": [
+      {
+        "ch": "balances",
+        "ts": 1700000000000,
+        "ets": 1699999999000,
+        "sq": 1,
+        "data": {
+          "asset": "USDC",
+          "balance": "100.00000000000000001",
+          "value": "98.700"
+        }
+      }
+    ],
+    "expected": "0xcf621031f1f14f403387e3330b76adc32babda03e0377baf5fab3c8000c61380 ok order"
+  },
+  {
+    "operation": "executeCommand",
+    "key": "perps-session/executeCommand",
+    "wire": "{\"type\":\"updateMargin\",\"args\":{\"iid\":7,\"amt\":\"-1.25\"}}",
+    "hash": "0xcf621031f1f14f403387e3330b76adc32babda03e0377baf5fab3c8000c61380",
+    "response": {
+      "status": "ok"
+    },
+    "params": {
+      "op": [
+        "updateMargin",
+        [
+          7,
+          "-1.25"
+        ]
+      ],
+      "expiresAt": 1700000030000
+    },
+    "expected": "0xcf621031f1f14f403387e3330b76adc32babda03e0377baf5fab3c8000c61380 ok ack"
+  },
+  {
+    "operation": "executeCommand",
+    "key": "perps-session/executeCommand",
+    "wire": "{\"type\":\"updateMargin\",\"args\":{\"iid\":7,\"amt\":\"-1.25\"}}",
+    "hash": "0xcf621031f1f14f403387e3330b76adc32babda03e0377baf5fab3c8000c61380",
+    "response": {
+      "status": "ok"
+    },
+    "params": {
+      "op": [
+        "updateMargin",
+        [
+          7,
+          "-1.25"
+        ]
+      ]
+    },
+    "expected": "0xcf621031f1f14f403387e3330b76adc32babda03e0377baf5fab3c8000c61380 ok ack"
+  }
+]

@@ -1,0 +1,71 @@
+namespace discover.session_events
+
+priv fn operation(row: std.json.DocNode) -> polymarket.PerpsOp fails { polymarket.Error } {
+    let params = discover.replay.need(row.get("params"))?
+    let op = discover.replay.need(params.get("op"))?
+    let kind = discover.replay.need(op.at(0))?
+    if discover.replay.need(kind.as_str())? != "updateMargin" { fail .Schema("unexpected test operation") }
+    let args = discover.replay.need(op.at(1))?
+    let iid = discover.replay.need(args.at(0))?
+    let amount = discover.replay.need(args.at(1))?
+    let value = polymarket.SignedAmount.parse(discover.replay.need(amount.as_str())?)?
+    polymarket.PerpsOp.update_margin(discover.replay.need(iid.as_u64())?, value)
+}
+
+pub fn sample(row: std.json.DocNode) -> Option<polymarket.PerpsEvent> fails { polymarket.Error } {
+    let steps = discover.session_ws.fixture(row, false)?
+    let op = operation(row)?
+    provide { discover.perps_replay.Signer(steps.hash, discover.perps_replay.PROXY), polymarket.BloodKeccak, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.Tasks.Deterministic } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        provide { discover.session_ws.Script(steps.clone()) } {
+            let s = polymarket.connect_perps(137, discover.perps_replay.credentials()?)?
+            defer s.close()
+            if steps.op == "executeCommand" {
+                let ack = s.execute_command(op, { n => try discover.replay.read(n, "status") }, steps.expiry)?
+                if ack != "ok" || discover.session_ws.Stats.sent() != 3 { fail .Schema("command reply") }
+                return .None
+            }
+            let kind = discover.replay.read(row, "select")?
+            let pair = s.execute_command_with_event(op, { n => try discover.replay.read(n, "status") }, { e => e.event_type() == kind }, steps.expiry)?
+            if pair.response != "ok" || pair.event.event_type() != kind { fail .Schema("command or predicate") }
+            if s.malformed_messages() != 0 || discover.session_ws.Stats.sent() != 3 { fail .Schema("frame accounting") }
+            for i in 0..steps.frames.len() {
+                let .Some(event) = s.next(100)? else { break }
+                if event.event_type() == kind && event.resync_reason() == pair.event.resync_reason() {
+                    return .Some(pair.event.clone())
+                }
+            }
+            fail .Schema("event missing from iterator")
+        }
+    }
+}
+
+priv fn run_case(row: std.json.DocNode) -> str fails { polymarket.Error } {
+    let digest = discover.replay.read(row, "hash")?
+    let kind = match sample(row)? {
+        .Some(event) => event.event_type(),
+        .None => "ack",
+    }
+    "$digest ok $kind"
+}
+
+pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/session_events.json")?)?
+    let rows = doc.root()
+    let it = rows.elems()
+    let lines = ""
+    while it.next(rows) is .Some(row) {
+        let op = discover.replay.read(row, "operation")?
+        let result = run_case(row)?
+        if result != discover.replay.read(row, "expected")? { fail .Schema("command mismatch $op $result") }
+        lines.push("$op $result\n")
+    }
+    lines
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } { std.sys.Stdio.write_out(cases()?)? }
+}
+test "signed command acknowledgements and both event delivery orders" {
+    provide { std.sys.Host } { assert !cases()?.is_empty() }
+}
