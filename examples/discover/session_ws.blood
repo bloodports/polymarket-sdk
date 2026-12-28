@@ -3,6 +3,7 @@ namespace discover.session_ws
 pub struct Fixture {
     pub op: str, pub hash: str = "", pub wire: str = "", pub expiry: Option<u64> = .None,
     pub portfolio: str = "", pub frames: Vec<str>, pub receipts: bool = false,
+    pub retries: Vec<str> = [], pub abort_after_first: Option<std.tasks.CancelToken> = .None,
 }
 pub fn fixture(row: std.json.DocNode, malformed: bool) -> Fixture fails { polymarket.Error } {
     let frames: Vec<str> = [r#"{"id":1,"data":{"status":"ok"}}"#, r#"{"id":2,"data":[{"status":"ok"}]}"#]
@@ -67,13 +68,19 @@ pub layer Script(row: Fixture): Stats, polymarket.SessionSocket, polymarket.Perp
         } else if row.receipts {
             if i != 3 || req != "sub" || discover.replay.raw(n, "chs")? != r#"["builderFills"]"# { fail .Transport("receipt subscription") }
         } else {
-            if i != 3 || req != "post" { fail .Transport("unexpected command") }
-            discover.perps_replay.check(n, row.wire, row.expiry)?
+            if i > 3 + row.retries.len() || req != "post" { fail .Transport("unexpected command") }
+            let wire = if i == 3 { row.wire.clone() } else { row.retries[i - 4].clone() }
+            discover.perps_replay.check(n, wire, row.expiry)?
         }
     }
     fn receive(id: u64, timeout_ms: u64) -> Option<str> fails { polymarket.Error } {
         let i = inbound.fetch_add(1, .SeqCst)
         if i >= row.frames.len() { return .None }
+        if i == 2 {
+            if row.abort_after_first is .Some(token) {
+                provide { std.tasks.Tasks.Deterministic } { token.cancel() }
+            }
+        }
         .Some(row.frames[i].clone())
     }
 }

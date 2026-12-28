@@ -12,6 +12,8 @@ class Connection:
     def __init__(self, row, malformed, check):
         self.row, self.malformed, self.check = row, malformed, check
         self.closes = self.calls = self.reads = 0
+        self.attempts = row.get("attempts", [row] if "wire" in row else [])
+        self.hashes = []
 
     async def connect(self, *, url, on_message, **kwargs):
         assert url == "wss://fixture.invalid"
@@ -38,13 +40,17 @@ class Connection:
             assert frame == {"id": 2, "req": "sub", "chs": CHANNELS}
             self.emit({"id": 2, "data": [{"status": "ok"}]})
         else:
-            assert idx == 3 and frame["id"] == idx and frame["req"] == "post"
-            self.hash = self.check(frame, row)
+            assert frame["id"] == idx and frame["req"] == "post"
+            step = self.attempts[idx - 3]
+            self.hash = self.check(frame, {"wire": step["wire"], "params": row["params"]})
+            if step.get("hash"):
+                assert self.hash == step["hash"]
+            self.hashes.append(self.hash)
             for prior in row.get("prefix", []):
                 self.emit(prior)
             if row.get("before"):
                 self.emit(row["event"])
-            self.emit({"id": idx, "data": {} if self.malformed else row["response"]})
+            self.emit({"id": idx, "data": {} if self.malformed else step["response"]})
             if "event" in row and not row.get("before"):
                 self.emit(row["event"])
         return True
@@ -76,5 +82,5 @@ async def replay(row, dispatch, malformed=False):
             finally:
                 await s.close()
                 assert s.closed and conn.closes == 1
-                assert conn.calls == (3 if "wire" in row else 2)
+                assert conn.calls == 2 + len(conn.attempts)
                 assert conn.reads == int("portfolio" in row)

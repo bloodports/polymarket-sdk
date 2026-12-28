@@ -5,6 +5,8 @@ import { PerpsSession, restUrl, wsUrl, credentials, checkCommand } from "./perps
 const channels = ["balances", "portfolio", "orders", "fills", "funding", "deposits", "withdrawals", "notifications", "tpsl"]
 export async function replay(row, fn, malformed = false) {
   const op = row.operation
+  const attempts = row.attempts ?? (row.wire ? [row] : [])
+  const hashes = []
   let closes = 0, calls = 0, reads = 0, hash
   globalThis.WebSocket = class Socket extends EventTarget {
     static OPEN = 1
@@ -26,14 +28,18 @@ export async function replay(row, fn, malformed = false) {
         assert.deepEqual(frame, { id, req: "sub", chs: channels })
         emit({ id, data: [{ status: "ok" }] })
       } else {
-        assert.equal(id, 3)
+        const step = attempts[id - 3]
+        assert.ok(step, "unexpected signed command")
         assert.equal(frame.id, id)
         assert.equal(frame.req, "post")
-        hash = checkCommand(frame, row)
+        hash = checkCommand(frame, { wire: step.wire, params: row.params })
+        if (step.hash) assert.equal(hash, step.hash)
+        hashes.push(hash)
         for (const prior of row.prefix ?? []) emit(prior)
         if (row.event && row.before) emit(row.event)
-        emit({ id, data: malformed ? {} : row.response })
+        emit({ id, data: malformed ? {} : step.response })
         if (row.event && !row.before) emit(row.event)
+        row.onReply?.(hashes.length)
       }
     }
     close() {
@@ -58,12 +64,12 @@ export async function replay(row, fn, malformed = false) {
     await s.connect()
     assert.equal(s.closed, false)
     const result = await fn(s, () => closes)
-    return { result, hash }
+    return { result, hash, hashes }
   } finally {
     await s.close()
     assert.equal(s.closed, true)
     assert.equal(closes, 1)
-    assert.equal(calls, row.wire ? 3 : 2)
+    assert.equal(calls, 2 + attempts.length)
     assert.equal(reads, row.portfolio ? 1 : 0)
   }
 }
