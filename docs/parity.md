@@ -56,6 +56,17 @@ python3 -c 'import json; d=json.load(open("build/comparisons.json")); print(d["a
 
 Preparation fixtures reference the original input rows in the named source suite. The two order refusals reference [trading](../fixtures/trading.json) rows 90–91. Gasless plan rows 34 and 37 in [wallet_plans](../fixtures/wallet_plans.json) exercise the public decoder and then `prepare_plan_execution` with a stored plan. The input errors agree with TypeScript at that boundary. Fetching through the Blood planning client rejects the same wallet mismatch earlier.
 
+## Check Python arguments
+
+`scripts/parameters get_order_book --json` returns the input names used by each Python method form, including positional and keyword-only parameters. `?` marks a parameter with a default. `/` and `*` retain their Python meanings. The [snapshot](python-parameters.json) records names and calling conventions. It excludes argument values, default expressions and annotations. Multiple overloads can collapse into a single form. It covers **596 named inputs across 191 operations** and the two public constructor inputs. A repeated parameter on several client surfaces counts once per operation.
+
+Use `scripts/parameters --upstream ../py-sdk` to check the pinned checkout via the standard library AST. TypeScript paths resolve directly when unambiguous. [Explicit overrides](python-map.json) cover Python spellings, alternate Blood entry points, host services and grouped models. Every target must resolve to a public declaration. `@service` denotes a provider and `@function.argument` a function argument. Check the [client guide](clients.md) and units before adapting a call.
+
+- `fetch_perps_fees(instrument_id=...)` uses `instrument_fees` in Blood. Omitting the instrument selects `perps_fees`.
+- Python's `timeout_s` and seconds-based RFQ polling options map to milliseconds. Supply checked whole milliseconds.
+- Authentication requires capabilities for the host wallet, credential store and any gateway key. Never copy a Python private key into a Blood function argument. A logger maps to opt-in HTTP samples and stream observations.
+- These links establish where to express an input. They cannot establish identical defaults, accepted value domains, cursor encodings or behavior on every combination of fields. Use the separate differential results for tested behavior.
+
 ## Find a field
 
 Use the offline map for any of the pinned TypeScript operations. Output includes the original request or result path, its Blood name and the declared type.

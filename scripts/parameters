@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""Look up named Python client inputs and their public Blood equivalents."""
+import argparse
+import ast
+from collections import defaultdict
+import csv
+import json
+from pathlib import Path
+import runpy
+import subprocess
+
+ROOT = Path(__file__).resolve().parents[1]
+SNAPSHOT = ROOT / "docs" / "python-parameters.json"
+PIN = runpy.run_path(str(ROOT / "scripts" / "parity"))["PYTHON"]
+FIELDS = runpy.run_path(str(ROOT / "scripts" / "fields"))
+GROUPS = {cls: "client" for cls in ("PublicClient", "AsyncPublicClient", "SecureClient", "AsyncSecureClient")}
+GROUPS.update(PerpsSession="perps-session", RfqSession="rfq-session")
+PUBLIC = {"AsyncPublicClient", "PublicClient"}
+
+
+def inventory():
+    rows = {}
+    with (ROOT / "docs" / "methods.csv").open() as source:
+        for row in csv.DictReader(source):
+            name, group = row["python"], row["group"]
+            if not name:
+                continue
+            key = (group if group.endswith("-session") else "client", name)
+            if key in rows:
+                raise ValueError(f"Duplicate Python operation {key}")
+            rows[key] = (group + "/" + (row["typescript"] or name), row["blood"])
+    rows["client", "__init__"] = ("base/PublicClient", "Client.new")
+    return rows
+
+
+def signature(node):
+    # A name followed by '?' has a default. Keep positional-only and
+    # keyword-only markers, but never execute an upstream default expression.
+    args = node.args
+    parts = []
+    positional = [*args.posonlyargs, *args.args]
+    for i, arg in enumerate(positional):
+        if i == 0 and arg.arg in ("self", "cls"):
+            continue
+        parts.append(arg.arg + ("?" if i >= len(positional) - len(args.defaults) else ""))
+        if i + 1 == len(args.posonlyargs):
+            parts.append("/")
+    if args.vararg:
+        parts.append("*" + args.vararg.arg)
+    elif args.kwonlyargs:
+        parts.append("*")
+    for arg, default in zip(args.kwonlyargs, args.kw_defaults, strict=True):
+        parts.append(arg.arg + ("?" if default is not None else ""))
+    if args.kwarg:
+        parts.append("**" + args.kwarg.arg)
+    return " ".join(parts)
+
+
+def snapshot(root, rows):
+    actual = subprocess.check_output(["git", "-C", root, "rev-parse", "HEAD"], text=True).strip()
+    if actual != PIN:
+        raise ValueError(f"Use Python revision {PIN}")
+    base = root / "src/polymarket"
+    shapes = defaultdict(lambda: defaultdict(set))
+    for file in sorted([*(base / "clients").glob("*.py"), base / "rfq.py", base / "_internal/perps_session.py"]):
+        for cls in ast.parse(file.read_text()).body:
+            if not isinstance(cls, ast.ClassDef) or cls.name not in GROUPS:
+                continue
+            for node in cls.body:
+                if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    continue
+                if node.name.startswith("_") and not (cls.name in PUBLIC and node.name == "__init__"):
+                    continue
+                key = (GROUPS[cls.name], node.name)
+                if key not in rows:
+                    raise ValueError(f"Missing operation {key}")
+                shapes[rows[key][0]][signature(node)].add(cls.name)
+    return {op: {shape: sorted(classes) for shape, classes in variants.items()}
+            for op, variants in shapes.items()}
+
+
+def names(shapes):
+    return sorted({token.lstrip("*").removesuffix("?") for shape in shapes
+                   for token in shape.split() if token not in ("/", "*")})
+
+
+def mappings(rows, shapes, overrides, ts, rules, models):
+    if set(shapes) != {key for key, _ in rows.values()}:
+        raise ValueError("Python signatures and operation inventory differ")
+    result, used = [], set()
+    for (_, py), (op, blood) in sorted(rows.items(), key=lambda item: item[1][0]):
+        if not shapes[op] or any(not v or not set(v) <= GROUPS.keys() for v in shapes[op].values()):
+            raise ValueError(f"Missing Python surface for {op}")
+        targets = defaultdict(list)
+        for group, fields in ts.get(op, {}).items():
+            if group == "result":
+                continue
+            for name in fields.split():
+                if "." not in name:
+                    targets[FIELDS["snake"](name)].append((group, name))
+        params = {}
+        for param in names(shapes[op]):
+            if param in overrides.get(op, {}):
+                root, name = overrides[op][param].split(":", 1)
+                used.add((op, param))
+                path, kind = FIELDS["resolve"](models, {root: {name: name}}, set(), root, name)
+            else:
+                matches = targets.get(param, [])
+                if len(matches) != 1:
+                    raise ValueError(f"Need an explicit mapping for {op} {param}")
+                group, name = matches[0]
+                root = rules["operations"][op][group]
+                path, kind = FIELDS["resolve"](models, rules["aliases"], set(), root, name)
+            params[param] = {"blood": path, "type": kind}
+        result.append({"operation": op, "python": "PublicClient" if py == "__init__" else py,
+                       "blood": blood, "forms": shapes[op], "parameters": params})
+    extra = {(op, name) for op, params in overrides.items() for name in params} - used
+    if extra:
+        raise ValueError(f"Unused Python mappings {sorted(extra)}")
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("method", nargs="?", help="exact Python name or group/operation")
+    parser.add_argument("--json", action="store_true")
+    parser.add_argument("--upstream", type=Path, help="verify Python method forms against a pinned checkout")
+    parser.add_argument("--record", action="store_true")
+    args = parser.parse_args()
+    if args.record and not args.upstream:
+        parser.error("--record requires --upstream")
+    rows = inventory()
+    shapes = snapshot(args.upstream, rows) if args.upstream else json.loads(SNAPSHOT.read_text())
+    if not args.record and args.upstream and shapes != json.loads(SNAPSHOT.read_text()):
+        parser.error("Python method forms differ from the snapshot")
+    records = mappings(rows, shapes, json.loads((ROOT / "docs/python-map.json").read_text()),
+                       json.loads(FIELDS["SNAPSHOT"].read_text()), json.loads(FIELDS["MAP"].read_text()),
+                       FIELDS["declarations"]())
+    if args.record:
+        SNAPSHOT.write_text(json.dumps(shapes, sort_keys=True, indent=2) + "\n")
+    if args.method:
+        records = [r for r in records if args.method in (r["python"], r["operation"])]
+        if not records:
+            parser.error("Unknown Python method or operation")
+    if args.json:
+        print(json.dumps(records, sort_keys=True))
+    elif args.method:
+        for r in records:
+            print(f"{r['operation']}   {r['python']} → {r['blood']}")
+            for name, info in r["parameters"].items():
+                print(f"  {name:<26} {info['blood']:<56} {info['type']}")
+    else:
+        count = sum(len(r["parameters"]) for r in records if r["operation"] != "base/PublicClient")
+        print(f"{count} named Python inputs across {len(records) - 1} operations plus the public constructor")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except ValueError as err:
+        raise SystemExit(str(err))

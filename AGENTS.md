@@ -14,6 +14,7 @@ scripts/lookup --symbol LiveBook.apply --exact --json
 scripts/lookup --symbol TagQuery --source
 scripts/lookup --symbol Error --package polymarket_frames --json
 scripts/fields data/fetchOrderBook --json
+scripts/parameters get_order_book --json
 scripts/differences market_failures:66 --json
 ```
 
@@ -21,6 +22,7 @@ scripts/differences market_failures:66 --json
 - Search every library declaration with `--symbol`. A symbol record has a qualified `name`, `kind`, `signature`, `needs`, `fails`, `members`, source location and a list of linked `operations`. The latter can be empty for native utilities. Pass `--source` to see the compiler's declaration, including defaults, fields or enum variants. Respect private fields. Use `--package` to resolve `Error` or another shared short name.
 - Add `--exact` for automated use. It prevents partial matches from selecting the wrong method. Check the array length even on a successful exit. Chain `operations` back into ordinary lookup to see the associated test and known differences. For a service, inspect `--source` for the signatures of its operations.
 - `needs` lists only direct providers. Inspect the provider layers too. `AccountCommands`, `RelayCommands` and wallet execution are distinct capabilities. A signed GET may have side effects. Keep private workflows offline during development.
+- For Python migrations, use `scripts/parameters METHOD --json`. A parameter can select a different function, a typed service, or a variant within a query. Check time units on the target. An empty parameter map is valid for a method with no explicit input.
 - Use `scripts/fields GROUP/METHOD` for operations with a nonzero `field_count`. Look up `SUITE:ROW` in `scripts/differences` to see why a reference behaves differently. Fixture links represent test coverage. Only `scripts/evidence --require-current` checks for a completed run against this checkout.
 - To rerun a single contract, pass its exact test name as one argument to `blood --frozen test -k`. Check the picked and failed counts. When using JSON output in a subprocess, pass an argument vector without a shell.
 

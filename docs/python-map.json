@@ -1,0 +1,128 @@
+{
+  "account/fetchUserVolume": {
+    "start": "@user_volume_in:window.Range.start_s",
+    "end": "@user_volume_in:window.Range.end_s",
+    "full_history": "@user_volume_in:window.Full"
+  },
+  "account/listActivity": {
+    "activity_types": "ActivityQuery:types",
+    "start": "ActivityQuery:filter.window.Range.start_s",
+    "end": "ActivityQuery:filter.window.Range.end_s",
+    "full_history": "ActivityQuery:filter.window.Full"
+  },
+  "account/listPositions": {
+    "start": "PositionQuery:filter.window.Range.start_s",
+    "end": "PositionQuery:filter.window.Range.end_s",
+    "full_history": "PositionQuery:filter.window.Full"
+  },
+  "base/PublicClient": {
+    "environment": "@Client.new:env",
+    "logger": "@service:HttpObserver"
+  },
+  "base/beginAuthentication": {
+    "api_key": "@service:GatewayAuthorizer",
+    "environment": "@Client.new:env",
+    "logger": "@service:HttpObserver",
+    "on_rate_limit_update": "@service:RateUpdates",
+    "private_key": "@service:WalletSigner",
+    "credentials": "@service:CredentialStore"
+  },
+  "data/fetchLastTradePrices": {
+    "asset_ids": "@fetch_last_trades:ids",
+    "token_ids": "@fetch_last_trades:ids"
+  },
+  "data/fetchMidpoints": {
+    "asset_ids": "@fetch_midpoints:ids",
+    "token_ids": "@fetch_midpoints:ids"
+  },
+  "data/fetchOrderBooks": {
+    "asset_ids": "@fetch_books:ids",
+    "token_ids": "@fetch_books:ids"
+  },
+  "data/fetchPrices": {
+    "requests": "@fetch_prices:requests"
+  },
+  "data/fetchSpreads": {
+    "asset_ids": "@fetch_spreads:ids",
+    "token_ids": "@fetch_spreads:ids"
+  },
+  "data/listTrades": {
+    "start": "TradeQuery:filter.window.Range.start_s",
+    "end": "TradeQuery:filter.window.Range.end_s",
+    "full_history": "TradeQuery:filter.window.Full"
+  },
+  "discovery/listMarketClarifications": {
+    "event_ids": "ClarificationQuery:event_ids",
+    "market_ids": "ClarificationQuery:market_ids",
+    "question_ids": "ClarificationQuery:question_ids"
+  },
+  "discovery/listMarkets": {
+    "market_maker_addresses": "MarketQuery:market_maker_addresses"
+  },
+  "discovery/listTeams": {
+    "provider_ids": "TeamQuery:provider_ids"
+  },
+  "perps-session/revokeBuilderFee": {
+    "builder_address": "@PerpsSession.revoke_builder_fee:builder"
+  },
+  "perps/fetchPerpsFees": {
+    "instrument_id": "@instrument_fees:id"
+  },
+  "python/execute_transaction": {
+    "calls": "Transaction:calls",
+    "metadata": "Transaction:metadata"
+  },
+  "python/fetch_rfq_status": {
+    "rfq_id": "@fetch_rfq_status:id"
+  },
+  "python/get_balance_allowance": {
+    "asset_id": "BalanceQuery:asset_id",
+    "asset_type": "BalanceQuery:asset_type",
+    "token_id": "BalanceQuery:asset_id"
+  },
+  "python/get_builder_fee_rates": {
+    "builder_code": "@builder_rates:code"
+  },
+  "python/merge_multiple_positions": {
+    "metadata": "@merge_multiple_positions:metadata",
+    "positions": "@merge_multiple_positions:batch"
+  },
+  "rewards/listRewardMarkets": {
+    "max_volume_24hr": "RewardFilter:max_volume",
+    "min_volume_24hr": "RewardFilter:min_volume"
+  },
+  "rfq-session/cancelQuote": {
+    "quote": "@RfqSession.cancel_quote:r"
+  },
+  "rfq-session/quote": {
+    "request": "@RfqSession.quote:q"
+  },
+  "rfq-session/respondToConfirmation": {
+    "decision": "@RfqSession.respond_to_confirmation:d",
+    "quote_id": "QuoteReference:quote_id",
+    "rfq_id": "QuoteReference:rfq_id"
+  },
+  "rfq/acceptComboQuote": {
+    "quote": "@accept_combo_quote:q"
+  },
+  "rfq/waitForComboFill": {
+    "polling_interval": "@wait_for_combo_fill:poll_ms",
+    "timeout": "@wait_for_combo_fill:timeout_ms"
+  },
+  "subscriptions/subscribe": {
+    "specs": "@Client.subscribe:topics"
+  },
+  "trading/postOrder": {
+    "signed_order": "@post_order:order"
+  },
+  "trading/postOrders": {
+    "signed_orders": "@post_orders:orders"
+  },
+  "trading/waitForOrderFillSettlement": {
+    "order": "@wait_for_order_fill_settlement:order",
+    "timeout_s": "@wait_for_order_fill_settlement:timeout_ms"
+  },
+  "wallet/fetchTradingApprovalsState": {
+    "wallet": "@fetch_trading_approvals_state:wallet"
+  }
+}
