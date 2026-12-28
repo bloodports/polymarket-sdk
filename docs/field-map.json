@@ -1,5 +1,114 @@
 {
   "operations": {
+    "account/fetchPortfolioValue": {
+      "request": "@portfolio_snapshot",
+      "result": "PortfolioValue"
+    },
+    "account/fetchTraderLeaderboardStanding": {
+      "request": "@Board.standing",
+      "result": "Standing"
+    },
+    "account/fetchUserPnl": {
+      "request": "PnlQuery",
+      "result": "PnlSeries"
+    },
+    "account/fetchUserStats": {
+      "request": "@user_stats",
+      "result": "UserStats"
+    },
+    "account/fetchUserVolume": {
+      "request": "@user_volume_in",
+      "result": "UserVolume"
+    },
+    "account/listActivity": {
+      "request": "ActivityQuery",
+      "result": "Activity"
+    },
+    "account/listPositions": {
+      "request": "PositionQuery",
+      "result": "Position"
+    },
+    "analytics/fetchBuilderVolume": {
+      "request": "BuilderHistory",
+      "result": "BuilderVolume"
+    },
+    "analytics/listBiggestWinners": {
+      "request": "@Board.winners",
+      "result": "Winner"
+    },
+    "analytics/listBuilderLeaderboard": {
+      "request": "@builder_standings",
+      "result": "Builder"
+    },
+    "analytics/listTraderLeaderboard": {
+      "request": "@Board.traders",
+      "result": "Trader"
+    },
+    "data/estimateMarketPrice": {
+      "request": "@estimate_market_price"
+    },
+    "data/fetchEventLiveVolume": {
+      "request": "@event_volumes",
+      "result": "Volume"
+    },
+    "data/fetchLastTradePrice": {
+      "request": "@fetch_last_trade",
+      "result": "LastTrade"
+    },
+    "data/fetchLastTradePrices": {
+      "request": "@fetch_last_trades",
+      "result": "AssetTrade"
+    },
+    "data/fetchMidpoint": {
+      "request": "@fetch_midpoint"
+    },
+    "data/fetchMidpoints": {
+      "request": "@fetch_midpoints"
+    },
+    "data/fetchOpenInterest": {
+      "request": "@open_interest",
+      "result": "OpenInterest"
+    },
+    "data/fetchOrderBook": {
+      "request": "@fetch_book",
+      "result": "Book"
+    },
+    "data/fetchOrderBooks": {
+      "request": "@fetch_books",
+      "result": "Book"
+    },
+    "data/fetchPrice": {
+      "request": "@fetch_price"
+    },
+    "data/fetchPrices": {
+      "request": "PriceRequest"
+    },
+    "data/fetchResolutions": {
+      "request": "ResolutionSelector",
+      "result": "Resolution"
+    },
+    "data/fetchSpread": {
+      "request": "@fetch_spread"
+    },
+    "data/fetchSpreads": {
+      "request": "@fetch_spreads"
+    },
+    "data/fetchTokenReferences": {
+      "request": "TokenSelector",
+      "result": "Reference"
+    },
+    "data/listMarketHolders": {
+      "request": "HolderQuery",
+      "result": "Holders"
+    },
+    "data/listPriceHistory": {
+      "request": "@list_history",
+      "result": "Point"
+    },
+    "data/listTrades": {
+      "request": "TradeQuery",
+      "result": "Trade"
+    },
     "discovery/fetchCommentsById": {
       "request": "@comments_by_key",
       "result": "Comment"
@@ -88,11 +197,32 @@
     }
   },
   "aliases": {
+    "@Board.standing": {
+      "category": "b.category",
+      "window": "b.window"
+    },
+    "@Board.traders": {
+      "category": "b.category",
+      "cursor": "page.cursor",
+      "pageSize": "page.limit",
+      "sortBy": "sort",
+      "window": "b.window"
+    },
+    "@Board.winners": {
+      "category": "b.category",
+      "cursor": "page.cursor",
+      "pageSize": "page.limit",
+      "window": "b.window"
+    },
     "@Relations.tags": {
       "id": "q.key",
       "omitEmpty": "q.omit_empty",
       "slug": "q.key",
       "status": "q.status"
+    },
+    "@builder_standings": {
+      "cursor": "page.cursor",
+      "pageSize": "page.limit"
     },
     "@comments": {
       "ascending": "q.ascending",
@@ -107,8 +237,68 @@
     "@comments_by_key": {
       "getPositions": "positions"
     },
+    "@estimate_market_price": {
+      "amount": "depth.Buy",
+      "assetId": "id",
+      "orderType": "fill",
+      "shares": "depth.Sell",
+      "side": "depth",
+      "tokenId": "id"
+    },
+    "@fetch_book": {
+      "assetId": "id",
+      "tokenId": "id"
+    },
+    "@fetch_books": {
+      "assetId": "ids",
+      "tokenId": "ids"
+    },
+    "@fetch_last_trade": {
+      "assetId": "id",
+      "tokenId": "id"
+    },
+    "@fetch_last_trades": {
+      "assetId": "ids",
+      "tokenId": "ids"
+    },
+    "@fetch_midpoint": {
+      "assetId": "id",
+      "tokenId": "id"
+    },
+    "@fetch_midpoints": {
+      "assetId": "ids",
+      "tokenId": "ids"
+    },
+    "@fetch_price": {
+      "assetId": "id",
+      "tokenId": "id"
+    },
+    "@fetch_spread": {
+      "assetId": "id",
+      "tokenId": "id"
+    },
+    "@fetch_spreads": {
+      "assetId": "ids",
+      "tokenId": "ids"
+    },
     "@find_profile": {
       "address": "user"
+    },
+    "@list_history": {
+      "asOf": "@price_at:timestamp_s",
+      "assetId": "id",
+      "bucketSeconds": "q.bucket_seconds",
+      "cursor": "q.cursor",
+      "end": "q.window.Range.end_s",
+      "interval": "q.window.Recent",
+      "pageSize": "q.limit",
+      "start": "q.window.Range.start_s"
+    },
+    "@open_interest": {
+      "conditionIds": "ids"
+    },
+    "@portfolio_snapshot": {
+      "conditionIds": "conditions"
     },
     "@search": {
       "ascending": "q.ascending",
@@ -137,6 +327,67 @@
       "address": "user",
       "cursor": "q.offset",
       "pageSize": "q.limit"
+    },
+    "Activity": {
+      "amount": "usdc_size",
+      "bio": "profile.bio",
+      "conditionId": "details.Trade.condition_id",
+      "eventId": "market.event_id",
+      "eventSlug": "market.event_slug",
+      "icon": "market.icon",
+      "isCombo": "details.Trade.combo",
+      "name": "profile.name",
+      "outcome": "market.outcome",
+      "outcomeIndex": "market.outcome_index",
+      "positionId": "details.Trade.asset_id",
+      "price": "details.Trade.price",
+      "profileImage": "profile.profile_image",
+      "profileImageOptimized": "profile.profile_image_optimized",
+      "pseudonym": "profile.pseudonym",
+      "shares": "size",
+      "side": "details.Trade.side",
+      "slug": "market.slug",
+      "timestamp": "timestamp_s",
+      "title": "market.title",
+      "tokenId": "asset_id",
+      "type": "kind"
+    },
+    "ActivityQuery": {
+      "conditionId": "filter.conditions",
+      "cursor": "filter.page.cursor",
+      "eventId": "filter.event_ids",
+      "pageSize": "filter.page.limit",
+      "sortDirection": "direction",
+      "type": "types",
+      "window": "filter.window"
+    },
+    "AssetTrade": {
+      "price": "trade.price",
+      "side": "trade.side",
+      "tokenId": "asset_id"
+    },
+    "Book": {
+      "conditionId": "market",
+      "lastTradePrice": "last_trade",
+      "timestamp": "timestamp_ms",
+      "tokenId": "asset_id"
+    },
+    "Builder": {
+      "builderCode": "code",
+      "builderName": "name"
+    },
+    "BuilderHistory": {
+      "bucketLimit": "buckets"
+    },
+    "BuilderVolume": {
+      "activeUsers": "builder.active_users",
+      "bucketDate": "date",
+      "builderCode": "builder.code",
+      "builderName": "builder.name",
+      "profileImage": "builder.profile_image",
+      "rank": "builder.rank",
+      "verified": "builder.verified",
+      "volume": "builder.volume"
     },
     "Clarification": {
       "adapterAddress": "adapter",
@@ -185,6 +436,10 @@
       "isMod": "moderator",
       "profileImage": "image",
       "profileImageOptimized": "optimized"
+    },
+    "DataWindow": {
+      "end": "Range.end_s",
+      "start": "Range.start_s"
     },
     "Event": {
       "metadata": "metadata_json",
@@ -238,6 +493,18 @@
     },
     "EventState": {
       "new": "is_new"
+    },
+    "Holder": {
+      "avgPrice": "average_price",
+      "tokenId": "asset_id"
+    },
+    "HolderQuery": {
+      "conditionIds": "conditions",
+      "cursor": "page.cursor",
+      "pageSize": "page.limit"
+    },
+    "Holders": {
+      "token": "asset_id"
     },
     "ImageInfo": {
       "field": "field_name",
@@ -317,6 +584,9 @@
     "MarketSports": {
       "sportsMarketType": "market_type"
     },
+    "MarketVolume": {
+      "takerVolume": "value"
+    },
     "OptimizedImage": {
       "field": "field_name",
       "imageOptimizedComplete": "complete",
@@ -331,6 +601,53 @@
     "Outcome": {
       "positionId": "position",
       "tokenId": "token"
+    },
+    "PnlPoint": {
+      "economicPnl": "economic",
+      "positionPnl": "position",
+      "realizedComboPnl": "realized_combo",
+      "realizedLpPnl": "realized_lp",
+      "realizedMarketPnl": "realized_market",
+      "realizedPnl": "realized",
+      "settledPnl": "settled",
+      "timestamp": "timestamp_s",
+      "tradePnl": "trade",
+      "unrealizedPnl": "unrealized"
+    },
+    "Point": {
+      "timestamp": "timestamp_s"
+    },
+    "Position": {
+      "avgPrice": "average_price",
+      "currentSize": "size",
+      "eventId": "market.event_id",
+      "eventSlug": "market.event_slug",
+      "firstEntryAt": "first_entry_s",
+      "icon": "market.icon",
+      "lastEventAt": "last_event_s",
+      "oppositeTokenId": "opposite_asset_id",
+      "outcome": "market.outcome",
+      "outcomeIndex": "market.outcome_index",
+      "slug": "market.slug",
+      "title": "market.title",
+      "tokenId": "asset_id"
+    },
+    "PositionMetadata": {
+      "module": "module_name"
+    },
+    "PositionQuery": {
+      "conditionId": "filter.conditions",
+      "cursor": "filter.page.cursor",
+      "eventId": "filter.event_ids",
+      "filterAmount": "minimum",
+      "filterType": "basis",
+      "pageSize": "filter.page.limit",
+      "sortBy": "sort",
+      "sortDirection": "direction",
+      "window": "filter.window"
+    },
+    "PriceRequest": {
+      "tokenId": "asset_id"
     },
     "Profile": {
       "certReqDate": "certification_date",
@@ -353,6 +670,10 @@
       "reactionType": "kind",
       "userAddress": "user"
     },
+    "Reference": {
+      "module": "module_name",
+      "structuralConditionId": "structural_id"
+    },
     "RelatedTag": {
       "relatedTagId": "related_id"
     },
@@ -360,8 +681,20 @@
       "id": "key",
       "slug": "key"
     },
+    "Resolution": {
+      "expectedSettlementTime": "expected_settlement",
+      "lastUpdatedAt": "last_updated",
+      "price": "oracle_price",
+      "questionRulesUpdated": "rules_updated",
+      "wasDisputed": "disputed"
+    },
     "ResolutionInfo": {
       "umaResolutionStatus": "uma_status"
+    },
+    "ResolutionSelector": {
+      "conditionIds": "Conditions",
+      "eventIds": "Events",
+      "questionId": "Question"
     },
     "Series": {
       "new": "is_new",
@@ -371,6 +704,10 @@
       "cursor": "page.offset",
       "pageSize": "page.limit",
       "slug": "slugs"
+    },
+    "Standing": {
+      "pnlRank": "rank_pnl",
+      "volumeRank": "rank_volume"
     },
     "Tag": {
       "activeEventsCount": "active_count",
@@ -401,9 +738,58 @@
       "pageSize": "page.limit",
       "providerId": "provider_ids"
     },
+    "TokenSelector": {
+      "assetIds": "Assets",
+      "conditionIds": "Conditions"
+    },
+    "Trade": {
+      "bio": "profile.bio",
+      "eventSlug": "market.event_slug",
+      "icon": "market.icon",
+      "name": "profile.name",
+      "outcome": "market.outcome",
+      "outcomeIndex": "market.outcome_index",
+      "profileImage": "profile.profile_image",
+      "profileImageOptimized": "profile.profile_image_optimized",
+      "pseudonym": "profile.pseudonym",
+      "slug": "market.slug",
+      "timestamp": "timestamp_s",
+      "title": "market.title",
+      "tokenId": "asset_id"
+    },
+    "TradeQuery": {
+      "conditionId": "filter.conditions",
+      "cursor": "filter.page.cursor",
+      "eventId": "filter.event_ids",
+      "filterAmount": "minimum",
+      "filterType": "basis",
+      "pageSize": "filter.page.limit",
+      "window": "filter.window"
+    },
     "TradingRules": {
       "minimumOrderSize": "minimum_size",
       "minimumTickSize": "tick_size"
+    },
+    "UserStats": {
+      "allTimePnl": "all_time",
+      "joinDate": "joined_s"
+    },
+    "UserVolume": {
+      "volume": "shares",
+      "volumeUsdc": "usdc"
+    },
+    "Volume": {
+      "markets": "conditions",
+      "takerVolumeTotal": "total"
+    },
+    "Winner": {
+      "assetId": "position.Market.asset_id",
+      "conditionId": "position.Market.condition_id",
+      "eventId": "position.Market.event_id",
+      "eventSlug": "position.Market.slug",
+      "kind": "position",
+      "positionId": "position.Combo.position_id",
+      "resolvedAt": "resolved_at_s"
     }
   }
 }

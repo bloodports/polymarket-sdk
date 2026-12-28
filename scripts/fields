@@ -24,6 +24,18 @@ def declarations():
                 r"pub (?:linear )?struct (\w+)(?:<[^>]+>)?\s*\{([^{}]*(?:\{[^{}]*\}[^{}]*)*)\}", src
             ):
                 models[name] = dict(re.findall(r"pub (\w+):\s*([\w.<>]+)", body))
+            # Keep tagged payloads distinct. A Trade.price path, for example,
+            # must exist on that specific variant of ActivityDetails.
+            for name, body in re.findall(
+                r"pub enum (\w+)(?:<[^>]+>)?\s*\{([^{}]*(?:\{[^{}]*\}[^{}]*)*)\}", src
+            ):
+                variants = models.setdefault(name, {})
+                for tag, payload, named in re.findall(
+                    r"(?:^|,)\s*(\w+)\s*(?:\(([^()]*)\)|\{([^{}]*)\})?", body
+                ):
+                    if named:
+                        models[name + "." + tag] = dict(re.findall(r"(\w+):\s*([\w.<>]+)", named))
+                    variants[tag] = payload.strip() or name + "." + tag
             for name, params, result in re.findall(
                 r"pub fn ([\w.]+)(?:<[^>]+>)?\((.*?)\)(?: -> ([\w.<>]+))?(?= (?:needs|fails|requires|\{)|\n)", src
             ):
@@ -62,6 +74,9 @@ def resolve(models, aliases, used, root, source):
             mapping = snake(remaining.pop(0))
         if mapping == "~":  # Flattened container, such as Market.outcomes.
             continue
+        if mapping.startswith("@") and ":" in mapping:  # Another public overload.
+            model, mapping = mapping.split(":", 1)
+            path = [model]
         for field in mapping.split("."):
             if field not in models.get(model, {}):
                 raise SystemExit(f"{root}.{source} has no public target {model}.{field}")
