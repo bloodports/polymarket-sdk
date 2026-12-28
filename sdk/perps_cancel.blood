@@ -2,9 +2,12 @@ namespace polymarket
 
 /// Set max_attempts to 1 to disable retry. A lost acknowledgement on the
 /// first call always fails. Only an explicit order_in_flight is retryable.
+/// The optional token prevents a first send and stops subsequent retries. It
+/// never abandons a command that the venue might already have accepted.
 @derive(Copy)
 pub struct PerpsCancelOptions {
     pub expires_at_ms: Option<u64> = .None, pub max_attempts: u64 = 4, pub max_elapsed_ms: u64 = 2000,
+    pub signal: Option<std.tasks.CancelToken> = .None,
 }
 pub struct RetryFailure { pub cause: Error, pub pending_indexes: Vec<u64> }
 pub struct CancellationReport<T> {
@@ -51,14 +54,31 @@ priv fn cancel_delay(attempt: u64) -> u64 needs { std.sys.Random } fails { Error
 priv fn wait_for_retry(start: u64, attempt: u64, q: PerpsCancelOptions) -> bool needs { std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { Error } {
     let delay = cancel_delay(attempt)?
     if delay >= retry_budget(start, q)? { return false }
-    std.tasks.sleep(std.time.millis(delay.to_i64())) catch { _ => fail .Cancelled }
+    if q.signal is .Some(token) {
+        // The external token can wake a wait. Still observe an independent
+        // parent scope promptly even when only that scope is cancelled.
+        let left = delay
+        while left > 0 {
+            if std.tasks.scope_cancelled() { fail .Cancelled }
+            let slice = std.num.min(left, 10)
+            if token.wait_timeout(slice * 1000000) { return false }
+            left -= slice
+        }
+    } else {
+        std.tasks.sleep(std.time.millis(delay.to_i64())) catch { _ => fail .Cancelled }
+    }
     retry_budget(start, q)? > 0
+}
+priv fn cancel_stopped(q: PerpsCancelOptions) -> bool needs { std.tasks.Tasks } {
+    if std.tasks.scope_cancelled() { return true }
+    if q.signal is .Some(token) { return token.is_cancelled() }
+    false
 }
 pub fn PerpsSession.cancel_orders(mut s: PerpsSession, keys: Vec<PerpsOrderKey>, options: PerpsCancelOptions = PerpsCancelOptions {}) -> CancellationReport<Vec<OrderAck>> needs { SessionSocket, EthereumHash, TypedSigner, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { Error } {
     if options.max_attempts == 0 || options.max_elapsed_ms == 0 { fail .Invalid("perps cancellation retry limits") }
     let start = std.sys.Clock.now()
     scope {
-        if std.tasks.scope_token().is_cancelled() { fail .Cancelled }
+        if cancel_stopped(options) { fail .Cancelled }
         let results = cancel_attempt(mut s, keys, options)?
         let attempts: u64 = 1
         let interrupted: Option<RetryFailure> = .None
@@ -71,13 +91,13 @@ pub fn PerpsSession.cancel_orders(mut s: PerpsSession, keys: Vec<PerpsOrderKey>,
                     subset.push(keys[i].clone())
                 }
             }
-            if pending.is_empty() || std.tasks.scope_token().is_cancelled() { break }
+            if pending.is_empty() || cancel_stopped(options) { break }
             let wait = try wait_for_retry(start, attempts, options)
             if wait is .Err(cause) {
                 interrupted = .Some(RetryFailure { cause: cause.clone(), pending_indexes: pending })
                 break
             }
-            if wait is .Ok(false) || std.tasks.scope_token().is_cancelled() { break }
+            if wait is .Ok(false) || cancel_stopped(options) { break }
             attempts += 1
             let retried = try cancel_attempt(mut s, subset, options)
             match retried {

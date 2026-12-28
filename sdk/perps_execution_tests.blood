@@ -164,3 +164,30 @@ test "perps distinguishes request-wide refusals and validates every leverage res
         assert (try leverage_batch(doc.root(), [q])) is .Err(.Schema(_))
     }
 }
+
+test "an independent cancellation token prevents dispatch without closing the session" {
+    let frames: Vec<str> = [AUTH_OK.clone(), SUB_OK.clone(), r#"{"id":3,"data":[{"status":"ok","oid":5}]}"#]
+    let sent: Vec<str> = [AUTH_SENT.clone(), SUB_SENT.clone(), "cancelOrders"]
+    provide { PerpsScript(frames, sent), PerpsAccountStub, std.sys.Clock.Test, std.sys.Random.Fixed, BloodKeccak, ProxySigner, std.tasks.Tasks.Deterministic } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        let s = connect_perps(137, synthetic_perps()?)?
+        defer s.close()
+        let stop = std.tasks.CancelSource.new()
+        defer stop.close()
+        let q = PerpsCancelOptions { signal: .Some(stop.token()) }
+        stop.cancel()
+        assert (try s.cancel_order(.Exchange(5), q)) is .Err(.Cancelled)
+        assert !s.closed() && SocketStats.sends() == 2
+        let live = std.tasks.CancelSource.new()
+        defer live.close()
+        let reply = s.cancel_order(.Exchange(5), signal: .Some(live.token()))?
+        assert reply.results.status() == "ok" && SocketStats.sends() == 3
+    }
+}
+test "cancel results require a nonempty error but ignore unrelated receipt fields" {
+    let blank = document(r#"{"status":"err","oid":3,"error":""}"#)?
+    assert (try order_ack(blank.root(), true)) is .Err(.Schema(_))
+    let refusal = document(r#"{"status":"err","oid":3,"error":"future_reason","builder":17}"#)?
+    let ack = order_ack(refusal.root(), true)?
+    assert ack.status() == "err" && ack.error == .Some("future_reason") && ack.builder.is_none()
+}

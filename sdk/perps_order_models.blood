@@ -135,6 +135,9 @@ pub struct OrderAck {
     pub order_id: Option<u64>, pub client_id: Option<ClientOrderId>, pub builder: Option<PerpsBuilderTerms>,
     pub error: Option<str>,
 }
+pub fn OrderAck.status(ack: OrderAck) -> str {
+    if ack.error.is_some() { "err" } else { "ok" }
+}
 priv fn ack_error(n: std.json.DocNode) -> Option<str> fails { Error } {
     match wire_string(n, "status")? {
         "ok" => .None,
@@ -146,6 +149,9 @@ priv fn order_ack(n: std.json.DocNode, cancellation: bool) -> OrderAck fails { E
     let error = ack_error(n)?
     let order_id = wire_optional_uint(n, "oid")?
     if !cancellation && error.is_none() && order_id.is_none() { fail .Schema("order ack without id") }
-    if cancellation && error.is_some() && wire_optional_string(n, "error")?.is_none() { fail .Schema("cancellation error") }
-    OrderAck { order_id, error, client_id: perps_client_id(n, "coid")?, builder: parse_perps_builder(n)? }
+    if cancellation && error.is_some() {
+        let _ = nonempty_string(n, "error")?
+    }
+    let builder: Option<PerpsBuilderTerms> = if cancellation { .None } else { parse_perps_builder(n)? }
+    OrderAck { order_id, error, client_id: perps_client_id(n, "coid")?, builder }
 }
