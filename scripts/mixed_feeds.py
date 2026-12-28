@@ -45,6 +45,31 @@ def wire_op(f):
     return change + ("auth" if kind == "auth" else ",".join(sorted(keys))) + custom
 
 
+async def price_refusal(c, row, live, opens, writes):
+    def group(*symbols):
+        return spec({"topic": "prices.crypto", "provider": "pyth", "symbols": list(symbols)})
+
+    original = await c.subscribe([group("btcusd")])
+    try:
+        try:
+            newcomer = await c.subscribe([group("ethusd", "solusd")])
+        except RequestRejectedError as error:
+            assert row["fault"] == "subscribe" and error.code == row["code"]
+            outcome = row["code"]
+        else:
+            assert row["fault"] == "unsubscribe"
+            await newcomer.close()
+            outcome = "reconnected"
+        while len(writes) < (4 if row["fault"] == "subscribe" else 6):
+            await asyncio.sleep(.005)
+        socket, = live
+        socket.receive(row["frames"][0])
+        event = await anext(aiter(original))
+        return f"{outcome} {len(opens)} {'/'.join(writes)} {event.payload.symbol.lower()}"
+    finally:
+        await original.close()
+
+
 async def price_routing(c, row, live, opens, demand):
     def group(size, start):
         symbols = [f"asset{i}usd" if i else "btcusd" for i in range(start, start+size)]
@@ -133,6 +158,7 @@ async def churn(c, row, live, opens, writes):
 
 async def run(row):
     opens, writes = [], []
+    injected = False
     live, demand, accepted = set(), set(), []
 
     class Local:
@@ -151,6 +177,7 @@ async def run(row):
             return ConnectResult(reused=reused)
 
         async def send(self, f):
+            nonlocal injected
             writes.append(wire_op(f))
             if f.get("operation") == "unsubscribe" and "markets" in f:
                 demand.difference_update("u" + s for s in f["markets"])
@@ -176,6 +203,13 @@ async def run(row):
                     demand.add("chainlink-key")
                 self.receive({"op": "authed", "rid": f["rid"]})
             elif f.get("op") in ("subscribe", "unsubscribe"):
+                if (not injected and row.get("fault") == f["op"] and
+                        f["subscriptions"][0]["filter"]["symbol"] == "ethusd"):
+                    injected = True
+                    if row["partial"]:
+                        self.receive({"op": f["op"] + "d", "rid": f["rid"], "channel": "price.crypto", "provider": "pyth"})
+                    self.receive({"op": "error", "rid": f["rid"], "code": row["code"]})
+                    return True
                 for item in f["subscriptions"]:
                     channel, filters = item["channel"], item["filter"]
                     if f["op"] == "subscribe":
@@ -201,6 +235,8 @@ async def run(row):
             stack.enter_context(patch("polymarket._internal.streams." + module + ".AsyncWebSocketConnection", Local))
         c = await AsyncSecureClient.create(private_key="offline", wallet=ADDRESS, credentials=CREDS) if row["secure"] else AsyncPublicClient()
         try:
+            if "fault" in row:
+                return await price_refusal(c, row, live, opens, writes)
             if "size" in row:
                 return await price_routing(c, row, live, opens, demand)
             if "frames" in row:
@@ -253,9 +289,11 @@ async def run(row):
 
 async def main():
     routing = sys.argv[1:] == ["--routing"]
-    replay = routing or sys.argv[1:] == ["--replays"]
+    refusals = sys.argv[1:] == ["--refusals"]
+    replay = refusals or routing or sys.argv[1:] == ["--replays"]
     source = json.loads(Path("fixtures/price_stream.json").read_text()) if replay else []
-    suite = "price_routing" if routing else "price_replays" if replay else "mixed_feeds"
+    suite = ("price_refusals" if refusals else "price_routing" if routing else
+             "price_replays" if replay else "mixed_feeds")
     for row in json.loads(Path(f"fixtures/{suite}.json").read_text()):
         if replay:
             row["frames"] = source[row["source"] - 1]["frames"]

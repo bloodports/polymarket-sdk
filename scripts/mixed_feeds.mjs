@@ -12,7 +12,7 @@ const fetch = async input => {
   return Response.json({ apiKeys: [credentials.key] })
 }
 globalThis.fetch = () => { throw Error("offline") }
-let live, demand, confirmed, refusal, openings, writes
+let live, demand, confirmed, refusal, openings, writes, fault
 function observe(f, reply) {
   if (f.req === "unsub" || f.operation === "unsubscribe") return
   if (f.type === "market" || f.assets_ids) {
@@ -32,6 +32,13 @@ function observe(f, reply) {
     }
     reply({ op: "authed" })
   } else if (["subscribe", "unsubscribe"].includes(f.op)) {
+    if (fault?.fault === f.op && f.subscriptions[0].filter.symbol === "ethusd") {
+      const current = fault
+      fault = undefined
+      if (current.partial) reply({ op: f.op + "d", channel: "price.crypto", provider: "pyth" })
+      reply({ op: "error", code: current.code })
+      return
+    }
     for (const { channel, filter } of f.subscriptions) {
       if (f.op === "subscribe") demand.add([channel, filter.provider, filter.symbol].join(":"))
       if (f.op === "subscribe" && filter.symbol === refusal) reply({ op: "error", channel, code: "bad_filter", status: 4011 })
@@ -67,6 +74,32 @@ function wireOp(f) {
   const keys = f.assets_ids ?? f.markets ?? f.chs ?? f.subscriptions?.map(s => s.filter.symbol) ?? []
   const custom = f.custom_feature_enabled ? "!" : ""
   return operation + (f.op === "auth" ? "auth" : [...keys].sort().join(",")) + custom
+}
+
+async function priceRefusal(c, row) {
+  const interest = (...symbols) => ({ topic: "prices.crypto", provider: "pyth", symbols })
+  const original = await c.subscribe([interest("btcusd")])
+  try {
+    let outcome
+    const newcomer = c.subscribe([interest("ethusd", "solusd")])
+    if (row.fault === "subscribe") {
+      await assert.rejects(newcomer, e => e.name === "RequestRejectedError" && e.code === row.code)
+      outcome = row.code
+    } else {
+      await (await newcomer).close()
+      outcome = "reconnected"
+    }
+    // The test timeout bounds connection backoff and operation pacing.
+    while (writes.length < (row.fault === "subscribe" ? 4 : 6)) {
+      await new Promise(resolve => setTimeout(resolve, 5))
+    }
+    assert.equal(fault, undefined)
+    assert.equal(live.size, 1)
+    const [socket] = live
+    socket.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(row.frames[0]) }))
+    const { value } = await original[Symbol.asyncIterator]().next()
+    return [outcome, openings, writes.join("/"), value.payload.symbol.toLowerCase()].join(" ")
+  } finally { await original.close() }
 }
 
 async function priceRouting(c, row) {
@@ -160,10 +193,12 @@ async function run(row) {
   demand = new Set()
   confirmed = []
   refusal = row.refusal
+  fault = row.fault ? row : undefined
   const c = row.secure ? await createSecureClient({ fetch, credentials, wallet: address, signer }) : createPublicClient({ fetch })
   const timeout = setTimeout(() => { throw Error("socket transcript timeout") }, 5000)
   let h
   try {
+    if (row.fault) return await priceRefusal(c, row)
     if (row.size) return await priceRouting(c, row)
     const specs = row.subscriptions.map(spec => spec.onSubscribed ?
       { ...spec, onSubscribed: ({ symbol }) => { confirmed.push(symbol) } } : spec)
@@ -206,9 +241,10 @@ async function run(row) {
   }
 }
 const routing = process.argv[3] === "--routing"
-const replay = routing || process.argv[3] === "--replays"
+const refusals = process.argv[3] === "--refusals"
+const replay = refusals || routing || process.argv[3] === "--replays"
 const source = replay ? JSON.parse(readFileSync("fixtures/price_stream.json")) : []
-const suite = routing ? "price_routing" : replay ? "price_replays" : "mixed_feeds"
+const suite = refusals ? "price_refusals" : routing ? "price_routing" : replay ? "price_replays" : "mixed_feeds"
 for (const row of JSON.parse(readFileSync("fixtures/" + suite + ".json"))) {
   if (replay) row.frames = source[row.source - 1].frames
   console.log(row.operation, await run(row))

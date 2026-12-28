@@ -58,6 +58,8 @@ A malformed message or an unrecognized binary frame is reported to readers as a 
 
 A channel-specific rejection ends the readers of that filter. A request-wide rejection affects the new batch, including any filters confirmed earlier within that same request. The SDK keeps older listeners alive. It sends a cleanup unsubscribe before retrying a symbol. If removal itself fails, the transport cannot establish the remaining server filters. It reconnects within the chosen retry budget and requests only the surviving filters.
 
+[Six refusal transcripts](../fixtures/price_refusals.json) check the ordered subscribe and cleanup frames, reconnection count and delivery to the pre-existing listener. The simulated peer can acknowledge a single symbol before refusing the batch.
+
 For a custom socket, `FeedDriver.receive` exposes one `PriceRejected` per affected key. `receive_checked` instead fails the whole operation on the first refusal. Authorization rejections are terminal except for `auth_unavailable`.
 
 ### Join an active Polybolt filter

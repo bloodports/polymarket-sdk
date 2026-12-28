@@ -1,0 +1,151 @@
+namespace discover.price_refusals
+
+priv shareable service Transcript { fn result() -> str }
+priv fn record(trace: std.sync.Mutex<str>, action: str) {
+    std.sync.Mutex.with<str, ()>(trace, |mut out: str| {
+        if !out.is_empty() { out.push("/") }
+        out.push(action)
+    })
+}
+priv fn discard_trace(move trace: std.sync.Mutex<str>) {
+    let _ = std.sync.Mutex.into_inner<str>(move trace)
+}
+
+// Only the new two-key request is refused. A compliant client preserves
+// the older single-key reader, even if removing the new keys fails.
+priv fn reply(mut socket: polymarket.SharedFeed, trace: std.sync.Mutex<str>, move frame: str, fault: str, code: str, partial: bool, reconnect: bool) -> bool needs { std.sys.Clock } fails { polymarket.Error } {
+    let doc = discover.replay.parse(frame)?
+    let root = doc.root()
+    let op = discover.replay.read(root, "op")?
+    let rid = discover.replay.read(root, "rid")?
+    let items = discover.replay.need(root.get("subscriptions"))?
+    let it = items.elems()
+    let symbols: Vec<str> = []
+    while it.next(items) is .Some(n) {
+        if discover.replay.read(n, "channel")? != "price.crypto" { fail .Schema("wrong channel") }
+        let filter = discover.replay.need(n.get("filter"))?
+        symbols.push(discover.replay.read(filter, "symbol")?)
+    }
+    symbols.sort()
+    let sign = if op == "subscribe" { "+" } else { "-" }
+    record(trace, "$sign${std.text.join(symbols, ",")}")
+    let ack = "{\"op\":\"${op}d\",\"channel\":\"price.crypto\",\"rid\":\"$rid\",\"provider\":\"pyth\"}"
+    if op == fault && symbols.contains("ethusd") {
+        if partial { let _ = socket.receive(ack)? }
+        let _ = socket.receive("{\"op\":\"error\",\"rid\":\"$rid\",\"code\":\"$code\"}")?
+        return false
+    }
+    for _ in symbols { let _ = socket.receive(ack)? }
+    reconnect || op == "unsubscribe"
+}
+priv layer Peer(fault: str, code: str, partial: bool, price: str): Transcript, polymarket.SharedConnection needs { std.sys.Clock, std.tasks.Tasks } {
+    let opened: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    let trace: std.sync.Mutex<str> = std.sync.Mutex.new<str>("")
+    defer discard_trace(move trace)
+    fn result() -> str {
+        let n = opened.load(.SeqCst)
+        let log = std.sync.Mutex.with<str, str>(trace, |mut s: str| -> str { s.clone() })
+        "$n $log"
+    }
+    fn listen(mut stream: polymarket.SharedFeed) fails { polymarket.Error } {
+        let reconnect = opened.fetch_add(1, .SeqCst) != 0
+        let .Some(auth) = stream.initial()? else { fail .Schema("missing auth") }
+        if !auth.expose().contains(r#""op":"auth""#) { fail .Schema("expected auth") }
+        record(trace, "=auth")
+        stream.written()
+        let _ = stream.receive(r#"{"op":"authed","rid":"1"}"#)?
+        scope {
+            while stream.poll()? is .Some(batch) {
+                stream.written()
+                for frame in batch {
+                    if reply(mut stream, trace, frame.expose().to_owned(), fault, code, partial, reconnect)? {
+                        let _ = stream.receive(price)?
+                    }
+                }
+                std.tasks.sleep(std.time.millis(2)) catch { _ => fail .Cancelled }
+            }
+        }
+    }
+}
+
+priv fn crypto(symbols: Vec<str>) -> polymarket.Topic {
+    .Prices(polymarket.PriceSubscription { provider: .Pyth, query: .Crypto(symbols.clone()) })
+}
+priv fn consume(pool: polymarket.StreamPool, first: polymarket.StreamWatch, fault: str) -> str needs { std.sys.Clock, std.tasks.Tasks, Transcript } fails { polymarket.Error } {
+    first.wait_ready(3000)?
+    let extra = pool.subscribe([crypto(["ethusd", "solusd"])])?
+    defer extra.close()
+    let outcome = if fault == "subscribe" {
+        match try extra.wait_ready(3000) {
+            .Err(.RealtimeRejected(error)) => error.code.clone(),
+            .Err(err) => fail err.clone(),
+            .Ok(_) => fail .Schema("batch unexpectedly accepted"),
+        }
+    } else {
+        extra.wait_ready(3000)?
+        extra.cancel()
+        "reconnected"
+    }
+    for _ in 0..4 {
+        match first.poll(3500)? {
+            .Some(.Event { event: .Price(event), .. }) => {
+                if !first.ready()? || pool.connections() != 1 { fail .Schema("lost earlier filter") }
+                return "$outcome ${Transcript.result()} ${std.text.lower(event.symbol)}"
+            },
+            .Some(.Event { event: .PriceSubscribed(_), .. }) | .Some(.Disconnected { .. }) => (),
+            _ => fail .Schema("missing price"),
+        }
+    }
+    fail .Schema("unexpected duplicate replies")
+}
+priv fn replay(client: polymarket.Client, row: std.json.DocNode, price: str) -> str needs { std.sys.Clock, std.tasks.Tasks } fails { polymarket.Error } {
+    let fault = discover.replay.read(row, "fault")?
+    let code = discover.replay.read(row, "code")?
+    let partial = discover.replay.raw(row, "partial")? == "true"
+    let pool = client.stream_pool()?
+    defer pool.close()
+    let first = pool.subscribe([crypto(["btcusd"])])?
+    defer first.close()
+    provide { std.sys.Random.Fixed, Peer(fault.clone(), code, partial, price.clone()) } {
+        scope {
+            let runner = fork { try pool.run(1) }
+            let result = try consume(pool, first, fault)
+            pool.cancel()
+            let stopped = std.tasks.Task.join_ok(move runner)
+            if stopped is .Err(err) { fail err.clone() }
+            match result {
+                .Ok(value) => value.clone(),
+                .Err(err) => fail err.clone(),
+            }
+        }
+    }
+}
+pub fn cases() -> str needs { std.sys.Fs, std.tasks.Tasks, std.sys.Clock } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/price_refusals.json")?)?
+    let prices = discover.replay.parse(std.sys.Fs.read_text("fixtures/price_stream.json")?)?
+    let client = polymarket.Client.production()?.with_account(discover.clob_replay.wallet()?, discover.gateway_replay.credentials())?
+    let rows = doc.root()
+    let it = rows.elems()
+    let lines = ""
+    while it.next(rows) is .Some(row) {
+        let op = discover.replay.read(row, "operation")?
+        let index = discover.replay.number(row, "source")?
+        if index == 0 { fail polymarket.Error.Schema("price frame index") }
+        let source = discover.replay.need(prices.root().at(index - 1))?
+        let frames = discover.replay.need(source.get("frames"))?
+        let first = discover.replay.need(frames.at(0))?
+        let raw = std.bytes.to_str(first.raw_bytes()) catch { _ => fail polymarket.Error.Schema("price frame") }
+        let value = replay(client, row, raw)?
+        if value != discover.replay.read(row, "expected")? { fail polymarket.Error.Schema("refusal transcript $value") }
+        lines.push("$op $value\n")
+    }
+    lines
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host, std.tasks.PoolTasks } { std.sys.Stdio.write_out(cases()?)? }
+}
+@timeout(ms: 30000)
+test "shared price feeds isolate request refusals and recover from failed removal" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert !cases()?.is_empty() }
+}

@@ -513,6 +513,12 @@ blood --frozen run discover.price_routing.main > build/blood-price_routing.txt
 diff -u build/ts-price_routing.txt build/blood-price_routing.txt
 diff -u build/py-price_routing.txt build/blood-price_routing.txt
 
+node scripts/mixed_feeds.mjs "$ts" --refusals > build/ts-price_refusals.txt
+"$py/.venv/bin/python" -B scripts/mixed_feeds.py --refusals > build/py-price_refusals.txt
+blood --frozen run discover.price_refusals.main > build/blood-price_refusals.txt
+diff -u build/ts-price_refusals.txt build/blood-price_refusals.txt
+diff -u build/py-price_refusals.txt build/blood-price_refusals.txt
+
 "$py/.venv/bin/python" -B scripts/account_limits.py > build/py-account_limits.txt
 blood --frozen run discover.account_limits.main > build/blood-account_limits.txt
 diff -u fixtures/account_limits-py.txt build/py-account_limits.txt
