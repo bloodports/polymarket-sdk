@@ -19,6 +19,7 @@ scripts/lookup --values PRICE_E6_NOT_POSITIVE --exact --json
 scripts/lookup --symbol Error --package polymarket_frames --json
 scripts/fields data/fetchOrderBook --json
 scripts/parameters get_order_book --json
+scripts/lookup --python-export RfqStatusResult --one --json
 scripts/differences market_failures:66 --json
 ```
 
@@ -31,7 +32,7 @@ scripts/differences market_failures:66 --json
 - Search [wire values](docs/values.md) with `--values`. Inspect `wire`, `variants`, `note`, `encoder` and `parser`. A constant alone cannot establish that an input schema permits it. Treat `Error.CommandUncertain` as requiring reconciliation before replay.
 - Pass `--one` to require one exact result in any lookup mode. On a missing or ambiguous match it exits nonzero and leaves stdout empty. Use `--exact` to inspect all exact matches. Chain `operations` back into ordinary lookup to see the associated test and known differences. For a service, inspect `--source` for the signatures of its operations.
 - `needs` lists only direct providers. Inspect the provider layers too. `AccountCommands`, `RelayCommands` and wallet execution are distinct capabilities. A signed GET may have side effects. Keep private workflows offline during development.
-- For Python migrations, use `scripts/parameters METHOD --json`. A parameter can select a different function, a typed service, or a variant within a query. Check time units on the target. An empty parameter map is valid for a method with no explicit input.
+- For [Python migrations](docs/python.md), look up a package-level type, exception or helper with `--python-export`. Match the `form` and note before relying on a similar spelling. For method arguments use `scripts/parameters METHOD --json`. A parameter can select a different function, a typed service, or a variant within a query. Check time units on the target. An empty parameter map is valid for a method with no explicit input.
 - Use `scripts/fields GROUP/METHOD` for operations with a nonzero `field_count`. Look up `SUITE:ROW` in `scripts/differences` to see why a reference behaves differently. Fixture links represent test coverage. Only `scripts/evidence --require-current` checks for a completed run against this checkout.
 - To trace a failing fixture, look up `SUITE:ROW` or `SUITE:ROW:REFERENCE`. A row can cover several actions. The `replays` array groups **one-based** row numbers by suite. Each entry supplies a `fixture`, a `standalone_argv` for one run and a shorter `argv` for the [prebuilt runner](CONTRIBUTING.md#replay-a-fixture). Run the whole suite before selecting the output row. `reference_cursors` is an optional additional argument produced during an upstream check.
 - To rerun a single contract, pass its exact test name as one argument to `blood --frozen test -k`. Check the picked and failed counts. When using JSON output in a subprocess, pass an argument vector without a shell.

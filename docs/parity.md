@@ -60,6 +60,8 @@ Preparation fixtures reference the original input rows in the named source suite
 
 ## Check Python arguments
 
+See the [Python migration guide](python.md) and [root export index](python-exports.csv) for the 355 public names, including exceptions, re-exports and the four condition ID converters.
+
 `scripts/parameters get_order_book --json` returns the input names used by each Python method form, including positional and keyword-only parameters. `?` marks a parameter with a default. `/` and `*` retain their Python meanings. The [snapshot](python-parameters.json) records names and calling conventions. It excludes argument values, default expressions and annotations. Multiple overloads can collapse into a single form. It covers **596 named inputs across 191 operations** and the two public constructor inputs. A repeated parameter on several client surfaces counts once per operation.
 
 Use `scripts/parameters --upstream ../py-sdk` to check the pinned checkout via the standard library AST. TypeScript paths resolve directly when unambiguous. [Explicit overrides](python-map.json) cover Python spellings, alternate Blood entry points, host services and grouped models. Every target must resolve to a public declaration. `@service` denotes a provider and `@function.argument` a function argument. Check the [client guide](clients.md) and units before adapting a call.
