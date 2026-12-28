@@ -67,6 +67,14 @@ pub fn Tick.micros(t: Tick) -> u64 {
         .QuarterCent => 2500, .Milli => 1000, .BasisPoint => 100,
     }
 }
+/// Exact, shortest fixed-point spelling for this CLOB price increment.
+pub fn Tick.price(t: Tick) -> Price {
+    let value = match t {
+        .Tenth => "0.1", .Cent => "0.01", .HalfCent => "0.005",
+        .QuarterCent => "0.0025", .Milli => "0.001", .BasisPoint => "0.0001",
+    }
+    Price { amount: Decimal { value, point: 1 } }
+}
 priv fn quantum(tick: Tick) -> u64 {
     match tick { .Tenth => 1000, .Cent => 100, .HalfCent | .Milli => 10, .QuarterCent | .BasisPoint => 1 }
 }

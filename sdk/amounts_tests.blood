@@ -83,3 +83,13 @@ test "integer market buy never rounds requested shares up" (seed: u64) {
     assert result.requested.text() == "$expected"
     assert result.offered.decimal()?.atoms(6)? == cents * 10000
 }
+
+test "tick prices round-trip their exact minimum increments at canonical scale" {
+    for tick in [Tick.Tenth, Tick.Cent, Tick.HalfCent, Tick.QuarterCent, Tick.Milli, Tick.BasisPoint] {
+        let p = tick.price()
+        assert p.atoms(6)? == tick.micros()
+        assert Tick.from_price(p)? == tick
+        assert Price.parse(p.text())? == p
+        assert !p.text().ends_with("0")
+    }
+}
