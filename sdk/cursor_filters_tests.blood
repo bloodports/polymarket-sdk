@@ -52,3 +52,28 @@ test "cursor fingerprints ignore field order but preserve list order" (seed: u64
     c.add("tag", .Number(x))
     assert a.fingerprint(.TypeScript)? != c.fingerprint(.TypeScript)?
 }
+
+test "cursor fingerprints normalize whole and fractional padding before finding the exponent" (seed: u64) {
+    // Python: json.dumps(..., sort_keys=True, separators=(",",":")) and
+    // sha256(...).hexdigest()[:12]. TypeScript: JSON.stringify(...).
+    let tiny = CursorFilters.new()
+    tiny.add("a2", .Amount(Decimal.parse("000.00000010")?))
+    assert tiny.fingerprint(.TypeScript)? == r#"{"a2":1e-7}"#
+    assert tiny.fingerprint(.Python)? == "84891cd9c8d1"
+    let small = CursorFilters.new()
+    small.add("a2", .Amount(Decimal.parse("0000.00001000")?))
+    assert small.fingerprint(.TypeScript)? == r#"{"a2":0.00001}"#
+    assert small.fingerprint(.Python)? == "4477f89dd4d7"
+    let fraction = "0."
+    for _ in 0..seed % 22 { fraction.push("0") }
+    fraction.push("${1 + seed % 999}0")
+    let pad = ""
+    for _ in 0..1 + seed % 23 { pad.push("0") }
+    let a = CursorFilters.new()
+    let b = CursorFilters.new()
+    a.add("size", .Amount(Decimal.parse(fraction)?))
+    b.add("size", .Amount(Decimal.parse("$pad${fraction}000")?))
+    for f in [CursorFormat.TypeScript, CursorFormat.Python] {
+        assert a.fingerprint(f)? == b.fingerprint(f)?
+    }
+}

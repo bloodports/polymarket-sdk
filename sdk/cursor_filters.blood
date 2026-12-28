@@ -59,7 +59,7 @@ priv fn cursor_amount(d: Decimal, format: CursorFormat) -> str fails { Error } {
     }
     if whole == "0" && end > point {
         let first = point + 1
-        while first < end && d.value.byte(first) == 48 { first += 1 }
+        while first < end && text.byte(first) == 48 { first += 1 }
         let exponent = first - point
         if exponent > (if py_float { 4 } else { 6 }) {
             let rest = if first + 1 == end { "" } else { ".${text[first + 1..end]}" }
