@@ -1,0 +1,1044 @@
+[
+  {
+    "operation": "cancelOrder",
+    "key": "perps-session/cancelOrder",
+    "scenario": "by order",
+    "params": {
+      "orderId": 0,
+      "retry": {
+        "maxAttempts": 3,
+        "maxElapsedMs": 950
+      },
+      "expiresAt": 1700000030000,
+      "signal": "open"
+    },
+    "attempts": [
+      {
+        "wire": "{\"type\":\"cancelOrders\",\"args\":[0]}",
+        "response": [
+          {
+            "status": "ok",
+            "oid": 0,
+            "coid": "0123456789abcdef0123456789abcdef"
+          }
+        ],
+        "hash": "0x525b32fd3913b332be82e32cf7dce4e62bf3c1c9d80205ceca3d01f3d013ad70"
+      }
+    ],
+    "expected": "ok 0 0123456789abcdef0123456789abcdef -",
+    "compareFields": true
+  },
+  {
+    "operation": "cancelOrder",
+    "key": "perps-session/cancelOrder",
+    "scenario": "by client",
+    "params": {
+      "clientOrderId": "0123456789abcdef0123456789abcdef"
+    },
+    "attempts": [
+      {
+        "wire": "{\"type\":\"cancelOrdersCOID\",\"args\":[\"0123456789abcdef0123456789abcdef\"]}",
+        "response": [
+          {
+            "status": "ok",
+            "coid": "0123456789abcdef0123456789abcdef",
+            "oid": 123
+          }
+        ],
+        "hash": "0x216b490e58b3b72cbdacb7833ccc8f086f09beae0b2db3ebed39010f794ae07c"
+      }
+    ],
+    "expected": "ok 123 0123456789abcdef0123456789abcdef -",
+    "compareFields": true
+  },
+  {
+    "operation": "cancelOrder",
+    "key": "perps-session/cancelOrder",
+    "scenario": "future reason",
+    "params": {
+      "clientOrderId": "0123456789abcdef0123456789abcdef"
+    },
+    "attempts": [
+      {
+        "wire": "{\"type\":\"cancelOrdersCOID\",\"args\":[\"0123456789abcdef0123456789abcdef\"]}",
+        "response": [
+          {
+            "status": "err",
+            "coid": "0123456789abcdef0123456789abcdef",
+            "error": "new_code",
+            "oid": 123
+          }
+        ],
+        "hash": "0x216b490e58b3b72cbdacb7833ccc8f086f09beae0b2db3ebed39010f794ae07c"
+      }
+    ],
+    "expected": "err 123 0123456789abcdef0123456789abcdef new_code",
+    "compareFields": true
+  },
+  {
+    "operation": "cancelOrder",
+    "key": "perps-session/cancelOrder",
+    "scenario": "no identifiers",
+    "params": {
+      "orderId": 14
+    },
+    "attempts": [
+      {
+        "wire": "{\"type\":\"cancelOrders\",\"args\":[14]}",
+        "response": [
+          {
+            "status": "ok"
+          }
+        ],
+        "hash": "0x621e2935ddaec75997cc18b7e504b7e2920ae8b71f2de4004d508d573eea4b87"
+      }
+    ],
+    "expected": "ok - - -",
+    "compareFields": true
+  },
+  {
+    "operation": "cancelOrder",
+    "key": "perps-session/cancelOrder",
+    "scenario": "request refusal",
+    "params": {
+      "orderId": 14
+    },
+    "attempts": [
+      {
+        "wire": "{\"type\":\"cancelOrders\",\"args\":[14]}",
+        "response": [
+          {
+            "status": "err",
+            "error": "refused"
+          }
+        ],
+        "hash": "0x621e2935ddaec75997cc18b7e504b7e2920ae8b71f2de4004d508d573eea4b87"
+      }
+    ],
+    "expected": "rejected"
+  },
+  {
+    "operation": "cancelOrder",
+    "key": "perps-session/cancelOrder",
+    "scenario": "explicit refusal",
+    "params": {
+      "orderId": 14
+    },
+    "attempts": [
+      {
+        "wire": "{\"type\":\"cancelOrders\",\"args\":[14]}",
+        "response": {
+          "status": "err",
+          "error": "refused"
+        },
+        "hash": "0x621e2935ddaec75997cc18b7e504b7e2920ae8b71f2de4004d508d573eea4b87"
+      }
+    ],
+    "expected": "rejected"
+  },
+  {
+    "operation": "cancelOrder",
+    "key": "perps-session/cancelOrder",
+    "scenario": "wrong id",
+    "params": {
+      "orderId": 14
+    },
+    "attempts": [
+      {
+        "wire": "{\"type\":\"cancelOrders\",\"args\":[14]}",
+        "response": [
+          {
+            "status": "ok",
+            "oid": 15
+          }
+        ],
+        "hash": "0x621e2935ddaec75997cc18b7e504b7e2920ae8b71f2de4004d508d573eea4b87"
+      }
+    ],
+    "expected": "schema"
+  },
+  {
+    "operation": "cancelOrder",
+    "key": "perps-session/cancelOrder",
+    "scenario": "wrong client id",
+    "params": {
+      "clientOrderId": "aa00aa00aa00aa00aa00aa00aa00aa00"
+    },
+    "attempts": [
+      {
+        "wire": "{\"type\":\"cancelOrdersCOID\",\"args\":[\"aa00aa00aa00aa00aa00aa00aa00aa00\"]}",
+        "response": [
+          {
+            "status": "ok",
+            "coid": "bb00bb00bb00bb00bb00bb00bb00bb00"
+          }
+        ],
+        "hash": "0xc76cd957394b7aa239811a0145aef4e668e2cff22befe5f26de399b0e26e6fd8"
+      }
+    ],
+    "expected": "schema"
+  },
+  {
+    "operation": "cancelOrder",
+    "key": "perps-session/cancelOrder",
+    "scenario": "invalid returned id",
+    "params": {
+      "orderId": 14
+    },
+    "attempts": [
+      {
+        "wire": "{\"type\":\"cancelOrders\",\"args\":[14]}",
+        "response": [
+          {
+            "status": "ok",
+            "coid": "x"
+          }
+        ],
+        "hash": "0x621e2935ddaec75997cc18b7e504b7e2920ae8b71f2de4004d508d573eea4b87"
+      }
+    ],
+    "expected": "schema"
+  },
+  {
+    "operation": "cancelOrder",
+    "key": "perps-session/cancelOrder",
+    "scenario": "missing status",
+    "params": {
+      "orderId": 14
+    },
+    "attempts": [
+      {
+        "wire": "{\"type\":\"cancelOrders\",\"args\":[14]}",
+        "response": [
+          {
+            "oid": 14
+          }
+        ],
+        "hash": "0x621e2935ddaec75997cc18b7e504b7e2920ae8b71f2de4004d508d573eea4b87"
+      }
+    ],
+    "expected": "schema"
+  },
+  {
+    "operation": "cancelOrder",
+    "key": "perps-session/cancelOrder",
+    "scenario": "empty",
+    "params": {
+      "orderId": 14
+    },
+    "attempts": [
+      {
+        "wire": "{\"type\":\"cancelOrders\",\"args\":[14]}",
+        "response": [],
+        "hash": "0x621e2935ddaec75997cc18b7e504b7e2920ae8b71f2de4004d508d573eea4b87"
+      }
+    ],
+    "expected": "schema"
+  },
+  {
+    "operation": "cancelOrder",
+    "key": "perps-session/cancelOrder",
+    "scenario": "unexpected result",
+    "params": {
+      "orderId": 14
+    },
+    "attempts": [
+      {
+        "wire": "{\"type\":\"cancelOrders\",\"args\":[14]}",
+        "response": [
+          {
+            "status": "ok",
+            "oid": 14
+          },
+          {
+            "status": "ok",
+            "oid": 15
+          }
+        ],
+        "hash": "0x621e2935ddaec75997cc18b7e504b7e2920ae8b71f2de4004d508d573eea4b87"
+      }
+    ],
+    "expected": "schema"
+  },
+  {
+    "operation": "cancelOrder",
+    "key": "perps-session/cancelOrder",
+    "scenario": "invalid client",
+    "params": {
+      "clientOrderId": "XYZ"
+    },
+    "attempts": [],
+    "expected": "invalid"
+  },
+  {
+    "operation": "cancelOrder",
+    "key": "perps-session/cancelOrder",
+    "scenario": "both identifiers",
+    "params": {
+      "orderId": 1,
+      "clientOrderId": "0123456789abcdef0123456789abcdef"
+    },
+    "attempts": [],
+    "expected": "invalid"
+  },
+  {
+    "operation": "cancelOrder",
+    "key": "perps-session/cancelOrder",
+    "scenario": "zero attempts",
+    "params": {
+      "orderId": 5,
+      "retry": {
+        "maxAttempts": 0
+      }
+    },
+    "attempts": [],
+    "expected": "invalid"
+  },
+  {
+    "operation": "cancelOrder",
+    "key": "perps-session/cancelOrder",
+    "scenario": "zero elapsed",
+    "params": {
+      "orderId": 5,
+      "retry": {
+        "maxElapsedMs": 0
+      }
+    },
+    "attempts": [],
+    "expected": "invalid"
+  },
+  {
+    "operation": "cancelOrder",
+    "key": "perps-session/cancelOrder",
+    "scenario": "cancelled before send",
+    "params": {
+      "orderId": 5,
+      "signal": "aborted"
+    },
+    "attempts": [],
+    "expected": "cancelled"
+  },
+  {
+    "operation": "cancelOrder",
+    "key": "perps-session/cancelOrder",
+    "scenario": "disabled",
+    "params": {
+      "orderId": 5,
+      "retry": false
+    },
+    "attempts": [
+      {
+        "wire": "{\"type\":\"cancelOrders\",\"args\":[5]}",
+        "response": [
+          {
+            "status": "err",
+            "oid": 5,
+            "error": "order_in_flight"
+          }
+        ],
+        "hash": "0xf60bcddca7fad12196edd57993acea795c09a3d4adc585ffd3986d26c3cfb242"
+      }
+    ],
+    "expected": "err 5 - order_in_flight",
+    "compareFields": true
+  },
+  {
+    "operation": "cancelOrder",
+    "key": "perps-session/cancelOrder",
+    "scenario": "expiry",
+    "params": {
+      "orderId": 5,
+      "expiresAt": 1700000000000
+    },
+    "attempts": [
+      {
+        "wire": "{\"type\":\"cancelOrders\",\"args\":[5]}",
+        "response": [
+          {
+            "status": "err",
+            "oid": 5,
+            "error": "order_in_flight"
+          }
+        ],
+        "hash": "0xf60bcddca7fad12196edd57993acea795c09a3d4adc585ffd3986d26c3cfb242"
+      }
+    ],
+    "expected": "err 5 - order_in_flight",
+    "compareFields": true
+  },
+  {
+    "operation": "cancelOrder",
+    "key": "perps-session/cancelOrder",
+    "scenario": "elapsed",
+    "params": {
+      "orderId": 5,
+      "retry": {
+        "maxElapsedMs": 1
+      }
+    },
+    "attempts": [
+      {
+        "wire": "{\"type\":\"cancelOrders\",\"args\":[5]}",
+        "response": [
+          {
+            "status": "err",
+            "oid": 5,
+            "error": "order_in_flight"
+          }
+        ],
+        "hash": "0xf60bcddca7fad12196edd57993acea795c09a3d4adc585ffd3986d26c3cfb242"
+      }
+    ],
+    "hold": true,
+    "expected": "err 5 - order_in_flight",
+    "compareFields": true
+  },
+  {
+    "operation": "cancelOrder",
+    "key": "perps-session/cancelOrder",
+    "scenario": "retry client",
+    "params": {
+      "clientOrderId": "0123456789abcdef0123456789abcdef",
+      "expiresAt": 1700000030000,
+      "retry": {
+        "maxAttempts": 3,
+        "maxElapsedMs": 950
+      }
+    },
+    "attempts": [
+      {
+        "wire": "{\"type\":\"cancelOrdersCOID\",\"args\":[\"0123456789abcdef0123456789abcdef\"]}",
+        "response": [
+          {
+            "status": "err",
+            "coid": "0123456789abcdef0123456789abcdef",
+            "error": "order_in_flight"
+          }
+        ],
+        "hash": "0x216b490e58b3b72cbdacb7833ccc8f086f09beae0b2db3ebed39010f794ae07c"
+      },
+      {
+        "wire": "{\"type\":\"cancelOrdersCOID\",\"args\":[\"0123456789abcdef0123456789abcdef\"]}",
+        "response": [
+          {
+            "status": "ok",
+            "coid": "0123456789abcdef0123456789abcdef"
+          }
+        ],
+        "hash": "0x216b490e58b3b72cbdacb7833ccc8f086f09beae0b2db3ebed39010f794ae07c"
+      }
+    ],
+    "expected": "ok - 0123456789abcdef0123456789abcdef -",
+    "compareFields": true
+  },
+  {
+    "operation": "cancelOrder",
+    "key": "perps-session/cancelOrder",
+    "scenario": "retry limit",
+    "params": {
+      "orderId": 6,
+      "retry": {
+        "maxAttempts": 2
+      }
+    },
+    "attempts": [
+      {
+        "wire": "{\"type\":\"cancelOrders\",\"args\":[6]}",
+        "response": [
+          {
+            "status": "err",
+            "oid": 6,
+            "error": "order_in_flight"
+          }
+        ],
+        "hash": "0x32ddd3799156f5779bb890bee609e2a29f0d1c3ae8a71bb434aa9ed86e7f7a09"
+      },
+      {
+        "wire": "{\"type\":\"cancelOrders\",\"args\":[6]}",
+        "response": [
+          {
+            "status": "err",
+            "oid": 6,
+            "error": "order_in_flight"
+          }
+        ],
+        "hash": "0x32ddd3799156f5779bb890bee609e2a29f0d1c3ae8a71bb434aa9ed86e7f7a09"
+      }
+    ],
+    "expected": "err 6 - order_in_flight",
+    "compareFields": true
+  },
+  {
+    "operation": "cancelOrder",
+    "key": "perps-session/cancelOrder",
+    "scenario": "default limit",
+    "params": {
+      "orderId": 6
+    },
+    "attempts": [
+      {
+        "wire": "{\"type\":\"cancelOrders\",\"args\":[6]}",
+        "response": [
+          {
+            "status": "err",
+            "oid": 6,
+            "error": "order_in_flight"
+          }
+        ],
+        "hash": "0x32ddd3799156f5779bb890bee609e2a29f0d1c3ae8a71bb434aa9ed86e7f7a09"
+      },
+      {
+        "wire": "{\"type\":\"cancelOrders\",\"args\":[6]}",
+        "response": [
+          {
+            "status": "err",
+            "oid": 6,
+            "error": "order_in_flight"
+          }
+        ],
+        "hash": "0x32ddd3799156f5779bb890bee609e2a29f0d1c3ae8a71bb434aa9ed86e7f7a09"
+      },
+      {
+        "wire": "{\"type\":\"cancelOrders\",\"args\":[6]}",
+        "response": [
+          {
+            "status": "err",
+            "oid": 6,
+            "error": "order_in_flight"
+          }
+        ],
+        "hash": "0x32ddd3799156f5779bb890bee609e2a29f0d1c3ae8a71bb434aa9ed86e7f7a09"
+      },
+      {
+        "wire": "{\"type\":\"cancelOrders\",\"args\":[6]}",
+        "response": [
+          {
+            "status": "err",
+            "oid": 6,
+            "error": "order_in_flight"
+          }
+        ],
+        "hash": "0x32ddd3799156f5779bb890bee609e2a29f0d1c3ae8a71bb434aa9ed86e7f7a09"
+      }
+    ],
+    "expected": "err 6 - order_in_flight",
+    "compareFields": true
+  },
+  {
+    "operation": "cancelOrder",
+    "key": "perps-session/cancelOrder",
+    "scenario": "interrupted",
+    "params": {
+      "orderId": 5
+    },
+    "attempts": [
+      {
+        "wire": "{\"type\":\"cancelOrders\",\"args\":[5]}",
+        "response": [
+          {
+            "status": "err",
+            "oid": 5,
+            "error": "order_in_flight"
+          }
+        ],
+        "hash": "0xf60bcddca7fad12196edd57993acea795c09a3d4adc585ffd3986d26c3cfb242"
+      },
+      {
+        "wire": "{\"type\":\"cancelOrders\",\"args\":[5]}",
+        "response": [],
+        "hash": "0xf60bcddca7fad12196edd57993acea795c09a3d4adc585ffd3986d26c3cfb242"
+      }
+    ],
+    "expected": "err 5 - order_in_flight interrupted schema 0",
+    "compareFields": true
+  },
+  {
+    "operation": "cancelOrder",
+    "key": "perps-session/cancelOrder",
+    "scenario": "cancel after send",
+    "params": {
+      "orderId": 5,
+      "signal": "after"
+    },
+    "attempts": [
+      {
+        "wire": "{\"type\":\"cancelOrders\",\"args\":[5]}",
+        "response": [
+          {
+            "status": "err",
+            "oid": 5,
+            "error": "order_in_flight"
+          }
+        ],
+        "hash": "0xf60bcddca7fad12196edd57993acea795c09a3d4adc585ffd3986d26c3cfb242"
+      }
+    ],
+    "expected": "err 5 - order_in_flight"
+  },
+  {
+    "operation": "cancelOrders",
+    "key": "perps-session/cancelOrders",
+    "scenario": "batch by client",
+    "params": {
+      "clientOrderIds": [
+        "0123456789abcdef0123456789abcdef",
+        "aa00aa00aa00aa00aa00aa00aa00aa00"
+      ],
+      "expiresAt": 1700000030000,
+      "retry": {
+        "maxAttempts": 3,
+        "maxElapsedMs": 950
+      },
+      "signal": "open"
+    },
+    "attempts": [
+      {
+        "wire": "{\"type\":\"cancelOrdersCOID\",\"args\":[\"0123456789abcdef0123456789abcdef\",\"aa00aa00aa00aa00aa00aa00aa00aa00\"]}",
+        "response": [
+          {
+            "status": "ok",
+            "coid": "0123456789abcdef0123456789abcdef",
+            "oid": 1
+          },
+          {
+            "status": "err",
+            "coid": "aa00aa00aa00aa00aa00aa00aa00aa00",
+            "error": "not_found",
+            "oid": 2
+          }
+        ],
+        "hash": "0x546d4a4981eac2fc217b5bca5ac6bcc2205fad474cd0c4de27edaa85866e3968"
+      }
+    ],
+    "expected": "ok 1 0123456789abcdef0123456789abcdef - | err 2 aa00aa00aa00aa00aa00aa00aa00aa00 not_found",
+    "compareFields": true
+  },
+  {
+    "operation": "cancelOrders",
+    "key": "perps-session/cancelOrders",
+    "scenario": "partial",
+    "params": {
+      "orderIds": [
+        11,
+        22,
+        33,
+        44
+      ],
+      "retry": {
+        "maxAttempts": 3,
+        "maxElapsedMs": 950
+      },
+      "expiresAt": 1700000030000
+    },
+    "attempts": [
+      {
+        "wire": "{\"type\":\"cancelOrders\",\"args\":[11,22,33,44]}",
+        "response": [
+          {
+            "status": "ok",
+            "oid": 11
+          },
+          {
+            "status": "err",
+            "oid": 22,
+            "error": "order_in_flight"
+          },
+          {
+            "status": "err",
+            "oid": 33,
+            "error": "not_found"
+          },
+          {
+            "status": "err",
+            "oid": 44,
+            "error": "order_in_flight"
+          }
+        ],
+        "hash": "0xeb7dd3f84957438c9a787d61a93654150be80d24bda470df8c5d20884bed4016"
+      },
+      {
+        "wire": "{\"type\":\"cancelOrders\",\"args\":[22,44]}",
+        "response": [
+          {
+            "status": "err",
+            "oid": 22,
+            "error": "order_in_flight"
+          },
+          {
+            "status": "ok",
+            "oid": 44
+          }
+        ],
+        "hash": "0xd3be8afffd151326e25f34069a85ae0ce0c9d446128b9ab94f67e759e6649be6"
+      },
+      {
+        "wire": "{\"type\":\"cancelOrders\",\"args\":[22]}",
+        "response": [
+          {
+            "status": "ok",
+            "oid": 22
+          }
+        ],
+        "hash": "0x62a60dd4d5cac8f808680ac86c841c225646aa3e8cf08c0ca64afb7558dd0406"
+      }
+    ],
+    "expected": "ok 11 - - | ok 22 - - | err 33 - not_found | ok 44 - -",
+    "compareFields": true
+  },
+  {
+    "operation": "cancelOrders",
+    "key": "perps-session/cancelOrders",
+    "scenario": "partial by client",
+    "params": {
+      "clientOrderIds": [
+        "0123456789abcdef0123456789abcdef",
+        "aa00aa00aa00aa00aa00aa00aa00aa00",
+        "bb00bb00bb00bb00bb00bb00bb00bb00"
+      ]
+    },
+    "attempts": [
+      {
+        "wire": "{\"type\":\"cancelOrdersCOID\",\"args\":[\"0123456789abcdef0123456789abcdef\",\"aa00aa00aa00aa00aa00aa00aa00aa00\",\"bb00bb00bb00bb00bb00bb00bb00bb00\"]}",
+        "response": [
+          {
+            "status": "err",
+            "coid": "0123456789abcdef0123456789abcdef",
+            "error": "order_in_flight"
+          },
+          {
+            "status": "ok",
+            "coid": "aa00aa00aa00aa00aa00aa00aa00aa00"
+          },
+          {
+            "status": "err",
+            "coid": "bb00bb00bb00bb00bb00bb00bb00bb00",
+            "error": "order_in_flight"
+          }
+        ],
+        "hash": "0x2cfbc42d48449b1fa1b985d7e2fa19fca936cc6b218f32d3a472af0d32d514a5"
+      },
+      {
+        "wire": "{\"type\":\"cancelOrdersCOID\",\"args\":[\"0123456789abcdef0123456789abcdef\",\"bb00bb00bb00bb00bb00bb00bb00bb00\"]}",
+        "response": [
+          {
+            "status": "ok",
+            "coid": "0123456789abcdef0123456789abcdef"
+          },
+          {
+            "status": "err",
+            "coid": "bb00bb00bb00bb00bb00bb00bb00bb00",
+            "error": "future_reason"
+          }
+        ],
+        "hash": "0x28364f398aa312233350f403117716091447bdc226434fa1caf24f5eda94195b"
+      }
+    ],
+    "expected": "ok - 0123456789abcdef0123456789abcdef - | ok - aa00aa00aa00aa00aa00aa00aa00aa00 - | err - bb00bb00bb00bb00bb00bb00bb00bb00 future_reason",
+    "compareFields": true
+  },
+  {
+    "operation": "cancelOrders",
+    "key": "perps-session/cancelOrders",
+    "scenario": "interrupted retry",
+    "params": {
+      "orderIds": [
+        11,
+        22,
+        33,
+        44
+      ]
+    },
+    "attempts": [
+      {
+        "wire": "{\"type\":\"cancelOrders\",\"args\":[11,22,33,44]}",
+        "response": [
+          {
+            "status": "ok",
+            "oid": 11
+          },
+          {
+            "status": "err",
+            "oid": 22,
+            "error": "order_in_flight"
+          },
+          {
+            "status": "err",
+            "oid": 33,
+            "error": "not_found"
+          },
+          {
+            "status": "err",
+            "oid": 44,
+            "error": "order_in_flight"
+          }
+        ],
+        "hash": "0xeb7dd3f84957438c9a787d61a93654150be80d24bda470df8c5d20884bed4016"
+      },
+      {
+        "wire": "{\"type\":\"cancelOrders\",\"args\":[22,44]}",
+        "response": [
+          {
+            "status": "err",
+            "error": "refused"
+          }
+        ],
+        "hash": "0xd3be8afffd151326e25f34069a85ae0ce0c9d446128b9ab94f67e759e6649be6"
+      }
+    ],
+    "expected": "ok 11 - - | err 22 - order_in_flight | err 33 - not_found | err 44 - order_in_flight interrupted rejected 1,3",
+    "compareFields": true
+  },
+  {
+    "operation": "cancelOrders",
+    "key": "perps-session/cancelOrders",
+    "scenario": "second failure",
+    "params": {
+      "orderIds": [
+        11,
+        22,
+        33,
+        44
+      ]
+    },
+    "attempts": [
+      {
+        "wire": "{\"type\":\"cancelOrders\",\"args\":[11,22,33,44]}",
+        "response": [
+          {
+            "status": "ok",
+            "oid": 11
+          },
+          {
+            "status": "err",
+            "oid": 22,
+            "error": "order_in_flight"
+          },
+          {
+            "status": "err",
+            "oid": 33,
+            "error": "not_found"
+          },
+          {
+            "status": "err",
+            "oid": 44,
+            "error": "order_in_flight"
+          }
+        ],
+        "hash": "0xeb7dd3f84957438c9a787d61a93654150be80d24bda470df8c5d20884bed4016"
+      },
+      {
+        "wire": "{\"type\":\"cancelOrders\",\"args\":[22,44]}",
+        "response": [
+          {
+            "status": "ok",
+            "oid": 22
+          },
+          {
+            "status": "err",
+            "oid": 44,
+            "error": "order_in_flight"
+          }
+        ],
+        "hash": "0xd3be8afffd151326e25f34069a85ae0ce0c9d446128b9ab94f67e759e6649be6"
+      },
+      {
+        "wire": "{\"type\":\"cancelOrders\",\"args\":[44]}",
+        "response": [],
+        "hash": "0xb9437597c966b6445731f37060c367a205e966556da912dcbc8ae922d84a04fe"
+      }
+    ],
+    "expected": "ok 11 - - | ok 22 - - | err 33 - not_found | err 44 - order_in_flight interrupted schema 3",
+    "compareFields": true
+  },
+  {
+    "operation": "cancelOrders",
+    "key": "perps-session/cancelOrders",
+    "scenario": "all final",
+    "params": {
+      "orderIds": [
+        1,
+        2
+      ]
+    },
+    "attempts": [
+      {
+        "wire": "{\"type\":\"cancelOrders\",\"args\":[1,2]}",
+        "response": [
+          {
+            "status": "err",
+            "oid": 1,
+            "error": "not_found"
+          },
+          {
+            "status": "err",
+            "oid": 2,
+            "error": "already_filled"
+          }
+        ],
+        "hash": "0x1798fc933359675710e52b92475c9c47a8920e6a0495664b22ebc2609cb046d7"
+      }
+    ],
+    "expected": "err 1 - not_found | err 2 - already_filled",
+    "compareFields": true
+  },
+  {
+    "operation": "cancelOrders",
+    "key": "perps-session/cancelOrders",
+    "scenario": "batch refused",
+    "params": {
+      "orderIds": [
+        1,
+        2
+      ]
+    },
+    "attempts": [
+      {
+        "wire": "{\"type\":\"cancelOrders\",\"args\":[1,2]}",
+        "response": [
+          {
+            "status": "err",
+            "error": "denied"
+          }
+        ],
+        "hash": "0x1798fc933359675710e52b92475c9c47a8920e6a0495664b22ebc2609cb046d7"
+      }
+    ],
+    "expected": "rejected"
+  },
+  {
+    "operation": "cancelOrders",
+    "key": "perps-session/cancelOrders",
+    "scenario": "reordered",
+    "params": {
+      "orderIds": [
+        1,
+        2
+      ]
+    },
+    "attempts": [
+      {
+        "wire": "{\"type\":\"cancelOrders\",\"args\":[1,2]}",
+        "response": [
+          {
+            "status": "ok",
+            "oid": 2
+          },
+          {
+            "status": "ok",
+            "oid": 1
+          }
+        ],
+        "hash": "0x1798fc933359675710e52b92475c9c47a8920e6a0495664b22ebc2609cb046d7"
+      }
+    ],
+    "expected": "schema"
+  },
+  {
+    "operation": "cancelOrders",
+    "key": "perps-session/cancelOrders",
+    "scenario": "truncated",
+    "params": {
+      "orderIds": [
+        1,
+        2
+      ]
+    },
+    "attempts": [
+      {
+        "wire": "{\"type\":\"cancelOrders\",\"args\":[1,2]}",
+        "response": [
+          {
+            "status": "ok",
+            "oid": 1
+          }
+        ],
+        "hash": "0x1798fc933359675710e52b92475c9c47a8920e6a0495664b22ebc2609cb046d7"
+      }
+    ],
+    "expected": "schema"
+  },
+  {
+    "operation": "cancelOrders",
+    "key": "perps-session/cancelOrders",
+    "scenario": "cancel before batch",
+    "params": {
+      "orderIds": [
+        1,
+        2
+      ],
+      "signal": "aborted"
+    },
+    "attempts": [],
+    "expected": "cancelled"
+  },
+  {
+    "operation": "cancelOrders",
+    "key": "perps-session/cancelOrders",
+    "scenario": "cancel before retry",
+    "params": {
+      "orderIds": [
+        1,
+        2
+      ],
+      "signal": "after"
+    },
+    "attempts": [
+      {
+        "wire": "{\"type\":\"cancelOrders\",\"args\":[1,2]}",
+        "response": [
+          {
+            "status": "err",
+            "oid": 1,
+            "error": "order_in_flight"
+          },
+          {
+            "status": "ok",
+            "oid": 2
+          }
+        ],
+        "hash": "0x1798fc933359675710e52b92475c9c47a8920e6a0495664b22ebc2609cb046d7"
+      }
+    ],
+    "expected": "err 1 - order_in_flight | ok 2 - -"
+  },
+  {
+    "operation": "cancelOrders",
+    "key": "perps-session/cancelOrders",
+    "scenario": "empty keys",
+    "params": {
+      "orderIds": []
+    },
+    "attempts": [],
+    "expected": "invalid"
+  },
+  {
+    "operation": "cancelOrders",
+    "key": "perps-session/cancelOrders",
+    "scenario": "invalid client list",
+    "params": {
+      "clientOrderIds": [
+        "0123456789abcdef0123456789abcdef",
+        "XYZ"
+      ]
+    },
+    "attempts": [],
+    "expected": "invalid"
+  },
+  {
+    "operation": "cancelOrders",
+    "key": "perps-session/cancelOrders",
+    "scenario": "mixed identifiers",
+    "params": {
+      "orderIds": [
+        1,
+        2
+      ],
+      "clientOrderIds": [
+        "0123456789abcdef0123456789abcdef",
+        "aa00aa00aa00aa00aa00aa00aa00aa00"
+      ]
+    },
+    "attempts": [],
+    "expected": "invalid"
+  }
+]

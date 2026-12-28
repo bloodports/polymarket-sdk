@@ -1,0 +1,152 @@
+namespace discover.session_cancel
+
+priv service Audit { fn signatures() -> u64 }
+priv layer Attempts(hashes: Vec<str>, hold: bool): polymarket.TypedSigner, discover.perps_replay.Signature, std.sys.Random, Audit {
+    let count: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    let salt_sent: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(std.u64.MAX)
+    fn signatures() -> u64 { count.load(.SeqCst) }
+    fn salt() -> u64 { salt_sent.load(.SeqCst) }
+    fn bytes(n: u64) -> Vec<u8> fails { std.os.Errno } {
+        if n == 2 {
+            if hold { return [255u8, 255u8] }
+            return [0u8, 0u8]
+        }
+        std.rand.stream_bytes(count.load(.SeqCst), n)
+    }
+    fn sign_typed_data(signer: polymarket.Address, typed_data: str) -> std.Redacted<str> fails { polymarket.Error } {
+        let i = count.fetch_add(1, .SeqCst)
+        if i >= hashes.len() { fail .Signing }
+        let salt = discover.perps_replay.check_signature(signer, typed_data, discover.perps_replay.PROXY, hashes[i])?
+        salt_sent.store(salt, .SeqCst)
+        std.Redacted.new(discover.perps_replay.SIGNATURE.clone())
+    }
+}
+
+priv fn keys(p: std.json.DocNode, single: bool) -> Vec<polymarket.PerpsOrderKey> fails { polymarket.Error } {
+    let order = if single { "orderId" } else { "orderIds" }
+    let client = if single { "clientOrderId" } else { "clientOrderIds" }
+    if p.get(order).is_some() == p.get(client).is_some() { fail .Invalid("expected a single identifier type") }
+    let numeric = p.get(order).is_some()
+    let node = discover.replay.need(p.get(if numeric { order } else { client }))?
+    let ids: Vec<polymarket.PerpsOrderKey> = []
+    if single {
+        ids.push(key(node, numeric)?)
+    } else {
+        let entries = node.elems()
+        while entries.next(node) is .Some(x) { ids.push(key(x, numeric)?) }
+    }
+    ids
+}
+priv fn key(n: std.json.DocNode, numeric: bool) -> polymarket.PerpsOrderKey fails { polymarket.Error } {
+    if numeric { return .Exchange(discover.replay.need(n.as_u64())?) }
+    .Client(polymarket.ClientOrderId.parse(discover.replay.need(n.as_str())?)?)
+}
+
+priv fn submit(mut s: polymarket.PerpsSession, p: std.json.DocNode, single: bool, q: polymarket.PerpsCancelOptions) -> polymarket.CancellationReport<Vec<polymarket.OrderAck>> needs { polymarket.SessionSocket, polymarket.EthereumHash, polymarket.TypedSigner, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { polymarket.Error } {
+    let ids = keys(p, single)?
+    if single {
+        let r = s.cancel_order(ids[0], q)?
+        return polymarket.CancellationReport { results: [r.results.clone()], attempts: r.attempts, interrupted: r.interrupted.clone() }
+    }
+    s.cancel_orders(ids, q)?
+}
+
+pub fn sample(row: std.json.DocNode, mut hashes: Vec<str>) -> polymarket.CancellationReport<Vec<polymarket.OrderAck>> fails { polymarket.Error } {
+    let op = discover.replay.read(row, "operation")?
+    let p = discover.replay.need(row.get("params"))?
+    let stop = std.tasks.CancelSource.new()
+    defer stop.close()
+    let q = polymarket.PerpsCancelOptions { expires_at_ms: discover.perps_replay.number(p, "expiresAt")? }
+    if p.get("retry") is .Some(budget) {
+        if budget.as_bool() == .Some(false) {
+            q.max_attempts = 1
+        } else {
+            q.max_attempts = discover.perps_replay.number(budget, "maxAttempts")? ?? 4
+            q.max_elapsed_ms = discover.perps_replay.number(budget, "maxElapsedMs")? ?? 2000
+        }
+    }
+    let frames: Vec<str> = [r#"{"id":1,"data":{"status":"ok"}}"#, r#"{"id":2,"data":[{"status":"ok"}]}"#]
+    let steps = discover.session_ws.Fixture { op: op.clone(), frames, expiry: q.expires_at_ms }
+    if p.get("signal").is_some() {
+        let state = discover.replay.read(p, "signal")?
+        q.signal = .Some(stop.token())
+        if state == "aborted" { stop.cancel() }
+        if state == "after" { steps.abort_after_first = .Some(stop.token()) }
+    }
+    let attempts = discover.replay.need(row.get("attempts"))?
+    let it = attempts.elems()
+    while it.next(attempts) is .Some(step) {
+        let wire = discover.replay.read(step, "wire")?
+        if hashes.is_empty() { steps.wire = wire } else { steps.retries.push(wire) }
+        hashes.push(discover.replay.read(step, "hash")?)
+        let id = hashes.len() + 2
+        let data = discover.replay.raw(step, "response")?
+        steps.frames.push("{\"id\":$id,\"data\":$data}")
+    }
+    let hold = discover.perps_replay.flag(row, "hold")?
+    provide { Attempts(hashes.clone(), hold), polymarket.BloodKeccak, std.sys.Clock.Test, std.tasks.Tasks.Deterministic } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        provide { discover.session_ws.Script(steps.clone()) } {
+            let s = polymarket.connect_perps(137, discover.perps_replay.credentials()?)?
+            defer s.close()
+            let result = try submit(mut s, p, op == "cancelOrder", q)
+            if discover.session_ws.Stats.sent() != hashes.len() + 2 || Audit.signatures() != hashes.len() { fail .Signing }
+            if result is .Ok(r) {
+                if r.attempts != hashes.len() { fail .Schema("attempt count") }
+            }
+            return result?
+        }
+    }
+}
+
+priv fn run_case(row: std.json.DocNode, mut hashes: Vec<str>) -> str fails { polymarket.Error } {
+    let report = sample(row, mut hashes) catch {
+        polymarket.Error.Invalid(_) => return "invalid",
+        polymarket.Error.Cancelled => return "cancelled",
+        polymarket.Error.Schema(_) => return "schema",
+        polymarket.Error.PerpsRejected(_) => return "rejected",
+        _ => ?,
+    }
+    let parts: Vec<str> = []
+    for item in report.results {
+        let id = match item.order_id { .Some(n) => "$n", .None => "-" }
+        let coid = match item.client_id { .Some(c) => c.text(), .None => "-" }
+        let error = item.error ?? "-"
+        parts.push("${item.status()} $id $coid $error")
+    }
+    let text = std.text.join(parts, " | ")
+    if report.interrupted is .Some(failure) {
+        let cause = match failure.cause {
+            .Schema(_) => "schema",
+            .PerpsRejected(_) => "rejected",
+            _ => fail failure.cause.clone(),
+        }
+        let ids: Vec<str> = []
+        for id in failure.pending_indexes { ids.push("$id") }
+        text.push(" interrupted $cause ${std.text.join(ids, ",")}")
+    }
+    text
+}
+
+pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/session_cancel.json")?)?
+    let rows = doc.root()
+    let it = rows.elems()
+    let lines = ""
+    while it.next(rows) is .Some(row) {
+        let op = discover.replay.read(row, "operation")?
+        let hashes: Vec<str> = []
+        let result = run_case(row, mut hashes)?
+        if result != discover.replay.read(row, "expected")? { fail .Schema("command mismatch $op $result") }
+        let digest = if hashes.is_empty() { "-" } else { std.text.join(hashes, "/") }
+        lines.push("$op $digest $result\n")
+    }
+    lines
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } { std.sys.Stdio.write_out(cases()?)? }
+}
+test "perps cancel retries sign only pending IDs and preserve the original result order" {
+    provide { std.sys.Host } { assert !cases()?.is_empty() }
+}
