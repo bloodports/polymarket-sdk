@@ -53,6 +53,11 @@ pub enum SignerType { Owner, SessionKey }
 pub struct ClientAccount { priv identity: Wallet, priv keys: Credentials }
 pub fn ClientAccount.signer(a: ClientAccount) -> Address { a.identity.signer.clone() }
 pub fn ClientAccount.wallet(a: ClientAccount) -> Address { a.identity.funder.clone() }
+pub fn SignerType.wire(value: SignerType) -> str {
+    match value {
+        .Owner => "OWNER", .SessionKey => "SESSION_KEY",
+    }
+}
 pub fn ClientAccount.signer_type(a: ClientAccount) -> SignerType {
     if a.identity.session_key { .SessionKey } else { .Owner }
 }

@@ -120,6 +120,11 @@ priv fn units(n: std.json.DocNode) -> str fails { Error } {
 /// Low-level query. Both unified bindings allow the token identifier to be omitted.
 @derive(Copy, Eq, Show)
 pub enum BalanceKind { Collateral, Conditional, ConditionalV2 }
+pub fn BalanceKind.wire(value: BalanceKind) -> str {
+    match value {
+        .Collateral => "COLLATERAL", .Conditional => "CONDITIONAL", .ConditionalV2 => "CONDITIONAL-V2",
+    }
+}
 pub struct BalanceQuery { pub asset_type: BalanceKind, pub asset_id: Option<AssetId> = .None }
 
 priv fn BalanceAsset.query(token: BalanceAsset) -> BalanceQuery {
@@ -130,11 +135,7 @@ priv fn BalanceAsset.query(token: BalanceAsset) -> BalanceQuery {
     }
 }
 priv fn BalanceQuery.suffix(q: BalanceQuery, kind: WalletKind) -> str {
-    let key = match q.asset_type {
-        .Collateral => "COLLATERAL",
-        .Conditional => "CONDITIONAL",
-        .ConditionalV2 => "CONDITIONAL-V2",
-    }
+    let key = q.asset_type.wire()
     let params = Query {}
     params.add("asset_type", key)
     if q.asset_id is .Some(id) { params.add("token_id", id.text()) }

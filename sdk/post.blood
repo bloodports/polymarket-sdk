@@ -3,6 +3,11 @@ namespace polymarket
 @derive(Copy, Eq, Show)
 pub enum TradingRestriction { Restarting, PostOnly, CancelOnly }
 
+/// Operational constraint from the venue, including the legacy cancel-only mode.
+pub fn TradingRestriction.wire(value: TradingRestriction) -> str {
+    match value { .PostOnly => "post_only", .Restarting => "restarting", .CancelOnly => "cancel_only" }
+}
+
 priv fn post_payload(order: SignedOrder, owner: std.Redacted<str>) -> str fails { Error } {
     let a = order.fields.clone()
     if owner.expose().is_empty() || a.salt > 9007199254740991 { fail .Invalid("owner or salt") }
