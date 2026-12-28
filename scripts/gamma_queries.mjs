@@ -17,14 +17,19 @@ function target(route, params) {
   return url.pathname + (items.length ? "?" + items.join("&") : "")
 }
 
-for (const { operation: op, params, resume } of cases) {
-  const { module, payload, paging } = fixtures.cases.find(x => x.operation === op)
-  const actions = await import(resolve(process.argv[2], ".compare/gamma", module + ".js"))
+for (const row of cases) {
+  const { operation: op, params, resume, payload } = row
+  const fixture = fixtures.cases.find(x => x.operation === op)
+  const paging = fixture?.paging ?? row.paging
+  const suite = fixture ? "gamma" : "community"
+  const endpoint = op === "listComboMarkets" ? "rfq" : "gamma"
+  const module = fixture?.module ?? (endpoint === "rfq" ? "markets" : "comments")
+  const actions = await import(resolve(process.argv[2], ".compare", suite, module + ".js"))
   const requests = []
   const get = async (route, options) => {
     requests.push(target(route, options.params))
     const sample = fixtures.payloads[payload]
-    const body = paging === "offset" ? Array(params.pageSize).fill(sample[0]) : sample
+    const body = row.first ?? (paging === "offset" ? Array(params.pageSize).fill(sample[0]) : sample)
     if (requests.length > 1) {
       const last = paging === "keyset" ? { [payload]: [] } : paging === "search" ? {} : []
       return options.schema.parse(last)
@@ -32,7 +37,7 @@ for (const { operation: op, params, resume } of cases) {
     return options.schema.parse(body)
   }
   try {
-    const action = actions[op]({ gamma: { get } }, params)
+    const action = actions[op]({ [endpoint]: { get } }, params)
     const page = await (paging ? action.firstPage() : action)
     if (resume) {
       assert.ok(page.nextCursor)

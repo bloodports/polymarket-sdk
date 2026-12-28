@@ -20,6 +20,8 @@ def snake(key):
 async def replay(client, row):
     op, params = row["operation"], row["params"]
     name = snake(op).replace("fetch_", "get_")
+    if name == "get_comments_by_id":
+        name = "get_comment_thread"
     args = {snake(k): v for k, v in params.items()}
     for key in ("market_id", "event_id", "question_id", "provider_id"):
         if key in args:
@@ -28,15 +30,16 @@ async def replay(client, row):
         # These two options are TypeScript-only.
         args.pop("state", None)
         args.pop("show_in_frontend", None)
-    case = next(c for c in FIXTURES["cases"] if c["operation"] == op)
-    sample = FIXTURES["payloads"][case["payload"]]
-    if case.get("paging") == "offset":
+    case = next((c for c in FIXTURES["cases"] if c["operation"] == op), row)
+    sample = row.get("first") or FIXTURES["payloads"][case["payload"]]
+    if case.get("paging") == "offset" and "first" not in row:
         sample = [sample[0]] * params["pageSize"]
     requests = []
 
     async def send(_, request, **kwargs):
         url = request.url
-        assert request.method == "GET" and url.host == "gamma-api.polymarket.com"
+        host = "combos-rfq-api.polymarket.com" if op == "listComboMarkets" else "gamma-api.polymarket.com"
+        assert request.method == "GET" and url.host == host
         query = urlencode(sorted(url.params.multi_items(), key=lambda p: p[0]), quote_via=quote)
         requests.append(url.raw_path.split(b"?")[0].decode() + ("?" + query if query else ""))
         body = sample

@@ -597,5 +597,173 @@
     },
     "payload": "search",
     "expected": "invalid"
+  },
+  {
+    "operation": "listComments",
+    "scenario": "series keyset with implicit sort",
+    "params": {
+      "parentEntityType": "Series",
+      "parentEntityId": "0003",
+      "pageSize": 2,
+      "ascending": true
+    },
+    "payload": "comments",
+    "first": {
+      "comments": [
+        {
+          "id": "1"
+        },
+        {
+          "id": "2",
+          "parentCommentID": "1"
+        }
+      ],
+      "next_cursor": "next+/"
+    },
+    "paging": "keyset",
+    "resume": true,
+    "expected": "/comments/keyset?ascending=false&limit=2&order=createdAt&parent_entity_id=0003&parent_entity_type=Series /comments/keyset?after_cursor=next%2B%2F&ascending=false&limit=2&order=createdAt&parent_entity_id=0003&parent_entity_type=Series"
+  },
+  {
+    "operation": "listComments",
+    "scenario": "event keyset by id",
+    "params": {
+      "parentEntityType": "Event",
+      "parentEntityId": "4",
+      "pageSize": 2,
+      "order": "id"
+    },
+    "payload": "comments",
+    "first": {
+      "comments": [
+        {
+          "id": "1"
+        },
+        {
+          "id": "2",
+          "parentCommentID": "1"
+        }
+      ],
+      "next_cursor": "next+/"
+    },
+    "paging": "keyset",
+    "resume": true,
+    "expected": "/comments/keyset?ascending=true&limit=2&order=id&parent_entity_id=4&parent_entity_type=Event /comments/keyset?after_cursor=next%2B%2F&ascending=true&limit=2&order=id&parent_entity_id=4&parent_entity_type=Event"
+  },
+  {
+    "operation": "listComments",
+    "scenario": "filtered series offset",
+    "params": {
+      "parentEntityType": "Series",
+      "parentEntityId": "0003",
+      "pageSize": 2,
+      "ascending": false,
+      "order": "createdAt",
+      "holdersOnly": true,
+      "getPositions": true
+    },
+    "payload": "comments",
+    "first": [
+      {
+        "id": "1"
+      },
+      {
+        "id": "2",
+        "parentCommentID": "1"
+      },
+      {
+        "id": "3"
+      }
+    ],
+    "paging": "offset",
+    "resume": true,
+    "expected": "/comments?ascending=false&get_positions=true&holders_only=true&limit=2&offset=0&order=createdAt&parent_entity_id=0003&parent_entity_type=Series /comments?ascending=false&get_positions=true&holders_only=true&limit=2&offset=2&order=createdAt&parent_entity_id=0003&parent_entity_type=Series"
+  },
+  {
+    "operation": "listComments",
+    "scenario": "custom comment order",
+    "params": {
+      "parentEntityType": "Series",
+      "parentEntityId": "0003",
+      "pageSize": 2,
+      "order": "reactionCount"
+    },
+    "payload": "comments",
+    "first": [
+      {
+        "id": "1"
+      },
+      {
+        "id": "2",
+        "parentCommentID": "1"
+      },
+      {
+        "id": "3"
+      }
+    ],
+    "paging": "offset",
+    "resume": true,
+    "expected": "/comments?limit=2&offset=0&order=reactionCount&parent_entity_id=0003&parent_entity_type=Series /comments?limit=2&offset=2&order=reactionCount&parent_entity_id=0003&parent_entity_type=Series"
+  },
+  {
+    "operation": "listCommentsByUserAddress",
+    "scenario": "user threads and replies",
+    "params": {
+      "address": "0x1111111111111111111111111111111111111111",
+      "ascending": true,
+      "order": "createdAt",
+      "pageSize": 2
+    },
+    "payload": "comments",
+    "first": [
+      {
+        "id": "1"
+      },
+      {
+        "id": "2",
+        "parentCommentID": "1"
+      }
+    ],
+    "paging": "offset",
+    "resume": true,
+    "expected": "/comments/user_address/0x1111111111111111111111111111111111111111?ascending=true&limit=2&offset=0&order=createdAt /comments/user_address/0x1111111111111111111111111111111111111111?ascending=true&limit=2&offset=2&order=createdAt"
+  },
+  {
+    "operation": "fetchCommentsById",
+    "scenario": "thread by opaque id",
+    "params": {
+      "id": "0007",
+      "getPositions": false
+    },
+    "payload": "comments",
+    "first": [
+      {
+        "id": "1"
+      },
+      {
+        "id": "2",
+        "parentCommentID": "1"
+      }
+    ],
+    "expected": "/comments/0007?get_positions=false"
+  },
+  {
+    "operation": "listComboMarkets",
+    "scenario": "multiple combo exclusions",
+    "params": {
+      "pageSize": 4,
+      "exclude": [
+        "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+    },
+    "payload": "markets",
+    "first": {
+      "markets": [],
+      "next_cursor": "x+y/="
+    },
+    "paging": "keyset",
+    "resume": true,
+    "expected": "/v1/rfq/combo-markets?exclude=0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb%2C0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&limit=4 /v1/rfq/combo-markets?cursor=x%2By%2F%3D&exclude=0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb%2C0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&limit=4"
   }
 ]

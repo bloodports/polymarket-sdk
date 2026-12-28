@@ -2,6 +2,10 @@ namespace discover.gamma_queries
 
 // These are consumer calls. The TS and Python adapters build the same
 // requests from the params in fixtures/gamma_queries.json.
+priv fn thread_pages(parent: polymarket.Parent, q: polymarket.CommentQuery) needs { polymarket.Http } fails { polymarket.Error } {
+    let walk = q.pages(parent)?
+    if walk.next()?.is_none() || walk.next()?.is_none() || walk.next()?.is_some() { fail .Schema("comment walk") }
+}
 priv fn invoke(scenario: str) needs { polymarket.Http } fails { polymarket.Error } {
     match scenario {
         "all market filters" => {
@@ -338,14 +342,51 @@ priv fn invoke(scenario: str) needs { polymarket.Http } fails { polymarket.Error
             q.events_status = .Some("")
             let _ = polymarket.search("league", q)?
         },
+        "series keyset with implicit sort" => {
+            thread_pages(.SeriesKey("0003"), polymarket.CommentQuery { limit: 2, ascending: .Some(true) })?
+        },
+        "event keyset by id" => {
+            thread_pages(.Event(4), polymarket.CommentQuery { limit: 2, order: .Some("id") })?
+        },
+        "filtered series offset" => {
+            let q = polymarket.CommentQuery {
+                limit: 2, ascending: .Some(false), order: .Some("createdAt"), holders_only: true, positions: true,
+            }
+            thread_pages(.SeriesKey("0003"), q)?
+        },
+        "custom comment order" => {
+            thread_pages(.SeriesKey("0003"), polymarket.CommentQuery { limit: 2, order: .Some("reactionCount") })?
+        },
+        "user threads and replies" => {
+            let user = polymarket.Address.parse("0x1111111111111111111111111111111111111111")?
+            let q = polymarket.Offset { limit: 2 }
+            let page = polymarket.user_comments(user, q, .Some("createdAt"), .Some(true))?
+            let .Some(.Offset(n)) = page.next else { fail .Schema("expected user comment offset") }
+            q.offset = n
+            if polymarket.user_comments(user, q, .Some("createdAt"), .Some(true))?.has_more { fail .Schema("user comments") }
+        },
+        "thread by opaque id" => {
+            let _ = polymarket.comments_by_key("0007", .Some(false))?
+        },
+        "multiple combo exclusions" => {
+            let q = polymarket.ComboMarkets { limit: .Some(4), exclude: [
+                polymarket.ConditionId.parse("0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")?,
+                polymarket.ConditionId.parse("0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")?,
+            ] }
+            let walk = q.pages()?
+            if walk.next()?.is_none() || walk.next()?.is_none() || walk.next()?.is_some() { fail .Schema("combo walk") }
+        },
         _ => fail .Schema("unknown Gamma request"),
     }
 }
 
 priv fn run_case(row: std.json.DocNode, data: std.json.DocNode) -> str fails { polymarket.Error } {
     let name = discover.replay.read(row, "scenario")?
-    let body = discover.replay.raw(data, discover.replay.read(row, "payload")?)?
-    if row.get("resume").is_some() && body.starts_with("[") {
+    let custom = row.get("first").is_some()
+    let body = if custom { discover.replay.raw(row, "first")? } else {
+        discover.replay.raw(data, discover.replay.read(row, "payload")?)?
+    }
+    if !custom && row.get("resume").is_some() && body.starts_with("[") {
         let doc = discover.replay.parse(body)?
         let it = doc.root().elems()
         let first = discover.replay.need(it.next(doc.root()))?
@@ -356,9 +397,11 @@ priv fn run_case(row: std.json.DocNode, data: std.json.DocNode) -> str fails { p
         "markets" => .Some("{\"markets\":[]}"),
         "events" => .Some("{\"events\":[]}"),
         "search" => .Some("{}"),
+        "comments" => if body.starts_with("[") { .Some("[]") } else { .Some("{\"comments\":[]}") },
         _ => .Some("[]"),
     }
-    provide { discover.requests.Record(.Gamma, body.clone(), last) } {
+    let api: polymarket.Api = if discover.replay.read(row, "operation")? == "listComboMarkets" { .Combos } else { .Gamma }
+    provide { discover.requests.Record(api, body.clone(), last) } {
         invoke(name) catch {
             polymarket.Error.Invalid(_) => {
                 if !discover.requests.Trace.targets().is_empty() { fail .Schema("invalid input reached HTTP") }
