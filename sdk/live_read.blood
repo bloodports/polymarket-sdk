@@ -5,6 +5,19 @@ namespace polymarket
 @derive(Copy, Eq, Show)
 pub enum BookRead { Message(BookState), Idle, Closed }
 
+/// A bounded poll can time out while the watch is still usable.
+pub enum StreamRead { Message(StreamMessage), Idle, Closed }
+
+/// Read without conflating a poll timeout with a clean close. Check a
+/// fault that arrives after a poll timeout under the same registry lock.
+pub fn StreamWatch.read(watch: StreamWatch, timeout_ms: Option<u64> = .None) -> StreamRead fails { Error } {
+    let item = if timeout_ms is .Some(ms) { watch.poll(ms)? } else { watch.next()? }
+    match move item {
+        .Some(message) => .Message(move message),
+        .None => if watch_status(watch)? { .Idle } else { .Closed },
+    }
+}
+
 /// Read and apply one item from the market watch that owns this book.
 /// None waits for an item. Some(0) polls immediately. Closure clears
 /// depth, and a terminal watch error invalidates it before propagating.
@@ -13,11 +26,26 @@ pub fn LiveBook.read(mut b: LiveBook, watch: StreamWatch, timeout_ms: Option<u64
     errdefer {
         if b.state != .Resolved { invalidate(mut b, .Gap) }
     }
-    let item = if timeout_ms is .Some(ms) { watch.poll(ms)? } else { watch.next()? }
-    if item is .Some(message) { return .Message(b.apply_message(message)?) }
-    // A terminal error can race a poll timeout. Observe the fault instead
-    // of converting it to an ordinary local close.
-    if watch_status(watch)? { return .Idle }
-    if b.state != .Resolved { b.reset() }
-    .Closed
+    match watch.read(timeout_ms)? {
+        .Message(message) => .Message(b.apply_message(message)?),
+        .Idle => .Idle,
+        .Closed => {
+            if b.state != .Resolved { b.reset() }
+            .Closed
+        },
+    }
+}
+
+/// Apply a message to the whole set, then return it so the caller can
+/// inspect the affected assets and metadata without a second queue read.
+pub fn LiveBooks.read(mut group: LiveBooks, watch: StreamWatch, timeout_ms: Option<u64> = .None) -> StreamRead fails { Error } {
+    if timeout_ms is .Some(ms) && ms > std.u64.MAX / 1000000 { fail .Invalid("stream timeout overflow") }
+    errdefer interrupt_books(mut group, .Gap)
+    let result = watch.read(timeout_ms)?
+    match result {
+        .Message(message) => group.apply_message(message)?,
+        .Idle => (),
+        .Closed => group.disconnected(),
+    }
+    result
 }

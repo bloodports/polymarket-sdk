@@ -1,0 +1,53 @@
+namespace polymarket
+
+test "indexed watch reads apply each update once and preserve the original stream message" {
+    provide { std.sys.Clock.Test } {
+        let group = LiveBooks.new(book_pairs()?)?
+        let id = AssetId.parse("1")?
+        let pool = Client.production()?.stream_pool()?
+        defer pool.close()
+        let w = pool.subscribe([.Market(group.subscription())], 1)?
+        defer w.close()
+        let conn = open_shared_feed(pool, 1)?
+        defer release_shared_feed(move conn)
+        let _ = conn.initial()?
+        conn.written()
+        assert group.read(w, .Some(0))? is .Idle
+        let _ = conn.receive(OPEN_DEPTH)?
+        assert group.read(w)? is .Message(.Event { topic: 0, event: .Market(event) }) && event.timestamp_ms == .Some(100)
+        assert group.read(w, .Some(0))? is .Idle
+        assert (try group.read(w, .Some(std.u64.MAX))) is .Err(.Invalid(_))
+        assert group.get_view(id) is .Some(b) && b.fresh(102, 2)
+        conn.dropped(2)
+        assert group.read(w)? is .Message(.Dropped { count: 2, .. })
+        assert group.get_view(id) is .Some(b) && b.state() == .Gap
+        let _ = conn.receive(OPEN_DEPTH)?
+        assert group.read(w)? is .Message(_)
+        w.cancel()
+        assert group.read(w)? is .Closed
+        assert group.get_view(id) is .Some(b) && b.state() == .Missing
+    }
+}
+
+test "indexed watch errors immediately invalidate every unresolved asset" {
+    provide { std.sys.Clock.Test } {
+        let group = LiveBooks.new(book_pairs()?)?
+        let pool = Client.production()?.stream_pool()?
+        defer pool.close()
+        let w = pool.subscribe([.Market(group.subscription())], 1)?
+        defer w.close()
+        let conn = open_shared_feed(pool, 1)?
+        defer release_shared_feed(move conn)
+        let _ = conn.initial()?
+        conn.written()
+        group.apply(snapshot()?)?
+        group.apply(second_snapshot()?)?
+        conn.dropped(1)
+        conn.dropped(1)
+        assert (try group.read(w)) is .Err(.StreamOverflow(1))
+        for name in ["1", "2"] {
+            let id = AssetId.parse(name)?
+            assert group.get_view(id) is .Some(b) && b.state() == .Gap && b.best_bid().is_none()
+        }
+    }
+}
