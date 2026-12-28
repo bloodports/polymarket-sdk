@@ -153,4 +153,18 @@ scripts/evidence
 
 Run [local CI](CONTRIBUTING.md#run-ci-locally) after fetching packages. [The matrix](docs/methods.csv) covers 206 operations from the unified clients and their sessions. Each row links to tests against [pinned revisions](docs/parity.md#reference-pins). [Differences](docs/differences.csv) include stricter data checks and explicit support for future enum values. The [inventory report](docs/parity.md#use-a-parity-report-from-an-agent) shows what is mapped. After running the upstream comparison, use `scripts/parity --require-complete --json` to require fresh results. A passing comparison covers the tested cases. Private operations are exercised offline only.
 
+<details>
+<summary>equilibrium · a four-second loop</summary>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="assets/studio/equilibrium-still.png">
+    <img src="assets/studio/equilibrium.webp" width="480" alt="Two crimson volumes float above a black mirror and draw a lowercase p.">
+  </picture>
+</p>
+
+The two positions in the [project emblem](assets/svg/emblem-dark.svg) stay separate as the liquid moves. [View the still frame](assets/studio/equilibrium-still.png) or [explore the identity](assets/README.md).
+
+</details>
+
 [Coverage](docs/coverage.md) · [Cross-SDK checks](CONTRIBUTING.md#compare-against-upstream) · [Visual identity](assets/README.md) · [Contributing](CONTRIBUTING.md) · [MIT](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES)

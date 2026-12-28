@@ -71,3 +71,16 @@ IBM Plex Mono © 2017 IBM Corp. [SIL Open Font License 1.1](licenses/IBM-Plex-Mo
 ## Editable studio scene
 
 Open [the liquid sculpture](studio/polymarket-sdk.blend) in Blender 5.2.6 LTS. The two volumes follow the flat emblem's vertices. The 85 mm camera, lights, materials, suspended beads and reflective floor are editable. Press F12 to render the separate 3072 × 3072 studio study in Cycles.
+
+### Equilibrium
+
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="studio/equilibrium-still.png">
+    <img src="studio/equilibrium.webp" width="480" alt="Two crimson volumes float above a black mirror and draw a lowercase p.">
+  </picture>
+</p>
+
+[Four-second loop](studio/equilibrium.webp) · [Still frame](studio/equilibrium-still.png)
+
+Each liquid surface moves in depth while the outline follows the same flat grid. The counter and diagonal gap stay clear. The camera remains fixed. The loop contains 96 individually rendered frames at 24 fps. When embedding it in a page, offer the still frame for readers who prefer reduced motion.
