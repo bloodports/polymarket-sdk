@@ -6,6 +6,9 @@ priv layer ComboResponses: Http {
         if api == .Combos && path == "/v1/rfq/combo-markets?cursor=a%2Bb&exclude=$condition_id&limit=1" {
             return Response { status: 200, body: r#"{"markets":[{"id":"665374","condition_id":"0x5db999fad322cea2914535aae5517060c3f80ad6d8c0231cde2124a434d16846","position_ids":["798559951534518479645224261511384773234863312866932338530531601041078616064","798559951534518479645224261511384773234863312866932338530531601041078616065"],"pending":false,"slug":"test","title":"Test","outcomes":["Yes","No"],"outcome_prices":["0.0045","0.9955"],"image":"","volume":85540594.900394,"tags":["example"]}],"next_cursor":"MQ"}"# }
         }
+        if api == .Combos && path == "/v1/rfq/combo-markets?cursor=MQ&exclude=$condition_id&limit=1" {
+            return Response { status: 200, body: r#"{"markets":[],"next_cursor":null}"# }
+        }
         if api == .Combos && path == "/v1/rfq/combo-markets" {
             return Response { status: 200, body: r#"{"markets":[{"position_ids":["1"],"outcomes":["Yes","No"],"outcome_prices":["0.5","0.5"]}]}"# }
         }
@@ -56,4 +59,16 @@ test "only binary position suffixes can be trimmed from a combo id" (seed: u64) 
     let result = try ComboId.parse("${c}0$suffix")
     assert result.is_ok() == (suffix <= 1)
     if result is .Ok(id) { assert id.text() == std.text.lower(c) }
+}
+
+test "combo walker keeps exclusions and stops at a null server cursor" {
+    provide { ComboResponses } {
+        let skip = ConditionId.parse("0x5db999fad322cea2914535aae5517060c3f80ad6d8c0231cde2124a434d16846")?
+        let q = ComboMarkets { cursor: .Some("a+b"), limit: .Some(1), exclude: [skip] }
+        let walk = q.pages()?
+        q.exclude = []
+        assert walk.next()? is .Some(first) && first.next == .Some("MQ")
+        assert walk.next()? is .Some(last) && last.next.is_none()
+        assert walk.next()?.is_none()
+    }
 }

@@ -13,6 +13,10 @@ priv layer Threads: Http {
             "/comments/keyset?parent_entity_type=Series&parent_entity_id=0003&order=createdAt&ascending=false&limit=20" => "{\"comments\":[$root]}",
             "/comments/keyset?parent_entity_type=Event&parent_entity_id=x%2By&order=createdAt&ascending=false&limit=20" => r#"{"comments":[],"next_cursor":4}"#,
             "/comments/07%2F8?get_positions=false" => r#"[{"id":"07/8","profile":{"wallet":"0x0000000000000000000000000000000000000001"}}]"#,
+            "/comments?parent_entity_type=Series&parent_entity_id=1&limit=20&offset=0" => "[$root]",
+            "/comments/keyset?parent_entity_type=Event&parent_entity_id=4&order=id&ascending=true&limit=20" => r#"{"comments":[],"next_cursor":"A"}"#,
+            "/comments/keyset?parent_entity_type=Event&parent_entity_id=4&order=id&ascending=true&limit=20&after_cursor=A" => r#"{"comments":[],"next_cursor":"B"}"#,
+            "/comments/keyset?parent_entity_type=Event&parent_entity_id=4&order=id&ascending=true&limit=20&after_cursor=B" => r#"{"comments":[],"next_cursor":"A"}"#,
             "/comments/7?get_positions=true" => "[$root,$reply]",
             "/comments/user_address/0x0000000000000000000000000000000000000001?ascending=false&limit=1&offset=200&order=createdAt" => "[$reply]",
             _ => fail .Transport("unexpected comment filters"),
@@ -33,7 +37,7 @@ test "comment offsets count top level comments only and expose the limit" {
         let by_user = user_comments(u, Offset { limit: 1, offset: 200 }, .Some("createdAt"), .Some(false))?
         assert by_user.has_more && by_user.limit_reached
         assert (try comments(.Event(1), holders_only: true, cursor: .Some(.Key("abc")))) is .Err(.Invalid(_))
-        assert (try comments(.Series(1), cursor: .Some(.Offset(0)))) is .Err(.Invalid(_))
+        assert comments(.Series(1), cursor: .Some(.Offset(0)))?.items.len() == 1
     }
 }
 test "comment keysets bind explicit sort and load nested account-free media" {
@@ -59,5 +63,21 @@ test "opaque comment keys preserve leading zeros and do not alter paths" {
         assert (try comments(.EventKey("x+y"))) is .Err(.Schema(_))
         assert (try comments_by_key("..")) is .Err(.Invalid(_))
         assert (try comments(.EventKey(""))) is .Err(.Invalid(_))
+    }
+}
+
+test "comment walk preserves filters through cursor cycles and offset ceilings" {
+    provide { Threads } {
+        let q = CommentQuery { order: .Some("id") }
+        let pages = q.pages(.Event(4))?
+        q.order = .None
+        assert pages.next()? is .Some(a) && a.has_more
+        assert pages.next()? is .Some(b) && b.has_more
+        assert (try pages.next()) is .Err(.Pagination(_))
+        let offset = CommentQuery { holders_only: true, limit: 1, cursor: .Some(.Offset(199)) }
+        let last = offset.pages(.Event(3))?
+        assert last.next()? is .Some(first) && !first.limit_reached
+        assert last.next()? is .Some(end) && end.limit_reached
+        assert last.next()?.is_none()
     }
 }

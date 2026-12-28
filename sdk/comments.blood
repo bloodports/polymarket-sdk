@@ -136,7 +136,9 @@ pub fn comments(parent: Parent, q: CommentQuery = CommentQuery {}) -> CommentPag
         },
     }
     let order = q.order.clone() ?? "createdAt"
-    if q.holders_only || q.positions || (order != "id" && order != "createdAt") {
+    // An offset cursor from an earlier listing stays on the offset API,
+    // even if a fresh request with these filters would use keyset pages.
+    if q.cursor is .Some(.Offset(_)) || q.holders_only || q.positions || (order != "id" && order != "createdAt") {
         let offset = comment_offset(q.cursor)?
         p.flag("ascending", q.ascending)
         if q.positions { p.add("get_positions", "true") }
@@ -197,4 +199,29 @@ pub fn comments_by_user(user: Address, q: Offset = Offset {}) -> Slice<Comment> 
     let r = user_comments(user, q)?
     let next: Option<u64> = if r.next is .Some(.Offset(o)) { .Some(o) } else { .None }
     Slice { items: r.items, next }
+}
+
+pub struct CommentPages {
+    priv parent: Parent, priv query: CommentQuery, priv walk: Walk,
+}
+priv fn comment_key(cursor: Option<CommentCursor>) -> Option<str> {
+    match cursor {
+        .Some(.Key(s)) => .Some("key:$s"),
+        .Some(.Offset(n)) => .Some("offset:$n"),
+        .None => .None,
+    }
+}
+/// Freeze the parent and filters for the lifetime of the traversal.
+/// Deliver the boundary page before stopping at the offset cap.
+pub fn CommentQuery.pages(q: CommentQuery, parent: Parent) -> CommentPages fails { Error } {
+    let walk = Walk.new()
+    if q.cursor.is_some() { let _ = walk.advance(comment_key(q.cursor))? }
+    CommentPages { parent: parent.clone(), query: q.clone(), walk }
+}
+pub fn CommentPages.next(mut pages: CommentPages) -> Option<CommentPage> needs { Http } fails { Error } {
+    if pages.walk.done { return .None }
+    let page = comments(pages.parent, pages.query)?
+    let _ = pages.walk.advance(comment_key(page.next))?
+    pages.query.cursor = page.next.clone()
+    .Some(page)
 }

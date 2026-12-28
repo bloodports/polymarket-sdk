@@ -20,15 +20,19 @@ pub struct ComboMarket {
 pub struct ComboMarkets {
     pub limit: Option<PageSize> = .None, pub cursor: Option<str> = .None, pub exclude: Vec<ConditionId> = [],
 }
+priv fn text_field(n: std.json.DocNode, key: str) -> str fails { Error } {
+    let .Some(s) = optional_string(n, key)? else { fail .Schema(key.clone()) }
+    s
+}
 priv fn combo_market(n: std.json.DocNode) -> ComboMarket fails { Error } {
-    let labels = values(field(n, "outcomes")?)?
+    let labels = values(field(n, "outcomes")?, true)?
     let prices = values(field(n, "outcome_prices")?)?
-    let positions = values(field(n, "position_ids")?)?
+    let positions = values(field(n, "position_ids")?, true)?
     if labels.len() != 2 || prices.len() != 2 || positions.len() != 2 { fail .Schema("combo outcome lengths") }
     ComboMarket {
-        id: required(n, "id")?, condition_id: condition(required(n, "condition_id")?)?, pending: boolean(n, "pending")?,
-        slug: required(n, "slug")?, title: required(n, "title")?, image: scalar(field(n, "image")?)?,
-        tags: values(field(n, "tags")?)?, volume: amount(required(n, "volume")?)?,
+        id: nonempty_string(n, "id")?, condition_id: condition(nonempty_string(n, "condition_id")?)?, pending: boolean(n, "pending")?,
+        slug: nonempty_string(n, "slug")?, title: nonempty_string(n, "title")?, image: text_field(n, "image")?,
+        tags: values(field(n, "tags")?, true)?, volume: amount(required(n, "volume")?)?,
         yes: outcome(labels[0], [], positions, prices, 0)?, no: outcome(labels[1], [], positions, prices, 1)?,
     }
 }
@@ -46,9 +50,23 @@ pub fn combo_markets(q: ComboMarkets = ComboMarkets {}) -> Page<ComboMarket> nee
     }
     let doc = document(fetch(.Combos, "/v1/rfq/combo-markets${p.suffix()}")?)?
     let n = doc.root()
-    let next = optional(n, "next_cursor")?
+    let next = optional_string(n, "next_cursor")?
     if next.is_some() && (next == q.cursor || next == .Some("")) { fail .Pagination("combo cursor") }
     Page { items: collect(field(n, "markets")?, { r => try combo_market(r) })?, next }
+}
+
+pub struct ComboPages { priv query: ComboMarkets, priv walk: Walk }
+pub fn ComboMarkets.pages(q: ComboMarkets) -> ComboPages fails { Error } {
+    let walk = Walk.new()
+    if q.cursor.is_some() { let _ = walk.advance(q.cursor)? }
+    ComboPages { query: q.clone(), walk }
+}
+pub fn ComboPages.next(mut pages: ComboPages) -> Option<Page<ComboMarket>> needs { Http } fails { Error } {
+    if pages.walk.done { return .None }
+    let page = combo_markets(pages.query)?
+    let _ = pages.walk.advance(page.next)?
+    pages.query.cursor = page.next.clone()
+    .Some(page)
 }
 
 pub struct LegEvent {
