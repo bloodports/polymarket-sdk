@@ -1,0 +1,60 @@
+namespace polymarket
+
+test "session cancellation spans separately opened watches and permits new subscriptions" (seed: u64) {
+    let c = Client.production()?
+    let s = c.open_session()
+    defer s.close()
+    let unrelated = c.subscribe([.Sports])?
+    defer unrelated.close()
+    let first = s.subscribe([.Sports])?
+    defer first.close()
+    for _ in 0..=seed % 8 {
+        let ephemeral = s.subscribe([.Sports])?
+        assert s.active_subscriptions() == 2 && s.stops.len() == 2
+        ephemeral.close()
+        assert s.active_subscriptions() == 1
+    }
+    let empty = try s.subscribe([])
+    match move empty {
+        .Err(.Invalid(_)) => {},
+        .Err(e) => fail e,
+        .Ok(handle) => {
+            handle.close()
+            fail Error.Schema("empty subscription")
+        },
+    }
+    let next = s.subscribe([.Sports])?
+    defer next.close()
+    assert s.active_subscriptions() == 2
+    s.close_subscriptions()
+    s.close_subscriptions()
+    assert next.cancelled() && first.cancelled() && !unrelated.cancelled()
+    assert s.active_subscriptions() == 0
+    let fresh = s.subscribe([.Sports])?
+    assert !fresh.cancelled() && s.active_subscriptions() == 1
+    fresh.close()
+}
+test "session teardown cancels outstanding subscriptions on local close and failed key revocation" {
+    let w = demo_wallet()?
+    let keys = example_keys("dGVzdC1zZWNyZXQ=")
+    let client = Client.production()?.with_account(w, keys)?
+    provide { BloodHmac(w, .Some(keys)), RejectCommand, std.sys.Clock.Test } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        let local = client.open_session()
+        let first = local.subscribe([.Sports]) catch { e => {
+            local.close()
+            fail e
+        } }
+        defer first.close()
+        local.close()
+        assert first.cancelled() && AccountContext.current().is_some()
+        let secure = client.open_session()
+        let h = secure.subscribe([.Sports]) catch { e => {
+            secure.close()
+            fail e
+        } }
+        defer h.close()
+        assert (try secure.end_authentication()) is .Err(.AccountStatus(503))
+        assert h.cancelled() && AccountContext.current().is_none()
+    }
+}

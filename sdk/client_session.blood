@@ -1,0 +1,54 @@
+namespace polymarket
+
+/// Optional owner for subscriptions opened at different times. Each caller
+/// still owns a linear handle and joins its run scope. The session keeps only
+/// cancellation sources, never sockets or tasks.
+pub linear struct ClientSession {
+    priv client: Client, priv stops: Vec<std.tasks.CancelSource>,
+}
+pub fn Client.open_session(c: Client) -> ClientSession {
+    ClientSession { client: c.clone(), stops: Vec.new_linear<std.tasks.CancelSource>() }
+}
+pub fn ClientSession.active_subscriptions(s: ClientSession) -> u64 {
+    let count: u64 = 0
+    for i in 0..s.stops.len() {
+        if !s.stops[i].is_cancelled() { count += 1 }
+    }
+    count
+}
+/// Closing an individual handle does not stop its siblings. Reclaim cancelled
+/// sources at the next registration to bound memory during subscription churn.
+pub fn ClientSession.subscribe(mut s: ClientSession, topics: Vec<Topic>, price_limit: u64 = 64) -> Subscriptions fails { Error } {
+    let i: u64 = 0
+    while i < s.stops.len() {
+        if s.stops[i].is_cancelled() {
+            let stale = s.stops.swap_remove(i) catch { _ => fail .Schema("subscription registry") }
+            stale.close()
+        } else { i += 1 }
+    }
+    let handle = s.client.subscribe(topics, price_limit)?
+    s.stops.push_linear(handle.stop.share())
+    handle
+}
+/// Signal all registered groups. The session remains open for later watches.
+/// The task scope containing Subscriptions.run is the join barrier.
+pub fn ClientSession.close_subscriptions(s: ClientSession) {
+    for i in 0..s.stops.len() { s.stops[i].cancel() }
+}
+priv fn detach_session(move s: ClientSession) -> Client {
+    let ClientSession { client, stops } = move s
+    for stop in move stops {
+        stop.cancel()
+        stop.close()
+    }
+    client
+}
+/// Local teardown only. Does not revoke credentials on the server.
+pub fn ClientSession.close(move s: ClientSession) { let _ = detach_session(move s) }
+
+/// Stop managed watches even if the signer or the server rejects revocation.
+/// Independently opened RFQ and perpetual sessions own their own close scopes.
+pub fn ClientSession.end_authentication(move s: ClientSession) -> Client needs { AccountContext, CredentialStore, AccountSigner, AccountCommands, std.sys.Clock } fails { Error } {
+    let client = detach_session(move s)
+    client.end_authentication()?
+}
