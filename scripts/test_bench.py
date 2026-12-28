@@ -7,6 +7,9 @@ import unittest
 summarize = runpy.run_path(str(Path(__file__).with_name("bench")))["summarize"]
 
 
+delivery_summary = runpy.run_path(str(Path(__file__).with_name("bench-delivery")))["summarize"]
+
+
 def report(ns):
     return {"v": 1, "target": "x86_64-unknown-linux-gnu", "rows": [{
         "name": "discover.bench.bench_clob_replace_8", "ips": 50,
@@ -39,6 +42,22 @@ class Reports(unittest.TestCase):
         for runs in [[], [run, extra], [extra, run]]:
             with self.assertRaises(ValueError):
                 summarize(runs, 3)
+
+    def test_delivery_validates_complete_ordered_bursts(self):
+        rows = [{"burst": n, "messages": 32768, "elapsed_ns": 10**9, "reuse": True,
+                 "p50_ns": 3 * n, "p95_ns": 4 * n, "p99_ns": 4 * n, "max_ns": 9 * n} for n in (1, 64)]
+        results = delivery_summary([rows], True)
+        self.assertEqual(results[64]["p50_ns"], 192)
+        self.assertEqual(results[1]["messages_per_second"], 32768)
+        for bad in [[], [rows[:1]], [rows[::-1]], [rows, rows[:1]]]:
+            with self.assertRaises(ValueError):
+                delivery_summary(bad, True)
+        for key, value in [("burst", True), ("p50_ns", 5), ("p95_ns", -2), ("p99_ns", 10),
+                           ("max_ns", 10**10), ("messages", 0), ("reuse", False), ("elapsed_ns", 1.0)]:
+            altered = deepcopy(rows)
+            altered[0][key] = value
+            with self.subTest(field=key), self.assertRaises(ValueError):
+                delivery_summary([altered], True)
 
 
 if __name__ == "__main__":

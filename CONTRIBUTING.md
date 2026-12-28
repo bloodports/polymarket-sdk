@@ -94,3 +94,12 @@ BLOOD_THREADS=2 build/delivery
 [The delivery benchmark](examples/discover/delivery.blood) uses one pool, a synthetic public source in a worker and a reader maintaining a 128-level live book. It waits for the reader to acknowledge each burst. It warms with 1,024 messages including a snapshot, then measures 32,768 deltas. It fails on loss, timeout or wrong sequence. Neither network I/O nor signing is involved.
 
 Each output line is a JSON object. `burst` is the number of messages per timed interval, either 1 or 64. Timing starts immediately before the producer calls `SharedFeed.receive` on the first wire string and ends after the consumer applies the final message through `LiveBook.read`. The p50, p95, p99 and maximum are nearest-rank **whole-burst** nanoseconds. Elapsed time includes the acknowledgements between bursts. Calculate throughput as `messages × 1,000,000,000 / elapsed_ns`. Avoid comparing these readings directly with the isolated benchmark's batch averages.
+
+For repeatable release runs, use the Python development wrapper. Each command validates an untimed warmup run, then records five runs with `BLOOD_THREADS=2`. Supply `--cpus A B` on Linux to pin both workers. The summary uses the median of each run's percentile and the median of the five throughput readings.
+
+```bash
+scripts/bench-delivery
+scripts/bench-delivery --reuse
+```
+
+The first command measures the default `SharedFeed.receive` endpoint. The second uses `receive_reusing` with a decoder owned by the socket reader, as the native transports do. Retrieve the JSON from `build/delivery.json` and `build/delivery-reuse.json`, or pass `--save PATH`. Keep CPU, machine, compiler, traffic and reader counts fixed when comparing revisions. Synthetic input cannot establish venue latency or possible trading results.
