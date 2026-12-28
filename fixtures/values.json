@@ -1,0 +1,668 @@
+{
+  "ActivityType": {
+    "TRADE": "TRADE",
+    "SPLIT": "SPLIT",
+    "MERGE": "MERGE",
+    "REDEEM": "REDEEM",
+    "REWARD": "REWARD",
+    "CONVERSION": "CONVERSION",
+    "MIGRATION": "MIGRATION",
+    "MAKER_REBATE": "MAKER_REBATE",
+    "REFERRAL_REWARD": "REFERRAL_REWARD",
+    "YIELD": "YIELD",
+    "DEPOSIT": "DEPOSIT",
+    "WITHDRAWAL": "WITHDRAWAL",
+    "TAKER_REBATE": "TAKER_REBATE",
+    "TIP": "TIP",
+    "DIRECTIONAL_SPLIT": "DIRECTIONAL_SPLIT",
+    "DIRECTIONAL_MERGE": "DIRECTIONAL_MERGE",
+    "THRESHOLD_COMPOSE": "THRESHOLD_COMPOSE",
+    "THRESHOLD_DECOMPOSE": "THRESHOLD_DECOMPOSE"
+  },
+  "AssetType": {
+    "COLLATERAL": "COLLATERAL",
+    "CONDITIONAL": "CONDITIONAL",
+    "CONDITIONAL_V2": "CONDITIONAL-V2"
+  },
+  "BiggestWinnerKind": {
+    "Market": "market",
+    "Combo": "combo"
+  },
+  "BuilderVolumeInterval": {
+    "Day": "day",
+    "Week": "week",
+    "Month": "month",
+    "Year": "all"
+  },
+  "CollateralReturnKnownOperationKind": {
+    "Split": "split",
+    "Merge": "merge",
+    "Redeem": "redeem",
+    "SplitOnCondition": "split_on_condition",
+    "MergeOnCondition": "merge_on_condition",
+    "SplitOnEvent": "split_on_event",
+    "MergeOnEvent": "merge_on_event",
+    "ConvertOnEvent": "convert_on_event",
+    "Extract": "extract",
+    "Inject": "inject",
+    "ConvertToYesBasket": "convert_to_yes_basket",
+    "MergeFromYesBasket": "merge_from_yes_basket",
+    "Compress": "compress",
+    "MergeDirectional": "merge_directional",
+    "HorizontalMerge": "horizontal_merge",
+    "SplitDirectional": "split_directional"
+  },
+  "CollateralReturnScope": {
+    "Directional": "directional",
+    "DirectionalSplit": "directional_split"
+  },
+  "ComboAcceptFailureReason": {
+    "MakerDeclined": "MAKER_DECLINED",
+    "AcceptanceWindowExpired": "ACCEPTANCE_WINDOW_EXPIRED",
+    "ExecutionFailed": "EXECUTION_FAILED"
+  },
+  "ComboActivityType": {
+    "Split": "SPLIT",
+    "Merge": "MERGE",
+    "Convert": "CONVERT",
+    "Compress": "COMPRESS",
+    "Wrap": "WRAP",
+    "Unwrap": "UNWRAP",
+    "Redeem": "REDEEM"
+  },
+  "ComboKnownStatus": {
+    "Pending": "pending",
+    "Enabled": "enabled",
+    "Disabled": "disabled"
+  },
+  "ComboPositionSortBy": {
+    "FirstEntry": "FIRST_ENTRY",
+    "EntryCost": "ENTRY_COST",
+    "CurrentValue": "CURRENT_VALUE",
+    "Updated": "UPDATED"
+  },
+  "ComboPositionStatus": {
+    "Open": "OPEN",
+    "Redeemable": "REDEEMABLE",
+    "Partial": "PARTIAL",
+    "ResolvedPartial": "RESOLVED_PARTIAL",
+    "ResolvedWin": "RESOLVED_WIN",
+    "ResolvedLoss": "RESOLVED_LOSS"
+  },
+  "ComboQuoteUnavailableReason": {
+    "NoQuotes": "NO_QUOTES",
+    "SizeTooLarge": "SIZE_TOO_LARGE"
+  },
+  "CommentParentEntityType": {
+    "Event": "Event",
+    "Series": "Series"
+  },
+  "EquityMarketStatus": {
+    "Open": "open",
+    "Closed": "closed",
+    "Unknown": "unknown"
+  },
+  "GatewayKnownErrorCode": {
+    "InvalidCursor": "invalid_cursor",
+    "InvalidQueryParam": "invalid_query_param",
+    "InvalidPathParam": "invalid_path_param",
+    "InvalidRequestBody": "invalid_request_body",
+    "InsufficientLiquidity": "insufficient_liquidity",
+    "InvalidApiKey": "invalid_api_key",
+    "InvalidCredentials": "invalid_credentials",
+    "LoginRejected": "login_rejected",
+    "InvalidOrderTokenId": "invalid_order_token_id",
+    "InvalidOrderPrice": "invalid_order_price",
+    "InvalidBuilderCode": "invalid_builder_code",
+    "InvalidOrderExpiration": "invalid_order_expiration",
+    "InvalidOrderAmount": "invalid_order_amount",
+    "InvalidOrderIdentity": "invalid_order_identity",
+    "OrderTooSmall": "order_too_small",
+    "InvalidClobCredentials": "invalid_clob_credentials",
+    "PayloadTooLarge": "payload_too_large",
+    "InvalidBuilderCredentials": "invalid_builder_credentials",
+    "UpstreamUnavailable": "upstream_unavailable",
+    "RateLimited": "rate_limited",
+    "SubmissionOutcomeUnknown": "submission_outcome_unknown",
+    "CancelOutcomeUnknown": "cancel_outcome_unknown",
+    "RfqOutcomeUnknown": "rfq_outcome_unknown",
+    "BuilderAttributionUnsupported": "builder_attribution_unsupported",
+    "RestrictedRegionCloseOnly": "restricted_region_close_only",
+    "NotFound": "not_found",
+    "EventArchived": "event_archived",
+    "MarketNotFound": "market_not_found",
+    "DepositWalletNotFound": "deposit_wallet_not_found",
+    "InvalidTransaction": "invalid_transaction",
+    "TransactionNotAllowed": "transaction_not_allowed",
+    "DuplicateInFlightNonce": "duplicate_in_flight_nonce",
+    "InternalError": "internal_error",
+    "InvalidAccessToken": "invalid_access_token",
+    "ExpiredAccessToken": "expired_access_token",
+    "ApiKeyMismatch": "api_key_mismatch",
+    "IdentityProviderUnavailable": "identity_provider_unavailable",
+    "IdentityProviderProtocolError": "identity_provider_protocol_error",
+    "InvalidSigner": "invalid_signer",
+    "InvalidSignature": "invalid_signature",
+    "MalformedRefreshToken": "malformed_refresh_token",
+    "ChallengeNotFound": "challenge_not_found",
+    "ChallengeExpired": "challenge_expired",
+    "InvalidAttestation": "invalid_attestation",
+    "InvalidRefreshToken": "invalid_refresh_token",
+    "ChallengeConsumed": "challenge_consumed",
+    "InvalidWallet": "invalid_wallet",
+    "WalletNotAuthorized": "wallet_not_authorized"
+  },
+  "KnownPriceSource": {
+    "Binance": "binance",
+    "Pyth": "pyth",
+    "Chainlink": "chainlink",
+    "Massive": "massive"
+  },
+  "LeaderboardWindow": {
+    "Day": "day",
+    "Week": "week",
+    "Month": "month",
+    "All": "all"
+  },
+  "MarketInstrumentKind": {
+    "Threshold": "threshold",
+    "Bucket": "bucket",
+    "Void": "void"
+  },
+  "MarketResolutionStatus": {
+    "Inactive": "inactive",
+    "Active": "active",
+    "Resolved": "resolved"
+  },
+  "NotificationType": {
+    "ORDER_CANCELLATION": 1,
+    "ORDER_FILL": 2,
+    "MARKET_REGISTERED": 3,
+    "MARKET_RESOLVED": 4,
+    "REWARD_PAYOUT": 5,
+    "CHILD_COMMENT_CREATED": 6,
+    "YIELD_PAYOUT": 7,
+    "ORDER_FILL_FAILED": 8,
+    "AUTO_REDEEMED": 9,
+    "COMBO_AUTO_REDEEMED": 10,
+    "TAKER_TIER_UPGRADED": 11
+  },
+  "OrderPostStatus": {
+    "LIVE": "live",
+    "MATCHED": "matched",
+    "DELAYED": "delayed"
+  },
+  "OrderResponseErrorCode": {
+    "UNMATCHED": "unmatched",
+    "MARKET_NOT_READY": "market_not_ready",
+    "INSUFFICIENT_BALANCE_OR_ALLOWANCE": "insufficient_balance_or_allowance",
+    "INVALID_NONCE": "invalid_nonce",
+    "INVALID_EXPIRATION": "invalid_expiration",
+    "POST_ONLY_WOULD_CROSS": "post_only_would_cross",
+    "POST_ONLY_MODE": "post_only_mode",
+    "FOK_NOT_FILLED": "fok_not_filled",
+    "FAK_NOT_FILLED": "fak_not_filled",
+    "CANCELED": "canceled",
+    "UNKNOWN": "unknown"
+  },
+  "OrderSide": {
+    "BUY": "BUY",
+    "SELL": "SELL"
+  },
+  "OrderType": {
+    "GTC": "GTC",
+    "FOK": "FOK",
+    "GTD": "GTD",
+    "FAK": "FAK"
+  },
+  "PerpsDepositStatus": {
+    "Pending": "pending",
+    "Confirmed": "confirmed",
+    "Removed": "removed"
+  },
+  "PerpsInstrumentType": {
+    "Perpetual": "perpetual"
+  },
+  "PerpsInternalTransferDirection": {
+    "In": "in",
+    "Out": "out"
+  },
+  "PerpsKlineInterval": {
+    "OneSecond": "1s",
+    "OneMinute": "1m",
+    "FiveMinutes": "5m",
+    "FifteenMinutes": "15m",
+    "OneHour": "1h",
+    "FourHours": "4h",
+    "OneDay": "1d",
+    "OneWeek": "1w"
+  },
+  "PerpsKnownCancelOrderErrorCode": {
+    "OrderUnknown": "order_unknown",
+    "OrderNotInOrderbook": "order_not_in_orderbook",
+    "OrderInFlight": "order_in_flight",
+    "OrderNotPendingEngine": "order_not_pending_engine",
+    "OrderNotFound": "order_not_found"
+  },
+  "PerpsKnownInstrumentCategory": {
+    "Equity": "equity",
+    "Commodity": "commodity",
+    "Index": "index",
+    "Crypto": "crypto",
+    "PreIpo": "pre_ipo"
+  },
+  "PerpsKnownInternalTransferType": {
+    "Transfer": "transfer",
+    "ReferralPayout": "referral_payout"
+  },
+  "PerpsKnownWithdrawalStatus": {
+    "Pending": "pending",
+    "Confirmed": "confirmed",
+    "Removed": "removed",
+    "Failed": "failed"
+  },
+  "PerpsLiquidationMethod": {
+    "Market": "market",
+    "Backstop": "backstop"
+  },
+  "PerpsLiquidityRole": {
+    "Maker": "maker",
+    "Taker": "taker"
+  },
+  "PerpsMarginType": {
+    "Cross": "cross",
+    "Isolated": "isolated"
+  },
+  "PerpsNotificationOrderType": {
+    "Market": "market",
+    "Limit": "limit",
+    "TakeProfit": "take_profit",
+    "StopLoss": "stop_loss"
+  },
+  "PerpsNotificationType": {
+    "PositionOpened": "position_opened",
+    "PositionIncreased": "position_increased",
+    "PositionReduced": "position_reduced",
+    "PositionClosed": "position_closed",
+    "LimitOrderCanceled": "limit_order_canceled",
+    "LiquidationWarning": "liquidation_warning",
+    "PositionLiquidated": "position_liquidated",
+    "PositionDeleveraged": "position_deleveraged"
+  },
+  "PerpsOrderStatus": {
+    "Accepted": "accepted",
+    "Open": "open",
+    "Partial": "partial",
+    "Filled": "filled",
+    "Cancelled": "cancelled",
+    "AutoCancelled": "auto_cancelled",
+    "PostOnlyRejected": "post_only_rejected",
+    "FokUnfilled": "fok_unfilled",
+    "IocNoFill": "ioc_no_fill",
+    "IocExpired": "ioc_expired",
+    "StpCancelled": "stp_cancelled",
+    "ZeroQuantity": "zero_quantity",
+    "DuplicateOrder": "duplicate_order",
+    "OrderNotFound": "order_not_found",
+    "OrderAlreadyTerminal": "order_already_terminal",
+    "ReduceOnlyInvalid": "reduce_only_invalid",
+    "ReduceOnlyExpired": "reduce_only_expired",
+    "OrderExpired": "order_expired",
+    "SweepCapExceeded": "sweep_cap_exceeded",
+    "RestingOrderLimitExceeded": "resting_order_limit_exceeded",
+    "BelowMinNotional": "below_min_notional",
+    "InstrumentDisabled": "instrument_disabled",
+    "InstrumentCloseOnly": "instrument_close_only",
+    "InstrumentSettled": "instrument_settled",
+    "InsufficientMarginAtFill": "insufficient_margin_at_fill",
+    "MarkPriceUnavailable": "mark_price_unavailable",
+    "Untriggered": "untriggered",
+    "Armed": "armed",
+    "Triggered": "triggered",
+    "ParentCancelled": "parent_cancelled",
+    "PositionClosed": "position_closed",
+    "PositionFlipped": "position_flipped",
+    "ReduceOnlyInvalidAtTrigger": "reduce_only_invalid_at_trigger",
+    "Expired": "expired"
+  },
+  "PerpsPositionSnapshotMarkerKind": {
+    "Increase": "increase",
+    "Decrease": "decrease"
+  },
+  "PerpsPositionSnapshotStatus": {
+    "Ok": "ok",
+    "NotFound": "not_found",
+    "HistoryPending": "history_pending",
+    "HistoryLimit": "history_limit",
+    "ResourceLimit": "resource_limit",
+    "TemporarilyUnavailable": "temporarily_unavailable",
+    "Unavailable": "unavailable"
+  },
+  "PerpsSide": {
+    "Long": "long",
+    "Short": "short"
+  },
+  "PerpsSortDirection": {
+    "Descending": "desc",
+    "Ascending": "asc"
+  },
+  "PerpsTimeInForce": {
+    "GTC": "gtc",
+    "GTD": "gtd",
+    "IOC": "ioc",
+    "FOK": "fok"
+  },
+  "PerpsTwapStatus": {
+    "Running": "running",
+    "Paused": "paused"
+  },
+  "PositionFilterType": {
+    "Cash": "CASH",
+    "Tokens": "TOKENS"
+  },
+  "PositionSortBy": {
+    "CurrentValue": "CURRENT_VALUE",
+    "Price": "PRICE",
+    "Tokens": "TOKENS",
+    "UnrealizedPnl": "UNREALIZED_PNL",
+    "RealizedPnl": "REALIZED_PNL",
+    "TotalPnl": "TOTAL_PNL",
+    "Timestamp": "TIMESTAMP"
+  },
+  "PositionStatus": {
+    "Open": "OPEN",
+    "Redeemable": "REDEEMABLE",
+    "RedeemableLost": "REDEEMABLE_LOST",
+    "Mergeable": "MERGEABLE",
+    "Closed": "CLOSED"
+  },
+  "PriceHistoryInterval": {
+    "Max": "max",
+    "OneMonth": "1m",
+    "OneWeek": "1w",
+    "OneDay": "1d",
+    "SixHours": "6h",
+    "OneHour": "1h"
+  },
+  "PriceProvider": {
+    "Binance": "binance",
+    "Chainlink": "chainlink",
+    "Pyth": "pyth"
+  },
+  "ProtocolVersion": {
+    "V1": "v1",
+    "V2": "v2"
+  },
+  "RealtimeKnownErrorCode": {
+    "BadOp": "bad_op",
+    "BadChannel": "bad_channel",
+    "BadFilter": "bad_filter",
+    "SubscriptionLimit": "sub_limit",
+    "RateLimited": "rate_limited",
+    "AuthRequired": "auth_required",
+    "AuthUnavailable": "auth_unavailable",
+    "AuthExpired": "auth_expired",
+    "AuthAttempts": "auth_attempts",
+    "AuthInvalid": "auth_invalid",
+    "ChainlinkKeyRequired": "chainlink_key_required"
+  },
+  "ResolutionMarketType": {
+    "Binary": "BINARY",
+    "IncrementalNegRisk": "INCREMENTAL_NEGRISK",
+    "AtomicNegRisk": "ATOMIC_NEGRISK",
+    "AtomicDirectional": "ATOMIC_DIRECTIONAL",
+    "IncrementalDirectional": "INCREMENTAL_DIRECTIONAL"
+  },
+  "ResolutionReporter": {
+    "UmaOptimisticOracle": "UMA_OO",
+    "Chainlink": "CHAINLINK",
+    "Eoa": "EOA"
+  },
+  "ResolutionSettlementTimeBasis": {
+    "ManagedProposalExpiration": "managed_proposal_expiration",
+    "ProposalExpiration": "proposal_expiration",
+    "Liveness": "liveness",
+    "DvmRoundEstimate": "dvm_round_estimate"
+  },
+  "ResolutionSource": {
+    "Reported": "reported",
+    "Derived": "derived"
+  },
+  "ResolutionStatus": {
+    "Initialized": "initialized",
+    "Posed": "posed",
+    "Proposed": "proposed",
+    "Challenged": "challenged",
+    "Reproposed": "reproposed",
+    "Disputed": "disputed",
+    "Active": "active",
+    "Arbitration": "arbitration",
+    "Resolved": "resolved"
+  },
+  "RewardMarketSort": {
+    "MarketId": "market_id",
+    "CreatedAt": "created_at",
+    "Volume24Hr": "volume_24hr",
+    "Spread": "spread",
+    "Competitiveness": "competitiveness",
+    "MaxSpread": "max_spread",
+    "MinSize": "min_size",
+    "Question": "question",
+    "OneDayPriceChange": "one_day_price_change",
+    "RatePerDay": "rate_per_day",
+    "Price": "price",
+    "EndDate": "end_date",
+    "StartDate": "start_date",
+    "RewardEndDate": "reward_end_date"
+  },
+  "RfqConfirmationDecision": {
+    "Confirm": "CONFIRM",
+    "Decline": "DECLINE"
+  },
+  "RfqDirection": {
+    "Buy": "BUY",
+    "Sell": "SELL"
+  },
+  "RfqExecutionStatus": {
+    "Matched": "MATCHED",
+    "Mined": "MINED",
+    "Confirmed": "CONFIRMED",
+    "Retrying": "RETRYING",
+    "Failed": "FAILED"
+  },
+  "RfqKnownErrorCode": {
+    "AddressMismatch": "ADDRESS_MISMATCH",
+    "AllowanceValidationFailed": "ALLOWANCE_VALIDATION_FAILED",
+    "BalanceValidationFailed": "BALANCE_VALIDATION_FAILED",
+    "ContradictoryLegs": "CONTRADICTORY_LEGS",
+    "ExpiredRfq": "EXPIRED_RFQ",
+    "InvalidAcceptance": "INVALID_ACCEPTANCE",
+    "InvalidConfirmation": "INVALID_CONFIRMATION",
+    "InvalidExecutionResult": "INVALID_EXECUTION_RESULT",
+    "InvalidIdentity": "INVALID_IDENTITY",
+    "InvalidMessage": "INVALID_MESSAGE",
+    "InvalidOrderSide": "INVALID_ORDER_SIDE",
+    "InvalidQuote": "INVALID_QUOTE",
+    "InvalidRfq": "INVALID_RFQ",
+    "InvalidRfqState": "INVALID_RFQ_STATE",
+    "InvalidRole": "INVALID_ROLE",
+    "InvalidSignature": "INVALID_SIGNATURE",
+    "InvalidSignatureType": "INVALID_SIGNATURE_TYPE",
+    "InternalError": "INTERNAL_ERROR",
+    "LegMetadataUnavailable": "LEG_METADATA_UNAVAILABLE",
+    "MakerAlreadyResponded": "MAKER_ALREADY_RESPONDED",
+    "MakerDeclined": "MAKER_DECLINED",
+    "MakerNotRequired": "MAKER_NOT_REQUIRED",
+    "MakerQuoteLimited": "MAKER_QUOTE_LIMITED",
+    "MissingMakerAddressInQuote": "MISSING_MAKER_ADDRESS_IN_QUOTE",
+    "MissingMakerAmountInSignedOrder": "MISSING_MAKER_AMOUNT_IN_SIGNED_ORDER",
+    "MissingMakerInSignedOrder": "MISSING_MAKER_IN_SIGNED_ORDER",
+    "MissingQuoteId": "MISSING_QUOTE_ID",
+    "MissingRfqId": "MISSING_RFQ_ID",
+    "MissingSaltInSignedOrder": "MISSING_SALT_IN_SIGNED_ORDER",
+    "MissingSignatureInSignedOrder": "MISSING_SIGNATURE_IN_SIGNED_ORDER",
+    "MissingSignerAddressInQuote": "MISSING_SIGNER_ADDRESS_IN_QUOTE",
+    "MissingSignerInSignedOrder": "MISSING_SIGNER_IN_SIGNED_ORDER",
+    "MissingTakerAmountInSignedOrder": "MISSING_TAKER_AMOUNT_IN_SIGNED_ORDER",
+    "MissingTimestampInSignedOrder": "MISSING_TIMESTAMP_IN_SIGNED_ORDER",
+    "MissingTokenIdInSignedOrder": "MISSING_TOKEN_ID_IN_SIGNED_ORDER",
+    "NoQuotes": "NO_QUOTES",
+    "OrderSideOrTokenDoesNotMatchRequest": "ORDER_SIDE_OR_TOKEN_DOES_NOT_MATCH_REQUEST",
+    "PreExecutionBalanceReservationFailed": "PRE_EXECUTION_BALANCE_RESERVATION_FAILED",
+    "PriceE6NotPositive": "PRICE_E6_NOT_POSITIVE",
+    "QuoteMismatch": "QUOTE_MISMATCH",
+    "QuoteUnavailable": "QUOTE_UNAVAILABLE",
+    "QuotedPriceAboveSafetyThreshold": "QUOTED_PRICE_ABOVE_SAFETY_THRESHOLD",
+    "QuotedPriceOutOfRange": "QUOTED_PRICE_OUT_OF_RANGE",
+    "RateLimited": "RATE_LIMITED",
+    "RequestFailed": "REQUEST_FAILED",
+    "ServiceUnavailable": "SERVICE_UNAVAILABLE",
+    "SignedOrderMakerAmountNotPositive": "SIGNED_ORDER_MAKER_AMOUNT_NOT_POSITIVE",
+    "SignedOrderMakerDoesNotMatchAuth": "SIGNED_ORDER_MAKER_DOES_NOT_MATCH_AUTH",
+    "SignedOrderPriceWorseThanQuote": "SIGNED_ORDER_PRICE_WORSE_THAN_QUOTE",
+    "SignedOrderSignatureTypeDoesNotMatchAuth": "SIGNED_ORDER_SIGNATURE_TYPE_DOES_NOT_MATCH_AUTH",
+    "SignedOrderSignerDoesNotMatchAuth": "SIGNED_ORDER_SIGNER_DOES_NOT_MATCH_AUTH",
+    "SignedOrderSizeDoesNotCoverQuote": "SIGNED_ORDER_SIZE_DOES_NOT_COVER_QUOTE",
+    "SignedOrderTakerAmountNotPositive": "SIGNED_ORDER_TAKER_AMOUNT_NOT_POSITIVE",
+    "SizeE6NotPositive": "SIZE_E6_NOT_POSITIVE",
+    "SizeTooLarge": "SIZE_TOO_LARGE",
+    "SubmissionWindowClosed": "SUBMISSION_WINDOW_CLOSED",
+    "TradeSubmissionFailed": "TRADE_SUBMISSION_FAILED",
+    "Unauthenticated": "UNAUTHENTICATED",
+    "UnauthorizedRole": "UNAUTHORIZED_ROLE",
+    "UnknownRfq": "UNKNOWN_RFQ"
+  },
+  "RfqRejectionCode": {
+    "InvalidJson": "INVALID_JSON",
+    "InvalidMessage": "INVALID_MESSAGE",
+    "InvalidRole": "INVALID_ROLE",
+    "UnauthorizedRole": "UNAUTHORIZED_ROLE",
+    "Unauthenticated": "UNAUTHENTICATED",
+    "AddressMismatch": "ADDRESS_MISMATCH",
+    "InvalidRfq": "INVALID_RFQ",
+    "ContradictoryLegs": "CONTRADICTORY_LEGS",
+    "LegMetadataUnavailable": "LEG_METADATA_UNAVAILABLE",
+    "InvalidAcceptance": "INVALID_ACCEPTANCE",
+    "InvalidQuote": "INVALID_QUOTE",
+    "InvalidSignature": "INVALID_SIGNATURE",
+    "InvalidIdentity": "INVALID_IDENTITY",
+    "UnknownRfq": "UNKNOWN_RFQ",
+    "ExpiredRfq": "EXPIRED_RFQ",
+    "InvalidRfqState": "INVALID_RFQ_STATE",
+    "QuoteMismatch": "QUOTE_MISMATCH",
+    "SubmissionWindowClosed": "SUBMISSION_WINDOW_CLOSED",
+    "ServiceUnavailable": "SERVICE_UNAVAILABLE",
+    "PreExecutionBalanceReservationFailed": "PRE_EXECUTION_BALANCE_RESERVATION_FAILED",
+    "BalanceValidationFailed": "BALANCE_VALIDATION_FAILED",
+    "AllowanceValidationFailed": "ALLOWANCE_VALIDATION_FAILED",
+    "TradeSubmissionFailed": "TRADE_SUBMISSION_FAILED",
+    "RequestFailed": "REQUEST_FAILED"
+  },
+  "RfqRequestedSizeUnit": {
+    "Notional": "notional",
+    "Shares": "shares"
+  },
+  "RfqSide": {
+    "Yes": "YES",
+    "No": "NO"
+  },
+  "RfqStatus": {
+    "AwaitingRequesterAcceptance": "AWAITING_REQUESTER_ACCEPTANCE",
+    "AwaitingMakerConfirmation": "AWAITING_MAKER_CONFIRMATION",
+    "Executing": "EXECUTING",
+    "Filled": "FILLED",
+    "Failed": "FAILED",
+    "Expired": "EXPIRED",
+    "Canceled": "CANCELED"
+  },
+  "SearchSort": {
+    "Volume": "volume",
+    "Volume24Hr": "volume_24hr",
+    "Liquidity": "liquidity",
+    "Competitive": "competitive",
+    "ClosedTime": "closed_time",
+    "StartDate": "start_date",
+    "EndDate": "end_date"
+  },
+  "SessionKeyKnownScope": {
+    "ALL": "ALL",
+    "CLOB": "CLOB",
+    "COMBOSRFQ": "COMBOSRFQ"
+  },
+  "SignatureType": {
+    "EOA": 0,
+    "POLY_PROXY": 1,
+    "POLY_GNOSIS_SAFE": 2,
+    "POLY_1271": 3
+  },
+  "SignerType": {
+    "OWNER": "OWNER",
+    "SESSION_KEY": "SESSION_KEY"
+  },
+  "SortDirection": {
+    "Asc": "ASC",
+    "Desc": "DESC"
+  },
+  "TeamOrdering": {
+    "Home": "home",
+    "Away": "away"
+  },
+  "TipSide": {
+    "In": "IN",
+    "Out": "OUT"
+  },
+  "TokenModule": {
+    "V1Ctf": "v1_ctf",
+    "Binary": "binary",
+    "NegRisk": "neg_risk",
+    "Combo": "combo",
+    "Directional": "directional"
+  },
+  "TradeFilterType": {
+    "Cash": "CASH",
+    "Tokens": "TOKENS"
+  },
+  "TraderLeaderboardSort": {
+    "Pnl": "PNL",
+    "Volume": "VOLUME"
+  },
+  "TradingRestriction": {
+    "RESTARTING": "restarting",
+    "POST_ONLY": "post_only"
+  },
+  "UserPnlFidelity": {
+    "OneDay": "1d",
+    "EighteenHours": "18h",
+    "TwelveHours": "12h",
+    "ThreeHours": "3h",
+    "OneHour": "1h"
+  },
+  "UserPnlInterval": {
+    "Max": "max",
+    "OneMonth": "1m",
+    "OneWeek": "1w",
+    "OneDay": "1d",
+    "TwelveHours": "12h",
+    "SixHours": "6h"
+  },
+  "WalletType": {
+    "EOA": 0,
+    "POLY_PROXY": 1,
+    "GNOSIS_SAFE": 2,
+    "DEPOSIT_WALLET": 3
+  },
+  "WebSocketKnownCloseCode": {
+    "NormalClosure": 1000,
+    "GoingAway": 1001,
+    "ProtocolError": 1002,
+    "UnsupportedData": 1003,
+    "NoStatusReceived": 1005,
+    "AbnormalClosure": 1006,
+    "InvalidFramePayload": 1007,
+    "PolicyViolation": 1008,
+    "MessageTooBig": 1009,
+    "InternalError": 1011,
+    "ServiceRestart": 1012,
+    "TryAgainLater": 1013
+  }
+}
