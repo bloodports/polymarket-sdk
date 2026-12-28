@@ -49,6 +49,12 @@ Use `polymarket_frames.history(page.items)` for a `polymarket.Page<polymarket.Po
 
 `polymarket_frames.positions(page.items)` emits the Python SDK's 39 columns in order. P&L retains its sign and scale. Calendar dates become Arrow Date32. Nested `metadata` and `instrument` structs have independent validity bitmaps, so a missing instrument is distinguishable from missing metadata. The first non-null model determines struct field order. The `position`, `positions`, `binary` and `absent` example modes cover these variations.
 
+## Mixed records
+
+Use `Row.new()`, `row.add(name, cell)` and `polymarket_frames.records(rows)` for custom projections whose fields vary by record. The result uses first-seen column order. Omitted fields and `.Missing` become null. The latter introduces the field even if no value is known yet. Duplicate names in one row fail. Conflicting types across rows fail with `.Arrow(.TypeMismatch)`.
+
+Use `.Price`, `.Quantity` and `.Signed` for amounts. These three can share a decimal column. `.EpochSeconds` and `.EpochMillis` can share a UTC timestamp column. `.Integer`, `.Text` and `.Flag` each require a separate column. Choose the units explicitly. A typed projection function replaces a Python type-specific override without any shared registration state.
+
 ## Custom projections
 
 Use `flags(rows, select)` for nullable Booleans. Use `table.nested(validity)` to turn a projection into an Arrow struct column. Supply a validity bitmap of the same length as the child arrays.

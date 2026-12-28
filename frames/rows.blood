@@ -1,0 +1,107 @@
+namespace polymarket_frames
+
+/// An exact scalar for projections whose fields vary by record. Only cells of
+/// the same logical type can share a column, apart from Missing.
+pub enum Cell {
+    Missing, Text(str), Integer(i64), Flag(bool),
+    Quantity(polymarket.Decimal), Signed(polymarket.SignedAmount), Price(polymarket.Price),
+    EpochSeconds(u64), EpochMillis(u64),
+}
+priv struct Entry { priv name: str, priv cell: Cell }
+pub struct Row { priv fields: Vec<Entry> = [] }
+pub fn Row.new() -> Row { Row {} }
+pub fn Row.add(mut r: Row, name: str, move cell: Cell) fails { Error } {
+    for old in r.fields { if old.name == name { fail .DuplicateColumn } }
+    r.fields.push(Entry { name: name.clone(), cell: move cell })
+}
+
+@derive(Copy, Eq)
+priv enum Kind { Empty, Text, Integer, Flag, Decimal, Time }
+priv fn logical(cell: Cell) -> Kind {
+    match cell {
+        .Missing => .Empty,
+        .Text(_) => .Text,
+        .Integer(_) => .Integer,
+        .Flag(_) => .Flag,
+        .Quantity(_) | .Signed(_) | .Price(_) => .Decimal,
+        .EpochSeconds(_) | .EpochMillis(_) => .Time,
+    }
+}
+priv struct Column {
+    priv name: str,
+    priv kind: Kind = .Empty,
+    priv cells: Vec<Cell> = [],
+}
+priv fn fill(mut col: Column, length: u64) {
+    if col.cells.len() < length {
+        col.cells.reserve(length - col.cells.len())
+        while col.cells.len() < length { col.cells.push(.Missing) }
+    }
+}
+priv fn add_cell(mut col: Column, index: u64, cell: Cell) fails { Error } {
+    let kind = logical(cell)
+    if kind == .Empty { return }
+    if col.kind != .Empty && col.kind != kind { fail .Arrow(.TypeMismatch) }
+    col.kind = kind
+    fill(mut col, index)
+    col.cells.push(cell.clone())
+}
+priv fn build_column(mut col: Column, count: u64) -> arrow.Array fails { Error } {
+    if col.kind != .Empty { fill(mut col, count) }
+    match col.kind {
+        .Text => strings(col.cells, { v => if v is .Text(s) { .Some(s.clone()) } else { .None } })?,
+        .Flag => flags(col.cells, { v => if v is .Flag(b) { .Some(b) } else { .None } }),
+        .Integer => {
+            let b = arrow.Int64Builder.new()
+            for v in col.cells {
+                if v is .Integer(i) { b.append(i) } else { b.append_null() }
+            }
+            b.finish()
+        },
+        .Decimal => decimal_values(col.cells, { v =>
+            match v {
+                .Quantity(q) => .Some(q.text()),
+                .Signed(s) => .Some(s.text()),
+                .Price(p) => .Some(p.text()),
+                _ => .None,
+            }
+        })?,
+        .Time => {
+            let times: Vec<Option<i64>> = []
+            for v in col.cells {
+                let ts: Option<i64> = match v {
+                    .EpochSeconds(s) => .Some(epoch(s, 1000000)?),
+                    .EpochMillis(ms) => .Some(epoch(ms, 1000)?),
+                    _ => .None,
+                }
+                times.push(ts)
+            }
+            utc_column(times)?
+        },
+        .Empty => missing_column(count),
+    }
+}
+
+/// Preserve first-seen field order and pad absent fields with Arrow nulls.
+/// Project explicitly typed values only. No global type registry or JSON round trip.
+pub fn records(rows: [Row], limit_reached: bool = false) -> arrow.RecordBatch fails { Error } {
+    let indices = Map.new<str, u64>()
+    let columns: Vec<Column> = []
+    for i in 0..rows.len() {
+        for entry in rows[i].fields {
+            let j = if indices.get_cloned(entry.name) is .Some(k) { k } else {
+                let k = columns.len()
+                indices.insert(entry.name.clone(), k)
+                columns.push(Column { name: entry.name.clone() })
+                k
+            }
+            add_cell(mut columns[j], i, entry.cell)?
+        }
+    }
+    let table = Table.new()
+    for i in 0..columns.len() {
+        let values = build_column(mut columns[i], rows.len())?
+        table.add(columns[i].name, move values)?
+    }
+    table.finish(limit_reached)?
+}
