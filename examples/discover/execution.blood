@@ -13,7 +13,11 @@ pub fn describe(kind: str, call: polymarket.Call) -> str {
 pub fn check_handle(h: polymarket.TransactionHandle) fails { polymarket.Error } {
     if h.chain_id != 137 || h.hash != .Some(HASH) { fail .Schema("transaction handle") }
 }
-pub service Trace { fn result() -> str }
+pub shareable service Trace {
+    fn result() -> str
+    fn note(text: str)
+    fn reject_receipt()
+}
 priv fn record(state: view std.sync.Mutex<Vec<str>>, item: str) {
     std.sync.Mutex.with<Vec<str>, ()>(state, |mut entries: Vec<str>| { entries.push(item.clone()) })
 }
@@ -22,7 +26,10 @@ priv fn cleanup(move state: std.sync.Mutex<Vec<str>>) {
 }
 pub layer Inspect: polymarket.WalletExecution, Trace {
     let state: std.sync.Mutex<Vec<str>> = std.sync.Mutex.new<Vec<str>>([])
+    let fail_wait: std.sync.Atomic<bool> = std.sync.Atomic.new<bool>(false)
     defer cleanup(move state)
+    fn note(text: str) { record(state, text) }
+    fn reject_receipt() { fail_wait.store(true, .SeqCst) }
     fn result() -> str {
         std.sync.Mutex.with<Vec<str>, str>(state, |mut items: Vec<str>| -> str { std.text.join(items, " ") })
     }
@@ -34,6 +41,7 @@ pub layer Inspect: polymarket.WalletExecution, Trace {
     fn confirm(handle: polymarket.TransactionHandle) -> polymarket.Receipt fails { polymarket.Error } {
         check_handle(handle)?
         record(state, "wait")
+        if fail_wait.load(.SeqCst) { fail .TransactionFailed("fixture") }
         polymarket.Receipt { hash: HASH.clone() }
     }
 }

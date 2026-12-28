@@ -4,8 +4,8 @@ priv const ADDRESS: str = "0x0000000000000000000000000000000000000001"
 priv const CLOB: str = "https://clob.polymarket.com"
 priv const SIGNATURE: str = "0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab1b"
 
-priv service Signatures { fn count() -> u64 }
-priv layer Fixture: polymarket.TypedSigner, Signatures, std.sys.Random {
+pub service Signatures { fn count() -> u64 }
+pub layer Fixture: polymarket.TypedSigner, Signatures, std.sys.Random {
     let calls: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
     fn bytes(n: u64) -> Vec<u8> {
         if n != 8 { return [] }
@@ -64,7 +64,7 @@ priv fn signed(o: polymarket.SignedOrder) -> str needs { polymarket.EthereumHash
     "${o.signing_digest()?} ${o.record().json()?.expose()}"
 }
 priv fn placed(r: polymarket.Placement) -> str { r.json() }
-priv fn act(op: str, p: std.json.DocNode, w: polymarket.Wallet) -> str needs { polymarket.Http, polymarket.AccountSigner, polymarket.CredentialStore, polymarket.AccountCommands, polymarket.AccountHttp, polymarket.AllowanceRecovery, polymarket.TypedSigner, polymarket.EthereumHash, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { polymarket.Error } {
+pub fn act(op: str, p: std.json.DocNode, w: polymarket.Wallet) -> str needs { polymarket.Http, polymarket.AccountSigner, polymarket.CredentialStore, polymarket.AccountCommands, polymarket.AccountHttp, polymarket.AllowanceRecovery, polymarket.TypedSigner, polymarket.EthereumHash, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { polymarket.Error } {
     let c = polymarket.Contracts.polygon()?
     let cache = polymarket.OrderCache.new()
     match op {
@@ -92,7 +92,7 @@ priv fn act(op: str, p: std.json.DocNode, w: polymarket.Wallet) -> str needs { p
     }
 }
 
-priv fn install(context: std.json.DocNode, row: std.json.DocNode, target: str) needs { http.ClientStubCtrl } fails { polymarket.Error } {
+pub fn install(context: std.json.DocNode, row: std.json.DocNode, target: str) needs { http.ClientStubCtrl } fails { polymarket.Error } {
     let it = context.elems()
     while it.next(context) is .Some(q) {
         let path = discover.replay.read(q, "path")?

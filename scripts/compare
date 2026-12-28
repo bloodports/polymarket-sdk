@@ -474,4 +474,10 @@ node scripts/order_records.mjs "$ts" > build/ts-order_records.txt
 blood --frozen run discover.order_records.main > build/blood-order_records.txt
 diff -u fixtures/order_records-ts.txt build/ts-order_records.txt
 diff -u fixtures/order_records-py.txt build/py-order_records.txt
+
+node scripts/allowance.mjs "$ts" > build/ts-allowance.txt
+"$py/.venv/bin/python" -B scripts/allowance.py > build/py-allowance.txt
+blood --frozen run discover.allowance.main > build/blood-allowance.txt
+diff -u fixtures/allowance-py.txt build/py-allowance.txt
+diff -u build/ts-allowance.txt build/blood-allowance.txt
 scripts/evidence --record
