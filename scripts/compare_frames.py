@@ -13,7 +13,7 @@ import pyarrow as pa
 from pydantic import BaseModel
 from polymarket.frames import to_arrow, to_pandas, to_polars
 from polymarket.models import OrderBook, PriceHistoryPoint, Trade, Position
-from polymarket.models import BuilderStanding, TraderLeaderboardEntry, MarketBiggestWinner
+from polymarket.models import MetaHolder, BuilderStanding, TraderLeaderboardEntry, MarketBiggestWinner
 from polymarket.pagination import Page, Paginator
 from polymarket.models.data.activity import parse_activity
 
@@ -85,6 +85,9 @@ def cases():
     page = json.loads((ROOT / "fixtures/history.json").read_text())
     yield "history", [PriceHistoryPoint.model_validate(row) for row in page["data"]]
     data = {r["operation"]: r["response"] for r in json.loads((ROOT / "fixtures/data.json").read_text())}
+    holder = MetaHolder.model_validate(data["listMarketHolders"]["data"][0])
+    yield "holders", [holder]
+    yield "holder", list(holder.holders)
     yield "traders", [TraderLeaderboardEntry.model_validate(data["listTraderLeaderboard"]["data"][0])]
     yield "builders", [BuilderStanding.model_validate(data["listBuilderLeaderboard"]["data"][0])]
     yield "winners", [MarketBiggestWinner.model_validate(data["listBiggestWinners"]["data"][0])]

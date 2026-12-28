@@ -1,0 +1,58 @@
+namespace polymarket_frames
+
+priv fn index_cell(value: Option<u64>) -> Cell fails { Error } {
+    if value is .Some(n) { .Integer(ordinal(n)?) } else { .Missing }
+}
+priv fn quantity_cell(value: Option<polymarket.Decimal>) -> Cell {
+    if value is .Some(d) { .Quantity(d.clone()) } else { .Missing }
+}
+priv fn signed_cell(value: Option<polymarket.SignedAmount>) -> Cell {
+    if value is .Some(d) { .Signed(d.clone()) } else { .Missing }
+}
+priv fn price_cell(value: Option<polymarket.Price>) -> Cell {
+    if value is .Some(p) { .Price(p.clone()) } else { .Missing }
+}
+
+priv fn holder_row(v: polymarket.Holder) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("wallet", .Text(v.wallet.text()))?
+    r.add("asset_id", .Text(v.asset_id.text()))?
+    r.add("amount", .Quantity(v.amount.clone()))?
+    r.add("outcome_index", index_cell(v.outcome_index)?)?
+    r.add("display_username_public", .Flag(v.display_username_public))?
+    r.add("verified", .Flag(v.verified))?
+    r.add("name", text_cell(v.name))?
+    r.add("pseudonym", text_cell(v.pseudonym))?
+    r.add("bio", text_cell(v.bio))?
+    r.add("profile_image", text_cell(v.profile_image))?
+    r.add("profile_image_optimized", text_cell(v.profile_image_optimized))?
+    r.add("avg_price", price_cell(v.average_price))?
+    r.add("entry_cost_usdc", quantity_cell(v.entry_cost_usdc))?
+    r.add("current_price", price_cell(v.current_price))?
+    r.add("current_value", quantity_cell(v.current_value))?
+    r.add("realized_pnl", signed_cell(v.realized_pnl))?
+    r.add("unrealized_pnl", signed_cell(v.unrealized_pnl))?
+    r.add("total_pnl", signed_cell(v.total_pnl))?
+    r.add("token_id", .Text(v.asset_id.text()))?
+    r
+}
+
+priv fn holders_row(v: polymarket.Holders) -> Row fails { Error } {
+    let r = Row.new()
+    let items = Vec.with_capacity<Cell>(v.holders.len())
+    for item in v.holders { items.push(.Struct(holder_row(item)?)) }
+    r.add("asset_id", .Text(v.asset_id.text()))?
+    r.add("holders", .List(move items))?
+    r.add("token", .Text(v.asset_id.text()))?
+    r
+}
+impl FrameModel for polymarket.Holders {
+    fn arrow_batch(rows: [polymarket.Holders], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
+        try project_rows(rows, end, { item => try holders_row(item) })
+    }
+}
+impl FrameModel for polymarket.Holder {
+    fn arrow_batch(rows: [polymarket.Holder], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
+        try project_rows(rows, end, { item => try holder_row(item) })
+    }
+}
