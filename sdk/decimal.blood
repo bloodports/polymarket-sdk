@@ -45,12 +45,15 @@ pub fn SignedAmount.compare(a: SignedAmount, b: SignedAmount) -> std.Ordering {
     if x { order.reverse() } else { order }
 }
 
-priv fn signed_coefficient(value: SignedAmount, scale: u64) -> std.bigint.BigInt fails { Error } {
-    let d = value.magnitude
+priv fn decimal_coefficient(d: Decimal, scale: u64) -> std.bigint.BigInt fails { Error } {
     let s = d.value[0..d.point].clone()
     if d.scale() > 0 { s.push(d.value[d.point + 1..d.value.len()]) }
     for _ in d.scale()..scale { s.push("0") }
-    let v = std.bigint.BigInt.parse_radix(s, 10) catch { _ => fail .Precision }
+    std.bigint.BigInt.parse_radix(s, 10) catch { _ => fail .Precision }
+}
+
+priv fn signed_coefficient(value: SignedAmount, scale: u64) -> std.bigint.BigInt fails { Error } {
+    let v = decimal_coefficient(value.magnitude, scale)?
     if value.negative { v.neg() } else { v }
 }
 

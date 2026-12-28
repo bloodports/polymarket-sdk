@@ -1,0 +1,44 @@
+namespace polymarket
+
+/// A two-sided local quote. Retain the original depth and scale of each level.
+@derive(Eq)
+pub struct TopOfBook { pub bid: Level, pub ask: Level }
+
+/// Read the last level on each side in the CLOB's worst-first wire order.
+pub fn Book.top_of_book(b: Book) -> Option<TopOfBook> {
+    let .Some(bid) = b.best_bid() else { return .None }
+    let .Some(ask) = b.best_ask() else { return .None }
+    .Some(TopOfBook { bid, ask })
+}
+
+/// Inspect even unsequenced depth. Use fresh_top to require a sequenced snapshot.
+pub fn LiveBook.top_of_book(b: LiveBook) -> Option<TopOfBook> {
+    let .Some(bid) = b.best_bid() else { return .None }
+    let .Some(ask) = b.best_ask() else { return .None }
+    .Some(TopOfBook { bid, ask })
+}
+
+/// Require two sides and an unbroken sequence with a recent depth timestamp.
+/// Both arguments are milliseconds. Supply the current Unix time in now_ms.
+pub fn LiveBook.fresh_top(b: LiveBook, now_ms: u64, max_age_ms: u64) -> Option<TopOfBook> {
+    if !b.fresh(now_ms, max_age_ms) { return .None }
+    b.top_of_book()
+}
+
+/// Exact arithmetic mean, including half ticks. The result can be off grid.
+pub fn TopOfBook.midpoint(t: TopOfBook) -> Price fails { Error } {
+    let places = std.num.max(t.bid.price.amount.scale(), t.ask.price.amount.scale())
+    let bid = decimal_coefficient(t.bid.price.amount, places)?
+    let ask = decimal_coefficient(t.ask.price.amount, places)?
+    // Divide by two by multiplying by five and adding one fractional place.
+    let mean = bid.add(ask).mul(std.bigint.BigInt.from_u64(5))
+    Price { amount: from_coefficient(mean, places + 1)?.magnitude }
+}
+
+/// Ask minus bid. A locked market returns zero and a crossed market is negative.
+pub fn TopOfBook.spread(t: TopOfBook) -> SignedAmount fails { Error } {
+    let places = std.num.max(t.bid.price.amount.scale(), t.ask.price.amount.scale())
+    let bid = decimal_coefficient(t.bid.price.amount, places)?
+    let ask = decimal_coefficient(t.ask.price.amount, places)?
+    from_coefficient(ask.sub(bid), places)?
+}

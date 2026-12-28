@@ -1,0 +1,60 @@
+namespace polymarket
+
+priv fn test_top(bid: str, ask: str) -> TopOfBook fails { Error } {
+    TopOfBook {
+        bid: Level { price: Price.parse(bid)?, size: Decimal.parse("1")? },
+        ask: Level { price: Price.parse(ask)?, size: Decimal.parse("2")? },
+    }
+}
+
+test "top of book requires two sides and retains the actual best levels" {
+    let b = depth_fixture()?
+    let .Some(top) = b.top_of_book() else { fail Error.Schema("two sides") }
+    assert top.bid.size.text() == "2" && top.ask.size.text() == "3"
+    assert top.midpoint()?.text() == "0.095" && top.spread()?.text() == "0.01"
+    b.bids.clear()
+    assert b.top_of_book().is_none()
+    b.bids.push(top.bid.clone())
+    b.asks.clear()
+    assert b.top_of_book().is_none()
+}
+
+test "top of book freshness excludes clock skew, missing depth, gaps and unsequenced data" {
+    let b = local_book()?
+    assert b.top_of_book().is_none() && b.fresh_top(100, 10).is_none()
+    let raw = r#""event_type":"book","asset_id":"1","bids":[{"price":"0.4","size":"40"}],"asks":[{"price":"0.5","size":"10"}]"#
+    assert b.apply(feed_event(raw, 99)?)? == .Unsequenced
+    assert b.top_of_book().is_some() && b.fresh_top(99, 0).is_none()
+    assert b.apply(snapshot()?)? == .Tracking
+    let .Some(top) = b.fresh_top(110, 10) else { fail Error.Schema("fresh") }
+    assert top.bid.price.text() == "0.30" && top.ask.price.text() == "0.7"
+    assert top.midpoint()?.text() == "0.5" && top.spread()?.text() == "0.4"
+    assert b.fresh_top(99, 10).is_none() && b.fresh_top(111, 10).is_none()
+    assert b.apply(delta(8, "0.7", "0", "SELL")?)? == .Tracking
+    assert b.fresh(108, 0) && b.fresh_top(108, 0).is_none()
+    assert b.apply(delta(9, "0.4", "2", "SELL")?)? == .Tracking
+    assert b.fresh_top(109, 0) is .Some(q) && q.ask.price.text() == "0.4"
+    assert b.apply(delta(11, "0.35", "1", "BUY")?)? == .Gap
+    assert b.top_of_book().is_none() && b.fresh_top(111, 10).is_none()
+}
+
+test "top of book midpoint and signed spread are exact through all CLOB tick scales" (seed: u64) {
+    let x = seed % 1000001
+    let y = seed / 1000001 % 1000001
+    let top = test_top(from_small(x, 6)?.text(), from_small(y, 6)?.text())?
+    assert top.midpoint()?.atoms(7)? == 5 * (x + y)
+    let spread = top.spread()?
+    assert spread.negative == (y < x)
+    assert spread.magnitude.atoms(6)? == std.num.max(x, y) - std.num.min(x, y)
+}
+
+test "top of book reports locked and crossed quotes without rounding or clipping" {
+    let locked = test_top("0001.000", "1")?
+    assert locked.midpoint()?.text() == "1" && locked.spread()?.text() == "0"
+    let crossed = test_top("1", "0.00")?
+    assert crossed.midpoint()?.text() == "0.5" && crossed.spread()?.text() == "-1"
+    let zeros = ""
+    for _ in 0..96 { zeros.push("0") }
+    let wide = test_top("0", "0.${zeros}1")?
+    assert wide.midpoint()?.text() == "0.${zeros}05" && wide.spread()?.text() == "0.${zeros}1"
+}
