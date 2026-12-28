@@ -7,7 +7,9 @@ import unittest
 summarize = runpy.run_path(str(Path(__file__).with_name("bench")))["summarize"]
 
 
-delivery_summary = runpy.run_path(str(Path(__file__).with_name("bench-delivery")))["summarize"]
+delivery = runpy.run_path(str(Path(__file__).with_name("bench-delivery")))
+delivery_summary = delivery["summarize"]
+fanout_summary = delivery["summarize_fanout"]
 
 
 def report(ns):
@@ -42,6 +44,25 @@ class Reports(unittest.TestCase):
         for runs in [[], [run, extra], [extra, run]]:
             with self.assertRaises(ValueError):
                 summarize(runs, 3)
+
+    def test_fanout_validates_workloads_and_preserves_delivery_scope(self):
+        rows = [{"readers": n, "broadcast": all_readers, "messages": 1024,
+                 "p50_ns": n if all_readers else 1, "p95_ns": 2 * n, "p99_ns": 3 * n, "max_ns": 4 * n}
+                for n in (1, 16, 128, 512) for all_readers in (True, False) if n != 1 or all_readers]
+        other = deepcopy(rows)
+        other[-1]["p50_ns"] = 3
+        totals = fanout_summary([rows, other])
+        self.assertEqual(totals["all-512"]["p50_ns"], 512)
+        self.assertEqual(totals["last-512"]["p50_ns"], 2)
+        for bad in [[], [rows[1:]], [rows[::-1]], [rows, rows + [rows[-1]]]]:
+            with self.assertRaises(ValueError):
+                fanout_summary(bad)
+        for key, value in [("readers", True), ("messages", 0), ("messages", 1024.0),
+                           ("broadcast", 1), ("max_ns", 2), ("p50_ns", 0), ("p95_ns", 2.0)]:
+            altered = deepcopy(rows)
+            altered[0][key] = value
+            with self.subTest(field=key), self.assertRaises(ValueError):
+                fanout_summary([altered])
 
     def test_delivery_validates_complete_ordered_bursts(self):
         rows = [{"burst": n, "messages": 32768, "elapsed_ns": 10**9, "reuse": True,

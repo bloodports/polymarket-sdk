@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measure public market delivery from decode to a subscriber's live book."""
+"""Measure public market delivery to one live book or dispatch to multiple readers."""
 import argparse
 import json
 import os
@@ -36,6 +36,29 @@ def summarize(runs, reuse):
     return summary
 
 
+def summarize_fanout(runs):
+    """Use the median across runs for each reach and pool size."""
+    expected = [(n, send_all) for n in (1, 16, 128, 512)
+                for send_all in (True, False) if send_all or n > 1]
+    if not runs:
+        raise ValueError("No completed runs")
+    samples = {}
+    for run in runs:
+        if [(r["readers"], r["broadcast"]) for r in run] != expected:
+            raise ValueError("Incomplete or unordered fan-out results")
+        for row in run:
+            if (type(row["readers"]) is not int or type(row["broadcast"]) is not bool
+                    or type(row["messages"]) is not int or row["messages"] != 1024):
+                raise ValueError("Invalid fan-out workload")
+            times = [row[key] for key in FIELDS]
+            if not all(type(t) is int and t > 0 for t in times) or times != sorted(times):
+                raise ValueError("Invalid fan-out percentiles")
+            label = "all" if row["broadcast"] else "last"
+            samples.setdefault(f"{label}-{row['readers']}", []).append(row)
+    return {label: {field: statistics.median(r[field] for r in group) for field in FIELDS}
+            for label, group in samples.items()}
+
+
 def output(*args):
     return subprocess.check_output(args, cwd=ROOT, text=True).strip()
 
@@ -45,7 +68,9 @@ def main():
     parser.add_argument("--runs", type=int, default=5)
     parser.add_argument("--cpus", type=int, nargs=2, metavar=("A", "B"),
                         help="restrict the pool to two logical CPUs on Linux")
-    parser.add_argument("--reuse", action="store_true", help="use one market decoder for the connection")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--fanout", action="store_true", help="measure dispatch into independent reader queues")
+    modes.add_argument("--reuse", action="store_true", help="use one market decoder for the connection")
     parser.add_argument("--save", type=Path)
     args = parser.parse_args()
     if args.runs < 1:
@@ -54,20 +79,25 @@ def main():
                                   or not set(args.cpus).issubset(os.sched_getaffinity(0))):
         parser.error("--cpus requires two different available logical CPUs on Linux")
     (ROOT / "build").mkdir(exist_ok=True)
-    subprocess.run(["blood", "--frozen", "build", "discover.bench.main", "-o", "build/delivery"],
+    program = "discover.fanout.main" if args.fanout else "discover.bench.main"
+    binary = "build/fanout" if args.fanout else "build/delivery"
+    subprocess.run(["blood", "--frozen", "build", program, "-o", binary],
                    cwd=ROOT, check=True)
     if args.cpus:
         os.sched_setaffinity(0, set(args.cpus))
-    command = ["build/delivery"] + (["--reuse"] if args.reuse else [])
+    command = [binary] + (["--reuse"] if args.reuse else [])
+    def collect(rows):
+        return summarize_fanout(rows) if args.fanout else summarize(rows, args.reuse)
+
     runs = []
     for i in range(args.runs + 1):
         result = subprocess.run(command, cwd=ROOT, check=True, stdout=subprocess.PIPE,
                                 text=True, timeout=120, env=dict(os.environ, BLOOD_THREADS="2"))
         run = [json.loads(line) for line in result.stdout.splitlines()]
-        summarize([run], args.reuse)
+        collect([run])
         if i:
             runs.append(run)
-    summary = summarize(runs, args.reuse)
+    summary = collect(runs)
     report = {
         "commit": output("git", "rev-parse", "HEAD"),
         "dirty": bool(output("git", "status", "--porcelain")),
@@ -76,14 +106,23 @@ def main():
         "summary": summary, "runs": runs,
     }
     filename = "delivery-reuse.json" if args.reuse else "delivery.json"
+    if args.fanout:
+        filename = "fanout.json"
     dest = args.save or (ROOT / "build" / filename)
     dest.parent.mkdir(exist_ok=True, parents=True)
     dest.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
-    print("Medians across runs. Times cover whole bursts, including decode, queue and application.")
-    print("   burst     p50 (ns)     p95 (ns)     p99 (ns)     max (ns)     messages/s")
-    for width, stats in summary.items():
-        values = " ".join(f"{stats[k]:12.0f}" for k in FIELDS)
-        print(f"{width:8} {values} {stats['messages_per_second']:14.0f}")
+    if args.fanout:
+        print("Producer only. 'all' sends to every reader. 'last' sends to one matching reader.")
+        print("  readers      p50 (ns)     p95 (ns)     p99 (ns)     max (ns)")
+        for label, stats in summary.items():
+            values = " ".join(f"{stats[k]:12.0f}" for k in FIELDS)
+            print(f"{label:>9} {values}")
+    else:
+        print("Medians across runs. Times cover whole bursts, including decode, queue and application.")
+        print("   burst     p50 (ns)     p95 (ns)     p99 (ns)     max (ns)     messages/s")
+        for width, stats in summary.items():
+            values = " ".join(f"{stats[k]:12.0f}" for k in FIELDS)
+            print(f"{width:8} {values} {stats['messages_per_second']:14.0f}")
     print(f"Saved {len(runs)} runs to {dest}")
 
 

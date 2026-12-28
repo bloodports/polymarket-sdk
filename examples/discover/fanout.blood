@@ -1,0 +1,142 @@
+namespace discover.fanout
+
+// Measure the producer only. The reader drains every expected inbox and
+// verifies its cursor before allowing the next receive. No external socket.
+priv const ASSET: str = "32338220190071351435772801779725302244575775216413325951443816017994629993401"
+priv const OTHER: str = "29511001629851103373879422250363384786224870507366851801711379353345401937803"
+priv const MARKET: str = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+priv fn delta(i: u64) -> str {
+    "{\"event_type\":\"price_change\",\"market\":\"$MARKET\",\"timestamp\":\"${1700000000000 + i}\",\"price_changes\":[{\"epoch\":\"session\",\"seq\":$i,\"asset_id\":\"$ASSET\",\"side\":\"BUY\",\"price\":\"0.1127\",\"size\":\"103.000001\",\"best_bid\":\"0.1127\",\"best_ask\":\"0.1200\"}]}"
+}
+
+priv shareable service Samples {
+    fn interval() -> u64 fails { polymarket.Error }
+    fn drained() fails { polymarket.Error }
+    fn stop()
+}
+
+priv fn free_ack(move gate: std.sync.Channel<u8>) { std.sync.Channel.release<u8>(move gate) }
+priv fn free_times(move times: std.sync.Channel<u64>) { std.sync.Channel.release<u64>(move times) }
+
+priv layer Replay(messages: Vec<str>): Samples, polymarket.SharedConnection needs { std.sys.Clock, std.tasks.Tasks } {
+    let ack: std.sync.Channel<u8> = std.sync.Channel.new<u8>(1)
+    let times: std.sync.Channel<u64> = std.sync.Channel.new<u64>(1)
+    defer free_ack(move ack)
+    defer free_times(move times)
+
+    fn interval() -> u64 fails { polymarket.Error } {
+        let .Ok(n) = std.sync.Channel.recv_timeout<u64>(times, 5000000000) else { fail .Timeout("producer") }
+        n
+    }
+    fn drained() fails { polymarket.Error } {
+        if std.sync.Channel.try_send<u8>(ack, 1).is_err() { fail .Schema("reader acknowledgement") }
+    }
+    fn stop() {
+        std.sync.Channel.close<u8>(ack)
+        std.sync.Channel.close<u64>(times)
+    }
+    fn listen(mut stream: polymarket.SharedFeed) fails { polymarket.Error } {
+        let .Some(initial) = stream.initial()? else { fail .Schema("no subscription") }
+        if !initial.expose().contains(ASSET) { fail .Schema("wrong subscription") }
+        stream.written()
+        let decoder = polymarket.MarketDecoder.new()
+        for i in 0..messages.len() {
+            let start = std.perf.now_ns()
+            let _ = stream.receive_reusing(messages[i], mut decoder)?
+            let elapsed = std.perf.now_ns() - start
+            if std.sync.Channel.try_send<u64>(times, elapsed).is_err() { fail .Schema("producer overrun") }
+            if std.sync.Channel.recv_timeout<u8>(ack, 5000000000).is_err() {
+                if stream.closed() { return }
+                fail .Timeout("waiting for readers")
+            }
+        }
+        scope {
+            while !stream.closed() {
+                std.tasks.sleep(std.time.millis(1)) catch { _ => fail .Cancelled }
+            }
+        }
+    }
+}
+
+priv fn close_readers(move readers: Vec<polymarket.StreamWatch>) {
+    for reader in move readers { reader.close() }
+}
+
+priv fn drain(readers: Vec<polymarket.StreamWatch>, broadcast: bool, warm: u64, count: u64) -> Vec<u64> needs { Samples } fails { polymarket.Error } {
+    let spans = Vec.with_capacity<u64>(count)
+    for i in 0..warm + count {
+        let elapsed = Samples.interval()?
+        if i >= warm { spans.push(elapsed) }
+        for j in 0..readers.len() {
+            let item = readers[j].poll()?
+            if !broadcast && j + 1 < readers.len() {
+                if item.is_some() || readers[j].closed() { fail .Schema("misrouted update") }
+                continue
+            }
+            let .Some(.Event { topic: 0, event: .Market(event) }) = item else { fail .Schema("missing update") }
+            let .Changes(changes) = event.update else { fail .Schema("expected price change") }
+            if changes.len() != 1 || !(changes[0].sequence is .Some(seq) && seq.value == i + 1) {
+                fail .Schema("wrong sequence")
+            }
+        }
+        Samples.drained()?
+    }
+    spans.sort()
+    spans
+}
+
+priv fn measure(n: u64, broadcast: bool, warm: u64, count: u64) -> Vec<u64> needs { std.tasks.Tasks, std.sys.Clock, std.sys.Random } fails { polymarket.Error } {
+    let messages = Vec.with_capacity<str>(warm + count)
+    for i in 1..warm + count + 1 { messages.push(delta(i)) }
+    let pool = polymarket.Client.production()?.stream_pool()?
+    defer pool.close()
+    let readers = Vec.new_linear<polymarket.StreamWatch>()
+    defer close_readers(move readers)
+    for i in 0..n {
+        let id = polymarket.AssetId.parse(if broadcast || i + 1 == n { ASSET } else { OTHER })?
+        let interest = polymarket.Subscription.new([id], false)?
+        readers.push_linear(pool.subscribe([.Market(interest)], 1)?)
+    }
+    if pool.connections() != 1 || pool.active_subscriptions() != n { fail .Schema("socket sharing") }
+    provide { Replay(messages) } {
+        scope {
+            let runner = fork { try pool.run(0, true) }
+            let result = try drain(readers, broadcast, warm, count)
+            pool.cancel()
+            Samples.stop()
+            let stopped = std.tasks.Task.join_ok(move runner)
+            stopped?
+            result?
+        }
+    }
+}
+priv fn pc(rows: Vec<u64>, fraction: u64) -> u64 { rows[(rows.len() * fraction + 99) / 100 - 1] }
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        for n in [1u64, 16u64, 128u64, 512u64] {
+            for all in [true, false] {
+                if n == 1 && !all { continue }
+                let times = measure(n, all, 64, 1024) catch { err => {
+                    std.sys.Stdio.eprintln("$err")
+                    return 1
+                } }
+                std.sys.Stdio.write_out("{\"readers\":$n,\"broadcast\":$all,\"messages\":${times.len()},\"p50_ns\":${pc(times, 50)},\"p95_ns\":${pc(times, 95)},\"p99_ns\":${pc(times, 99)},\"max_ns\":${pc(times, 100)}}\n")?
+            }
+        }
+        0
+    }
+}
+
+@timeout(ms: 15000)
+test "one shared market socket delivers each sequenced frame to exactly the matching readers" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        for n in [1u64, 16u64] {
+            for all in [true, false] {
+                let times = measure(n, all, 8, 16)?
+                assert times.len() == 16 && pc(times, 50) <= pc(times, 95) && pc(times, 95) <= pc(times, 100)
+            }
+        }
+    }
+}
