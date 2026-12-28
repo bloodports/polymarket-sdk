@@ -73,6 +73,34 @@ class LookupTests(unittest.TestCase):
         commands = LOOKUP["context_for"](custom, [], {})["argv"]
         self.assertEqual(set(commands), {"test"})
 
+    def test_python_package_exports_are_distinct_from_method_names(self):
+        items = list(LOOKUP["python_exports"]())
+        self.assertEqual(len(items), 355)
+        self.assertEqual(len({entry["python"] for entry in items}), len(items))
+        find = LOOKUP["select_python_exports"]
+        for term in ("OrderBook", "polymarket.OrderBook", "polymarket.models.OrderBook"):
+            row, = find(items, term, exact=True)
+            self.assertEqual(row["blood"][0]["name"], "polymarket.Book")
+        self.assertEqual(find(items, "OrderBo", exact=True), [])
+        status, = find(items, "RfqStatus", exact=True)
+        result, = find(items, "RfqStatusResult", exact=True)
+        self.assertEqual(status["blood"][0]["name"], "polymarket.RfqState")
+        self.assertEqual(result["blood"][0]["name"], "polymarket.RfqStatus")
+        self.assertEqual(result["blood"][0]["kind"], "struct")
+        combo, = find(items, "ComboStatus", exact=True)
+        self.assertEqual(combo["blood"][0]["name"], "polymarket.ComboAvailability")
+        self.assertTrue(all(entry["blood"] or entry["file"] for entry in items))
+
+    def test_python_helpers_link_in_execution_order(self):
+        items = list(LOOKUP["python_exports"]())
+        row, = LOOKUP["select_python_exports"](items, "to_market_condition_id", exact=True)
+        self.assertEqual([x["name"] for x in row["blood"]], [
+            "polymarket.ConditionId.parse", "polymarket.ConditionId.canonical_market",
+        ])
+        self.assertEqual(row["form"], "method")
+        meta, = LOOKUP["select_python_exports"](items, "__version__", exact=True)
+        self.assertEqual(meta["file"], "sdk/package.blood")
+
     def test_exact_names_precede_partial_matches(self):
         for name in ("fetchOrderBook", "get_order_book", "fetch_book", "polymarket.fetch_book"):
             with self.subTest(name=name):
