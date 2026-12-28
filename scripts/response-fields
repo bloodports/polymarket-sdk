@@ -16,12 +16,14 @@ sys.dont_write_bytecode = True
 import account_fields
 import data_fields
 import perps_fields
+import event_fields
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS = runpy.run_path(str(ROOT / "scripts/fields"))
 SAMPLES = ("Market", "Event", "Tag", "RelatedTag", "Series", "Team", "Sport",
            "Profile", "Clarification", "Results")
 MODELS = TOOLS["declarations"]()
+ALIASES = json.loads(TOOLS["MAP"].read_text())["aliases"]
 
 
 def render(typ, var, queue):
@@ -64,7 +66,7 @@ def render(typ, var, queue):
 def program():
     # Build projections from declared public fields only, independently of
     # the path aliases being checked. No source modifications in the SDK.
-    queue = [*perps_fields.PUBLIC, *perps_fields.PRIVATE, *SAMPLES, *account_fields.TYPES, *data_fields.SAMPLES, *data_fields.EXTRA, 'Comment', 'ComboMarket',
+    queue = [*perps_fields.PUBLIC, *perps_fields.PRIVATE, 'PerpsEventInfo', *SAMPLES, *account_fields.TYPES, *data_fields.SAMPLES, *data_fields.EXTRA, 'Comment', 'ComboMarket',
              'BuilderTrade', 'ComboPosition', 'ComboActivity']
     functions = {}
     while queue:
@@ -78,7 +80,7 @@ def program():
         lines.extend(['    "{${std.text.join(pairs, ",")}}"', "}"])
         functions[name] = "\n".join(lines)
     arms = "\n".join(f"        .{n}(x) => encode_{n}(x)," for n in SAMPLES)
-    return "namespace discover.inspect\n" + "\n".join(functions.values()) + data_fields.program() + account_fields.program() + perps_fields.program() + """
+    return "namespace discover.inspect\n" + "\n".join(functions.values()) + data_fields.program() + account_fields.program() + perps_fields.program() + event_fields.program() + """
 priv fn value(item: discover.gamma.Sample) -> str {
     match item {
 """ + arms + r'''
@@ -122,6 +124,7 @@ pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
         account_samples()?
         perps_samples()?
         session_samples()?
+        event_samples()?
     }
 }
 '''
@@ -354,6 +357,21 @@ def compare_data(samples, paths, suite="data-fields"):
             fields = field.split(".")
             dest = row["blood"].split(".")[1:]
             model = group[0]["value"]
+            typ = row["type"]
+            if suite == "event-fields":
+                payload = event_fields.projection(model["type"], field, TOOLS, ALIASES, MODELS)
+                if payload is None:
+                    if any(not empty(read(g["value"], fields)) for g in group[1:]):
+                        raise SystemExit(f"Unmapped {model['type']} event field {field}")
+                    continue
+                dest, typ = payload
+                if model["type"] == "fill" and field == "payload.hash":
+                    # Python and Blood preserve the trade hash on a receipt. TS omits it.
+                    hashes = read(model, dest)
+                    if not hashes or not all(hashes) or ("py" in languages and
+                            hashes != read(group[languages.index("py")]["value"], fields)):
+                        raise SystemExit("Missing or different fill hash on the event stream")
+                    continue
             if op == "listNotifications" and len(dest) > 3:
                 # The variant is reflected in the discriminator on every entry.
                 dest.pop(2)
@@ -378,6 +396,8 @@ def compare_data(samples, paths, suite="data-fields"):
                 if trade is None and field == "shares":
                     continue
             routes = dict(ts=fields, py=[python_key(f) for f in fields], blood=dest)
+            if suite == "event-fields" and fields[-1] in ("createdTimestamp", "updatedTimestamp"):
+                routes["py"] = ["payload", fields[-1].removesuffix("Timestamp") + "_at"]
             if suite == "session-fields":
                 if field.endswith("7d"):
                     routes["py"] = [TOOLS["snake"](field[:-2]) + "_7d"]
@@ -391,6 +411,8 @@ def compare_data(samples, paths, suite="data-fields"):
                 routes["py"] = ["error_msg"]
             for lang, item in zip(languages, group):
                 raw = read(item["value"], routes[lang])
+                if suite == "event-fields" and lang == "py" and field == "type" and raw == "builder_fill":
+                    raw = "builderFill"
                 if op == "fetchNotifications" and field == "owner":
                     matches = (raw is True) if lang == "blood" else (raw == "sample")
                     if not matches:
@@ -402,8 +424,8 @@ def compare_data(samples, paths, suite="data-fields"):
                     raw = raw.removeprefix("TRADE_STATUS_")
                 if field in ("active.tradeId", "history.tradeId"):
                     raw = nested(raw, str)
-                data = canonical(raw, row["type"], field, lang)
-                data = normalized_data(data, dest[-1], TOOLS["element"](row["type"]), lang)
+                data = canonical(raw, typ, field, lang)
+                data = normalized_data(data, dest[-1], TOOLS["element"](typ), lang)
                 if lang == "blood" and not empty(data):
                     pending.discard((op, field))
                 value = json.dumps(data, sort_keys=True, default=number, separators=(",", ":"))
@@ -476,26 +498,19 @@ def main():
             lang: load_records(subprocess.check_output(cmd, cwd=work, text=True))
             for lang, cmd in commands.items()
         }
-        operations = {row["operation"] for row in json.loads((work / "fixtures/perps_info.json").read_text())}
-        perpetuals = {"blood": [r for r in samples["blood"] if r["operation"] in operations]}
-        samples["blood"] = [r for r in samples["blood"] if r["operation"] not in operations]
-        if args.upstreams:
-            for lang, cmd in {
-                "ts": ["node", ROOT / "scripts/perps_info.mjs", ts, "--fields"],
-                "py": [py / ".venv/bin/python", "-B", ROOT / "scripts/perps_info.py", "--fields"],
-            }.items():
-                perpetuals[lang] = load_records(subprocess.check_output(cmd, cwd=work, text=True))
-        compare_data(perpetuals, paths, "perps-fields")
-        operations = {row["operation"] for row in json.loads((work / "fixtures/session_reads.json").read_text())}
-        session = {"blood": [r for r in samples["blood"] if r["operation"] in operations]}
-        samples["blood"] = [r for r in samples["blood"] if r["operation"] not in operations]
-        if args.upstreams:
-            for lang, cmd in {
-                "ts": ["node", ROOT / "scripts/session_reads.mjs", ts, "--fields"],
-                "py": [py / ".venv/bin/python", "-B", ROOT / "scripts/session_reads.py", "--fields"],
-            }.items():
-                session[lang] = load_records(subprocess.check_output(cmd, cwd=work, text=True))
-        compare_data(session, paths, "session-fields")
+        for fixture, suite in (("perps_info", "perps-fields"), ("session_reads", "session-fields"),
+                               ("session_events", "event-fields")):
+            fixture_rows = json.loads((work / f"fixtures/{fixture}.json").read_text())
+            operations = {row["operation"] for row in fixture_rows}
+            section = {"blood": [r for r in samples["blood"] if r["operation"] in operations]}
+            samples["blood"] = [r for r in samples["blood"] if r["operation"] not in operations]
+            if args.upstreams:
+                for lang, cmd in {
+                    "ts": ["node", ROOT / f"scripts/{fixture}.mjs", ts, "--fields"],
+                    "py": [py / ".venv/bin/python", "-B", ROOT / f"scripts/{fixture}.py", "--fields"],
+                }.items():
+                    section[lang] = load_records(subprocess.check_output(cmd, cwd=work, text=True))
+            compare_data(section, paths, suite)
         if args.upstreams:
             for lang, cmd in {
                 "ts": ["node", ROOT / "scripts/community.mjs", ts, "--fields"],

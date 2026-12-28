@@ -37,6 +37,10 @@ def declarations():
                 ):
                     if named:
                         models[name + "." + tag] = dict(re.findall(r"(\w+):\s*([\w.<>]+)", named))
+                    if "," in payload and not re.search(r"<[^>]*,", payload):
+                        # Tuple variants expose ordered payloads, such as event metadata and update.
+                        models[name + "." + tag] = {str(i): arg.strip() for i, arg in enumerate(payload.split(","))}
+                        payload = ""
                     variants[tag] = payload.strip() or name + "." + tag
             for name, params, result in re.findall(
                 r"pub fn ([\w.]+)(?:<[^>]+>)?\((.*?)\)(?: -> ([\w.<>]+))?(?= (?:needs|fails|requires|\{)|\n)", src

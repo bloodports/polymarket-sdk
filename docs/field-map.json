@@ -265,6 +265,13 @@
     "perps-session/disarmAutoCancel": {
       "request": "@PerpsSession.disarm_auto_cancel"
     },
+    "perps-session/executeCommand": {
+      "request": "@PerpsSession.execute_command"
+    },
+    "perps-session/executeCommandWithEvent": {
+      "request": "@PerpsSession.execute_command_with_event",
+      "result": "PerpsEvent"
+    },
     "perps-session/executeDeleteCommand": {
       "request": "@PerpsSession.execute_delete_with"
     },
@@ -682,6 +689,12 @@
       "twapId": "id"
     },
     "@PerpsSession.disarm_auto_cancel": {
+      "expiresAt": "expires_at_ms"
+    },
+    "@PerpsSession.execute_command": {
+      "expiresAt": "expires_at_ms"
+    },
+    "@PerpsSession.execute_command_with_event": {
       "expiresAt": "expires_at_ms"
     },
     "@PerpsSession.execute_delete_with": {
@@ -1660,6 +1673,16 @@
       "end": "end_ms",
       "start": "start_ms"
     },
+    "PerpsEvent": {
+      "channel": "Update.0.channel",
+      "eventTimestamp": "Update.0.event_ms",
+      "payload": "Update.1",
+      "previousSequence": "SequenceGap.previous",
+      "reason": "@PerpsEvent.resync_reason:result",
+      "sequence": "Update.0.sequence",
+      "timestamp": "Update.0.timestamp_ms",
+      "type": "@PerpsEvent.event_type:result"
+    },
     "PerpsFeeTier": {
       "makerFeeRate": "rates.maker",
       "minVolume30d": "min_volume_30d",
@@ -1752,6 +1775,73 @@
       "randomize": "randomized",
       "startedAt": "start_ms",
       "twapId": "id"
+    },
+    "PerpsUpdate": {
+      "adl": "Fills.adl",
+      "affectedInstruments": "Notification.notice.CrossWarning.affected",
+      "amount": "Deposit.amount",
+      "asset": "Balance.asset",
+      "avgPrice": "Notification.notice.Changed.average",
+      "balance": "Balance.balance",
+      "builder": "Order.builder",
+      "builderFee": "Fills.builder_fee",
+      "chaseId": "Order.chase_id",
+      "clientOrderId": "Order.client_id",
+      "createdTimestamp": "Order.created_ms",
+      "earningId": "BuilderFills.id",
+      "fee": "Fills.fee",
+      "feeAsset": "Fills.fee_asset",
+      "feeRate": "BuilderFills.fee_rate",
+      "feeTier": "Portfolio.fee_tier",
+      "filledQuantity": "Order.filled",
+      "funding": "Funding.funding",
+      "fundingAsset": "Funding.funding_asset",
+      "fundingRate": "Funding.funding_rate",
+      "hash": "Deposit.hash",
+      "id": "Order.id",
+      "inLiquidation": "Portfolio.in_liquidation",
+      "instrumentId": "Order.instrument_id",
+      "leverage": "Notification.notice.Changed.leverage",
+      "liquidation": "Fills.liquidation",
+      "liquidationDetails": "Fills.details",
+      "liquidationPrice": "Notification.notice.IsolatedWarning.liquidation_price",
+      "liquidityRole": "BuilderFills.role",
+      "margin": "Portfolio.margin",
+      "marginType": "Notification.notice.Liquidated.margin",
+      "markPrice": "Notification.notice.CrossWarning.mark",
+      "notional": "BuilderFills.notional",
+      "orderId": "Fills.order_id",
+      "orderType": "Notification.notice.Changed.order_type",
+      "pnl": "Fills.pnl",
+      "positions": "Portfolio.positions",
+      "postOnly": "Order.post_only",
+      "previousEntryPrice": "Fills.previous_entry_price",
+      "previousSize": "Fills.previous_size",
+      "price": "Order.price",
+      "quantity": "Order.quantity",
+      "reason": "Trigger.reason",
+      "reduceOnly": "Order.reduce_only",
+      "restingQuantity": "Order.resting",
+      "sequence": "BuilderFills.sequence",
+      "settlement": "Fills.settlement",
+      "side": "Order.side",
+      "size": "Funding.size",
+      "sizeClosed": "Notification.notice.Liquidated.closed",
+      "status": "Order.status",
+      "taker": "Fills.taker",
+      "timeInForce": "Order.tif",
+      "timestamp": "Portfolio.timestamp_ms",
+      "to": "Withdrawal.destination",
+      "totalFee": "Fills.total_fee",
+      "tpSl": "Order.trigger",
+      "tradeId": "Fills.trade_id",
+      "trader": "BuilderFills.trader",
+      "type": "Notification.notice.Changed.kind",
+      "updatedTimestamp": "Order.updated_ms",
+      "value": "Balance.value",
+      "viaBackstop": "Notification.notice.Liquidated.backstop",
+      "withdrawable": "Portfolio.withdrawable",
+      "withdrawalId": "Withdrawal.id"
     },
     "PerpsWithdrawal": {
       "confirmations": "progress.confirmations",
