@@ -1,0 +1,65 @@
+namespace discover.perps_join
+
+priv layer Quotes(ticks: str, stats: str): polymarket.Http {
+    fn get(api: polymarket.Api, path: str) -> polymarket.Response fails { polymarket.Error } {
+        if api != .Perps { fail .Transport("unexpected service") }
+        let body = match path {
+            "/v1/info/statistics" | "/v1/info/statistics?instrument_id=7" => stats.clone(),
+            "/v1/info/tickers" | "/v1/info/tickers?instrument_id=7" => ticks.clone(),
+            _ => fail .Transport("unexpected query"),
+        }
+        polymarket.Response { status: 200, body }
+    }
+}
+
+priv fn check_amount(value: Option<polymarket.Decimal>, expected: std.json.DocNode) {
+    match value {
+        .Some(d) => assert expected.as_str() == .Some(d.text()),
+        .None => assert expected.is_null(),
+    }
+}
+priv fn verify(result: Result<Vec<polymarket.PerpsTicker>, polymarket.Error>, expected: std.json.DocNode) fails { polymarket.Error } {
+    if expected.is_null() {
+        assert result is .Err(.Schema(_))
+        return
+    }
+    let .Ok(rows) = result else { fail .Schema("unexpected join rejection") }
+    assert expected.is_array() && rows.len() == expected.len()
+    for i in 0..rows.len() {
+        let row = rows[i]
+        let cells = discover.replay.need(expected.at(i))?
+        assert cells.len() == 4
+        assert discover.replay.need(cells.at(0))?.as_str() == .Some("${row.instrument_id}")
+        assert discover.replay.need(cells.at(1))?.as_str() == .Some(row.symbol.clone())
+        check_amount(row.open_price, discover.replay.need(cells.at(2))?)
+        check_amount(row.volume_24h, discover.replay.need(cells.at(3))?)
+    }
+}
+
+test "perps ticker joins preserve duplicates, holes, order and complete response validation" {
+    provide { std.sys.Host } {
+        let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/perps_join.json")?)?
+        let rows = doc.root()
+        let it = rows.elems()
+        assert rows.len() == 13
+        while it.next(rows) is .Some(row) {
+            let ticks = discover.replay.raw(row, "tickers")?
+            let stats = discover.replay.raw(row, "stats")?
+            let expected = discover.replay.need(row.get("expected"))?
+            verify(try polymarket.parse_perps_tickers(ticks, stats), expected)?
+            provide { Quotes(ticks, stats), std.tasks.Tasks.Deterministic } {
+                verify(try polymarket.perps_tickers(), expected)?
+            }
+        }
+    }
+}
+test "perps ticker joins cannot return a different instrument on a filtered request" {
+    let other = r#"{"instrument_id":9,"symbol":"OTHER","index_price":"2","mark_price":"2","last_price":"2","mid_price":"2","open_interest":"2","funding_rate":"-0.01","next_funding":13}"#
+    let wanted = r#"{"instrument_id":7,"symbol":"WANTED","index_price":"2","mark_price":"2","last_price":"2","mid_price":"2","open_interest":"2","funding_rate":"-0.01","next_funding":13}"#
+    provide { Quotes("[$other,$wanted]", "[]"), std.tasks.Tasks.Deterministic } {
+        assert polymarket.perps_ticker(7)?.symbol == "WANTED"
+    }
+    provide { Quotes("[$other]", "[]"), std.tasks.Tasks.Deterministic } {
+        assert (try polymarket.perps_ticker(7)) is .Err(.Schema(_))
+    }
+}

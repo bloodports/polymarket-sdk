@@ -256,6 +256,8 @@ diff -u build/ts-clob_stream.txt build/blood-clob_stream.txt
 
 (cd "$ts" && node_modules/.bin/tsup packages/client/src/actions/perps.ts --format esm --out-dir .compare/perps_info --no-dts)
 (cd "$ts" && node_modules/.bin/tsup packages/client/src/actions/perps/{registration,builders,position-snapshots}.ts --format esm --out-dir .compare/perps_info --no-dts)
+node scripts/perps_join.mjs "$ts"
+"$py/.venv/bin/python" -B scripts/perps_join.py
 node scripts/perps_info.mjs "$ts" > build/ts-perps_info.txt
 "$py/.venv/bin/python" scripts/perps_info.py > build/py-perps_info.txt
 build/replays perps_info > build/blood-perps_info.txt
