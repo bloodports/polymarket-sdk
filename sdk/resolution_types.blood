@@ -1,0 +1,146 @@
+namespace polymarket
+
+/// Settlement module carried by a token reference, including legacy V1.
+@derive(Eq, Show)
+pub enum TokenModule {
+    V1Ctf, Binary, NegRisk, Combo, Directional, Unknown(str),
+}
+pub fn TokenModule.parse(raw: str) -> TokenModule {
+    match raw {
+        "v1_ctf" => .V1Ctf, "binary" => .Binary,
+        "neg_risk" => .NegRisk, "combo" => .Combo,
+        "directional" => .Directional,
+        _ => .Unknown(raw.clone()),
+    }
+}
+pub fn TokenModule.wire(value: TokenModule) -> str {
+    match value {
+        .V1Ctf => "v1_ctf", .Binary => "binary", .NegRisk => "neg_risk",
+        .Combo => "combo", .Directional => "directional",
+        .Unknown(s) => s.clone(),
+    }
+}
+
+/// Oracle status from Data v2. This is separate from Gamma's three-state filter.
+@derive(Eq, Show)
+pub enum ResolutionStatus {
+    Initialized, Posed, Proposed, Challenged, Reproposed, Disputed,
+    Active, Arbitration, Resolved, Unknown(str),
+}
+pub fn ResolutionStatus.parse(raw: str) -> ResolutionStatus {
+    match raw {
+        "initialized" => .Initialized, "posed" => .Posed,
+        "proposed" => .Proposed, "challenged" => .Challenged,
+        "reproposed" => .Reproposed, "disputed" => .Disputed,
+        "active" => .Active, "arbitration" => .Arbitration,
+        "resolved" => .Resolved,
+        _ => .Unknown(raw.clone()),
+    }
+}
+pub fn ResolutionStatus.wire(value: ResolutionStatus) -> str {
+    match value {
+        .Initialized => "initialized", .Posed => "posed", .Proposed => "proposed",
+        .Challenged => "challenged", .Reproposed => "reproposed", .Disputed => "disputed",
+        .Active => "active", .Arbitration => "arbitration", .Resolved => "resolved",
+        .Unknown(s) => s.clone(),
+    }
+}
+
+/// Binary, directional and negative-risk market structure.
+@derive(Eq, Show)
+pub enum ResolutionMarketType {
+    Binary, IncrementalNegRisk, AtomicNegRisk, AtomicDirectional, IncrementalDirectional, Unknown(str),
+}
+pub fn ResolutionMarketType.parse(raw: str) -> ResolutionMarketType {
+    match raw {
+        "BINARY" => .Binary, "INCREMENTAL_NEGRISK" => .IncrementalNegRisk,
+        "ATOMIC_NEGRISK" => .AtomicNegRisk, "ATOMIC_DIRECTIONAL" => .AtomicDirectional,
+        "INCREMENTAL_DIRECTIONAL" => .IncrementalDirectional,
+        _ => .Unknown(raw.clone()),
+    }
+}
+pub fn ResolutionMarketType.wire(value: ResolutionMarketType) -> str {
+    match value {
+        .Binary => "BINARY", .IncrementalNegRisk => "INCREMENTAL_NEGRISK", .AtomicNegRisk => "ATOMIC_NEGRISK",
+        .AtomicDirectional => "ATOMIC_DIRECTIONAL", .IncrementalDirectional => "INCREMENTAL_DIRECTIONAL",
+        .Unknown(s) => s.clone(),
+    }
+}
+
+/// Origin of an oracle report.
+@derive(Eq, Show)
+pub enum ResolutionReporter {
+    UmaOptimisticOracle, Chainlink, Eoa, Unknown(str),
+}
+pub fn ResolutionReporter.parse(raw: str) -> ResolutionReporter {
+    match raw {
+        "UMA_OO" => .UmaOptimisticOracle, "CHAINLINK" => .Chainlink,
+        "EOA" => .Eoa,
+        _ => .Unknown(raw.clone()),
+    }
+}
+pub fn ResolutionReporter.wire(value: ResolutionReporter) -> str {
+    match value {
+        .UmaOptimisticOracle => "UMA_OO", .Chainlink => "CHAINLINK", .Eoa => "EOA",
+        .Unknown(s) => s.clone(),
+    }
+}
+
+/// A reported outcome may be used to derive another resolution.
+@derive(Eq, Show)
+pub enum ResolutionSource {
+    Reported, Derived, Unknown(str),
+}
+pub fn ResolutionSource.parse(raw: str) -> ResolutionSource {
+    match raw {
+        "reported" => .Reported, "derived" => .Derived,
+        _ => .Unknown(raw.clone()),
+    }
+}
+pub fn ResolutionSource.wire(value: ResolutionSource) -> str {
+    match value {
+        .Reported => "reported", .Derived => "derived",
+        .Unknown(s) => s.clone(),
+    }
+}
+
+/// Basis for the venue's settlement estimate.
+@derive(Eq, Show)
+pub enum SettlementTimeBasis {
+    ManagedProposalExpiration, ProposalExpiration, Liveness, DvmRoundEstimate, Unknown(str),
+}
+pub fn SettlementTimeBasis.parse(raw: str) -> SettlementTimeBasis {
+    match raw {
+        "managed_proposal_expiration" => .ManagedProposalExpiration,
+        "proposal_expiration" => .ProposalExpiration, "liveness" => .Liveness,
+        "dvm_round_estimate" => .DvmRoundEstimate,
+        _ => .Unknown(raw.clone()),
+    }
+}
+pub fn SettlementTimeBasis.wire(value: SettlementTimeBasis) -> str {
+    match value {
+        .ManagedProposalExpiration => "managed_proposal_expiration",
+        .ProposalExpiration => "proposal_expiration", .Liveness => "liveness",
+        .DvmRoundEstimate => "dvm_round_estimate",
+        .Unknown(s) => s.clone(),
+    }
+}
+
+pub fn Reference.token_module(item: Reference) -> TokenModule { TokenModule.parse(item.module_name) }
+pub fn Resolution.state(item: Resolution) -> ResolutionStatus { ResolutionStatus.parse(item.status) }
+pub fn Resolution.structure(item: Resolution) -> Option<ResolutionMarketType> {
+    let .Some(s) = item.market_type else { return .None }
+    .Some(ResolutionMarketType.parse(s))
+}
+pub fn Resolution.reported_by(item: Resolution) -> Option<ResolutionReporter> {
+    let .Some(s) = item.reporter else { return .None }
+    .Some(ResolutionReporter.parse(s))
+}
+pub fn Resolution.source(item: Resolution) -> Option<ResolutionSource> {
+    let .Some(s) = item.resolution_source else { return .None }
+    .Some(ResolutionSource.parse(s))
+}
+pub fn Resolution.time_basis(item: Resolution) -> Option<SettlementTimeBasis> {
+    let .Some(s) = item.settlement_time_basis else { return .None }
+    .Some(SettlementTimeBasis.parse(s))
+}

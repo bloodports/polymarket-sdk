@@ -284,3 +284,74 @@ test "perpetual notices distinguish isolated and cross margin and preserve unkno
     assert polymarket.MarginType.parse("portfolio").wire() == "portfolio"
     assert polymarket.NoticeOrderType.parse("next_order").wire() == "next_order"
 }
+
+priv fn data_sample(op: str) -> discover.data.Sample needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let source = discover.replay.parse(std.sys.Fs.read_text("fixtures/data.json")?)?
+    let rows = source.root()
+    let it = rows.elems()
+    while it.next(rows) is .Some(row) {
+        if discover.replay.read(row, "operation")? == op {
+            return discover.data.sample(op, discover.replay.read(row, "target")?, discover.replay.raw(row, "response")?)?
+        }
+    }
+    fail .Schema("missing data sample")
+}
+
+test "resolution labels keep missing reports separate from new oracle states" {
+    provide { std.sys.Host } {
+        assert strings("TokenModule", { raw =>
+            let value = polymarket.TokenModule.parse(raw)
+            if value is .Unknown(_) { return false }
+            value.wire() == raw
+        })? == 5
+        assert strings("ResolutionStatus", { raw =>
+            let value = polymarket.ResolutionStatus.parse(raw)
+            if value is .Unknown(_) { return false }
+            value.wire() == raw
+        })? == 9
+        assert strings("ResolutionMarketType", { raw =>
+            let value = polymarket.ResolutionMarketType.parse(raw)
+            if value is .Unknown(_) { return false }
+            value.wire() == raw
+        })? == 5
+        assert strings("ResolutionReporter", { raw =>
+            let value = polymarket.ResolutionReporter.parse(raw)
+            if value is .Unknown(_) { return false }
+            value.wire() == raw
+        })? == 3
+        assert strings("ResolutionSource", { raw =>
+            let value = polymarket.ResolutionSource.parse(raw)
+            if value is .Unknown(_) { return false }
+            value.wire() == raw
+        })? == 2
+        assert strings("ResolutionSettlementTimeBasis", { raw =>
+            let value = polymarket.SettlementTimeBasis.parse(raw)
+            if value is .Unknown(_) { return false }
+            value.wire() == raw
+        })? == 4
+        let .Reference(token) = data_sample("fetchTokenReferences")? else { fail polymarket.Error.Schema("token") }
+        assert token.token_module() == .Binary
+        token.module_name = "v_next"
+        assert token.token_module().wire() == token.module_name
+        let .Resolution(r) = data_sample("fetchResolutions")? else { fail polymarket.Error.Schema("resolution") }
+        assert r.state() == .Resolved
+        assert r.structure().is_none() && r.reported_by().is_none()
+        assert r.source().is_none() && r.time_basis().is_none()
+        r.status = "pending_next"
+        r.resolution_source = .Some("derived")
+        r.market_type = .Some("ATOMIC_DIRECTIONAL")
+        r.reporter = .Some("CHAINLINK")
+        r.settlement_time_basis = .Some("liveness")
+        assert r.state().wire() == r.status
+        assert r.source() == .Some(.Derived) && r.structure() == .Some(.AtomicDirectional)
+        assert r.reported_by() == .Some(.Chainlink) && r.time_basis() == .Some(.Liveness)
+        r.reporter = .Some("NEW_REPORTER")
+        r.market_type = .Some("NEW_STRUCTURE")
+        r.resolution_source = .Some("next_source")
+        r.settlement_time_basis = .Some("next_basis")
+        assert discover.replay.need(r.reported_by())?.wire() == "NEW_REPORTER"
+        assert discover.replay.need(r.structure())?.wire() == "NEW_STRUCTURE"
+        assert discover.replay.need(r.source())?.wire() == "next_source"
+        assert discover.replay.need(r.time_basis())?.wire() == "next_basis"
+    }
+}
