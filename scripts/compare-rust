@@ -1,0 +1,54 @@
+#!/usr/bin/env python3
+"""Replay public CLOB fixtures with the pinned Rust SDK and the Blood package."""
+import argparse
+import difflib
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tarfile
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+PIN = "2a608dbbc5884be7076e2b33635318ceec2c5975"
+
+
+def compare(expected, actual, name):
+    if actual != expected:
+        delta = difflib.unified_diff(expected.splitlines(True), actual.splitlines(True),
+                                     fromfile="Rust SDK", tofile=name)
+        raise SystemExit("".join(delta) or f"{name} transcript differs")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("checkout", type=Path, help="Local clone of Polymarket/rs-clob-client-v2")
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        # Ignore uncommitted changes. Never inject test files into a contributor's checkout.
+        with tempfile.TemporaryFile() as tar:
+            subprocess.run(["git", "-C", args.checkout, "archive", "--format=tar", PIN],
+                           stdout=tar, check=True)
+            tar.seek(0)
+            with tarfile.open(fileobj=tar) as archive:
+                archive.extractall(root, filter="data")
+        shutil.copyfile(ROOT / "scripts/clob_reference.rs", root / "tests/blood_crosscheck.rs")
+        env = os.environ.copy()
+        env["CARGO_TARGET_DIR"] = str(Path(env.get("CARGO_TARGET_DIR", ROOT / "build/rust")).resolve())
+        env["BLOOD_FIXTURES"] = str(ROOT / "fixtures")
+        env["BLOOD_ORACLE_OUT"] = str(root / "reference.txt")
+        subprocess.run(["cargo", "test", "--offline", "--locked", "--all-features",
+                        "--test", "blood_crosscheck", "-j", "3"], cwd=root, env=env, check=True)
+        reference = (root / "reference.txt").read_text()
+    if not reference:
+        raise SystemExit("Rust produced no results")
+    native = subprocess.check_output(["blood", "--frozen", "run", "discover.rust_clob.main"],
+                                     cwd=ROOT, text=True)
+    compare(reference, native, "Blood SDK")
+    compare(reference, (ROOT / "fixtures/rust_clob.txt").read_text(), "Committed transcript")
+    print(f"Rust {PIN[:12]} and Blood agree on {len(reference.splitlines())} CLOB projections")
+
+
+if __name__ == "__main__":
+    main()

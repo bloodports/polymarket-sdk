@@ -48,6 +48,19 @@ scripts/ci --upstreams ../ts-sdk ../py-sdk
 
 The optional comparison reads local fixtures and runs the reference implementations in their own environments. The package has no runtime dependency on Node, Python or Rust. Run `scripts/parity --require-complete` to check the release criterion. It intentionally fails while any operation lacks verification.
 
+### Optional Rust CLOB cross-check
+
+The Blood tests replay a recorded Rust transcript of HTTP books and all seven public CLOB event types. To regenerate the reference in a temporary directory, install Rust 1.88.0 and Python 3.12 and populate Cargo's cache once. The comparison uses the exact Git object even if the working tree is on a different revision.
+
+```bash
+git clone https://github.com/Polymarket/rs-clob-client-v2.git ../rs-clob-client-v2
+git -C ../rs-clob-client-v2 checkout --detach 2a608dbbc5884be7076e2b33635318ceec2c5975
+(cd ../rs-clob-client-v2 && cargo fetch --locked)
+scripts/compare-rust ../rs-clob-client-v2
+```
+
+The comparison runs offline. It checks ordered levels, decimal strings, all six tick sizes, identifiers, times and selected event fields. It includes a real book, synthetic boundary values and two invalid inputs. It does not compare the entire Rust SDK. Build artifacts go to `build/rust` or `CARGO_TARGET_DIR`.
+
 ## Change a protocol
 
 1. Locate the unified TypeScript action, binding and tests. Cross-check the corresponding Python cases. Resolve disagreements against the official API and record your decision. Preserve applicable attribution in [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES).

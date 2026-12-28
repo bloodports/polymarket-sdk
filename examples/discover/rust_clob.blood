@@ -1,0 +1,97 @@
+namespace discover.rust_clob
+
+priv fn levels(rows: Vec<polymarket.Level>) -> str {
+    let result = "["
+    for row in rows { result.push("${row.price.text()}@${row.size.text()},") }
+    "$result]"
+}
+priv fn opt(value: Option<polymarket.Price>) -> str {
+    if value is .Some(p) { p.text() } else { "-" }
+}
+priv fn amount(value: Option<polymarket.Decimal>) -> str {
+    if value is .Some(d) { d.text() } else { "-" }
+}
+priv fn side_name(side: polymarket.TradeSide) -> str {
+    match side { .Buy => "BUY", .Sell => "SELL", .Unknown(name) => name.clone() }
+}
+priv fn project_book(raw: str) -> str fails { polymarket.Error } {
+    let b = polymarket.parse_book(raw) catch { polymarket.Error.Schema(_) => return "rejected", other => fail other }
+    let ts = discover.replay.need(b.timestamp_ms)?
+    let prefix = "http ${b.market.text()} $ts ${b.asset_id.text()} ${levels(b.bids)} ${levels(b.asks)}"
+    let hash = b.hash ?? "-"
+    "$prefix ${b.min_order_size.text()} ${b.tick_size.text()} ${b.neg_risk} ${opt(b.last_trade)} $hash"
+}
+priv fn project_frame(raw: str) -> str fails { polymarket.Error } {
+    let batch = polymarket.parse_market_batch(raw)?
+    if batch.events.is_empty() && batch.dropped == 1 { return "rejected" }
+    if batch.events.len() != 1 || batch.dropped != 0 { fail .Schema("expected one frame") }
+    let e = batch.events[0]
+    let key = "${discover.replay.need(e.market)?} ${discover.replay.need(e.timestamp_ms)?}"
+    match e.update {
+        .Snapshot { asset_id, bids, asks, info, .. } => {
+            let hash = info.hash ?? "-"
+            "snapshot $key ${asset_id.text()} ${levels(bids)} ${levels(asks)} $hash"
+        },
+        .Changes(changes) => {
+            let out = "changes $key"
+            for c in changes {
+                let hash = c.hash ?? "-"
+                out.push(" ${c.asset_id.text()} ${side_name(c.side)} ${c.price.text()} ${c.size.text()}")
+                out.push(" ${opt(c.best_bid)} ${opt(c.best_ask)} $hash")
+            }
+            out
+        },
+        .Trade { asset_id, side, price, size, fee_bps, .. } => {
+            "trade $key ${asset_id.text()} ${side_name(side)} ${price.text()} ${amount(size)} ${amount(fee_bps)}"
+        },
+        .Tick { asset_id, old, current } => "tick $key ${asset_id.text()} ${opt(old)} ${current.text()}",
+        .Best { asset_id, bid, ask, spread } => "best $key ${asset_id.text()} ${opt(bid)} ${opt(ask)} ${opt(spread)}",
+        .Listed { id, question, details } => {
+            let a = details.announcement.assets
+            let o = details.outcomes
+            let prefix = "listed $key $id ${discover.replay.need(details.slug)?} ${discover.replay.need(question)?}"
+            "$prefix ${a[0].text()} ${o[0]} ${a[1].text()} ${o[1]}"
+        },
+        .Resolved { id, winner, outcome, announcement, .. } => {
+            let a = announcement.assets
+            "resolved $key $id ${a[0].text()} ${a[1].text()} ${discover.replay.need(winner)?} ${discover.replay.need(outcome)?}"
+        },
+        .Unknown { .. } => fail .Schema("unexpected message"),
+    }
+}
+
+pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let book = std.sys.Fs.read_text("fixtures/book.json")?
+    let stream = discover.replay.parse(std.sys.Fs.read_text("fixtures/clob_stream.json")?)?
+    let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/rust_clob.json")?)?
+    let rows = doc.root()
+    let it = rows.elems()
+    let lines = ""
+    while it.next(rows) is .Some(row) {
+        let line = if row.get("source").is_some() {
+            if discover.replay.read(row, "source")? != "book.json" { fail .Schema("unexpected book source") }
+            project_book(book)?
+        } else if row.get("clob_stream_index").is_some() {
+            let i = discover.replay.number(row, "clob_stream_index")?
+            let src = discover.replay.need(stream.root().at(i))?
+            project_frame(discover.replay.raw(src, "frame")?)?
+        } else if row.get("book").is_some() {
+            project_book(discover.replay.raw(row, "book")?)?
+        } else {
+            project_frame(discover.replay.raw(row, "frame")?)?
+        }
+        lines.push("$line\n")
+    }
+    lines
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } { std.sys.Stdio.write_out(cases()?)? }
+}
+test "HTTP order books and seven market event types agree with the recorded Rust SDK transcript" {
+    provide { std.sys.Host } {
+        let expected = std.sys.Fs.read_text("fixtures/rust_clob.txt")?
+        assert !expected.is_empty()
+        assert cases()? == expected
+    }
+}
