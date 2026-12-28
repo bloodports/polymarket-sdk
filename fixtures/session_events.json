@@ -915,5 +915,269 @@
       ]
     },
     "expected": "0xcf621031f1f14f403387e3330b76adc32babda03e0377baf5fab3c8000c61380 ok ack"
+  },
+  {
+    "operation": "executeCommandWithEvent",
+    "key": "perps-session/executeCommandWithEvent",
+    "wire": "{\"type\":\"updateMargin\",\"args\":{\"iid\":7,\"amt\":\"-1.25\"}}",
+    "hash": "0xcf621031f1f14f403387e3330b76adc32babda03e0377baf5fab3c8000c61380",
+    "response": {},
+    "params": {
+      "op": [
+        "updateMargin",
+        [
+          7,
+          "-1.25"
+        ]
+      ],
+      "expiresAt": 1700000030000
+    },
+    "select": "balance",
+    "before": true,
+    "event": {
+      "ch": "balances",
+      "ts": 1700000000000,
+      "ets": 1699999999000,
+      "sq": 8,
+      "data": {
+        "asset": "USDC",
+        "balance": "100.00000000000000001",
+        "value": "98.700"
+      }
+    },
+    "expected": "schema",
+    "failure": "schema"
+  },
+  {
+    "operation": "executeCommandWithEvent",
+    "key": "perps-session/executeCommandWithEvent",
+    "wire": "{\"type\":\"updateMargin\",\"args\":{\"iid\":7,\"amt\":\"-1.25\"}}",
+    "hash": "0xcf621031f1f14f403387e3330b76adc32babda03e0377baf5fab3c8000c61380",
+    "response": {
+      "status": "err",
+      "error": "route_unavailable"
+    },
+    "params": {
+      "op": [
+        "updateMargin",
+        [
+          7,
+          "-1.25"
+        ]
+      ],
+      "expiresAt": 1700000030000
+    },
+    "select": "balance",
+    "before": true,
+    "event": {
+      "ch": "balances",
+      "ts": 1700000000000,
+      "ets": 1699999999000,
+      "sq": 8,
+      "data": {
+        "asset": "USDC",
+        "balance": "100.00000000000000001",
+        "value": "98.700"
+      }
+    },
+    "expected": "rejected",
+    "failure": "rejected"
+  },
+  {
+    "operation": "executeCommandWithEvent",
+    "key": "perps-session/executeCommandWithEvent",
+    "wire": "{\"type\":\"updateMargin\",\"args\":{\"iid\":7,\"amt\":\"-1.25\"}}",
+    "hash": "0xcf621031f1f14f403387e3330b76adc32babda03e0377baf5fab3c8000c61380",
+    "response": {},
+    "params": {
+      "op": [
+        "updateMargin",
+        [
+          7,
+          "-1.25"
+        ]
+      ]
+    },
+    "select": "portfolio",
+    "before": false,
+    "event": {
+      "ch": "portfolio",
+      "ts": 1700000000000,
+      "ets": 1699999999000,
+      "sq": 8,
+      "data": {
+        "positions": [
+          {
+            "instrument_id": 7,
+            "symbol": "BTC",
+            "size": "-3.0",
+            "entry_price": "90",
+            "leverage": 4,
+            "cross": false,
+            "initial_margin": "80",
+            "maintenance_margin": "30",
+            "position_value": "-270",
+            "liquidation_price": "110",
+            "unrealized_pnl": "-0.1234",
+            "return_on_equity": "-0.01",
+            "cumulative_funding": "-5",
+            "adl_index": 3
+          }
+        ],
+        "margin": {
+          "total_account_value": "120",
+          "available_order_margin": "40",
+          "total_initial_margin": "80",
+          "total_maintenance_margin": "30",
+          "total_position_value": "270"
+        },
+        "withdrawable": "35",
+        "in_liquidation": false,
+        "fee_tier": 2,
+        "timestamp": 800
+      }
+    },
+    "expected": "schema",
+    "failure": "schema"
+  },
+  {
+    "operation": "executeCommandWithEvent",
+    "key": "perps-session/executeCommandWithEvent",
+    "wire": "{\"type\":\"updateMargin\",\"args\":{\"iid\":7,\"amt\":\"-1.25\"}}",
+    "hash": "0xcf621031f1f14f403387e3330b76adc32babda03e0377baf5fab3c8000c61380",
+    "response": {
+      "status": "err",
+      "error": "route_unavailable"
+    },
+    "params": {
+      "op": [
+        "updateMargin",
+        [
+          7,
+          "-1.25"
+        ]
+      ]
+    },
+    "select": "portfolio",
+    "before": false,
+    "event": {
+      "ch": "portfolio",
+      "ts": 1700000000000,
+      "ets": 1699999999000,
+      "sq": 8,
+      "data": {
+        "positions": [
+          {
+            "instrument_id": 7,
+            "symbol": "BTC",
+            "size": "-3.0",
+            "entry_price": "90",
+            "leverage": 4,
+            "cross": false,
+            "initial_margin": "80",
+            "maintenance_margin": "30",
+            "position_value": "-270",
+            "liquidation_price": "110",
+            "unrealized_pnl": "-0.1234",
+            "return_on_equity": "-0.01",
+            "cumulative_funding": "-5",
+            "adl_index": 3
+          }
+        ],
+        "margin": {
+          "total_account_value": "120",
+          "available_order_margin": "40",
+          "total_initial_margin": "80",
+          "total_maintenance_margin": "30",
+          "total_position_value": "270"
+        },
+        "withdrawable": "35",
+        "in_liquidation": false,
+        "fee_tier": 2,
+        "timestamp": 800
+      }
+    },
+    "expected": "rejected",
+    "failure": "rejected"
+  },
+  {
+    "operation": "executeCommand",
+    "key": "perps-session/executeCommand",
+    "wire": "{\"type\":\"updateMargin\",\"args\":{\"iid\":7,\"amt\":\"-1.25\"}}",
+    "hash": "0xcf621031f1f14f403387e3330b76adc32babda03e0377baf5fab3c8000c61380",
+    "response": {},
+    "params": {
+      "op": [
+        "updateMargin",
+        [
+          7,
+          "-1.25"
+        ]
+      ],
+      "expiresAt": 1700000030000
+    },
+    "expected": "schema",
+    "failure": "schema"
+  },
+  {
+    "operation": "executeCommand",
+    "key": "perps-session/executeCommand",
+    "wire": "{\"type\":\"updateMargin\",\"args\":{\"iid\":7,\"amt\":\"-1.25\"}}",
+    "hash": "0xcf621031f1f14f403387e3330b76adc32babda03e0377baf5fab3c8000c61380",
+    "response": {
+      "status": "err",
+      "error": "route_unavailable"
+    },
+    "params": {
+      "op": [
+        "updateMargin",
+        [
+          7,
+          "-1.25"
+        ]
+      ],
+      "expiresAt": 1700000030000
+    },
+    "expected": "rejected",
+    "failure": "rejected"
+  },
+  {
+    "operation": "executeCommand",
+    "key": "perps-session/executeCommand",
+    "wire": "{\"type\":\"updateMargin\",\"args\":{\"iid\":7,\"amt\":\"-1.25\"}}",
+    "hash": "0xcf621031f1f14f403387e3330b76adc32babda03e0377baf5fab3c8000c61380",
+    "response": {},
+    "params": {
+      "op": [
+        "updateMargin",
+        [
+          7,
+          "-1.25"
+        ]
+      ]
+    },
+    "expected": "schema",
+    "failure": "schema"
+  },
+  {
+    "operation": "executeCommand",
+    "key": "perps-session/executeCommand",
+    "wire": "{\"type\":\"updateMargin\",\"args\":{\"iid\":7,\"amt\":\"-1.25\"}}",
+    "hash": "0xcf621031f1f14f403387e3330b76adc32babda03e0377baf5fab3c8000c61380",
+    "response": {
+      "status": "err",
+      "error": "route_unavailable"
+    },
+    "params": {
+      "op": [
+        "updateMargin",
+        [
+          7,
+          "-1.25"
+        ]
+      ]
+    },
+    "expected": "rejected",
+    "failure": "rejected"
   }
 ]

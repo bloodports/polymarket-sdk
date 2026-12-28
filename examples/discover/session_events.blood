@@ -42,9 +42,15 @@ pub fn sample(row: std.json.DocNode) -> Option<polymarket.PerpsEvent> fails { po
 
 priv fn run_case(row: std.json.DocNode) -> str fails { polymarket.Error } {
     let digest = discover.replay.read(row, "hash")?
-    let kind = match sample(row)? {
-        .Some(event) => event.event_type(),
-        .None => "ack",
+    let result = try sample(row)
+    let kind = match result {
+        .Err(.Schema(_)) => return "schema",
+        .Err(.PerpsRejected(.Other)) => return "rejected",
+        .Err(e) => fail e,
+        .Ok(v) => match v {
+            .Some(event) => event.event_type(),
+            .None => "ack",
+        },
     }
     "$digest ok $kind"
 }

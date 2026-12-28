@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 
 from polymarket._internal.perps_session import _parse_session_ack
+from polymarket.errors import RequestRejectedError, TransportError, UnexpectedResponseError
 from session_socket import replay
 
 
@@ -29,7 +30,19 @@ async def dispatch(s, conn, row):
 
 async def main():
     for row in json.loads(Path("fixtures/session_events.json").read_text()):
-        event, digest = await replay(row, dispatch)
+        try:
+            event, digest = await replay(row, dispatch)
+        except (RequestRejectedError, TransportError, UnexpectedResponseError) as error:
+            if isinstance(error, RequestRejectedError):
+                failure = "rejected"
+            else:
+                assert isinstance(error, UnexpectedResponseError) or "unexpected response" in str(error)
+                failure = "schema"
+            assert failure == row.get("failure")
+            if "--fields" not in sys.argv:
+                print(row["operation"], failure)
+            continue
+        assert "failure" not in row
         assert digest == row["hash"]
         if "--fields" in sys.argv:
             if event is not None:

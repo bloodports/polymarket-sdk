@@ -7,7 +7,7 @@ import { replay } from "./session_socket.mjs"
 const encode = obj => JSON.stringify(obj, (_, v) => typeof v === "bigint" ? v.toString() : v)
 for (const row of JSON.parse(readFileSync("fixtures/session_events.json"))) {
   const { operation, select, params } = row
-  const { result, hash } = await replay(row, async s => {
+  const run = () => replay(row, async s => {
     const schema = schemas.PerpsCommandAckSchema
     if (!select) {
       const ack = await s.executeCommand(params, schema)
@@ -26,6 +26,14 @@ for (const row of JSON.parse(readFileSync("fixtures/session_events.json"))) {
     }
     assert.fail("matched event was lost to the iterator")
   })
+  if (row.failure) {
+    await assert.rejects(run, e => row.failure === "schema"
+      ? e.name === "TransportError" && e.message === "Perps session unexpected response."
+      : e.name === "RequestRejectedError" && e.status === 200)
+    if (!process.argv.includes("--fields")) console.log(operation, row.failure)
+    continue
+  }
+  const { result, hash } = await run()
   assert.equal(hash, row.hash)
   if (process.argv.includes("--fields")) {
     if (result) console.log(encode({ operation, value: result }))
