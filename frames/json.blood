@@ -1,0 +1,41 @@
+namespace polymarket_frames
+
+// Unknown activity fields can include opaque identifiers and amounts.
+// Retain exact tokens when a number would require rounding or guessing.
+priv fn raw_cell(value: std.json.DocNode, depth: u64) -> Cell fails { Error } {
+    if depth > arrow.MAX_NESTING_DEPTH { fail .Arrow(.DepthLimit) }
+    if value.is_null() { return .Missing }
+    if value.as_str() is .Some(text) { return .Text(text.clone()) }
+    if value.as_bool() is .Some(flag) { return .Flag(flag) }
+    if value.is_number() {
+        let literal = std.bytes.to_str(value.raw_bytes()) catch { _ => fail .InvalidRecord }
+        if value.as_i64() is .Some(i) { return .Integer(i) }
+        if literal.contains(".") && (try polymarket.SignedAmount.parse(literal)) is .Ok(amount) {
+            // Neither the sign nor the decimal point consumes a precision digit.
+            let supplied = amount.magnitude.text()
+            let digits = supplied.len() - (if supplied.starts_with("0.") { 2u64 } else { 1u64 })
+            if digits <= 38 { return .Signed(amount.clone()) }
+        }
+        return .Text(literal)
+    }
+    if value.is_array() {
+        let it = value.elems()
+        let items: Vec<Cell> = []
+        while it.next(value) is .Some(item) { items.push(raw_cell(item, depth + 1)?) }
+        return .List(move items)
+    }
+    let row = Row.new()
+    let fields = value.fields()
+    while fields.next(value) is .Some(kv) {
+        row.add(kv.key_str(), raw_cell(kv.value, depth + 1)?)?
+    }
+    .Struct(move row)
+}
+
+/// Convert a single JSON object into a record, preserving insertion order.
+/// A repeated field name fails even when both values are null.
+pub fn Row.from_json(text: str) -> Row fails { Error } {
+    let doc = std.json.Doc.parse(text) catch { _ => fail .InvalidRecord }
+    let .Struct(row) = raw_cell(doc.root(), 0)? else { fail .InvalidRecord }
+    row.clone()
+}

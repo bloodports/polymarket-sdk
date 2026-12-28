@@ -112,6 +112,8 @@ priv fn project(mode: str) -> arrow.RecordBatch needs { std.sys.Fs } fails { std
     if mode == "promoted" { return promoted_projection()? }
     if mode == "nested" { return nested_projection()? }
     if mode.starts_with("page-") { return paginated(mode)? }
+    if mode == "future" { return polymarket_frames.activities(activity_page(26, 1)?.items)? }
+    if mode == "extended" { return polymarket_frames.activities(activity_page(0, 27)?.items)? }
     if mode == "activities" { return polymarket_frames.activities(activity_page(0, 26)?.items)? }
     if mode == "credits" { return polymarket_frames.activities(activity_page(9, 11)?.items)? }
     if mode == "directions" { return polymarket_frames.activities(activity_page(20, 6)?.items)? }
@@ -284,7 +286,7 @@ test "activity frames preserve first-seen fields, heterogeneous pages and future
         assert project("credits")?.num_rows() == 11
         assert project("directions")?.num_rows() == 6
         assert project("combo")?.num_columns() == 20
-        let unknown = polymarket_frames.activities(activity_page(26, 1)?.items)?
+        let unknown = polymarket_frames.activities(activity_page(26, 1)?.items, .Complete, .Json)?
         let .Some(.Binary(raw)) = unknown.column_by_name("raw_json") else { fail arrow.Error.TypeMismatch }
         assert discover.replay.need(raw.get_str(0)?)?.contains("future")
         assert polymarket_frames.activities([])?.num_columns() == 0
@@ -305,5 +307,19 @@ test "paginated frame exports distinguish item caps, depth limits and complete p
         let all = project("page-all")?
         assert all.num_rows() == 4 && all.schema().metadata.is_empty()
         assert project("limited")?.schema().metadata.len() == 2
+    }
+}
+
+test "activity frames can retain the original unknown JSON record by explicit request" {
+    provide { std.sys.Host } {
+        let page = activity_page(26, 1)?
+        let batch = polymarket_frames.activities(page.items, .Complete, .Json)?
+        let .Unknown { raw_json } = page.items[0].details else { fail arrow.Error.TypeMismatch }
+        let .Binary(column) = batch.column(9) else { fail arrow.Error.TypeMismatch }
+        assert batch.schema().fields[9].name == "raw_json"
+        assert column.get_str(0)? == .Some(raw_json.clone())
+        let nested = polymarket_frames.activities(page.items)?
+        assert nested.schema().fields[9].name == "raw"
+        assert nested.column(9) is .Struct(_)
     }
 }

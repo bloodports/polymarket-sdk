@@ -107,6 +107,9 @@ def cases():
     yield "positions", [missing, position, other]
     raw = json.loads((ROOT / "fixtures/activity.json").read_text())
     activity = [parse_activity(r["body"]) for r in raw[:26]]
+    future = parse_activity(raw[26]["body"])
+    yield "future", future
+    yield "extended", [*activity, future]
     yield "activities", activity
     yield "credits", activity[9:20]
     yield "directions", activity[20:26]

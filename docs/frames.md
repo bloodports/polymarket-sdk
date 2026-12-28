@@ -74,7 +74,9 @@ The `page-skip`, `page-one`, `page-exact`, `page-boundary` and `page-all` exampl
 
 `polymarket_frames.activities(page.items)` maps each variant to its own columns, then aligns by name. A trade has shares and amount. A threshold composition has shares without an amount. A rebate has an amount without shares. A mixed page leaves the inapplicable cells null. The `activities` mode compares 26 records with 25 fields, including combo and ordinary trades, credits, tips, redemptions, directional events and thresholds. `credits`, `directions` and `combo` also test narrower schemas.
 
-Unknown activity kinds carry a `raw_json` string containing the original row. This is a deliberate difference from Python's dynamically inferred nested `raw` struct. A new field may contain numbers or identifiers whose semantics are unknown. The untouched string retains their wire spelling.
+For an unknown activity, `activities(rows)` emits the Python model's nested `raw` struct. To keep the untouched input instead, use `activities(rows, .Complete, .Json)`. This produces the `raw_json` string column and can accommodate incompatible shapes across future variants.
+
+`Row.from_json(text)` uses the same conversion. It expects one object with distinct keys. Nulls, Booleans, strings, arrays and objects retain their shapes. Signed 64-bit integers stay integers. Fixed-point tokens fitting 38 digits use Decimal128. Exponents, larger integers and wider fractional values retain their exact spelling as strings. Python may treat fractional values as floats. A common scale across several decimal cells can still exceed 38 digits, which raises `.DecimalPrecision`.
 
 ## Mixed records
 

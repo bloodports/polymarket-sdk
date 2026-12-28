@@ -1,0 +1,30 @@
+namespace polymarket_frames
+
+test "unknown JSON fields use ordered structs and exact values without floating point" {
+    let a = Row.from_json(r#"{"meta":{"done":true,"ids":["a",null]},"n":-5,"usd":-0.125000,"id":18446744073709551616,"x":1e-14}"#)?
+    let b = Row.from_json(r#"{"meta":null,"n":4,"usd":1.00,"id":"12","x":0.000000000000000000000000000000000000001}"#)?
+    let batch = records([a, b])?
+    let .Struct(meta) = batch.column(0) else { fail arrow.Error.TypeMismatch }
+    assert meta.null_count() == 1 && meta.fields()[0].name == "done"
+    assert meta.column(0).data_type() == .Boolean
+    assert meta.column(1).data_type() is .List { .. }
+    assert batch.column(1).data_type() == .Int64
+    assert batch.column(2).data_type() == arrow.DataType.Decimal128 { precision: 7, scale: 6 }
+    let .Binary(ids) = batch.column(3) else { fail arrow.Error.TypeMismatch }
+    assert ids.get_str(0)? == .Some("18446744073709551616")
+    let .Binary(large) = batch.column(4) else { fail arrow.Error.TypeMismatch }
+    assert large.get_str(0)? == .Some("1e-14")
+    assert large.get_str(1)? == .Some("0.000000000000000000000000000000000000001")
+}
+test "unknown JSON record boundaries reject malformed, repeated and deeply nested inputs" {
+    for s in ["true", "3", "[]", "not-json", "{"] {
+        assert (try Row.from_json(s)) is .Err(.InvalidRecord)
+    }
+    assert (try Row.from_json(r#"{"meta":{"id":1,"id":2}}"#)) is .Err(.DuplicateColumn)
+    let s = "{\"a\":"
+    for _ in 0..arrow.MAX_NESTING_DEPTH { s.push("[") }
+    s.push("null")
+    for _ in 0..arrow.MAX_NESTING_DEPTH { s.push("]") }
+    s.push("}")
+    assert (try Row.from_json(s)) is .Err(.Arrow(.DepthLimit))
+}
