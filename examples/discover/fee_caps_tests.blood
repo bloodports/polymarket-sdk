@@ -1,0 +1,41 @@
+namespace discover.fee_caps
+
+priv fn decimal(row: std.json.DocNode, key: str) -> polymarket.Decimal fails { polymarket.Error } {
+    polymarket.Decimal.parse(discover.replay.read(row, key)?)?
+}
+
+priv fn check(row: std.json.DocNode) fails { polymarket.Error } {
+    let m = polymarket.OrderMetadata {
+        tick: polymarket.Tick.from_price(polymarket.Price.parse(discover.replay.read(row, "tick")?)?)?,
+        neg_risk: false, rate: decimal(row, "rate")?, exponent: decimal(row, "exponent")?,
+    }
+    let price = polymarket.Price.parse(discover.replay.read(row, "price")?)?
+    let amount = decimal(row, "amount")?
+    let cap = decimal(row, "max_spend")?
+    let builder = decimal(row, "builder")?
+    let expected = discover.replay.need(row.get("exact"))?
+    let result = try m.buy_amounts(price, amount, cap, builder)
+    if expected.as_str() is .Some(reason) {
+        if reason == "zero" {
+            assert result is .Err(.Invalid(message)) && message == "order rounds to zero"
+        } else {
+            assert reason == "protection"
+            assert result is .Err(.Invalid(message)) && message == "max price cannot be preserved"
+        }
+    } else {
+        let got = result?
+        assert expected.len() == 2
+        assert discover.replay.need(expected.at(0))?.as_str() == .Some(got.offered.text())
+        assert discover.replay.need(expected.at(1))?.as_str() == .Some(got.requested.text())
+    }
+}
+
+test "capped buy differential fixtures honor exact fee thresholds on all price grids" {
+    provide { std.sys.Host } {
+        let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/fee_caps.json")?)?
+        let rows = doc.root()
+        assert rows.len() == 183
+        let it = rows.elems()
+        while it.next(rows) is .Some(row) { check(row)? }
+    }
+}
