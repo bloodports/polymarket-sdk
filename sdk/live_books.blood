@@ -1,0 +1,93 @@
+namespace polymarket
+
+/// Local books for one market stream. Index by asset so a two-token change
+/// touches only its own levels. Each asset owns an independent cursor.
+pub struct LiveBooks {
+    priv index: Map<str, u64>,
+    priv books: Vec<LiveBook>,
+}
+
+/// Pass one (condition, asset) pair per book. Keep this set aligned with
+/// the exact subscription whose loss and disconnect signals it receives.
+pub fn LiveBooks.new(pairs: Vec<(ConditionId, AssetId)>) -> LiveBooks fails { Error } {
+    if pairs.is_empty() { fail .Invalid("empty book set") }
+    let index = Map.with_capacity<str, u64>(pairs.len())
+    let books = Vec.with_capacity<LiveBook>(pairs.len())
+    for pair in pairs {
+        let (market, id) = pair
+        if index.get_view(id.value).is_some() { fail .Invalid("duplicate book asset") }
+        index.insert(id.text(), books.len())
+        books.push(LiveBook.new(market, id))
+    }
+    LiveBooks { index, books }
+}
+pub fn LiveBooks.len(group: LiveBooks) -> u64 { group.books.len() }
+pub fn LiveBooks.subscription(group: LiveBooks, custom: bool = true) -> Subscription {
+    let ids = Vec.with_capacity<str>(group.len())
+    for book in group.books { ids.push(book.id.text()) }
+    Subscription { ids, custom }
+}
+
+/// The view borrows the set until its last use. Take an owned quote with
+/// fresh_top before processing the next message.
+pub fn LiveBooks.get_view(group: LiveBooks, id: AssetId) -> Option<view LiveBook> from { group } {
+    let .Some(i) = group.index.get_cloned(id.value) else { return .None }
+    .Some(group.books[i])
+}
+
+priv fn interrupt_books(mut group: LiveBooks, state: BookState) {
+    for i in 0..group.len() {
+        if group.books[i].state != .Resolved { invalidate(mut group.books[i], state) }
+    }
+}
+
+/// Reset every book, including previously resolved assets. On a routine
+/// disconnect use disconnected() instead to keep resolutions terminal.
+pub fn LiveBooks.reset(mut group: LiveBooks) {
+    for i in 0..group.len() { group.books[i].reset() }
+}
+pub fn LiveBooks.disconnected(mut group: LiveBooks) { interrupt_books(mut group, .Missing) }
+
+/// Route one decoded event. A skipped sequence affects only its asset.
+/// On a malformed update, no partial set of changes remains usable.
+pub fn LiveBooks.apply(mut group: LiveBooks, event: MarketEvent) fails { Error } {
+    errdefer interrupt_books(mut group, .Gap)
+    match event.update {
+        .Changes(changes) => {
+            for change in changes {
+                let .Some(i) = group.index.get_cloned(change.asset_id.value) else { continue }
+                if same_market(group.books[i], event.market) {
+                    apply_change(mut group.books[i], change, event.timestamp_ms)?
+                }
+            }
+        },
+        .Snapshot { asset_id, .. } | .Tick { asset_id, .. } | .Trade { asset_id, .. } => {
+            if group.index.get_cloned(asset_id.value) is .Some(i) {
+                let _ = group.books[i].apply(event)?
+            }
+        },
+        .Resolved { .. } => {
+            for i in 0..group.len() { let _ = group.books[i].apply(event)? }
+        },
+        .Best { .. } | .Listed { .. } | .Unknown { .. } => (),
+    }
+}
+
+/// Loss without an asset invalidates the entire stream at its wire position.
+pub fn LiveBooks.apply_batch(mut group: LiveBooks, batch: MarketBatch) fails { Error } {
+    if batch.loss_before(0) > 0 { interrupt_books(mut group, .Gap) }
+    for i in 0..batch.events.len() {
+        group.apply(batch.events[i])?
+        if batch.loss_before(i + 1) > 0 { interrupt_books(mut group, .Gap) }
+    }
+}
+
+/// Read the watch once. Its disconnect and loss signals cover every asset.
+pub fn LiveBooks.apply_message(mut group: LiveBooks, message: StreamMessage) fails { Error } {
+    match message {
+        .Event { event: .Market(event), .. } => group.apply(event)?,
+        .Disconnected { channel: .Market, .. } => group.disconnected(),
+        .Dropped { channel: .Market, count } if count > 0 => interrupt_books(mut group, .Gap),
+        _ => (),
+    }
+}

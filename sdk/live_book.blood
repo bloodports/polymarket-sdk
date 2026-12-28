@@ -144,10 +144,14 @@ pub fn LiveBook.materialize(b: LiveBook) -> Option<Book> fails { Error } {
     })
 }
 
+priv fn same_market(book: LiveBook, market: Option<str>) -> bool {
+    market is .Some(id) && id == book.market.value
+}
+
 /// Apply absolute sizes. Gaps invalidate the entire book until a new snapshot.
 /// A repeat or old delta is a no-op, including its timestamp.
 pub fn LiveBook.apply(mut b: LiveBook, event: MarketEvent) -> BookState fails { Error } {
-    if event.market != .Some(b.market.text()) || b.state == .Resolved { return b.state }
+    if !same_market(b, event.market) || b.state == .Resolved { return b.state }
     errdefer invalidate(mut b, .Gap)
     match event.update {
         .Snapshot { asset_id, bids, asks, sequence, info } if asset_id == b.id => {

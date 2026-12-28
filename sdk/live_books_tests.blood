@@ -1,0 +1,68 @@
+namespace polymarket
+
+priv fn book_pairs() -> Vec<(ConditionId, AssetId)> fails { Error } {
+    let market = local_book()?.market()
+    let other = ConditionId.parse("0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")?
+    [(market.clone(), AssetId.parse("1")?), (market, AssetId.parse("2")?), (other, AssetId.parse("3")?)]
+}
+priv fn second_snapshot() -> MarketEvent fails { Error } {
+    feed_event(r#""event_type":"book","asset_id":"2","epoch":"a","seq":7,"bids":[{"price":"0.3","size":"50"}],"asks":[{"price":"0.70","size":"80"}]"#, 100)?
+}
+
+test "indexed books reject duplicate IDs and project one subscription in registration order" {
+    assert (try LiveBooks.new([])) is .Err(.Invalid(_))
+    let entries = book_pairs()?
+    let group = LiveBooks.new(entries)?
+    assert group.len() == 3 && group.get_view(AssetId.parse("4")?).is_none()
+    assert group.subscription(false).initial() == r#"{"assets_ids":["1","2","3"],"custom_feature_enabled":false,"type":"market"}"#
+    let (other, _) = entries[2]
+    entries.push((other.clone(), AssetId.parse("1")?))
+    assert (try LiveBooks.new(entries)) is .Err(.Invalid(_))
+}
+
+test "indexed books apply complementary levels at the same sequence and isolate asset gaps" {
+    let group = LiveBooks.new(book_pairs()?)?
+    let a = AssetId.parse("1")?
+    let b = AssetId.parse("2")?
+    group.apply(snapshot()?)?
+    group.apply_message(.Event { topic: 0, event: .Market(second_snapshot()?) })?
+    let both = feed_event(r#""event_type":"price_change","price_changes":[{"asset_id":"1","epoch":"a","seq":8,"price":"0.4","size":"7","side":"BUY"},{"asset_id":"2","epoch":"a","seq":8,"price":"0.6","size":"7","side":"SELL"},{"asset_id":"4","price":"0.5","size":"1","side":"BUY"}]"#, 101)?
+    group.apply(both)?
+    assert group.get_view(a) is .Some(x) && x.fresh_top(101, 0) is .Some(left) && left.bid.price.text() == "0.4"
+    assert group.get_view(b) is .Some(y) && y.fresh_top(101, 0) is .Some(right) && right.ask.price.text() == "0.6"
+    group.apply(delta(10, "0.4", "0", "BUY")?)?
+    assert group.get_view(a) is .Some(x) && x.state() == .Gap
+    assert group.get_view(b) is .Some(y) && y.state() == .Tracking
+    group.apply_message(.Dropped { channel: .Realtime, count: 2 })?
+    assert group.get_view(b) is .Some(y) && y.fresh(102, 1)
+    group.apply_message(.Dropped { channel: .Market, count: 1 })?
+    assert group.get_view(b) is .Some(y) && y.state() == .Gap
+    group.apply_message(.Disconnected { channel: .Market, attempt: 0 })?
+    assert group.get_view(a) is .Some(x) && x.state() == .Missing
+    assert group.get_view(b) is .Some(y) && y.state() == .Missing
+}
+
+test "indexed books honor loss order and preserve resolutions through unrelated events" {
+    let group = LiveBooks.new(book_pairs()?)?
+    let a = AssetId.parse("1")?
+    let b = AssetId.parse("2")?
+    let c = AssetId.parse("3")?
+    let batch = MarketBatch {
+        events: [snapshot()?, second_snapshot()?], dropped: 1, loss_positions: [0, 1],
+    }
+    group.apply_batch(batch)?
+    assert group.get_view(a) is .Some(x) && x.state() == .Gap
+    assert group.get_view(b) is .Some(y) && y.state() == .Tracking
+    group.apply(feed_event(r#""event_type":"best_bid_ask","asset_id":"2","best_bid":"0.98""#, 109)?)?
+    group.apply(feed_event(r#""event_type":"book","asset_id":"4","bids":[],"asks":[]"#, 110)?)?
+    group.apply(feed_event(r#""event_type":"last_trade_price","asset_id":"2","price":"0.5","side":"BUY""#, 111)?)?
+    assert group.get_view(b) is .Some(y) && y.info() is .Some(meta) && meta.last_trade is .Some(p) && p.text() == "0.5"
+    assert group.get_view(b) is .Some(y) && y.timestamp_ms() == .Some(100)
+    group.apply(feed_event(r#""event_type":"market_resolved","id":"9""#, 112)?)?
+    group.disconnected()
+    assert group.get_view(a) is .Some(x) && x.state() == .Resolved
+    assert group.get_view(b) is .Some(y) && y.state() == .Resolved
+    assert group.get_view(c) is .Some(z) && z.state() == .Missing
+    group.reset()
+    assert group.get_view(b) is .Some(y) && y.state() == .Missing
+}
