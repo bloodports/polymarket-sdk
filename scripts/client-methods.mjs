@@ -97,6 +97,7 @@ for (const path of ["clients.ts", "websockets/perps/session.ts", "websockets/rfq
   }
 }
 console.log(JSON.stringify(process.argv[3] === "--exports" ? await packageExports() :
+  process.argv[3] === "--types" ? packageTypes() :
   process.argv[3] === "--paginators" ? [...paginators].sort() : inspect ? contracts : actions))
 
 // esbuild removes type-only star re-exports. The compiler checker alone
@@ -147,5 +148,31 @@ async function packageExports() {
     return checker.getTypeOfSymbolAtLocation(p, node).getCallSignatures().length > 0
   }).map(p => p.name).sort()
   results.predictions = { functions, experimental: functions }
+  return results
+}
+
+// Include the type facet of enums and classes. Both can also be values.
+// Resolve aliases before determining whether a declaration is @internal.
+function packageTypes() {
+  const manifest = createRequire(resolve(pkg, "package.json"))("./package.json")
+  const results = {}
+  for (const [name, entry] of Object.entries(manifest.exports)) {
+    const source = resolve(pkg, entry.types.replace("./dist/", "./src/").replace(".d.ts", ".ts"))
+    const file = program.getSourceFile(source)
+    const groups = {}
+    for (const exported of checker.getExportsOfModule(checker.getSymbolAtLocation(file))) {
+      const symbol = exported.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(exported) : exported
+      if (!(symbol.flags & ts.SymbolFlags.Type)) continue
+      const tags = symbol.getJsDocTags(checker).map(t => t.name)
+      if (tags.includes("internal")) continue
+      const group = symbol.flags & ts.SymbolFlags.Enum ? "enum" : symbol.flags & ts.SymbolFlags.Class ? "class" :
+        symbol.flags & ts.SymbolFlags.Interface ? "interface" : symbol.flags & ts.SymbolFlags.TypeAlias ? "type" : "other"
+      const members = groups[group] ??= []
+      members.push(exported.name)
+      for (const tag of ["experimental", "deprecated"]) if (tags.includes(tag)) (groups[tag] ??= []).push(exported.name)
+    }
+    for (const names of Object.values(groups)) names.sort()
+    results[name] = groups
+  }
   return results
 }
