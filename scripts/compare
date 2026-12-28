@@ -10,6 +10,10 @@ git -C "$ts" diff --quiet HEAD -- packages/{client,bindings,types}/src
 git -C "$py" diff --quiet HEAD -- src/polymarket
 mkdir -p build
 rm -f build/comparisons.json
+(cd "$ts" && node_modules/.bin/tsup packages/client/src/{index,node,actions/index}.ts --format esm --out-dir .compare/standalone --no-dts)
+node scripts/root_helpers.mjs "$ts" > build/ts-root_helpers.txt
+blood --frozen run discover.root_helpers.main > build/blood-root_helpers.txt
+for lang in ts blood; do diff -u fixtures/root_helpers.txt "build/$lang-root_helpers.txt"; done
 (cd "$ts" && node_modules/.bin/tsup packages/client/src/actions/orders/estimate.ts --format esm --out-dir .compare --no-dts)
 node --input-type=module - "$ts" > build/ts.txt <<'JS'
 import {readFileSync} from "node:fs"
@@ -537,7 +541,6 @@ node scripts/session_orders.mjs "$ts" > build/ts-session_orders.txt
 blood --frozen run discover.session_orders.main > build/blood-session_orders.txt
 diff -u fixtures/session_orders-ts.txt build/ts-session_orders.txt
 diff -u fixtures/session_orders-py.txt build/py-session_orders.txt
-(cd "$ts" && node_modules/.bin/tsup packages/client/src/{index,actions/index}.ts --format esm --out-dir .compare/standalone --no-dts)
 node scripts/metadata.mjs "$ts" > build/ts-metadata.txt
 "$py/.venv/bin/python" -B scripts/metadata.py > build/py-metadata.txt
 blood --frozen run discover.metadata.main > build/blood-metadata.txt

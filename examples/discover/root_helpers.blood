@@ -1,0 +1,106 @@
+namespace discover.root_helpers
+
+// All signing material is synthetic. Only fixed public test vectors are printed.
+priv fn test_keys() -> polymarket.Credentials {
+    polymarket.Credentials {
+        key: std.Redacted.new("fake"), passphrase: std.Redacted.new("test"), secret: std.Redacted.new("YnVpbGRlcg=="),
+    }
+}
+priv fn signature(row: std.json.DocNode, op: str) -> str needs { polymarket.BuilderSigner, polymarket.GatewayInfo } fails { polymarket.Error } {
+    let keys = test_keys()
+    let method: polymarket.Method = match discover.replay.read(row, "method")? {
+        "GET" => .Get, "POST" => .Post, "DELETE" => .Delete, "PATCH" => .Patch,
+        _ => fail .Schema("method"),
+    }
+    let path = discover.replay.read(row, "path")?
+    let body = discover.replay.read(row, "body")?
+    if op == "buildHmacSignature" {
+        let data = polymarket.signing_input(1700000000, method, path, body)?
+        return keys.hmac(data)?.into_inner()
+    }
+    let proof = polymarket.BuilderSigner.sign(method, path, std.Redacted.new(body))?
+    if polymarket.GatewayInfo.kind() != .Builder || proof.timestamp_s != 1700000000 ||
+       !proof.key.eq_str("fake") || !proof.passphrase.eq_str("test") { fail .Signing }
+    proof.signature.clone().into_inner()
+}
+
+priv fn encode(row: std.json.DocNode, op: str) -> polymarket.Call needs { polymarket.EthereumHash } fails { polymarket.Error } {
+    let target = polymarket.Address.parse("0x0101010101010101010101010101010101010101")?
+    let token = polymarket.Address.parse("0xabababababababababababababababababababab")?
+    let owner = polymarket.Address.parse("0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd")?
+    let market = polymarket.ConditionId.parse("0xdddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd")?
+    let c = polymarket.Contracts.polygon()?
+    c.protocol_v2_router = target.clone()
+    c.collateral_token = token.clone()
+    c.combinatorial_module = target.clone()
+    c.perps_deposit_contract = target.clone()
+    let prefix = "0x010000000000000000000000000000000000000000000000000000000000"
+    let risk_id = "0x02111111111111111111111111111111110003000000000000000000ff"
+    let padded = row.get("padded").is_some()
+    let condition = polymarket.ConditionId.parse(if padded { "${prefix}0100" } else { "${prefix}01" })?
+    let event = polymarket.NegativeRiskEvent.parse(if padded { "${risk_id}000000" } else { risk_id.clone() })?
+    let n = polymarket.Units.parse(if row.get("amount").is_some() { discover.replay.read(row, "amount")? } else { "0" })?
+    match op {
+        "erc20ApprovalCall" => polymarket.Call.approve(target, token, n),
+        "erc20TransferCall" => polymarket.Call.transfer(target, token, n),
+        "erc1155ApprovalForAllCall" => {
+            let approved = discover.replay.need(discover.replay.need(row.get("approved"))?.as_bool())?
+            polymarket.Call.approve_all(target, token, approved)
+        },
+        "ctfSplitPositionCall" => polymarket.Call.ctf(target, token, market, .Split(n))?,
+        "ctfMergePositionsCall" => polymarket.Call.ctf(target, token, market, .Merge(n))?,
+        "ctfRedeemPositionsCall" => polymarket.Call.ctf(target, token, market, .Redeem)?,
+        "combinatorialPrepareConditionCall" => {
+            let legs: Vec<polymarket.AssetId> = [polymarket.AssetId.parse("${prefix}0100")?, polymarket.AssetId.parse("${prefix}0200")?]
+            if row.get("third").is_some() { legs.push(polymarket.AssetId.parse("${prefix}0300")?) }
+            polymarket.Call.combo(c, polymarket.ComboLegs.new(legs)?)
+        },
+        "routerSplitCall" => polymarket.Call.router(c, condition, .Split, n)?,
+        "routerMergeCall" => polymarket.Call.router(c, condition, .Merge, n)?,
+        "routerRedeemCall" => {
+            let outcome: polymarket.BinaryOutcome = if discover.replay.number(row, "outcome")? == 1 { .No } else { .Yes }
+            polymarket.Call.router(c, condition, .Redeem(outcome), n)?
+        },
+        "routerConvertCall" => polymarket.Call.convert(c, event, discover.replay.number(row, "index")?, n)?,
+        "routerHorizontalSplitCall" => polymarket.Call.horizontal(c, event, .Split, n)?,
+        "routerHorizontalMergeCall" => polymarket.Call.horizontal(c, event, .Merge, n)?,
+        "perpsDepositCall" => polymarket.Call.perps_deposit(c, owner, n)?,
+        _ => fail .Schema("unexpected operation"),
+    }
+}
+priv fn run(row: std.json.DocNode, op: str) -> str needs { polymarket.BuilderSigner, polymarket.GatewayInfo } fails { polymarket.Error } {
+    if op == "buildHmacSignature" || op == "builderApiKey" { return signature(row, op)? }
+    provide { polymarket.BloodKeccak } {
+        let call = encode(row, op) catch { polymarket.Error.Invalid(_) => return "invalid", e => fail e }
+        "${call.to.text()} ${call.data}"
+    }
+}
+pub fn cases() -> str needs { std.sys.Fs, polymarket.BuilderSigner, polymarket.GatewayInfo } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/root_helpers.json")?)?
+    let rows = doc.root()
+    let it = rows.elems()
+    let out = ""
+    while it.next(rows) is .Some(row) {
+        let op = discover.replay.read(row, "operation")?
+        out.push("$op ${run(row, op)?}\n")
+    }
+    out
+}
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } {
+        provide { std.sys.Clock.Test, polymarket.LocalBuilder(test_keys()), polymarket.BuilderGateway } {
+            std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+            std.sys.Stdio.write_out(cases()?)?
+        }
+    }
+}
+test "package helper encoders and synthetic signatures agree with the unified public exports" {
+    provide { std.sys.Host } {
+        let expected = std.sys.Fs.read_text("fixtures/root_helpers.txt")?
+        assert !expected.is_empty()
+        provide { std.sys.Clock.Test, polymarket.LocalBuilder(test_keys()), polymarket.BuilderGateway } {
+            std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+            assert cases()? == expected
+        }
+    }
+}
