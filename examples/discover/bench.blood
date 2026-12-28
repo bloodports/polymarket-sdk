@@ -358,3 +358,114 @@ test "perps ticker benchmark data matches every reversed statistic by ID" {
         }
     }
 }
+
+// Timer includes session setup, parsing, queued delivery and teardown. No
+// network, signing or orders. Reuse the prebuilt input across iterations.
+priv layer Socket(channel: polymarket.Channel, frames: Vec<str>): polymarket.SessionSocket, polymarket.PerpsReads {
+    let cursor: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn get(target: str, auth: polymarket.PerpsCredentials) -> polymarket.Response fails { polymarket.Error } {
+        fail .Transport("unexpected private GET")
+    }
+    fn open(requested: polymarket.Channel) -> u64 fails { polymarket.Error } {
+        if channel != requested { fail .Transport("unexpected channel") }
+        cursor.store(0, .Relaxed)
+        1
+    }
+    fn close(id: u64) {}
+    fn send(id: u64, payload: std.Redacted<str>) fails { polymarket.Error } {
+        if payload.expose().is_empty() { fail .Schema("empty frame") }
+    }
+    fn receive(id: u64, timeout_ms: u64) -> Option<str> fails { polymarket.Error } {
+        let i = cursor.fetch_add(1, .Relaxed)
+        if i >= frames.len() { fail .Transport("benchmark exhausted") }
+        .Some(frames[i].clone())
+    }
+}
+priv fn balances(count: u64) -> Vec<str> {
+    let batch = "["
+    for i in 0..count {
+        batch.push("{\"ch\":\"balances\",\"sq\":${i + 1},\"ets\":0,\"ts\":7,\"data\":{\"asset\":\"USDC\",\"balance\":\"100.00000000000000001\",\"value\":\"98.700\"}},")
+    }
+    batch.push(r#"{"id":2,"data":[{"status":"ok"}]}]"#)
+    [r#"{"id":1,"data":{"status":"ok"}}"#, batch]
+}
+priv fn updates(count: u64) -> Vec<str> {
+    let frames: Vec<str> = []
+    for i in 0..count { frames.push("{\"type\":\"RFQ_EXECUTION_UPDATE\",\"rfq_id\":\"r$i\",\"status\":\"MINED\"}") }
+    frames.push(r#"{"type":"auth","success":true}"#)
+    frames
+}
+
+priv fn drain_balances(credentials: polymarket.PerpsCredentials, count: u64) -> u64 needs { polymarket.SessionSocket, polymarket.PerpsReads, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { polymarket.Error } {
+    let s = polymarket.connect_perps(137, credentials, capacity: count)?
+    defer s.close()
+    let sum: u64 = 0
+    for _ in 0..count {
+        let .Some(.Update(info, .Balance(_))) = s.next(0)? else { fail .Schema("balance replay") }
+        sum = sum.wrapping_add(info.sequence)
+    }
+    sum
+}
+
+priv fn drain_updates(wallet: polymarket.Wallet, credentials: polymarket.Credentials, count: u64) -> u64 needs { polymarket.SessionSocket, std.sys.Clock } fails { polymarket.Error } {
+    let s = polymarket.open_rfq_session(wallet, credentials, count)?
+    defer s.close()
+    let sum: u64 = 0
+    for _ in 0..count {
+        let .Some(.Execution(update)) = s.next(0)? else { fail .Schema("execution replay") }
+        sum = sum.wrapping_add(update.id.len())
+    }
+    sum
+}
+
+test "private queue benchmarks drain every scripted event before close" {
+    for count in [1u64, 64u64, 1024u64] {
+        let expected: u64 = 0
+        for i in 0..count { expected += "r$i".len() }
+        provide { std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.Tasks.Deterministic } {
+            provide { Socket(.Quoter, updates(count)) } {
+                let w = discover.clob_replay.wallet()?
+                let c = discover.clob_replay.credentials()
+                for _ in 0..2 { assert drain_updates(w, c, count)? == expected }
+            }
+            provide { Socket(.Perps, balances(count)) } {
+                let c = discover.perps_replay.credentials()?
+                for _ in 0..2 { assert drain_balances(c, count)? == count * (count + 1) / 2 }
+            }
+        }
+    }
+}
+
+priv fn private_balances(mut b: std.perf.Bencher, n: u64) -> u64 {
+    let frames = balances(n)
+    let c = discover.perps_replay.credentials() catch { e => return failed(e) }
+    let sum: u64 = 0
+    provide { Socket(.Perps, frames), std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.Tasks.Deterministic } {
+        while b.step() {
+            let got = drain_balances(c, n) catch { e => return failed(e) }
+            sum = sum.wrapping_add(got)
+        }
+    }
+    sum
+}
+
+priv fn private_updates(mut b: std.perf.Bencher, n: u64) -> u64 {
+    let frames = updates(n)
+    let w = discover.clob_replay.wallet() catch { e => return failed(e) }
+    let c = discover.clob_replay.credentials()
+    let sum: u64 = 0
+    provide { Socket(.Quoter, frames), std.sys.Clock.Test } {
+        while b.step() {
+            let got = drain_updates(w, c, n) catch { e => return failed(e) }
+            sum = sum.wrapping_add(got)
+        }
+    }
+    sum
+}
+
+pub fn bench_private_perps_1(mut b: std.perf.Bencher) -> u64 { private_balances(mut b, 1) }
+pub fn bench_private_perps_64(mut b: std.perf.Bencher) -> u64 { private_balances(mut b, 64) }
+pub fn bench_private_perps_1024(mut b: std.perf.Bencher) -> u64 { private_balances(mut b, 1024) }
+pub fn bench_private_rfq_1(mut b: std.perf.Bencher) -> u64 { private_updates(mut b, 1) }
+pub fn bench_private_rfq_64(mut b: std.perf.Bencher) -> u64 { private_updates(mut b, 64) }
+pub fn bench_private_rfq_1024(mut b: std.perf.Bencher) -> u64 { private_updates(mut b, 1024) }
