@@ -59,3 +59,29 @@ test "insert and erase arbitrary prices preserve best bid" (seed: u64) {
     let _ = b.apply(delta(9, "0.${digit}10", "0.0", "BUY")?)?
     if b.best_bid() is .Some(row) { assert row.price.atoms(2)? == 30 } else { assert false }
 }
+
+test "the local book consumes pool messages and exposes both sides in best first rank order" {
+    let b = local_book()?
+    assert b.asset_id().text() == "1" && snapshot()?.market == .Some(b.market().text())
+    let fresh = StreamMessage.Event { topic: 0, event: .Market(snapshot()?) }
+    assert b.apply_message(fresh)? == .Tracking
+    assert b.level_count(.Buy) == 2 && b.level_count(.Sell) == 1
+    assert b.level(.Buy, 0) is .Some(best) && best.price.text() == "0.30"
+    assert b.level(.Buy, 1) is .Some(next) && next.size.text() == "40"
+    assert b.level(.Buy, 2).is_none() && b.level(.Sell, std.u64.MAX).is_none()
+    let changed = delta(8, "0.6", "5.10", "SELL")?
+    assert b.apply_message(.Event { topic: 2, event: .Market(changed) })? == .Tracking
+    assert b.level_count(.Sell) == 2 && b.level(.Sell, 1) is .Some(ask) && ask.price.text() == "0.7"
+    assert b.apply_message(.Gap { channel: "price.crypto", previous: 2, current: 8 })? == .Tracking
+    assert b.apply_message(.Disconnected { channel: .Sports, attempt: 0 })? == .Tracking
+    assert b.apply_message(.Dropped { channel: .Realtime, count: 10 })? == .Tracking
+    assert b.apply_message(.Dropped { channel: .Market, count: 0 })? == .Tracking
+    assert b.apply_message(.Dropped { channel: .Market, count: 1 })? == .Gap
+    assert b.level_count(.Buy) == 0 && b.level_count(.Sell) == 0
+    assert b.apply_message(fresh)? == .Tracking
+    let loss = StreamMessage.Disconnected { channel: .Market, attempt: 1 }
+    assert b.apply_message(loss)? == .Missing && b.sequence().is_none()
+    assert b.apply_message(fresh)? == .Tracking
+    assert b.apply(feed_event(r#""event_type":"market_resolved","id":"3""#, 200)?)? == .Resolved
+    assert b.apply_message(loss)? == .Resolved && b.apply_message(fresh)? == .Resolved
+}

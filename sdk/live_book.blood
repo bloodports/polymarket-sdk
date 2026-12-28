@@ -17,6 +17,8 @@ pub struct LiveBook {
 pub fn LiveBook.new(market: ConditionId, id: AssetId) -> LiveBook {
     LiveBook { market: market.clone(), id: id.clone() }
 }
+pub fn LiveBook.market(b: LiveBook) -> ConditionId { b.market.clone() }
+pub fn LiveBook.asset_id(b: LiveBook) -> AssetId { b.id.clone() }
 pub fn LiveBook.state(b: LiveBook) -> BookState { b.state }
 pub fn LiveBook.sequence(b: LiveBook) -> Option<Sequence> { b.cursor.clone() }
 pub fn LiveBook.timestamp_ms(b: LiveBook) -> Option<u64> { b.updated }
@@ -116,13 +118,37 @@ pub fn LiveBook.apply(mut b: LiveBook, event: MarketEvent) -> BookState fails { 
     }
     b.state
 }
+/// Process a stream pool message from the market watch that owns this book.
+/// Gaps on price and perpetuals channels are unrelated to CLOB sequences.
+pub fn LiveBook.apply_message(mut b: LiveBook, message: StreamMessage) -> BookState fails { Error } {
+    if b.state == .Resolved { return .Resolved }
+    match message {
+        .Event { event: .Market(event), .. } => return b.apply(event)?,
+        .Disconnected { channel: .Market, .. } => b.reset(),
+        .Dropped { channel: .Market, count } if count > 0 => invalidate(mut b, .Gap),
+        _ => (),
+    }
+    b.state
+}
+
+/// Buy selects standing bids and Sell selects standing asks. The best
+/// price on either side has rank zero. Missing or invalid books are empty.
+pub fn LiveBook.level_count(b: LiveBook, side: Side) -> u64 {
+    if side == .Buy { b.bids.len() } else { b.asks.len() }
+}
+priv fn ranked_at(rows: Vec<RankedLevel>, rank: u64) -> Option<Level> {
+    if rank >= rows.len() { return .None }
+    .Some(rows[rows.len() - 1 - rank].level.clone())
+}
+pub fn LiveBook.level(b: LiveBook, side: Side, rank: u64) -> Option<Level> {
+    if side == .Buy { ranked_at(b.bids, rank) } else { ranked_at(b.asks, rank) }
+}
+
 pub fn LiveBook.best_bid(b: LiveBook) -> Option<Level> {
-    if b.bids.is_empty() { return .None }
-    .Some(b.bids[b.bids.len() - 1].level.clone())
+    b.level(.Buy, 0)
 }
 pub fn LiveBook.best_ask(b: LiveBook) -> Option<Level> {
-    if b.asks.is_empty() { return .None }
-    .Some(b.asks[b.asks.len() - 1].level.clone())
+    b.level(.Sell, 0)
 }
 /// Applies only to timestamped, sequenced books. Time values are epoch milliseconds.
 pub fn LiveBook.fresh(b: LiveBook, now_ms: u64, max_age_ms: u64) -> bool {

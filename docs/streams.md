@@ -50,6 +50,14 @@ To control registration and readiness separately, use the following sequence.
 
 Each pool belongs to one fixed client and credential scope. Provider and Chainlink key boundaries are preserved. Removing a filter leaves unrelated price keys on their original sockets. Reconnects reset both sequence and acceptance state. The [comparative replay](../examples/discover/shared_feeds.blood) exercises wire changes and listener delivery with a separate registration and removal.
 
+### Follow CLOB depth
+
+Maintain one `LiveBook.new(condition, asset)` for each asset. Pass each message from the associated watch to `book.apply_message(message)?`. A dropped market frame produces `.Gap`. A market disconnect produces `.Missing`. Both states immediately clear both sides. A resolution stays terminal until an explicit `reset()`. Perpetuals and reference price gaps do not affect a CLOB book.
+
+If a watch closes, overflows or fails, reset the book yourself. The queue is no longer available to deliver a final loss notification. Use `defer book.reset()` when a book can outlive its read loop. Rebuilding depth requires a new snapshot. Never apply the first delta after a gap to old levels.
+
+Check `book.fresh(now_ms, maximum_age_ms)` before relying on depth. It requires a sequenced book and a timestamp no later than the supplied clock. Read `book.level_count(.Buy)` for standing bids and `book.level_count(.Sell)` for asks. `book.level(.Sell, 0)` returns the best ask. Rank increases away from the touch, and an unavailable rank returns `.None`. This rank order differs from the HTTP book's wire order.
+
 ### Choose a reconnect budget
 
 `pool.run(5)` allows five retries over the lifetime of each physical route. For a service that stays up across separate outages, use `pool.run(5, false, .PerOutage)`. In that mode each successful connection resets the retry budget. A connection counts after its initial write succeeds. Polybolt must also finish accepting a price filter. Authentication alone cannot renew the budget.
