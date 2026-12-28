@@ -77,3 +77,30 @@ pub fn GammaEvent.event(e: GammaEvent) -> Event fails { Error } {
     let doc = document(e.source)?
     event_node(doc.root())?
 }
+
+priv fn gamma_page<T>(body: str, key: str, parse: std.json.DocNode -> Result<T, Error>) -> Page<T> fails { Error } {
+    let doc = document(body)?
+    let root = doc.root()
+    Page { items: collect(field(root, key)?, parse)?, next: gamma_cursor(root)? }
+}
+
+/// Decode a keyset page without filtering pending and non-binary markets.
+pub fn parse_gamma_markets(body: str) -> Page<GammaMarket> fails { Error } {
+    gamma_page(body, "markets", { item => try gamma_market(item) })?
+}
+pub fn parse_gamma_events(body: str) -> Page<GammaEvent> fails { Error } {
+    gamma_page(body, "events", { item => try gamma_event(item) })?
+}
+
+pub fn MarketQuery.fetch_raw(q: MarketQuery) -> Page<GammaMarket> needs { Http } fails { Error } {
+    parse_gamma_markets(fetch(.Gamma, q.path()?)?)?
+}
+pub fn EventQuery.fetch_raw(q: EventQuery) -> Page<GammaEvent> needs { Http } fails { Error } {
+    parse_gamma_events(fetch(.Gamma, q.path()?)?)?
+}
+pub fn MarketDetail.fetch_raw(q: MarketDetail) -> GammaMarket needs { Http } fails { Error } {
+    GammaMarket.parse(fetch(.Gamma, market_detail_path(q)?)?)?
+}
+pub fn EventDetail.fetch_raw(q: EventDetail) -> GammaEvent needs { Http } fails { Error } {
+    GammaEvent.parse(fetch(.Gamma, event_detail_path(q)?)?)?
+}

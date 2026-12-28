@@ -38,3 +38,55 @@ test "raw Gamma snapshots reject malformed arrays and defer validation of other 
     let source = polymarket.GammaMarket.parse(r#"{"id":"s","outcomes":["Y","N"],"active":"maybe"}"#)?
     assert (try source.market()) is .Err(.Schema(_))
 }
+
+priv layer Replies: polymarket.Http {
+    fn get(api: polymarket.Api, path: str) -> polymarket.Response fails { polymarket.Error } {
+        if api != .Gamma { fail .Transport("unexpected service") }
+        let body = match path {
+            "/markets/keyset?limit=20&closed=false&rfq_enabled=true" => r#"{"markets":[{"id":"a","outcomes":["Y","N"]},{"id":"b"}],"next_cursor":"A/B+"}"#,
+            "/markets/keyset?limit=20&closed=false&after_cursor=A%2FB%2B&rfq_enabled=true" => r#"{"markets":[{"id":"c"}]}"#,
+            "/events/keyset?limit=20&closed=false&include_children=true" => r#"{"events":[{"id":"e","subEvents":["child"]}]}"#,
+            "/markets/slug/pending?include_tag=false" => r#"{"id":"b","resolutionMechanism":"oracle"}"#,
+            "/events/e?include_chat=true&locale=fr" => r#"{"id":"e","chats":[{"id":"c"}]}"#,
+            "/events/missing" => return polymarket.Response { status: 404, body: "{}" },
+            _ => fail .Transport(path.clone()),
+        }
+        polymarket.Response { status: 200, body }
+    }
+}
+
+test "raw Gamma keyset requests reuse filters and response cursors" {
+    provide { Replies } {
+        let q = polymarket.MarketQuery { rfq_enabled: .Some(true) }
+        let rows = q.fetch_raw()?
+        let binary = q.fetch()?
+        assert rows.next == binary.next && rows.next == .Some("A/B+")
+        assert rows.items.len() == 2 && binary.items.len() == 1
+        q.common.page.cursor = rows.next
+        let last = q.fetch_raw()?
+        assert last.next.is_none() && last.items[0].id == "c"
+        let events = polymarket.EventQuery { include_children: .Some(true) }
+        let page = events.fetch_raw()?
+        assert page.items[0].field_json("subEvents")? == .Some(r#"["child"]"#)
+        assert page.next.is_none()
+        assert (try polymarket.parse_gamma_events(r#"{"events":[],"next_cursor":""}"#)) is .Err(.Schema(_))
+        assert (try polymarket.parse_gamma_markets(r#"{"markets":{}}"#)) is .Err(.Schema(_))
+    }
+}
+test "raw Gamma detail requests share paths and API errors with normalized reads" {
+    provide { Replies } {
+        let m = polymarket.MarketDetail { key: .Slug("pending"), include_tag: .Some(false) }
+        let source = m.fetch_raw()?
+        assert source.market()?.is_none()
+        assert source.field_json("resolutionMechanism")? == .Some(r#""oracle""#)
+        assert (try polymarket.market_detail(m)) is .Err(.Schema(_))
+        let e = polymarket.EventDetail { key: .Key("e"), include_chat: .Some(true), locale: .Some("fr") }
+        let event = e.fetch_raw()?.event()?
+        assert discover.replay.need(event.extra.chats)?[0].id == "c"
+        assert event.id == polymarket.event_detail(e)?.id
+        let missing = polymarket.EventDetail { key: .Key("missing") }
+        assert (try missing.fetch_raw()) is .Err(.Api { status: 404, .. })
+        let invalid = polymarket.MarketDetail { key: .Key("..") }
+        assert (try invalid.fetch_raw()) is .Err(.Invalid(_))
+    }
+}

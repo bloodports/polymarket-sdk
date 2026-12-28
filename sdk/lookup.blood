@@ -29,21 +29,27 @@ pub struct EventDetail {
     pub key: Lookup, pub locale: Option<str> = .None, pub include_best_lines: Option<bool> = .None,
     pub include_chat: Option<bool> = .None, pub include_template: Option<bool> = .None,
 }
-pub fn market_detail(q: MarketDetail) -> Market needs { Http } fails { Error } {
+priv fn market_detail_path(q: MarketDetail) -> str fails { Error } {
     let p = Query {}
     p.flag("include_tag", q.include_tag)
     p.maybe("locale", q.locale)
-    let doc = document(fetch(.Gamma, "/markets/${lookup(q.key)?}${p.suffix()}")?)?
+    "/markets/${lookup(q.key)?}${p.suffix()}"
+}
+pub fn market_detail(q: MarketDetail) -> Market needs { Http } fails { Error } {
+    let doc = document(fetch(.Gamma, market_detail_path(q)?)?)?
     let .Some(m) = market_node(doc.root())? else { fail .Schema("binary outcomes") }
     m
 }
-pub fn event_detail(q: EventDetail) -> Event needs { Http } fails { Error } {
+priv fn event_detail_path(q: EventDetail) -> str fails { Error } {
     let p = Query {}
     p.flag("include_best_lines", q.include_best_lines)
     p.flag("include_chat", q.include_chat)
     p.flag("include_template", q.include_template)
     p.maybe("locale", q.locale)
-    let doc = document(fetch(.Gamma, "/events/${lookup(q.key)?}${p.suffix()}")?)?
+    "/events/${lookup(q.key)?}${p.suffix()}"
+}
+pub fn event_detail(q: EventDetail) -> Event needs { Http } fails { Error } {
+    let doc = document(fetch(.Gamma, event_detail_path(q)?)?)?
     event_node(doc.root())?
 }
 
