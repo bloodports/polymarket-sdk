@@ -410,4 +410,10 @@ node scripts/gamma_queries.mjs "$ts" > build/ts-gamma_queries.txt
 blood --frozen run discover.gamma_queries.main > build/blood-gamma_queries.txt
 diff -u fixtures/gamma_queries-ts.txt build/ts-gamma_queries.txt
 diff -u fixtures/gamma_queries-py.txt build/py-gamma_queries.txt
+
+node scripts/gamma_failures.mjs "$ts" > build/ts-gamma_failures.txt
+"$py/.venv/bin/python" -B scripts/gamma_failures.py > build/py-gamma_failures.txt
+blood --frozen run discover.gamma_failures.main > build/blood-gamma_failures.txt
+diff -u fixtures/gamma_failures-ts.txt build/ts-gamma_failures.txt
+diff -u fixtures/gamma_failures-py.txt build/py-gamma_failures.txt
 scripts/evidence --record

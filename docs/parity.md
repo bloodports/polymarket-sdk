@@ -52,6 +52,18 @@ For market lookups with `common.any_state = true`, Gamma accepts an identifier f
 
 The `gamma_queries` replay compares the actual HTTP targets and preserves the order of repeated values. Cases 3–7 cover missing identifiers, the two additional identifiers, numeric ranking and the maker filter. Blood rejects the unsupported slug options in cases 24 and 26 like Python. TypeScript drops them. For the clarification status and visibility filters and search normalization in cases 34, 37 and 38, Blood follows TypeScript. Python lacks those clarification filters, retains surrounding whitespace in queries and sends an empty status. All resumed cases consume the cursor returned by the first response and check that pagination stops on the last page.
 
+### Discovery failure policy
+
+The `gamma_failures` cases send null bodies and HTTP 422 through 18 discovery operations on each public client. Only `find_profile` turns HTTP 404 into an absent profile. `public_profile` preserves the API error if preferred. Review the additional schema cases by one-based fixture number.
+
+| Cases | Blood behavior and reference |
+| --- | --- |
+| 40, 43, 67, 68, 104 | Preserve unfamiliar version, resolution and instrument labels. Both clients reject several unknown enums. Like Python, only construct the instrument when the kind and index are both present. `book_asset` returns `None` for an unrecognized version. |
+| 54, 55, 66 | Accept JSON numbers for prices and reject malformed decimals as Python does. Both SDKs accept a negative probability or a value above one. Blood enforces the price range. |
+| 60, 63, 69, 70, 99 | Follow the TypeScript checks for flags, integer delays and hex identifiers and its treatment of an encoded null array. Python coerces several fields or leaves them as strings. |
+| 76, 79, 84 | Follow the documented keyset envelope and TypeScript. Python also accepts a null cursor or an empty market object. |
+| 91, 92 | Like Python, skip a categorical market in a list without decoding its unrelated binary trading fields. TypeScript validates the entire row first. |
+
 ## Reading the comparison results
 
 Run `scripts/ci --upstreams ../ts-sdk ../py-sdk` after the setup in [CONTRIBUTING.md](../CONTRIBUTING.md). The optional gate checks pinned revisions, executes both official clients or their bindings on the same fixtures, compares the Blood output and writes `build/comparisons.json`. The report links operation names to fixture rows and fingerprints the inputs and results. `scripts/evidence --require-current` rejects stale results. Use `scripts/parity --require-complete` to check the stronger, deliberately unfinished parity requirement.

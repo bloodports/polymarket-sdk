@@ -48,7 +48,7 @@ pub enum Sample {
     Series(polymarket.Series), Team(polymarket.Team), Sport(polymarket.Sport), Types(Vec<str>),
     Profile(polymarket.Profile), Clarification(polymarket.Clarification), Results(polymarket.Results),
 }
-priv fn call(op: str) -> Sample needs { polymarket.Http } fails { polymarket.Error } {
+pub fn call(op: str) -> Sample needs { polymarket.Http } fails { polymarket.Error } {
     match op {
         "fetchMarket" => .Market(polymarket.fetch_market(.Id(510))?),
         "fetchEvent" => .Event(polymarket.fetch_event(.Id(22))?),
@@ -98,7 +98,7 @@ priv fn call(op: str) -> Sample needs { polymarket.Http } fails { polymarket.Err
         "fetchSportsMarketTypes" => .Types(polymarket.sports_market_types()?),
         "fetchPublicProfile" => {
             let a = polymarket.Address.parse("0x1111111111111111111111111111111111111111")?
-            let p = polymarket.public_profile(a)?
+            let p = need(polymarket.find_profile(a)?)?
             .Profile(p)
         },
         "listMarketClarifications" => {
