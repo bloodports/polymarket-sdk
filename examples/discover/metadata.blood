@@ -1,0 +1,67 @@
+namespace discover.metadata
+
+priv layer Metadata(route: str, status: u64, body: str): polymarket.Http {
+    fn get(api: polymarket.Api, path: str) -> polymarket.Response fails { polymarket.Error } {
+        if api != .Clob || route != path { fail .Transport("unexpected metadata path") }
+        polymarket.Response { status, body: body.clone() }
+    }
+}
+priv fn project(op: str, arg: str, row: std.json.DocNode) -> str needs { polymarket.Http } fails { polymarket.Error } {
+    match op {
+        "fetchTickSize" => polymarket.fetch_tick_size(polymarket.AssetId.parse(arg)?)?.text(),
+        "fetchNegRisk" => "${polymarket.fetch_neg_risk(polymarket.AssetId.parse(arg)?)?}",
+        "resolveConditionByToken" => polymarket.resolve_condition(polymarket.AssetId.parse(arg)?)?.text(),
+        "fetchMarketInfo" => {
+            let v = polymarket.fetch_market_info(polymarket.ConditionId.parse(arg)?)?
+            let body = discover.replay.need(row.get("body"))?
+            let tokens = discover.replay.need(body.get("t"))?
+            let it = tokens.elems()
+            let ids: Vec<str> = []
+            for token in v.tokens {
+                let t = discover.replay.need(it.next(tokens))?
+                if token.label != discover.replay.read(t, "o")? || token.id.text() != discover.replay.read(t, "t")? {
+                    fail .Transport("metadata token mismatch")
+                }
+                ids.push(token.id.text())
+            }
+            if it.next(tokens).is_some() { fail .Transport("missing metadata tokens") }
+            "${v.tick_size.text()} ${v.neg_risk} ${v.fee_rate.text()} ${v.fee_exponent.text()} ${std.text.join(ids, ",")}"
+        },
+        "fetchBuilderFeeRates" => {
+            let v = polymarket.builder_rates(polymarket.BuilderCode.parse(arg)?)?
+            "${v.maker.normalized()} ${v.taker.normalized()}"
+        },
+        _ => fail .Transport("unknown metadata operation"),
+    }
+}
+priv fn replay(row: std.json.DocNode) -> str fails { polymarket.Error } {
+    let op = discover.replay.read(row, "operation")?
+    let route = discover.replay.read(row, "route")?
+    let arg = discover.replay.read(row, "arg")?
+    let status = discover.replay.number(row, "status")?
+    let body = discover.replay.raw(row, "body")?
+    provide { Metadata(route, status, body) } {
+        let out = project(op, arg, row) catch {
+            polymarket.Error.Invalid(_) => "input",
+            polymarket.Error.Api { status: code, .. } => "rejected:$code",
+            polymarket.Error.Schema(_) => "schema",
+            e => fail e,
+        }
+        if out != discover.replay.read(row, "out")? { fail .Schema("metadata outcome $op") }
+        return "$op $route $out"
+    }
+}
+pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/metadata.json")?)?
+    let rows = doc.root()
+    let it = rows.elems()
+    let lines = ""
+    while it.next(rows) is .Some(row) { lines.push("${replay(row)?}\n") }
+    lines
+}
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } { std.sys.Stdio.write_out(cases()?)? }
+}
+test "standalone CLOB metadata and builder fee queries preserve request paths and response shapes" {
+    provide { std.sys.Host } { assert !cases()?.is_empty() }
+}

@@ -537,4 +537,10 @@ node scripts/session_orders.mjs "$ts" > build/ts-session_orders.txt
 blood --frozen run discover.session_orders.main > build/blood-session_orders.txt
 diff -u fixtures/session_orders-ts.txt build/ts-session_orders.txt
 diff -u fixtures/session_orders-py.txt build/py-session_orders.txt
+(cd "$ts" && node_modules/.bin/tsup packages/client/src/{index,actions/index}.ts --format esm --out-dir .compare/standalone --no-dts)
+node scripts/metadata.mjs "$ts" > build/ts-metadata.txt
+"$py/.venv/bin/python" -B scripts/metadata.py > build/py-metadata.txt
+blood --frozen run discover.metadata.main > build/blood-metadata.txt
+diff -u build/ts-metadata.txt build/py-metadata.txt
+diff -u build/ts-metadata.txt build/blood-metadata.txt
 scripts/evidence --record
