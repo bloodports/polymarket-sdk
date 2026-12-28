@@ -139,3 +139,40 @@ test "perpetual order states and schedules retain future values" {
         assert schedule.state().wire() == "draining"
     }
 }
+
+test "perpetual ledger classifications share the deposit cursor vocabulary" {
+    provide { std.sys.Host } {
+        assert strings("PerpsDepositStatus", { raw =>
+            let .Some(value) = polymarket.DepositStatus.parse(raw) else { return false }
+            value.wire() == raw
+        })? == 3
+        assert strings("PerpsKnownWithdrawalStatus", { raw =>
+            let value = polymarket.WithdrawalStatus.parse(raw)
+            if value is .Unknown(_) { return false }
+            value.wire() == raw
+        })? == 4
+        assert strings("PerpsKnownInternalTransferType", { raw =>
+            let value = polymarket.TransferKind.parse(raw)
+            if value is .Unknown(_) { return false }
+            value.wire() == raw
+        })? == 2
+        assert strings("PerpsInternalTransferDirection", { raw =>
+            let value = polymarket.TransferDirection.parse(raw)
+            if value is .Unknown(_) { return false }
+            value.wire() == raw
+        })? == 2
+        let .PerpsDeposit(d) = account_sample("listDeposits")? else { fail polymarket.Error.Schema("deposit") }
+        assert d.known_status() == .Some(.Confirmed)
+        d.status = "on_hold"
+        assert d.known_status().is_none() && d.status == "on_hold"
+        let .PerpsWithdrawal(w) = account_sample("listWithdrawals")? else { fail polymarket.Error.Schema("withdrawal") }
+        assert w.state() == .Confirmed
+        w.status = "dispatching"
+        assert w.state() == .Unknown("dispatching") && w.state().wire() == w.status
+        let .InternalTransfer(tr) = account_sample("listInternalTransfers")? else { fail polymarket.Error.Schema("transfer") }
+        assert tr.flow() == .Out && tr.transfer_kind() == .Unknown("collateral")
+        assert tr.transfer_kind().wire() == tr.kind
+        tr.direction = "next"
+        assert tr.flow().wire() == tr.direction
+    }
+}

@@ -1,0 +1,83 @@
+namespace polymarket
+
+pub fn DepositStatus.parse(raw: str) -> Option<DepositStatus> {
+    match raw {
+        "pending" => .Some(.Pending), "confirmed" => .Some(.Confirmed),
+        "removed" => .Some(.Removed),
+        _ => .None,
+    }
+}
+pub fn DepositStatus.wire(value: DepositStatus) -> str {
+    match value {
+        .Pending => "pending", .Confirmed => "confirmed", .Removed => "removed",
+    }
+}
+
+/// Known withdrawal states plus future values in responses and TypeScript cursors.
+@derive(Eq, Show)
+pub enum WithdrawalStatus {
+    Pending, Confirmed, Removed, Failed, Unknown(str),
+}
+pub fn WithdrawalStatus.parse(raw: str) -> WithdrawalStatus {
+    match raw {
+        "pending" => .Pending, "confirmed" => .Confirmed,
+        "removed" => .Removed, "failed" => .Failed,
+        _ => .Unknown(raw.clone()),
+    }
+}
+pub fn WithdrawalStatus.wire(value: WithdrawalStatus) -> str {
+    match value {
+        .Pending => "pending", .Confirmed => "confirmed", .Removed => "removed",
+        .Failed => "failed",
+        .Unknown(s) => s.clone(),
+    }
+}
+
+/// Ledger transfer classification. Preserve new sources of funds.
+@derive(Eq, Show)
+pub enum TransferKind {
+    Transfer, ReferralPayout, Unknown(str),
+}
+pub fn TransferKind.parse(raw: str) -> TransferKind {
+    match raw {
+        "transfer" => .Transfer, "referral_payout" => .ReferralPayout,
+        _ => .Unknown(raw.clone()),
+    }
+}
+pub fn TransferKind.wire(value: TransferKind) -> str {
+    match value {
+        .Transfer => "transfer", .ReferralPayout => "referral_payout",
+        .Unknown(s) => s.clone(),
+    }
+}
+
+/// Direction relative to the account that owns the ledger.
+@derive(Eq, Show)
+pub enum TransferDirection {
+    In, Out, Unknown(str),
+}
+pub fn TransferDirection.parse(raw: str) -> TransferDirection {
+    match raw {
+        "in" => .In, "out" => .Out,
+        _ => .Unknown(raw.clone()),
+    }
+}
+pub fn TransferDirection.wire(value: TransferDirection) -> str {
+    match value {
+        .In => "in", .Out => "out",
+        .Unknown(s) => s.clone(),
+    }
+}
+
+pub fn PerpsDeposit.known_status(value: PerpsDeposit) -> Option<DepositStatus> {
+    DepositStatus.parse(value.status)
+}
+pub fn PerpsWithdrawal.state(value: PerpsWithdrawal) -> WithdrawalStatus {
+    WithdrawalStatus.parse(value.status)
+}
+pub fn InternalTransfer.transfer_kind(value: InternalTransfer) -> TransferKind {
+    TransferKind.parse(value.kind)
+}
+pub fn InternalTransfer.flow(value: InternalTransfer) -> TransferDirection {
+    TransferDirection.parse(value.direction)
+}

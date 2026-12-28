@@ -95,7 +95,7 @@ pub fn PerpsSession.list_deposits(s: PerpsSession, filter: DepositsQuery = Depos
     let bounds = ledger_bounds(filter.window, 7776000000)?
     let q = ledger_query(bounds)
     if filter.status is .Some(status) {
-        q.add("deposit_status", match status { .Pending => "pending", .Confirmed => "confirmed", .Removed => "removed" })
+        q.add("deposit_status", status.wire())
     }
     ledger_hash(mut q, filter.hash)?
     let body = account_endpoint(s, "deposits", q)?

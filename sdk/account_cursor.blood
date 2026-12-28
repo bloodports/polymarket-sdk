@@ -75,16 +75,16 @@ priv fn account_continuation(n: std.json.DocNode, kind: str, keys: PerpsCursorFi
         "perpsDeposits" => {
             let status: Option<DepositStatus> = match optional_cursor_string(n, deposit, format)? {
                 .None => .None,
-                .Some("pending") => .Some(.Pending),
-                .Some("confirmed") => .Some(.Confirmed),
-                .Some("removed") => .Some(.Removed),
-                _ => fail .Pagination("deposit status"),
+                .Some(s) => {
+                    let .Some(v) = DepositStatus.parse(s) else { fail .Pagination("deposit status") }
+                    .Some(v)
+                },
             }
             .Deposits(DepositsQuery { window, status, hash: saved_hash(n, format)? })
         },
         "perpsWithdrawals" => {
             let status = optional_cursor_string(n, withdrawal, format)?
-            if format == .Python && status is .Some(v) && v != "pending" && v != "confirmed" && v != "removed" && v != "failed" {
+            if format == .Python && status is .Some(v) && WithdrawalStatus.parse(v) is .Unknown(_) {
                 fail .Pagination("withdrawal status")
             }
             .Withdrawals(WithdrawalsQuery { window, status, hash: saved_hash(n, format)? })

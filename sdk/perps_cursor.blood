@@ -90,7 +90,7 @@ priv fn perps_state(c: PerpsCursor, format: CursorFormat) -> str fails { Error }
         .Deposits(q) => {
             let state = ledger_state("perpsDeposits", q.window, keys, format)?
             if q.status is .Some(value) {
-                let name = match value { .Pending => "pending", .Confirmed => "confirmed", .Removed => "removed" }
+                let name = value.wire()
                 cursor_string(mut state, cursor_name(format, "depositStatus", "deposit_status"), name)
             }
             if q.hash is .Some(hash) { cursor_string(mut state, "hash", hash) }
