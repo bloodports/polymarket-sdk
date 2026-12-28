@@ -80,9 +80,11 @@ pub service AccountCommands {
     fn send(request: AuthorizedRequest) -> Response fails { Error }
 }
 priv fn authorized_request(method: Method, path: str, query_string: str, move body: str) -> AuthorizedRequest needs { AccountSigner, std.sys.Clock } fails { Error } {
+    if std.tasks.scope_cancelled() { fail .Cancelled }
     let timestamp_s = seconds_now()?
     let payload = signing_input(timestamp_s, method, path, body)?
     let auth = AccountSigner.authorize(timestamp_s, payload)?
+    if std.tasks.scope_cancelled() { fail .Cancelled }
     AuthorizedRequest { method, target: "$path$query_string", timestamp_s, body: std.Redacted.new(move body), auth }
 }
 priv fn command(method: Method, path: str, query_string: str, move body: str) -> str needs { AccountSigner, AccountCommands, std.sys.Clock } fails { Error } {

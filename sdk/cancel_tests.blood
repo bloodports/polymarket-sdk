@@ -67,3 +67,51 @@ test "heartbeat reports mismatch and leaves recovery to the caller" {
         assert (try send_order_heartbeat("lost")) is .Err(.Transport(_))
     }
 }
+
+priv shareable service InFlight { fn started() -> bool }
+priv layer InterruptedAuthorization: AccountSigner, AccountCommands, InFlight {
+    let entered: std.sync.WaitFlag = std.sync.WaitFlag.new()
+    let hold: std.sync.WaitFlag = std.sync.WaitFlag.new()
+    defer std.sync.WaitFlag.close(move entered)
+    defer std.sync.WaitFlag.close(move hold)
+    fn started() -> bool { entered.wait_timeout(5000000000) }
+    fn authorize(timestamp_s: u64, payload: str) -> Authorization fails { Error } {
+        if std.tasks.scope_cancelled() { fail .Signing }
+        entered.notify_all()
+        let _ = hold.wait_cancel(.Some(5000000000))
+        Authorization {
+            address: demo_wallet()?.signer, api_key: std.Redacted.new("k"),
+            passphrase: std.Redacted.new("p"), signature: std.Redacted.new("fixture"),
+        }
+    }
+    fn send(request: AuthorizedRequest) -> Response fails { Error } {
+        fail .Transport("unexpected command")
+    }
+}
+
+test "cancellation before or during account authorization stops dispatch" {
+    provide { std.sys.Clock.Test, std.tasks.PoolTasks, InterruptedAuthorization } {
+        let before = scope {
+            std.tasks.scope_token().cancel()
+            try cancel_all()
+        }
+        assert before is .Err(.Cancelled)
+        let during = scope {
+            let child = fork { try authorized_request(.Delete, "/cancel-all", "", "") }
+            let started = InFlight.started()
+            std.tasks.scope_token().cancel()
+            (started, std.tasks.Task.join_ok(move child))
+        }
+        assert during.0 && during.1 is .Err(.Cancelled)
+    }
+}
+test "a cancelled order signing scope never asks the signer" {
+    provide { BloodKeccak, OrderSignerStub, std.tasks.Tasks.Deterministic } {
+        let o = golden(.Eoa)?
+        let result = scope {
+            std.tasks.scope_token().cancel()
+            try o.sign()
+        }
+        assert result is .Err(.Cancelled)
+    }
+}

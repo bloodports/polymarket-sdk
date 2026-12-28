@@ -114,7 +114,9 @@ priv fn exchange_signature(a: ExchangeMessage, signature: std.Redacted<str>) -> 
     std.Redacted.new(move wrapped)
 }
 pub fn UnsignedOrder.sign(order: UnsignedOrder) -> SignedOrder needs { EthereumHash, TypedSigner } fails { Error } {
+    if std.tasks.scope_cancelled() { fail .Cancelled }
     let signature = TypedSigner.sign_typed_data(order.fields.wallet.signer, order.typed_data()?)?
+    if std.tasks.scope_cancelled() { fail .Cancelled }
     order.attach(signature)?
 }
 pub fn OrderCache.create_limit_order(mut cache: OrderCache, c: Contracts, wallet: Wallet, order: LimitOrder) -> SignedOrder needs { Http, std.sys.Clock, std.sys.Random, EthereumHash, TypedSigner } fails { Error } {

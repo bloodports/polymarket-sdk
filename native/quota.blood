@@ -13,6 +13,7 @@ priv fn retry_hint(h: http.ClientHeaders) -> Option<u64> needs { std.sys.Clock }
     polymarket.retry_after_seconds(s, std.sys.Clock.wall())
 }
 priv fn one_request(request: http.ClientRequest) -> http.ClientResponse needs { http.Client } fails { polymarket.Error } {
+    if std.tasks.scope_cancelled() { fail .Cancelled }
     http.Client.execute(request) catch {
         http.ClientError.Request { kind, .. } => match kind {
             .Timeout { .. } => fail .Timeout("HTTP"),
