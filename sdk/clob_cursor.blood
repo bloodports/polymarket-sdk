@@ -1,0 +1,52 @@
+namespace polymarket
+
+// Both unified clients use raw CLOB service cursors. Keep signing and reads
+// out of checkpoint restoration. Each constructor validates its own sentinel.
+pub fn OpenOrderPages.checkpoint(pages: OpenOrderPages) -> Option<str> {
+    pages.query.cursor.clone()
+}
+pub fn OpenOrderPages.resume(pages: OpenOrderPages, raw: str) -> OpenOrderPages fails { Error } {
+    let q = pages.query.clone()
+    q.cursor = .Some(raw.clone())
+    q.pages()?
+}
+pub fn AccountTradePages.checkpoint(pages: AccountTradePages) -> Option<str> {
+    pages.query.cursor.clone()
+}
+pub fn AccountTradePages.resume(pages: AccountTradePages, raw: str) -> AccountTradePages fails { Error } {
+    let q = pages.query.clone()
+    q.cursor = .Some(raw.clone())
+    q.pages()?
+}
+pub fn WalletOrderPages.checkpoint(pages: WalletOrderPages) -> Option<str> {
+    pages.query.cursor.clone()
+}
+/// Wallet orders use an empty terminal cursor. "LTE=" is a valid next key.
+pub fn WalletOrderPages.resume(pages: WalletOrderPages, raw: str) -> WalletOrderPages fails { Error } {
+    let q = pages.query.clone()
+    q.cursor = .Some(raw.clone())
+    q.pages(pages.kind)?
+}
+pub fn RewardPages.checkpoint(pages: RewardPages) -> Option<str> {
+    pages.filter.cursor.clone()
+}
+pub fn RewardPages.resume(pages: RewardPages, raw: str) -> RewardPages fails { Error } {
+    let filter = pages.filter.clone()
+    filter.cursor = .Some(raw.clone())
+    if pages.source is .Directory { return filter.pages()? }
+    pages.source.pages(filter.cursor, pages.sponsored)?
+}
+pub fn DailyEarningPages.checkpoint(pages: DailyEarningPages) -> Option<str> {
+    pages.cursor.clone()
+}
+pub fn DailyEarningPages.resume(pages: DailyEarningPages, raw: str) -> DailyEarningPages fails { Error } {
+    daily_earning_pages(pages.kind, pages.date, .Some(raw.clone()))?
+}
+pub fn MarketEarningPages.checkpoint(pages: MarketEarningPages) -> Option<str> {
+    pages.filter.cursor.clone()
+}
+pub fn MarketEarningPages.resume(pages: MarketEarningPages, raw: str) -> MarketEarningPages fails { Error } {
+    let q = pages.filter.clone()
+    q.cursor = .Some(raw.clone())
+    q.pages(pages.kind, pages.date)?
+}

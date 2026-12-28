@@ -1,0 +1,41 @@
+namespace polymarket
+
+test "CLOB checkpoints preserve filters and authenticate only after resume" {
+    let orders = OrderFilter { id: .Some("42") }.pages()?
+    let trades = TradeFilter { id: .Some("42") }.pages()?
+    let wallet = WalletOrders {}.pages(.Deposit)?
+    assert (try orders.resume("LTE=")) is .Err(.Invalid(_))
+    assert (try trades.resume("")) is .Err(.Invalid(_))
+    assert (try wallet.resume("")) is .Err(.Invalid(_))
+    let order_walk = orders.resume("a")?
+    let trade_walk = trades.resume("a")?
+    let wallet_walk = wallet.resume("LTE=")?
+    assert orders.checkpoint().is_none() && order_walk.checkpoint() == .Some("a")
+    assert trades.checkpoint().is_none() && trade_walk.checkpoint() == .Some("a")
+    assert wallet.checkpoint().is_none() && wallet_walk.checkpoint() == .Some("LTE=")
+    provide { std.sys.Clock.Test, FixtureSigner, EmptyOrderPages } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        assert order_walk.next()?.is_some() && order_walk.checkpoint() == .Some("b")
+        assert trade_walk.next()?.is_some() && (try trade_walk.next()) is .Err(.Pagination(_))
+        assert wallet_walk.next()?.is_some() && wallet_walk.checkpoint().is_none()
+        assert order_walk.next()?.is_some() && order_walk.checkpoint().is_none()
+    }
+}
+
+test "CLOB checkpoints keep reward day, signature kind and sponsorship settings" {
+    let date = std.time.date(2026, 12, 27)?
+    let daily = daily_earning_pages(.Deposit, date)?.resume("x+")?
+    let markets = EarningsFilter { limit: 1 }.pages(.Proxy, date)?.resume("x+")?
+    assert daily.checkpoint() == .Some("x+") && markets.checkpoint() == .Some("x+")
+    provide { std.sys.Clock.Test, FixtureSigner, PaidRewardReads } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        assert daily.next()?.is_some() && daily.checkpoint().is_none()
+        assert markets.next()?.is_some() && markets.checkpoint().is_none()
+    }
+    let rewards = Rewards.Current.pages(.None, .Some(true))?.resume("x+")?
+    let directory = RewardFilter { text: .Some("one") }.pages()?.resume("x+")?
+    provide { RewardReads } {
+        assert rewards.next()?.is_some() && rewards.checkpoint().is_none()
+        assert directory.next()?.is_some() && directory.checkpoint() == .Some("new")
+    }
+}
