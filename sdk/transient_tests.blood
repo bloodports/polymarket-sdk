@@ -1,0 +1,55 @@
+namespace polymarket
+
+// The header can arrive on the response or in the richer read reply.
+// Keep attempts, wait time and per-attempt limit observations independent.
+priv layer TransientRead(status: u64, delay_s: u64, on_response: bool): ReadTransport, ReadDelay, RateUpdates, ReadCounts {
+    let calls_count: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    let delay_total: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    let event_count: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn calls() -> u64 { calls_count.load(.SeqCst) }
+    fn waits() -> u64 { delay_total.load(.SeqCst) }
+    fn updates() -> u64 { event_count.load(.SeqCst) }
+    fn observed(limit: RateLimit) { let _ = event_count.fetch_add(1, .SeqCst) }
+    fn wait_ms(ms: u64) { let _ = delay_total.fetch_add(ms, .SeqCst) }
+    fn attempt(request: ReadRequest, timeout_ms: Option<u64>) -> ReadReply fails { Error } {
+        if timeout_ms != .Some(60) { fail .Invalid("per attempt timeout") }
+        let count = calls_count.fetch_add(1, .SeqCst)
+        let headers = RateHeaders { warning: .Some("true"), remaining: .Some("2") }
+        let response = Response { status: if count == 0 { status } else { 200 }, body: r#"{"mid":"0.85"}"# }
+        let reply = ReadReply { response, rate: headers.parse() }
+        if on_response { reply.response.retry_after_s = .Some(delay_s) }
+        else { reply.retry_after_s = .Some(delay_s) }
+        reply
+    }
+}
+
+test "transient retries honor the five second boundary across both retry header surfaces" (seed: u64) {
+    let statuses = [408u64, 500, 502, 503, 504]
+    let status = statuses[seed % 5]
+    let id = AssetId.parse("7")?
+    let policy = ReadPolicy { retries: 1, timeout_ms: .Some(60), retry_transient_status: true }
+    for delay in [0u64, 1 + seed % 4, 5, 6, std.u64.MAX] {
+        provide { TransientRead(status, delay, seed % 2 == 0), RetryingReads(policy) } {
+            let response = try fetch_midpoint(id)
+            if delay <= 5 {
+                assert response is .Ok(price) && price.text() == "0.85"
+                assert ReadCounts.calls() == 2 && ReadCounts.waits() == delay * 1000 && ReadCounts.updates() == 2
+            } else {
+                assert response is .Err(.Api { status: code, .. }) && code == status
+                assert ReadCounts.calls() == 1 && ReadCounts.waits() == 0 && ReadCounts.updates() == 1
+            }
+        }
+    }
+}
+
+test "retry layer rejects absolute targets and never retries permanent errors" {
+    let policy = ReadPolicy { timeout_ms: .Some(60), retry_transient_status: true }
+    provide { TransientRead(501, 1, true), RetryingReads(policy) } {
+        for target in ["", "server", "//example.invalid", "https://example.invalid/path"] {
+            assert (try Http.get(.Clob, target)) is .Err(.Invalid("path"))
+        }
+        assert ReadCounts.calls() == 0
+        assert Http.get(.Gamma, "/events")?.status == 501
+        assert ReadCounts.calls() == 1 && ReadCounts.waits() == 0 && ReadCounts.updates() == 0
+    }
+}
