@@ -18,7 +18,7 @@ blood --frozen build --dev discover.frames.main -o build/frames
 build/frames gamma-events > build/events.arrow
 ```
 
-In the returned call, `rows` is the materialized sequence and `end` is a `polymarket.CollectionEnd`. Use the collector's actual end reason when available. `.Complete` is the default for a sequence you already hold. It says nothing about whether more records exist at the venue.
+In the JSON result, `pagination.projection.call` builds an in-memory batch and `pagination.projection.ipc_call` returns a portable stream. In both calls, `rows` is the materialized sequence and `end` is a `polymarket.CollectionEnd`. Use the collector's actual end reason when available. `.Complete` is the default for a sequence you already hold. It says nothing about whether more records exist at the venue.
 
 | Data | Input to `to_arrow<T>` or `collected<T>` |
 | --- | --- |
@@ -50,6 +50,41 @@ The default `ComboMarket` implementation uses `.Native`. Public and authenticate
 The fixture runner reads every mapped IPC stream and checks schema, field order, values, nulls and pagination metadata against Python. Blood keeps spread, competitiveness, earning percentage, combo volume, event fee basis points and sports lines as Decimal128 where Python emits Float64. The [comparison](../scripts/compare_frames.py) first checks these specific cells against the decimal spelling of the Python values. It casts only the comparison copy for the downstream pandas and Polars checks. The IPC stream retains the original decimals. Image sizes in kilobytes are nonmonetary measurements.
 
 All-null columns use nullable UTF-8. Inspect the inferred schema when combining sparse batches. UTC timestamps must fit signed microseconds. A finer timestamp fails conversion. Opaque identifiers remain text where the upstream model declares strings. Integer columns such as numeric team IDs require a representable Int64. Account transfers preserve base units and exact fees. Keep the unprojected records for byte-for-byte replay.
+
+## Decimal256 streams
+
+Choose the output by consumer and maximum **column** precision. The widest integer part plus the largest scale determine the required precision, even when they occur on different rows. For example, an integer with 38 digits and a fractional price with 38 decimal places need a 76-digit column.
+
+| Consumer | Call | Bound |
+| --- | --- | --- |
+| Blood Arrow compute or Polars | `to_arrow<T>(rows, end)?`, `collected<T>(page_set)?` | 38 digits per column |
+| PyArrow, Arrow-backed pandas or another Decimal256 reader | `to_ipc<T>(rows, end)?`, `collected_ipc<T>(page_set)?` | 76 digits, including nested fields |
+
+The IPC functions return `std.bytes.Bytes` containing a single uncompressed Arrow stream. The SDK keeps Decimal128 for precision 1–38 and uses Decimal256 only for 39–76. It fails with `Error.DecimalPrecision` on overflow. A maximum-width unsigned EVM integer can require 78 digits. Use an explicit text column if you need to store that range.
+
+The signed coefficients use exact integer arithmetic. The [schema writer](../frames/ipc.blood) uses Blood's Arrow FlatBuffers builder to describe Decimal256 fields. The first-party writer handles the validity bits, alignment and data buffers. Blood v0.0.25 has no Decimal256 in its in-memory Arrow type. Read a wide stream with a compatible reader. Sending it through this version of Blood's `arrow.read_stream` or Polars is unsupported.
+
+```bash
+blood --frozen build --dev discover.frames.main -o build/frames
+build/frames wide > build/wide.arrow
+```
+
+```python
+from decimal import Decimal
+import pandas as pd
+import pyarrow as pa
+
+with pa.ipc.open_stream("build/wide.arrow") as reader:
+    table = reader.read_all()
+assert table["net"][0].as_py() == Decimal("-" + "9" * 76)
+assert table["residual"][0].as_py() == Decimal("-1e-76")
+frame = table.to_pandas(types_mapper=pd.ArrowDtype)
+assert frame["residual"].iloc[1] == Decimal("0.010")
+```
+
+[The consumer example](../examples/discover/wide_tables.blood) includes a list of structs, a missing list, an empty list and an intentionally unrepresentable column. The comparison checks the full PyArrow schema and values, Arrow-backed pandas and the Python SDK's Polars rejection before crossing into Polars.
+
+Use `records_ipc` for custom rows, `book_ipc` for an individual book without repeating its identifiers, and `activities_ipc` for a non-default unknown-activity layout. For route-dependent schemas, use `performance_ipc`, `rewards_ipc` and `combo_markets_ipc` with the same arguments as their batch equivalents. A custom `FrameModel` inherits an IPC writer for ordinary batches. Override `ipc_stream` with a call to `records_ipc` to support wide columns.
 
 ## Export order books
 
@@ -145,4 +180,4 @@ Use `flags(rows, select)` for nullable Booleans. Use `table.nested(validity)` to
 
 `decimal_column` takes a slice of optional `polymarket.SignedAmount` values. It selects the largest integer width and the largest fractional scale across the inputs, then aligns every coefficient to that scale. When every value is missing the Python adapter infers nullable UTF-8, even for amounts and timestamps. Blood follows that convention. Integers and fixed-point values stay exact. The result can lose the *individual* spelling of trailing zeros when several scales share a column. Preserve the source text separately for byte-level replay.
 
-The pinned Blood Arrow package supports Decimal128 up to 38 digits. `Error.DecimalPrecision` means the column would need more. A host that needs Decimal256 can store the original decimal strings in a UTF-8 column and convert explicitly in a compatible reader. `Error.Arrow` retains underlying Arrow failures such as a column length mismatch.
+The pinned Blood Arrow package supports Decimal128 up to 38 digits. `Error.DecimalPrecision` means the column would need more. Use [Decimal256 streams](#decimal256-streams) to export larger amounts. `Error.Arrow` retains underlying Arrow failures such as a column length mismatch.
