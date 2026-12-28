@@ -15,8 +15,11 @@ node scripts/wire_values.mjs "$ts"
 "$py/.venv/bin/python" -B scripts/wire_values.py
 node scripts/retry_after.mjs "$ts"
 "$py/.venv/bin/python" -B scripts/retry_after.py
+# Compile once, then start a clean process for every suite. The optional
+# argument for query suites contains the reference clients' cursor bytes.
+blood --frozen build --dev discover.replays.main -o build/replays
 node scripts/root_helpers.mjs "$ts" > build/ts-root_helpers.txt
-blood --frozen run discover.root_helpers.main > build/blood-root_helpers.txt
+build/replays root_helpers > build/blood-root_helpers.txt
 for lang in ts blood; do diff -u fixtures/root_helpers.txt "build/$lang-root_helpers.txt"; done
 (cd "$ts" && node_modules/.bin/tsup packages/client/src/actions/orders/estimate.ts --format esm --out-dir .compare --no-dts)
 node --input-type=module - "$ts" > build/ts.txt <<'JS'
@@ -60,7 +63,7 @@ from polymarket._internal.actions.orders.estimate import _resolve_market_price_c
 for side, amount in [("BUY",100), ("BUY",140), ("SELL",100)]:
     print(_resolve_market_price_context(b, token_id=b.asset_id, side=side, notional=Decimal(amount), order_type="FOK").price)
 PY
-blood --frozen run discover.compare.main >build/blood.txt
+build/replays compare >build/blood.txt
 for lang in ts py blood; do diff -u fixtures/expected.txt "build/$lang.txt"; done
 # Capture only the bytes passed to an in-process stub. The fixture contains
 # an intentionally fake signature and no account-specific material.
@@ -103,7 +106,7 @@ draft = UnsignedOrder(**data, chain_id=137, protocol_version="3",
 msg = encode_typed_data(full_message=build_order_typed_data(draft))
 print("0x"+keccak(b"\x19\x01"+msg.header+msg.body).hex())
 PY
-blood --frozen run discover.orders.main >build/blood-order.txt
+build/replays orders >build/blood-order.txt
 for lang in ts py blood; do diff -u fixtures/order.txt "build/$lang-order.txt"; done
 # Same public ABI vectors in the two unified SDKs and the consumer package.
 (cd "$ts/packages/client" && node_modules/.bin/tsup src/abis.ts --format esm --out-dir .abi --no-dts)
@@ -152,7 +155,7 @@ for call in [
 ]:
     print(call.to,call.data)
 PY
-blood --frozen run discover.abi.main >build/blood-abi.txt
+build/replays abi >build/blood-abi.txt
 for lang in ts py blood; do diff -u fixtures/abi.txt "build/$lang-abi.txt"; done
 
 # Compare the positional command bytes and both public hashes. Only the
@@ -185,7 +188,7 @@ for op in json.load(open("fixtures/perps.json")):
     digest = keccak(b"\x19"+message.version+message.header+message.body)
     print(op[0], msgpack.packb(compact_signable_value(op)).hex(), typed["message"]["data"], "0x"+digest.hex())
 PY
-blood --frozen run discover.perps_vectors.main >build/blood-perps.txt
+build/replays perps_vectors >build/blood-perps.txt
 for lang in ts py blood; do diff -u fixtures/perps.txt "build/$lang-perps.txt"; done
 
 scripts/compare-streams "$ts" "$py"
@@ -193,49 +196,49 @@ scripts/compare-streams "$ts" "$py"
 (cd "$ts" && node_modules/.bin/tsup packages/client/src/actions/clob.ts --format esm --out-dir .compare --no-dts)
 node scripts/wire.mjs "$ts" > build/ts-wire.txt
 "$py/.venv/bin/python" scripts/wire.py > build/py-wire.txt
-blood --frozen run discover.wire.main > build/blood-wire.txt
+build/replays wire > build/blood-wire.txt
 diff -u build/ts-wire.txt build/py-wire.txt
 diff -u build/ts-wire.txt build/blood-wire.txt
 
 (cd "$ts" && node_modules/.bin/tsup packages/client/src/actions/{markets,events,tags,series,teams,sports,profiles,market-clarifications,search}.ts --format esm --out-dir .compare/gamma --no-dts)
 node scripts/gamma.mjs "$ts" > build/ts-gamma.txt
 "$py/.venv/bin/python" scripts/gamma.py > build/py-gamma.txt
-blood --frozen run discover.gamma.main > build/blood-gamma.txt
+build/replays gamma > build/blood-gamma.txt
 diff -u build/ts-gamma.txt build/py-gamma.txt
 diff -u build/ts-gamma.txt build/blood-gamma.txt
 
 (cd "$ts" && node_modules/.bin/tsup packages/client/src/actions/{activity,portfolio,markets,tokens,events,leaderboards}.ts --format esm --out-dir .compare/data --no-dts)
 node scripts/data.mjs "$ts" > build/ts-data.txt
 "$py/.venv/bin/python" scripts/data.py > build/py-data.txt
-blood --frozen run discover.data.main > build/blood-data.txt
+build/replays data > build/blood-data.txt
 diff -u build/ts-data.txt build/py-data.txt
 diff -u build/ts-data.txt build/blood-data.txt
 
 (cd "$ts" && node_modules/.bin/tsup packages/client/src/actions/{account,orders/cancel,order-heartbeats}.ts packages/client/src/hmac.ts --format esm --out-dir .compare/account --no-dts)
 node scripts/account.mjs "$ts" > build/ts-account.txt
 "$py/.venv/bin/python" scripts/account.py > build/py-account.txt
-blood --frozen run discover.account.main > build/blood-account.txt
+build/replays account > build/blood-account.txt
 diff -u build/ts-account.txt build/py-account.txt
 diff -u build/ts-account.txt build/blood-account.txt
 
 # The unified TypeScript implementation rounds one near-boundary order to 0.3.
 node scripts/depth.mjs "$ts" > build/ts-depth.txt
 "$py/.venv/bin/python" scripts/depth.py > build/py-depth.txt
-blood --frozen run discover.depth.main > build/blood-depth.txt
+build/replays depth > build/blood-depth.txt
 diff -u fixtures/depth-ts.txt build/ts-depth.txt
 diff -u build/py-depth.txt build/blood-depth.txt
 
 (cd "$ts" && node_modules/.bin/tsup packages/client/src/actions/{comments,builders,markets,activity,portfolio}.ts --format esm --out-dir .compare/community --no-dts)
 node scripts/community.mjs "$ts" > build/ts-community.txt
 "$py/.venv/bin/python" scripts/community.py > build/py-community.txt
-blood --frozen run discover.community.main > build/blood-community.txt
+build/replays community > build/blood-community.txt
 diff -u build/ts-community.txt build/py-community.txt
 diff -u build/ts-community.txt build/blood-community.txt
 
 (cd "$ts" && node_modules/.bin/tsup packages/client/src/websockets/clob/protocol.ts --format esm --out-dir .compare/clob_stream --no-dts)
 node scripts/clob_stream.mjs "$ts" > build/ts-clob_stream.txt
 "$py/.venv/bin/python" scripts/clob_stream.py > build/py-clob_stream.txt
-blood --frozen run discover.clob_stream.main > build/blood-clob_stream.txt
+build/replays clob_stream > build/blood-clob_stream.txt
 # Python keeps arbitrary nonempty legacy hashes. TypeScript and Blood reject malformed hashes.
 diff -u fixtures/clob_stream-py.txt build/py-clob_stream.txt
 diff -u build/ts-clob_stream.txt build/blood-clob_stream.txt
@@ -244,360 +247,360 @@ diff -u build/ts-clob_stream.txt build/blood-clob_stream.txt
 (cd "$ts" && node_modules/.bin/tsup packages/client/src/actions/perps/{registration,builders,position-snapshots}.ts --format esm --out-dir .compare/perps_info --no-dts)
 node scripts/perps_info.mjs "$ts" > build/ts-perps_info.txt
 "$py/.venv/bin/python" scripts/perps_info.py > build/py-perps_info.txt
-blood --frozen run discover.perps_info.main > build/blood-perps_info.txt
+build/replays perps_info > build/blood-perps_info.txt
 diff -u build/ts-perps_info.txt build/py-perps_info.txt
 diff -u build/ts-perps_info.txt build/blood-perps_info.txt
 
 (cd "$ts" && node_modules/.bin/tsup packages/client/src/websockets/perps/session.ts --format esm --out-dir .compare/session_reads --no-dts)
 node scripts/session_reads.mjs "$ts" > build/ts-session_reads.txt
 "$py/.venv/bin/python" scripts/session_reads.py > build/py-session_reads.txt
-blood --frozen run discover.session_reads.main > build/blood-session_reads.txt
+build/replays session_reads > build/blood-session_reads.txt
 diff -u build/ts-session_reads.txt build/py-session_reads.txt
 diff -u build/ts-session_reads.txt build/blood-session_reads.txt
 
 node scripts/session_rest.mjs "$ts" > build/ts-session_rest.txt
 "$py/.venv/bin/python" -B scripts/session_rest.py > build/py-session_rest.txt
-blood --frozen run discover.session_rest.main > build/blood-session_rest.txt
+build/replays session_rest > build/blood-session_rest.txt
 diff -u build/ts-session_rest.txt build/py-session_rest.txt
 diff -u build/ts-session_rest.txt build/blood-session_rest.txt
 
 node scripts/session_ws.mjs "$ts" > build/ts-session_ws.txt
 "$py/.venv/bin/python" -B scripts/session_ws.py > build/py-session_ws.txt
-blood --frozen run discover.session_ws.main > build/blood-session_ws.txt
+build/replays session_ws > build/blood-session_ws.txt
 diff -u build/ts-session_ws.txt build/py-session_ws.txt
 diff -u build/ts-session_ws.txt build/blood-session_ws.txt
 
 node scripts/session_consent.mjs "$ts" > build/ts-session_consent.txt
 "$py/.venv/bin/python" -B scripts/session_consent.py > build/py-session_consent.txt
-blood --frozen run discover.session_consent.main > build/blood-session_consent.txt
+build/replays session_consent > build/blood-session_consent.txt
 diff -u build/ts-session_consent.txt build/py-session_consent.txt
 diff -u build/ts-session_consent.txt build/blood-session_consent.txt
 
 (cd "$ts" && node_modules/.bin/tsup packages/client/src/{clients,actions/auth,workflow}.ts --format esm --out-dir .compare/client_auth --no-dts)
 node scripts/client_auth.mjs "$ts" > build/ts-client_auth.txt
 "$py/.venv/bin/python" scripts/client_auth.py > build/py-client_auth.txt
-blood --frozen run discover.client_auth.main > build/blood-client_auth.txt
+build/replays client_auth > build/blood-client_auth.txt
 diff -u fixtures/client_auth-ts.txt build/ts-client_auth.txt
 diff -u fixtures/client_auth-py.txt build/py-client_auth.txt
 
 (cd "$ts" && node_modules/.bin/tsup packages/client/src/environments.ts --format esm --out-dir .compare/extension_env --no-dts)
 node scripts/extensions.mjs "$ts" > build/ts-extensions.txt
-blood --frozen run discover.extensions.main > build/blood-extensions.txt
+build/replays extensions > build/blood-extensions.txt
 diff -u build/ts-extensions.txt build/blood-extensions.txt
 
 node scripts/predictions.mjs "$ts" > build/ts-predictions.txt
-blood --frozen run discover.predictions.main > build/blood-predictions.txt
+build/replays predictions > build/blood-predictions.txt
 diff -u build/ts-predictions.txt build/blood-predictions.txt
 
 "$py/.venv/bin/python" -B scripts/perps_overflow.py > build/py-perps_overflow.txt
-blood --frozen run discover.perps_overflow.main > build/blood-perps_overflow.txt
+build/replays perps_overflow > build/blood-perps_overflow.txt
 diff -u build/py-perps_overflow.txt build/blood-perps_overflow.txt
 
 (cd "$ts" && node_modules/.bin/tsup packages/client/src/{clients,actions/clob,workflow}.ts --format esm --out-dir .compare/trading --no-dts)
 node scripts/trading.mjs "$ts" > build/ts-trading.txt
 "$py/.venv/bin/python" -B scripts/trading.py > build/py-trading.txt
-blood --frozen run discover.trading.main > build/blood-trading.txt
+build/replays trading > build/blood-trading.txt
 diff -u fixtures/trading-ts.txt build/ts-trading.txt
 diff -u fixtures/trading-py.txt build/py-trading.txt
 
 (cd "$ts" && node_modules/.bin/tsup packages/client/src/{clients,node,actions/rfq,workflow}.ts --format esm --out-dir .compare/rfq_requests --no-dts)
 node scripts/rfq_requests.mjs "$ts" > build/ts-rfq_requests.txt
 "$py/.venv/bin/python" -B scripts/rfq_requests.py > build/py-rfq_requests.txt
-blood --frozen run discover.rfq_requests.main > build/blood-rfq_requests.txt
+build/replays rfq_requests > build/blood-rfq_requests.txt
 diff -u fixtures/rfq_requests-ts.txt build/ts-rfq_requests.txt
 diff -u fixtures/rfq_requests-py.txt build/py-rfq_requests.txt
 
 (cd "$ts" && node_modules/.bin/tsup packages/client/src/{clients,node,workflow}.ts --format esm --out-dir .compare/rfq_ws --no-dts)
 node scripts/rfq_ws.mjs "$ts" > build/ts-rfq_ws.txt
 "$py/.venv/bin/python" -B scripts/rfq_ws.py > build/py-rfq_ws.txt
-blood --frozen run discover.rfq_ws.main > build/blood-rfq_ws.txt
+build/replays rfq_ws > build/blood-rfq_ws.txt
 diff -u fixtures/rfq_ws-py.txt build/py-rfq_ws.txt
 diff -u build/ts-rfq_ws.txt build/blood-rfq_ws.txt
 
 node scripts/owner_keys.mjs "$ts" > build/ts-owner_keys.txt
 "$py/.venv/bin/python" -B scripts/owner_keys.py > build/py-owner_keys.txt
-blood --frozen run discover.owner_keys.main > build/blood-owner_keys.txt
+build/replays owner_keys > build/blood-owner_keys.txt
 diff -u fixtures/owner_keys-py.txt build/py-owner_keys.txt
 diff -u build/ts-owner_keys.txt build/blood-owner_keys.txt
 
 node scripts/owner_transfer.mjs "$ts" > build/ts-owner_transfer.txt
-blood --frozen run discover.owner_transfer.main > build/blood-owner_transfer.txt
+build/replays owner_transfer > build/blood-owner_transfer.txt
 diff -u build/ts-owner_transfer.txt build/blood-owner_transfer.txt
 
 (cd "$ts" && node_modules/.bin/tsup packages/client/src/{clients,workflow}.ts --format esm --out-dir .compare/wallet_calls --no-dts)
 node scripts/wallet_calls.mjs "$ts" > build/ts-wallet_calls.txt
 "$py/.venv/bin/python" -B scripts/wallet_calls.py > build/py-wallet_calls.txt
-blood --frozen run discover.wallet_calls.main > build/blood-wallet_calls.txt
+build/replays wallet_calls > build/blood-wallet_calls.txt
 diff -u fixtures/wallet_calls-py.txt build/py-wallet_calls.txt
 diff -u build/ts-wallet_calls.txt build/blood-wallet_calls.txt
 
 "$py/.venv/bin/python" -B scripts/wallet_batch.py > build/py-wallet_batch.txt
-blood --frozen run discover.wallet_batch.main > build/blood-wallet_batch.txt
+build/replays wallet_batch > build/blood-wallet_batch.txt
 diff -u build/py-wallet_batch.txt build/blood-wallet_batch.txt
 
 node scripts/negative_risk.mjs "$ts" > build/ts-negative_risk.txt
-blood --frozen run discover.negative_risk.main > build/blood-negative_risk.txt
+build/replays negative_risk > build/blood-negative_risk.txt
 diff -u build/ts-negative_risk.txt build/blood-negative_risk.txt
 
 node scripts/wallet_approvals.mjs "$ts" > build/ts-wallet_approvals.txt
 "$py/.venv/bin/python" -B scripts/wallet_approvals.py > build/py-wallet_approvals.txt
-blood --frozen run discover.wallet_approvals.main > build/blood-wallet_approvals.txt
+build/replays wallet_approvals > build/blood-wallet_approvals.txt
 diff -u build/ts-wallet_approvals.txt build/py-wallet_approvals.txt
 diff -u build/ts-wallet_approvals.txt build/blood-wallet_approvals.txt
 
 node scripts/wallet_positions.mjs "$ts" > build/ts-wallet_positions.txt
 "$py/.venv/bin/python" -B scripts/wallet_positions.py > build/py-wallet_positions.txt
-blood --frozen run discover.wallet_positions.main > build/blood-wallet_positions.txt
+build/replays wallet_positions > build/blood-wallet_positions.txt
 diff -u build/ts-wallet_positions.txt build/py-wallet_positions.txt
 diff -u build/ts-wallet_positions.txt build/blood-wallet_positions.txt
 
 "$py/.venv/bin/python" -B scripts/wallet_merges.py > build/py-wallet_merges.txt
-blood --frozen run discover.wallet_merges.main > build/blood-wallet_merges.txt
+build/replays wallet_merges > build/blood-wallet_merges.txt
 diff -u build/py-wallet_merges.txt build/blood-wallet_merges.txt
 
 (cd "$ts" && node_modules/.bin/tsup packages/client/src/{clients,authorization}.ts --format esm --out-dir .compare/session_keys --no-dts)
 node scripts/session_keys.mjs "$ts" > build/ts-session_keys.txt
 "$py/.venv/bin/python" -B scripts/session_keys.py > build/py-session_keys.txt
-blood --frozen run discover.session_keys.main > build/blood-session_keys.txt
+build/replays session_keys > build/blood-session_keys.txt
 diff -u fixtures/session_keys-py.txt build/py-session_keys.txt
 diff -u build/ts-session_keys.txt build/blood-session_keys.txt
 
 node scripts/wallet_ready.mjs "$ts" > build/ts-wallet_ready.txt
 "$py/.venv/bin/python" -B scripts/wallet_ready.py > build/py-wallet_ready.txt
-blood --frozen run discover.wallet_ready.main > build/blood-wallet_ready.txt
+build/replays wallet_ready > build/blood-wallet_ready.txt
 diff -u build/ts-wallet_ready.txt build/py-wallet_ready.txt
 diff -u build/ts-wallet_ready.txt build/blood-wallet_ready.txt
 
 node scripts/wallet_plans.mjs "$ts" > build/ts-wallet_plans.txt
 "$py/.venv/bin/python" -B scripts/wallet_plans.py > build/py-wallet_plans.txt
-blood --frozen run discover.wallet_plans.main > build/blood-wallet_plans.txt
+build/replays wallet_plans > build/blood-wallet_plans.txt
 diff -u fixtures/wallet_plans-ts.txt build/ts-wallet_plans.txt
 diff -u fixtures/wallet_plans-py.txt build/py-wallet_plans.txt
 
 node scripts/wallet_relay.mjs "$ts" > build/ts-wallet_relay.txt
 "$py/.venv/bin/python" -B scripts/wallet_relay.py > build/py-wallet_relay.txt
-blood --frozen run discover.wallet_relay.main > build/blood-wallet_relay.txt
+build/replays wallet_relay > build/blood-wallet_relay.txt
 diff -u build/ts-wallet_relay.txt build/py-wallet_relay.txt
 diff -u build/ts-wallet_relay.txt build/blood-wallet_relay.txt
 
 node scripts/builder_auth.mjs "$ts" > build/ts-builder_auth.txt
-blood --frozen run discover.builder_auth.main > build/blood-builder_auth.txt
+build/replays builder_auth > build/blood-builder_auth.txt
 diff -u build/ts-builder_auth.txt build/blood-builder_auth.txt
 
 node scripts/user_stream.mjs "$ts" > build/ts-user_stream.txt
 "$py/.venv/bin/python" scripts/user_stream.py > build/py-user_stream.txt
-blood --frozen run discover.user_stream.main > build/blood-user_stream.txt
+build/replays user_stream > build/blood-user_stream.txt
 diff -u fixtures/user_stream-ts.txt build/ts-user_stream.txt
 diff -u build/py-user_stream.txt build/blood-user_stream.txt
 
 node scripts/sports_stream.mjs "$ts" > build/ts-sports_stream.txt
 "$py/.venv/bin/python" -B scripts/sports_stream.py > build/py-sports_stream.txt
-blood --frozen run discover.sports_stream.main > build/blood-sports_stream.txt
+build/replays sports_stream > build/blood-sports_stream.txt
 diff -u fixtures/sports_stream-ts.txt build/ts-sports_stream.txt
 diff -u fixtures/sports_stream-py.txt build/py-sports_stream.txt
 
 (cd "$ts" && node_modules/.bin/tsup packages/client/src/websockets/realtime/{protocol,session,socket}.ts --format esm --out-dir .compare/price_stream --no-dts)
 node scripts/price_stream.mjs "$ts" > build/ts-price_stream.txt
 "$py/.venv/bin/python" scripts/price_stream.py > build/py-price_stream.txt
-blood --frozen run discover.price_stream.main > build/blood-price_stream.txt
+build/replays price_stream > build/blood-price_stream.txt
 diff -u fixtures/price_stream-ts.txt build/ts-price_stream.txt
 diff -u fixtures/price_stream-py.txt build/py-price_stream.txt
 
 node scripts/price_socket.mjs "$ts" > build/ts-price_socket.txt
 "$py/.venv/bin/python" -B scripts/price_socket.py > build/py-price_socket.txt
-blood --frozen run discover.price_socket.main > build/blood-price_socket.txt
+build/replays price_socket > build/blood-price_socket.txt
 diff -u fixtures/price_socket-ts.txt build/ts-price_socket.txt
 diff -u build/py-price_socket.txt build/blood-price_socket.txt
 
 (cd "$ts" && node_modules/.bin/tsup packages/client/src/websockets/perps/subscription.ts --format esm --out-dir .compare/perps_stream --no-dts)
 node scripts/perps_stream.mjs "$ts" > build/ts-perps_stream.txt
 "$py/.venv/bin/python" scripts/perps_stream.py > build/py-perps_stream.txt
-blood --frozen run discover.perps_stream.main > build/blood-perps_stream.txt
+build/replays perps_stream > build/blood-perps_stream.txt
 diff -u build/ts-perps_stream.txt build/py-perps_stream.txt
 diff -u build/ts-perps_stream.txt build/blood-perps_stream.txt
 scripts/response-fields --upstreams "$ts" "$py"
 
 "$py/.venv/bin/python" -B scripts/compare_listing.py "$ts" gamma_queries
-blood --frozen run discover.gamma_queries.main -- build/gamma_queries-cursors.json > build/blood-gamma_queries.txt
+build/replays gamma_queries build/gamma_queries-cursors.json > build/blood-gamma_queries.txt
 diff -u fixtures/gamma_queries-ts.txt build/ts-gamma_queries.txt
 diff -u fixtures/gamma_queries-py.txt build/py-gamma_queries.txt
 
 node scripts/discovery_walks.mjs "$ts" > build/ts-discovery_walks.txt
 "$py/.venv/bin/python" -B scripts/discovery_walks.py > build/py-discovery_walks.txt
-blood --frozen run discover.discovery_walks.main > build/blood-discovery_walks.txt
+build/replays discovery_walks > build/blood-discovery_walks.txt
 diff -u build/ts-discovery_walks.txt build/blood-discovery_walks.txt
 diff -u fixtures/discovery_walks-py.txt build/py-discovery_walks.txt
 
 node scripts/gamma_failures.mjs "$ts" > build/ts-gamma_failures.txt
 "$py/.venv/bin/python" -B scripts/gamma_failures.py > build/py-gamma_failures.txt
-blood --frozen run discover.gamma_failures.main > build/blood-gamma_failures.txt
+build/replays gamma_failures > build/blood-gamma_failures.txt
 diff -u fixtures/gamma_failures-ts.txt build/ts-gamma_failures.txt
 diff -u fixtures/gamma_failures-py.txt build/py-gamma_failures.txt
 
 node scripts/read_policy.mjs "$ts" > build/ts-read_policy.txt
-blood --frozen run discover.read_policy.main > build/blood-read_policy.txt
+build/replays read_policy > build/blood-read_policy.txt
 diff -u build/ts-read_policy.txt build/blood-read_policy.txt
 
 node scripts/market_failures.mjs "$ts" > build/ts-market_failures.txt
 "$py/.venv/bin/python" -B scripts/market_failures.py > build/py-market_failures.txt
-blood --frozen run discover.market_failures.main > build/blood-market_failures.txt
+build/replays market_failures > build/blood-market_failures.txt
 diff -u fixtures/market_failures-ts.txt build/ts-market_failures.txt
 diff -u fixtures/market_failures-py.txt build/py-market_failures.txt
 
 "$py/.venv/bin/python" -B scripts/compare_listing.py "$ts" data_queries
-blood --frozen run discover.data_queries.main -- build/data_queries-cursors.json > build/blood-data_queries.txt
+build/replays data_queries build/data_queries-cursors.json > build/blood-data_queries.txt
 diff -u fixtures/data_queries-ts.txt build/ts-data_queries.txt
 diff -u fixtures/data_queries-py.txt build/py-data_queries.txt
 
 node scripts/activity.mjs "$ts" > build/ts-activity.txt
 "$py/.venv/bin/python" -B scripts/activity.py > build/py-activity.txt
-blood --frozen run discover.activity.main > build/blood-activity.txt
+build/replays activity > build/blood-activity.txt
 diff -u fixtures/activity-ts.txt build/ts-activity.txt
 diff -u fixtures/activity-py.txt build/py-activity.txt
 
 "$py/.venv/bin/python" -B scripts/compare_listing.py "$ts" portfolio_queries
-blood --frozen run discover.portfolio_queries.main -- build/portfolio_queries-cursors.json > build/blood-portfolio_queries.txt
+build/replays portfolio_queries build/portfolio_queries-cursors.json > build/blood-portfolio_queries.txt
 diff -u fixtures/portfolio_queries-ts.txt build/ts-portfolio_queries.txt
 diff -u build/py-portfolio_queries.txt build/blood-portfolio_queries.txt
 
 "$py/.venv/bin/python" -B scripts/compare_listing.py "$ts" reward_queries
-blood --frozen run discover.reward_queries.main -- build/reward_queries-cursors.json > build/blood-reward_queries.txt
+build/replays reward_queries build/reward_queries-cursors.json > build/blood-reward_queries.txt
 diff -u fixtures/reward_queries-ts.txt build/ts-reward_queries.txt
 diff -u fixtures/reward_queries-py.txt build/py-reward_queries.txt
 
 "$py/.venv/bin/python" -B scripts/compare_listing.py "$ts" account_queries
-blood --frozen run discover.account_queries.main -- build/account_queries-cursors.json > build/blood-account_queries.txt
+build/replays account_queries build/account_queries-cursors.json > build/blood-account_queries.txt
 diff -u fixtures/account_queries-ts.txt build/ts-account_queries.txt
 diff -u fixtures/account_queries-py.txt build/py-account_queries.txt
 
 node scripts/cancellations.mjs "$ts" > build/ts-cancellations.txt
 "$py/.venv/bin/python" -B scripts/cancellations.py > build/py-cancellations.txt
-blood --frozen run discover.cancellations.main > build/blood-cancellations.txt
+build/replays cancellations > build/blood-cancellations.txt
 diff -u fixtures/cancellations-ts.txt build/ts-cancellations.txt
 diff -u fixtures/cancellations-py.txt build/py-cancellations.txt
 
 node scripts/settlement.mjs "$ts" > build/ts-settlement.txt
 "$py/.venv/bin/python" -B scripts/settlement.py > build/py-settlement.txt
-blood --frozen run discover.settlement.main > build/blood-settlement.txt
+build/replays settlement > build/blood-settlement.txt
 diff -u fixtures/settlement-ts.txt build/ts-settlement.txt
 diff -u fixtures/settlement-py.txt build/py-settlement.txt
 
 node scripts/order_records.mjs "$ts" > build/ts-order_records.txt
 "$py/.venv/bin/python" -B scripts/order_records.py > build/py-order_records.txt
-blood --frozen run discover.order_records.main > build/blood-order_records.txt
+build/replays order_records > build/blood-order_records.txt
 diff -u fixtures/order_records-ts.txt build/ts-order_records.txt
 diff -u fixtures/order_records-py.txt build/py-order_records.txt
 
 node scripts/allowance.mjs "$ts" > build/ts-allowance.txt
 "$py/.venv/bin/python" -B scripts/allowance.py > build/py-allowance.txt
-blood --frozen run discover.allowance.main > build/blood-allowance.txt
+build/replays allowance > build/blood-allowance.txt
 diff -u fixtures/allowance-py.txt build/py-allowance.txt
 diff -u build/ts-allowance.txt build/blood-allowance.txt
 
 node scripts/mixed_feeds.mjs "$ts" > build/ts-mixed_feeds.txt
 "$py/.venv/bin/python" -B scripts/mixed_feeds.py > build/py-mixed_feeds.txt
-blood --frozen run discover.mixed_feeds.main > build/blood-mixed_feeds.txt
+build/replays mixed_feeds > build/blood-mixed_feeds.txt
 diff -u fixtures/mixed_feeds-ts.txt build/ts-mixed_feeds.txt
 diff -u build/py-mixed_feeds.txt build/blood-mixed_feeds.txt
 
 node scripts/mixed_feeds.mjs "$ts" --replays > build/ts-price_replays.txt
 "$py/.venv/bin/python" -B scripts/mixed_feeds.py --replays > build/py-price_replays.txt
-blood --frozen run discover.price_replays.main > build/blood-price_replays.txt
+build/replays price_replays > build/blood-price_replays.txt
 diff -u build/ts-price_replays.txt build/blood-price_replays.txt
 diff -u build/py-price_replays.txt build/blood-price_replays.txt
 
 node scripts/mixed_feeds.mjs "$ts" --routing > build/ts-price_routing.txt
 "$py/.venv/bin/python" -B scripts/mixed_feeds.py --routing > build/py-price_routing.txt
-blood --frozen run discover.price_routing.main > build/blood-price_routing.txt
+build/replays price_routing > build/blood-price_routing.txt
 diff -u build/ts-price_routing.txt build/blood-price_routing.txt
 diff -u build/py-price_routing.txt build/blood-price_routing.txt
 
 node scripts/mixed_feeds.mjs "$ts" --refusals > build/ts-price_refusals.txt
 "$py/.venv/bin/python" -B scripts/mixed_feeds.py --refusals > build/py-price_refusals.txt
-blood --frozen run discover.price_refusals.main > build/blood-price_refusals.txt
+build/replays price_refusals > build/blood-price_refusals.txt
 diff -u build/ts-price_refusals.txt build/blood-price_refusals.txt
 diff -u build/py-price_refusals.txt build/blood-price_refusals.txt
 
 node scripts/mixed_feeds.mjs "$ts" --rejoins > build/ts-price_rejoins.txt
 "$py/.venv/bin/python" -B scripts/mixed_feeds.py --rejoins > build/py-price_rejoins.txt
-blood --frozen run discover.price_rejoins.main > build/blood-price_rejoins.txt
+build/replays price_rejoins > build/blood-price_rejoins.txt
 diff -u build/ts-price_rejoins.txt build/blood-price_rejoins.txt
 diff -u build/py-price_rejoins.txt build/blood-price_rejoins.txt
 
 "$py/.venv/bin/python" -B scripts/account_limits.py > build/py-account_limits.txt
-blood --frozen run discover.account_limits.main > build/blood-account_limits.txt
+build/replays account_limits > build/blood-account_limits.txt
 diff -u fixtures/account_limits-py.txt build/py-account_limits.txt
 
 node scripts/perps_failures.mjs "$ts" > build/ts-perps_failures.txt
 "$py/.venv/bin/python" -B scripts/perps_failures.py > build/py-perps_failures.txt
-blood --frozen run discover.perps_failures.main > build/blood-perps_failures.txt
+build/replays perps_failures > build/blood-perps_failures.txt
 diff -u fixtures/perps_failures-ts.txt build/ts-perps_failures.txt
 diff -u fixtures/perps_failures-py.txt build/py-perps_failures.txt
 
 (cd "$ts" && node_modules/.bin/tsup packages/client/src/websockets/perps/session.ts --format esm --out-dir .compare/session_pages --no-dts)
 node scripts/session_pages.mjs "$ts" > build/ts-session_pages.txt
 "$py/.venv/bin/python" scripts/session_pages.py > build/py-session_pages.txt
-blood --frozen run discover.session_pages.main > build/blood-session_pages.txt
+build/replays session_pages > build/blood-session_pages.txt
 diff -u build/ts-session_pages.txt build/py-session_pages.txt
 diff -u build/ts-session_pages.txt build/blood-session_pages.txt
 
 node scripts/session_lifecycle.mjs "$ts" > build/ts-session_lifecycle.txt
 "$py/.venv/bin/python" -B scripts/session_lifecycle.py > build/py-session_lifecycle.txt
-blood --frozen run discover.session_lifecycle.main > build/blood-session_lifecycle.txt
+build/replays session_lifecycle > build/blood-session_lifecycle.txt
 diff -u fixtures/session_lifecycle-ts.txt build/ts-session_lifecycle.txt
 diff -u build/py-session_lifecycle.txt build/blood-session_lifecycle.txt
 
 node scripts/session_events.mjs "$ts" > build/ts-session_events.txt
 "$py/.venv/bin/python" -B scripts/session_events.py > build/py-session_events.txt
-blood --frozen run discover.session_events.main > build/blood-session_events.txt
+build/replays session_events > build/blood-session_events.txt
 diff -u build/ts-session_events.txt build/py-session_events.txt
 diff -u build/ts-session_events.txt build/blood-session_events.txt
 
 node scripts/session_risk.mjs "$ts" > build/ts-session_risk.txt
 "$py/.venv/bin/python" -B scripts/session_risk.py > build/py-session_risk.txt
-blood --frozen run discover.session_risk.main > build/blood-session_risk.txt
+build/replays session_risk > build/blood-session_risk.txt
 diff -u fixtures/session_risk-ts.txt build/ts-session_risk.txt
 diff -u fixtures/session_risk-py.txt build/py-session_risk.txt
 
 node scripts/session_cancel.mjs "$ts" > build/ts-session_cancel.txt
 "$py/.venv/bin/python" -B scripts/session_cancel.py > build/py-session_cancel.txt
-blood --frozen run discover.session_cancel.main > build/blood-session_cancel.txt
+build/replays session_cancel > build/blood-session_cancel.txt
 diff -u fixtures/session_cancel-ts.txt build/ts-session_cancel.txt
 diff -u fixtures/session_cancel-py.txt build/py-session_cancel.txt
 
 node scripts/session_orders.mjs "$ts" > build/ts-session_orders.txt
 "$py/.venv/bin/python" -B scripts/session_orders.py > build/py-session_orders.txt
-blood --frozen run discover.session_orders.main > build/blood-session_orders.txt
+build/replays session_orders > build/blood-session_orders.txt
 diff -u fixtures/session_orders-ts.txt build/ts-session_orders.txt
 diff -u fixtures/session_orders-py.txt build/py-session_orders.txt
 node scripts/metadata.mjs "$ts" > build/ts-metadata.txt
 "$py/.venv/bin/python" -B scripts/metadata.py > build/py-metadata.txt
-blood --frozen run discover.metadata.main > build/blood-metadata.txt
+build/replays metadata > build/blood-metadata.txt
 diff -u build/ts-metadata.txt build/py-metadata.txt
 diff -u build/ts-metadata.txt build/blood-metadata.txt
 node scripts/wallet_review.mjs "$ts" > build/ts-wallet_review.txt
-blood --frozen run discover.wallet_review.main > build/blood-wallet_review.txt
+build/replays wallet_review > build/blood-wallet_review.txt
 diff -u build/ts-wallet_review.txt build/blood-wallet_review.txt
 node scripts/key_exchange.mjs "$ts" > build/ts-key_exchange.txt
 "$py/.venv/bin/python" -B scripts/key_exchange.py > build/py-key_exchange.txt
-blood --frozen run discover.key_exchange.main > build/blood-key_exchange.txt
+build/replays key_exchange > build/blood-key_exchange.txt
 diff -u build/ts-key_exchange.txt build/py-key_exchange.txt
 diff -u build/ts-key_exchange.txt build/blood-key_exchange.txt
 node scripts/relay_inspection.mjs "$ts" > build/ts-relay_inspection.txt
 "$py/.venv/bin/python" -B scripts/relay_inspection.py > build/py-relay_inspection.txt
-blood --frozen run discover.relay_inspection.main > build/blood-relay_inspection.txt
+build/replays relay_inspection > build/blood-relay_inspection.txt
 diff -u build/ts-relay_inspection.txt build/py-relay_inspection.txt
 diff -u build/ts-relay_inspection.txt build/blood-relay_inspection.txt
 node scripts/balance_refresh.mjs "$ts" > build/ts-balance_refresh.txt
 "$py/.venv/bin/python" -B scripts/balance_refresh.py > build/py-balance_refresh.txt
-blood --frozen run discover.balance_refresh.main > build/blood-balance_refresh.txt
+build/replays balance_refresh > build/blood-balance_refresh.txt
 diff -u build/ts-balance_refresh.txt build/py-balance_refresh.txt
 diff -u build/ts-balance_refresh.txt build/blood-balance_refresh.txt
 node scripts/relay_preparation.mjs "$ts" > build/ts-relay_preparation.txt
-blood --frozen run discover.relay_preparation.main > build/blood-relay_preparation.txt
+build/replays relay_preparation > build/blood-relay_preparation.txt
 diff -u build/ts-relay_preparation.txt build/blood-relay_preparation.txt
 node scripts/trading.mjs "$ts" --standalone > build/ts-order_preparation.txt
-blood --frozen run discover.order_preparation.main > build/blood-order_preparation.txt
+build/replays order_preparation > build/blood-order_preparation.txt
 # scripts/evidence checks the zero-unit signing divergence against trading-ts.txt.
 blood --frozen build --dev discover.frames.main -o build/frames
 "$py/.venv/bin/python" -B scripts/compare_frames.py

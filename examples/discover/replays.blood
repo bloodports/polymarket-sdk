@@ -1,0 +1,120 @@
+namespace discover.replays
+
+// Link the fixture entry points once. Each invocation runs exactly one
+// scenario suite in a fresh process. Only closed transports belong here.
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } {
+        let name = std.sys.Env.arg(0) ?? ""
+        let arg = std.sys.Env.arg(1)
+        if std.sys.Env.arg(2).is_some() { fail polymarket.Error.Invalid("extra replay arguments") }
+        let output = match name {
+            "abi" => discover.abi.projection()?,
+            "account" => discover.account.cases()?,
+            "account_limits" => discover.account_limits.cases()?,
+            "account_queries" => discover.account_queries.cases(arg)?,
+            "activity" => discover.activity.cases()?,
+            "allowance" => discover.allowance.cases()?,
+            "balance_refresh" => discover.balance_refresh.cases()?,
+            "builder_auth" => provide { std.sys.Clock.Test } {
+                std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+                discover.builder_auth.cases()?
+            },
+            "cancellations" => discover.cancellations.cases()?,
+            "client_auth" => discover.client_auth.cases()?,
+            "clob_stream" => discover.clob_stream.cases()?,
+            "community" => discover.community.cases()?,
+            "compare" => discover.compare.projection()?,
+            "data" => discover.data.cases()?,
+            "data_queries" => discover.data_queries.cases(arg)?,
+            "depth" => discover.depth.cases()?,
+            "discovery_walks" => discover.discovery_walks.cases()?,
+            "extensions" => provide { polymarket.LocalBuilder(discover.gateway_replay.credentials()) } { discover.extensions.cases()? },
+            "gamma" => discover.gamma.cases()?,
+            "gamma_failures" => discover.gamma_failures.cases()?,
+            "gamma_queries" => discover.gamma_queries.cases(arg)?,
+            "key_exchange" => discover.key_exchange.cases()?,
+            "market_failures" => discover.market_failures.cases()?,
+            "metadata" => discover.metadata.cases()?,
+            "mixed_feeds" => provide { std.tasks.PoolTasks } { discover.mixed_feeds.cases()? },
+            "negative_risk" => discover.negative_risk.cases()?,
+            "order_preparation" => discover.order_preparation.cases()?,
+            "order_records" => discover.order_records.cases()?,
+            "orders" => discover.orders.projection()?,
+            "owner_keys" => discover.owner_keys.cases("fixtures/owner_keys.json")?,
+            "owner_transfer" => discover.owner_keys.cases("fixtures/owner_transfer.json")?,
+            "perps_failures" => discover.perps_failures.cases()?,
+            "perps_info" => discover.perps_info.cases()?,
+            "perps_overflow" => discover.perps_overflow.cases()?,
+            "perps_stream" => discover.perps_stream.cases()?,
+            "perps_vectors" => discover.perps_vectors.projection()?,
+            "portfolio_queries" => discover.portfolio_queries.cases(arg)?,
+            "predictions" => {
+                let config = http.ClientStubConfig.empty()
+                provide {
+                    http.Client.Stub(move config), discover.predictions.NoReplay, polymarket.RateUpdates.Ignore,
+                    polymarket_native.PredictionReader, polymarket_native.PredictionWriter,
+                } { discover.predictions.cases()? }
+            },
+            "price_refusals" => provide { std.tasks.PoolTasks } { discover.price_refusals.cases()? },
+            "price_rejoins" => provide { std.tasks.PoolTasks } { discover.mixed_feeds.price_replays("fixtures/price_rejoins.json")? },
+            "price_replays" => provide { std.tasks.PoolTasks } { discover.mixed_feeds.price_replays()? },
+            "price_routing" => provide { std.tasks.PoolTasks } { discover.price_routing.cases()? },
+            "price_socket" => discover.price_socket.cases()?,
+            "price_stream" => discover.price_stream.cases()?,
+            "read_policy" => discover.read_policy.cases()?,
+            "relay_inspection" => discover.relay_inspection.cases()?,
+            "relay_preparation" => provide { std.sys.Clock.Test, std.tasks.Tasks.Deterministic } {
+                std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+                discover.relay_preparation.cases()?
+            },
+            "reward_queries" => discover.reward_queries.cases(arg)?,
+            "rfq_requests" => provide { std.sys.Clock.Test } {
+                std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+                discover.rfq_requests.cases()?
+            },
+            "rfq_ws" => discover.rfq_ws.cases()?,
+            "root_helpers" => provide {
+                std.sys.Clock.Test, polymarket.LocalBuilder(discover.root_helpers.test_keys()), polymarket.BuilderGateway,
+            } {
+                std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+                discover.root_helpers.cases()?
+            },
+            "session_cancel" => discover.session_cancel.cases()?,
+            "session_consent" => discover.session_consent.cases()?,
+            "session_events" => discover.session_events.cases()?,
+            "session_keys" => provide { std.sys.Clock.Test } {
+                std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+                discover.session_keys.cases()?
+            },
+            "session_lifecycle" => discover.session_lifecycle.cases()?,
+            "session_orders" => discover.session_orders.cases()?,
+            "session_pages" => discover.session_pages.cases()?,
+            "session_reads" => discover.session_reads.cases()?,
+            "session_rest" => discover.session_rest.cases()?,
+            "session_risk" => discover.session_risk.cases()?,
+            "session_ws" => discover.session_ws.cases()?,
+            "settlement" => discover.settlement.cases()?,
+            "sports_stream" => discover.sports_stream.cases()?,
+            "trading" => discover.trading.cases()?,
+            "user_stream" => discover.user_stream.cases()?,
+            "wallet_approvals" => discover.wallet_approvals.cases()?,
+            "wallet_batch" => discover.wallet_batch.cases()?,
+            "wallet_calls" => discover.wallet_calls.cases()?,
+            "wallet_merges" => discover.wallet_merges.cases()?,
+            "wallet_plans" => provide { std.sys.Clock.Test } {
+                std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+                discover.wallet_plans.cases()?
+            },
+            "wallet_positions" => discover.wallet_positions.cases()?,
+            "wallet_ready" => discover.wallet_ready.cases()?,
+            "wallet_relay" => provide { std.sys.Clock.Test, std.tasks.Tasks.Deterministic } {
+                std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+                discover.wallet_relay.cases()?
+            },
+            "wallet_review" => discover.wallet_review.cases()?,
+            "wire" => discover.wire.cases()?,
+            _ => fail polymarket.Error.Invalid("unknown offline suite"),
+        }
+        std.sys.Stdio.write_out(output)?
+    }
+}
