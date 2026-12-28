@@ -49,6 +49,12 @@ Use `polymarket_frames.history(page.items)` for a `polymarket.Page<polymarket.Po
 
 `polymarket_frames.positions(page.items)` emits the Python SDK's 39 columns in order. P&L retains its sign and scale. Calendar dates become Arrow Date32. Nested `metadata` and `instrument` structs have independent validity bitmaps, so a missing instrument is distinguishable from missing metadata. The first non-null model determines struct field order. The `position`, `positions`, `binary` and `absent` example modes cover these variations.
 
+## Public activity
+
+`polymarket_frames.activities(page.items)` maps each variant to its own columns, then aligns by name. A trade has shares and amount. A threshold composition has shares without an amount. A rebate has an amount without shares. A mixed page leaves the inapplicable cells null. The `activities` mode compares 26 records with 25 fields, including combo and ordinary trades, credits, tips, redemptions, directional events and thresholds. `credits`, `directions` and `combo` also test narrower schemas.
+
+Unknown activity kinds carry a `raw_json` string containing the original row. This is a deliberate difference from Python's dynamically inferred nested `raw` struct. A new field may contain numbers or identifiers whose semantics are unknown. The untouched string retains their wire spelling.
+
 ## Mixed records
 
 Use `Row.new()`, `row.add(name, cell)` and `polymarket_frames.records(rows)` for custom projections whose fields vary by record. The result uses first-seen column order. Omitted fields and `.Missing` become null. The latter introduces the field even if no value is known yet. Duplicate names in one row fail. Conflicting types across rows fail with `.Arrow(.TypeMismatch)`.

@@ -1,0 +1,94 @@
+namespace polymarket_frames
+
+priv fn text_cell(value: Option<str>) -> Cell {
+    if value is .Some(s) { .Text(s.clone()) } else { .Missing }
+}
+priv fn outcome(mut row: Row, m: polymarket.MarketSummary) fails { Error } {
+    row.add("outcome", text_cell(m.outcome))?
+    let index: Cell = if m.outcome_index is .Some(i) { .Integer(ordinal(i)?) } else { .Missing }
+    row.add("outcome_index", move index)?
+}
+priv fn market_details(mut row: Row, m: polymarket.MarketSummary) fails { Error } {
+    row.add("title", text_cell(m.title))?
+    row.add("slug", text_cell(m.slug))?
+    row.add("icon", text_cell(m.icon))?
+    row.add("event_slug", text_cell(m.event_slug))?
+}
+priv fn activity_row(v: polymarket.Activity) -> Row fails { Error } {
+    let row = Row.new()
+    row.add("wallet", .Text(v.wallet.text()))?
+    row.add("timestamp", .EpochSeconds(v.timestamp_s))?
+    row.add("transaction_hash", .Text(v.transaction_hash.clone()))?
+    row.add("name", text_cell(v.profile.name))?
+    row.add("pseudonym", text_cell(v.profile.pseudonym))?
+    row.add("bio", text_cell(v.profile.bio))?
+    row.add("profile_image", text_cell(v.profile.profile_image))?
+    row.add("profile_image_optimized", text_cell(v.profile.profile_image_optimized))?
+    match v.details {
+        .Trade { asset_id, condition_id, side, price, combo } => {
+            row.add("type", .Text(v.kind.clone()))?
+            row.add("is_combo", .Flag(combo))?
+            row.add("condition_id", .Text(condition_id.text()))?
+            row.add(if combo { "position_id" } else { "asset_id" }, .Text(asset_id.text()))?
+            row.add("side", .Text(direction(side)))?
+            row.add("shares", .Quantity(v.size.clone()))?
+            row.add("amount", .Quantity(v.usdc_size.clone()))?
+            row.add("price", .Price(price.clone()))?
+            if combo {
+                row.add("title", text_cell(v.market.title))?
+                row.add("icon", text_cell(v.market.icon))?
+                outcome(mut row, v.market)?
+            } else {
+                outcome(mut row, v.market)?
+                market_details(mut row, v.market)?
+                row.add("token_id", .Text(asset_id.text()))?
+            }
+        },
+        .Market { operation, condition_id, combo } => {
+            row.add("condition_id", .Text(condition_id.text()))?
+            row.add("amount", .Quantity(v.usdc_size.clone()))?
+            market_details(mut row, v.market)?
+            row.add("type", .Text(v.kind.clone()))?
+            if operation != .Conversion { row.add("is_combo", .Flag(combo))? }
+            if operation == .Redeem { outcome(mut row, v.market)? }
+        },
+        .Threshold { condition_id, .. } => {
+            row.add("condition_id", .Text(condition_id.text()))?
+            row.add("shares", .Quantity(v.size.clone()))?
+            market_details(mut row, v.market)?
+            outcome(mut row, v.market)?
+            row.add("type", .Text(v.kind.clone()))?
+        },
+        .Directional { event, .. } => {
+            row.add("amount", .Quantity(v.usdc_size.clone()))?
+            let id: Cell = if event is .Some(e) { .Text(e.text()) } else { .Missing }
+            row.add("event_id", move id)?
+            row.add("title", text_cell(v.market.title))?
+            row.add("icon", text_cell(v.market.icon))?
+            row.add("event_slug", text_cell(v.market.event_slug))?
+            row.add("type", .Text(v.kind.clone()))?
+        },
+        .Cash(_) | .Tip(_) => {
+            row.add("amount", .Quantity(v.usdc_size.clone()))?
+            row.add("type", .Text(v.kind.clone()))?
+            if v.details is .Tip(side) {
+                let name: Cell = match side {
+                    .Some(.Incoming) => .Text("IN"), .Some(.Outgoing) => .Text("OUT"), .None => .Missing,
+                }
+                row.add("side", move name)?
+            }
+        },
+        .Unknown { raw_json } => {
+            row.add("type", .Text(v.kind.clone()))?
+            row.add("raw_json", .Text(raw_json.clone()))?
+        },
+    }
+    row
+}
+/// Flatten public activity variants in first-seen field order. Unknown kinds
+/// carry raw_json so future fields and their exact number spellings survive.
+pub fn activities(values: [polymarket.Activity], limit_reached: bool = false) -> arrow.RecordBatch fails { Error } {
+    let rows: Vec<Row> = []
+    for value in values { rows.push(activity_row(value)?) }
+    records(rows, limit_reached)?
+}

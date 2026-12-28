@@ -11,6 +11,7 @@ import pyarrow as pa
 from polymarket.frames import to_arrow, to_pandas, to_polars
 from polymarket.models import OrderBook, PriceHistoryPoint, Trade, Position
 from polymarket.pagination import Page
+from polymarket.models.data.activity import parse_activity
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -51,6 +52,12 @@ def cases():
     yield "absent", [missing]
     yield "binary", [missing, other]
     yield "positions", [missing, position, other]
+    raw = json.loads((ROOT / "fixtures/activity.json").read_text())
+    activity = [parse_activity(r["body"]) for r in raw[:26]]
+    yield "activities", activity
+    yield "credits", activity[9:20]
+    yield "directions", activity[20:26]
+    yield "combo", activity[1:2]
 
 
 def check(mode, models):

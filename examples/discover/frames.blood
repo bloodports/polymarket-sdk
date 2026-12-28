@@ -11,8 +11,26 @@ priv fn data_sample(op: str) -> discover.data.Sample needs { std.sys.Fs } fails 
     }
     fail .Schema("missing market data")
 }
+priv fn activity_page(start: u64, count: u64) -> polymarket.Page<polymarket.Activity> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let source = discover.replay.parse(std.sys.Fs.read_text("fixtures/activity.json")?)?
+    let items = ""
+    for i in start..start + count {
+        if i > start { items.push(",") }
+        let row = discover.replay.need(source.root().at(i))?
+        items.push(discover.replay.raw(row, "body")?)
+    }
+    let body = "{\"data\":[$items],\"pagination\":{\"limit\":100,\"offset\":0,\"has_more\":false,\"next_cursor\":null}}"
+    let user = polymarket.Address.parse("0x1111111111111111111111111111111111111111")?
+    provide { discover.requests.Record(.Data, body, .None, 200) } {
+        return polymarket.ActivityQuery { user }.fetch()?
+    }
+}
 /// Export only a checked-in public fixture. stdout contains one Arrow IPC stream.
 priv fn project(mode: str) -> arrow.RecordBatch needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error, polymarket_frames.Error } {
+    if mode == "activities" { return polymarket_frames.activities(activity_page(0, 26)?.items)? }
+    if mode == "credits" { return polymarket_frames.activities(activity_page(9, 11)?.items)? }
+    if mode == "directions" { return polymarket_frames.activities(activity_page(20, 6)?.items)? }
+    if mode == "combo" { return polymarket_frames.activities(activity_page(1, 1)?.items)? }
     if mode == "positions" || mode == "binary" || mode == "position" || mode == "absent" {
         let .Position(value) = data_sample("listPositions")? else { fail polymarket.Error.Schema("position") }
         if mode == "position" { return polymarket_frames.positions([value])? }
@@ -62,7 +80,7 @@ priv fn project(mode: str) -> arrow.RecordBatch needs { std.sys.Fs } fails { std
     if mode == "books" || mode == "limited" {
         return polymarket_frames.books([b, next], mode == "limited")?
     }
-    fail polymarket.Error.Invalid("use book, books, limited, unattributed, empty, history, trade, trades, position, positions, binary or absent")
+    fail polymarket.Error.Invalid("use book, books, limited, unattributed, empty, history, trade, trades, position, positions, binary, absent, activities, credits, directions or combo")
 }
 pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error, polymarket_frames.Error, arrow.Error } {
     provide { std.sys.Host } {
@@ -167,4 +185,23 @@ test "frame selectors preserve false and distinguish entirely missing columns" {
     let t = polymarket_frames.Table.new()
     t.add("valid", move values)?
     assert (try t.nested(arrow.NullBuffer.none(1))) is .Err(.Arrow(.LengthMismatch))
+}
+
+test "activity frames preserve first-seen fields, heterogeneous pages and future payloads" {
+    provide { std.sys.Host } {
+        let rows = project("activities")?
+        assert rows.num_rows() == 26 && rows.num_columns() == 25
+        assert rows.schema().fields[11].name == "asset_id"
+        assert rows.schema().fields[23].name == "position_id"
+        assert rows.schema().fields[24].name == "event_id"
+        assert rows.column(11).null_count() == 25 && rows.column(23).null_count() == 25
+        assert rows.column(15).null_count() == 24
+        assert project("credits")?.num_rows() == 11
+        assert project("directions")?.num_rows() == 6
+        assert project("combo")?.num_columns() == 20
+        let unknown = polymarket_frames.activities(activity_page(26, 1)?.items)?
+        let .Some(.Binary(raw)) = unknown.column_by_name("raw_json") else { fail arrow.Error.TypeMismatch }
+        assert discover.replay.need(raw.get_str(0)?)?.contains("future")
+        assert polymarket_frames.activities([])?.num_columns() == 0
+    }
 }
