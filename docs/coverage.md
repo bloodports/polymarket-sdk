@@ -1,6 +1,6 @@
 # Test coverage
 
-Run `scripts/ci` from the repository root. This checks every library function for actual execution, using a temporary instrumented copy of `sdk/` and `native/`. It includes private helpers and service implementations. It compares the count with `blood map` and an independent count of layer methods. Unreached entries or a mismatched inventory fail the gate. Tests and example programs drive the libraries but are excluded from the denominator.
+Run `scripts/ci` from the repository root. This checks every library function for actual execution, using a temporary instrumented copy of `sdk/`, `native/` and `frames/`. It includes private helpers and service implementations. It compares the count with `blood map` and an independent count of layer methods. Unreached entries or a mismatched inventory fail the gate. Tests and example programs drive the libraries but are excluded from the denominator.
 
 ## Check type and ownership boundaries
 

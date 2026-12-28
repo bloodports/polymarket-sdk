@@ -45,7 +45,7 @@ def effects(sig, clause):
 def symbols():
     try:
         result = subprocess.check_output(
-            ["blood", "--frozen", "--json", "map", "sdk", "native", "examples", "--all"], cwd=ROOT,
+            ["blood", "--frozen", "--json", "map", "sdk", "native", "frames", "examples", "--all"], cwd=ROOT,
         )
     except FileNotFoundError:
         raise SystemExit("Install the pinned Blood release first. See CONTRIBUTING.md.") from None
@@ -53,8 +53,10 @@ def symbols():
     for entry in json.loads(result):
         if entry["kind"] == "test":
             tests.append(entry)
-        elif entry["sig"].startswith("pub ") and entry["file"].startswith(("sdk/", "native/")):
-            key = entry["name"].split(".", 1)[1]
+        elif entry["sig"].startswith("pub ") and entry["file"].startswith(("sdk/", "native/", "frames/")):
+            # Frame projections are outside the method ledger. Retain their full
+            # namespace so a package-local name cannot shadow a core symbol.
+            key = entry["name"] if entry["file"].startswith("frames/") else entry["name"].split(".", 1)[1]
             public[key].append(entry)
     return public, tests
 
@@ -63,7 +65,7 @@ def declaration(index, name):
     if len(index[name]) != 1:
         raise SystemExit(f"ambiguous or missing Blood symbol {name}")
     entry = index[name][0]
-    pattern = re.compile(r"^pub (?:(?:linear|shareable) )?\w+ " + re.escape(name) + r"(?![\w.])")
+    pattern = re.compile(r"^pub (?:(?:linear|shareable) )?\w+ " + re.escape(entry["name"].split(".", 1)[1]) + r"(?![\w.])")
     return {
         "name": entry["name"], "kind": entry["kind"], "file": entry["file"],
         "line": line(entry["file"], pattern), "signature": entry["sig"],

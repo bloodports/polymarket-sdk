@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measure function entry coverage in a throwaway copy of both Blood libraries."""
+"""Measure function entry coverage in a throwaway copy of all Blood libraries."""
 import json
 import os
 from collections import Counter
@@ -20,11 +20,11 @@ HIT = re.compile(r"BLD_COV_(\d+)_END")
 names = []
 with tempfile.TemporaryDirectory(prefix="coverage-", dir=ROOT.parent) as tmp:
     root = Path(tmp)
-    for folder in ("sdk", "native", "examples", "fixtures"):
+    for folder in ("sdk", "native", "frames", "examples", "fixtures"):
         shutil.copytree(ROOT / folder, root / folder)
     for filename in ("workspace.blood", "package.lock"):
         shutil.copy2(ROOT / filename, root / filename)
-    for folder in ("sdk", "native"):
+    for folder in ("sdk", "native", "frames"):
         for path in sorted((root / folder).glob("*.blood")):
             if path.name.endswith("_tests.blood") or path.name == "package.blood":
                 continue
@@ -37,11 +37,11 @@ with tempfile.TemporaryDirectory(prefix="coverage-", dir=ROOT.parent) as tmp:
     # Cross-check top-level and private functions against the compiler. Layer
     # operations appear only in layer bodies, outside blood map --kind fn.
     declarations = json.loads(subprocess.check_output(
-        ["blood", "--frozen", "--json", "map", "sdk", "native", "--all", "--kind", "fn"],
+        ["blood", "--frozen", "--json", "map", "sdk", "native", "frames", "--all", "--kind", "fn"],
         cwd=ROOT, text=True))
     expected = Counter(d["file"] for d in declarations if not d["file"].endswith("_tests.blood"))
     actual = Counter(name.split(":")[0] for name in names)
-    for folder in ("sdk", "native"):
+    for folder in ("sdk", "native", "frames"):
         for path in (ROOT / folder).glob("*.blood"):
             if not path.name.endswith("_tests.blood"):
                 # Count layer operations independently of how the body is

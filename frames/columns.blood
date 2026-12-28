@@ -1,0 +1,97 @@
+namespace polymarket_frames
+
+/// An exact value would exceed a physical column's bounds. No silent casts.
+@derive(Copy, Eq, Show)
+pub enum Error { DecimalPrecision, TimeRange, IntegerRange, DuplicateColumn, Arrow(arrow.Error) }
+
+/// Assemble a projection from equal-length Arrow columns. All fields are nullable
+/// to match the unified Python frames API. A projection never drains a paginator.
+pub struct Table {
+    priv fields: Vec<arrow.Field> = [],
+    priv columns: Vec<arrow.Array> = [],
+}
+pub fn Table.new() -> Table { Table {} }
+pub fn Table.add(mut t: Table, name: str, move values: arrow.Array) fails { Error } {
+    for f in t.fields { if name == f.name { fail Error.DuplicateColumn } }
+    if !t.columns.is_empty() && t.columns[0].len() != values.len() { fail .Arrow(.LengthMismatch) }
+    t.fields.push(arrow.Field.new(name, values.data_type(), true))
+    t.columns.push(move values)
+}
+pub fn Table.finish(move t: Table, limit_reached: bool = false) -> arrow.RecordBatch fails { Error } {
+    let meta: Vec<arrow.MetadataEntry> = []
+    if limit_reached {
+        meta.push(arrow.MetadataEntry { key: "polymarket_truncated", value: "true" })
+        meta.push(arrow.MetadataEntry { key: "polymarket_limit_reached", value: "true" })
+    }
+    let schema = arrow.Schema.with_metadata(move t.fields, move meta)
+    arrow.RecordBatch.new(move schema, move t.columns) catch { e => fail .Arrow(e) }
+}
+
+priv struct Decimals {
+    priv cells: Vec<Option<str>> = [],
+    priv integer_digits: u64 = 0,
+    priv scale: u64 = 0,
+    priv present: bool = false,
+}
+// Input comes only from validated SDK fixed-point types. As in decimal.Decimal,
+// integer zero consumes one digit, fractional zero consumes its fractional scale.
+priv fn append_decimal(mut col: Decimals, move text: str) fails { Error } {
+    let point = text.find(".") ?? text.len()
+    let scale = if point == text.len() { 0u64 } else { text.len() - point - 1 }
+    let start: u64 = if text.starts_with("-") { 1 } else { 0 }
+    while start < point && text.byte(start) == 48 { start += 1 }
+    let whole = if scale == 0 && start == point { 1u64 } else { point - start }
+    let digits = std.num.max(col.integer_digits, whole)
+    let places = std.num.max(col.scale, scale)
+    if digits > 38 || places > 38 || digits + places > 38 { fail .DecimalPrecision }
+    col.integer_digits = digits
+    col.scale = places
+    col.present = true
+    col.cells.push(.Some(move text))
+}
+priv fn coefficient(text: str, scale: u64) -> uint.U256 fails { Error } {
+    let negative = text.starts_with("-")
+    let start: u64 = if negative { 1 } else { 0 }
+    let point = text.find(".") ?? text.len()
+    let digits = text[start..point].clone()
+    let places: u64 = 0
+    if point < text.len() {
+        digits.push(text[point + 1..text.len()])
+        places = text.len() - point - 1
+    }
+    for _ in places..scale { digits.push("0") }
+    let n = uint.U256.parse_dec(digits) catch { _ => fail .DecimalPrecision }
+    if negative { uint.U256.ZERO.wrapping_sub(n) } else { n }
+}
+priv fn finish_decimals(move col: Decimals) -> arrow.Array fails { Error } {
+    let n = col.cells.len()
+    if !col.present { return .Null(arrow.NullArray.new(n)) }
+    let data_type = arrow.DataType.Decimal128 {
+        precision: (col.integer_digits + col.scale).to_u8(), scale: col.scale.to_i8(),
+    }
+    let out = std.bytes.Bytes.with_capacity(n * 16)
+    let valid = arrow.NullBuilder.new()
+    for cell in col.cells {
+        if cell is .Some(value) {
+            let raw = coefficient(value, col.scale)?.to_le_bytes()
+            out.push_bytes(raw[0..16])
+            valid.append_valid()
+        } else {
+            out.push_u64_le(0)
+            out.push_u64_le(0)
+            valid.append_null()
+        }
+    }
+    let array = arrow.PrimitiveArray.from_parts(move data_type, arrow.Buffer.from_bytes(move out), valid.finish(), 0, n) catch { e => fail .Arrow(e) }
+    .Primitive(move array)
+}
+
+/// Build a nullable Decimal128 column without passing through a binary float.
+/// The scale is the maximum input scale. All-null inputs have Arrow type Null.
+pub fn decimal_column(values: [Option<polymarket.SignedAmount>]) -> arrow.Array fails { Error } {
+    let col = Decimals {}
+    for value in values {
+        if value is .Some(v) { append_decimal(mut col, v.text())? } else { col.cells.push(.None) }
+    }
+    finish_decimals(move col)?
+}

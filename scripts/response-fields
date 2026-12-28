@@ -495,7 +495,7 @@ def main():
     paths = json.loads(subprocess.check_output([ROOT / "scripts/fields", "--json"], text=True))
     with tempfile.TemporaryDirectory(prefix="models-", dir=ROOT.parent) as tmp:
         work = Path(tmp)
-        for folder in ("sdk", "native", "examples", "fixtures"):
+        for folder in ("sdk", "native", "frames", "examples", "fixtures"):
             shutil.copytree(ROOT / folder, work / folder)
         for name in ("package.lock", "workspace.blood"):
             shutil.copy2(ROOT / name, work / name)

@@ -51,7 +51,7 @@ mapped = {(r["surface"], r["typescript"]) for r in rows}
 if expected != mapped or len(rows) != len(mapped):
     raise SystemExit(f"Missing {sorted(expected - mapped)} extra {sorted(mapped - expected)} duplicates {len(rows) - len(mapped)}")
 symbols, tests = set(), set()
-for folder in ("sdk", "native", "examples"):
+for folder in ("sdk", "native", "frames", "examples"):
     for path in (ROOT / folder).rglob("*.blood"):
         src = path.read_text()
         if folder != "examples" and not path.name.endswith("_tests.blood"):

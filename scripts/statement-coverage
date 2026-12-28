@@ -16,7 +16,7 @@ REVISION = "427981f4d5a53da52eaa1f70b75170bd23c2de46"
 
 
 def inputs():
-    return sorted(path.relative_to(ROOT) for folder in ("sdk", "native") for path in (ROOT / folder).glob("*.blood")
+    return sorted(path.relative_to(ROOT) for folder in ("sdk", "native", "frames") for path in (ROOT / folder).glob("*.blood")
                   if not path.name.endswith("_tests.blood") and path.name != "package.blood")
 
 
@@ -136,7 +136,7 @@ def main():
         scanner = build_scanner(args.compiler.resolve(), work)
         dest = work / "subject"
         dest.mkdir()
-        for folder in ("sdk", "native", "examples", "fixtures"):
+        for folder in ("sdk", "native", "frames", "examples", "fixtures"):
             shutil.copytree(ROOT / folder, dest / folder)
         for filename in ("workspace.blood", "package.lock"):
             shutil.copy2(ROOT / filename, dest / filename)

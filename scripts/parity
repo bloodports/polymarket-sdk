@@ -58,7 +58,7 @@ def main():
         rows = list(csv.DictReader(stream))
     symbols = set()
     tests = set()
-    for path in [*(ROOT/'sdk').glob('*.blood'), *(ROOT/'native').glob('*.blood'), *(ROOT/'examples').rglob('*.blood')]:
+    for path in [*(ROOT/'sdk').glob('*.blood'), *(ROOT/'native').glob('*.blood'), *(ROOT/'frames').glob('*.blood'), *(ROOT/'examples').rglob('*.blood')]:
         src = path.read_text()
         if not path.name.endswith('_tests.blood'):
             symbols.update(re.findall(r'^pub (?:shareable )?(?:fn|service|struct|enum|layer) ([\w.]+)', src, re.M))

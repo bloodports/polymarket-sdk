@@ -1,0 +1,53 @@
+namespace polymarket_frames
+
+test "decimal columns preserve coefficient signs, zeros and null rows" (seed: u64) {
+    let n = 1u64 + seed % 1_000_000_000_000
+    let pos = polymarket.SignedAmount.parse("$n.001")?
+    let neg = polymarket.SignedAmount.parse("-$n.1")?
+    let zero = polymarket.SignedAmount.parse("-0.00000")?
+    let col = decimal_column([.Some(pos), .None, .Some(neg), .Some(zero)])?
+    let dt = arrow.DataType.Decimal128 { precision: ("$n".len() + 5).to_u8(), scale: 5 }
+    assert col.data_type() == dt
+    assert col.len() == 4 && col.null_count() == 1
+    assert !col.is_valid(1)
+    let .Primitive(values) = col else { fail arrow.Error.TypeMismatch }
+    let (a, high_a) = values.decimal128_at(0)
+    let (b, high_b) = values.decimal128_at(2)
+    let (c, high_c) = values.decimal128_at(3)
+    assert a == n * 100000 + 100 && high_a == 0
+    assert b == std.u64.MAX - (n * 100000 + 10000) + 1 && high_b == -1
+    assert c == 0 && high_c == 0
+}
+test "decimal columns fail closed above the combined Decimal128 precision" {
+    let max = polymarket.SignedAmount.parse("-99999999999999999999999999999999999999")?
+    let too_large = polymarket.SignedAmount.parse("100000000000000000000000000000000000000")?
+    let small = polymarket.SignedAmount.parse("0.00000000000000000000000000000000000001")?
+    let extra = polymarket.SignedAmount.parse("0.000000000000000000000000000000000000001")?
+    assert decimal_column([.Some(max.clone())])?.data_type() == arrow.DataType.Decimal128 { precision: 38, scale: 0 }
+    assert decimal_column([.Some(small.clone())])?.data_type() == arrow.DataType.Decimal128 { precision: 38, scale: 38 }
+    assert (try decimal_column([.Some(max), .Some(small)])) is .Err(Error.DecimalPrecision)
+    assert (try decimal_column([.Some(too_large)])) is .Err(Error.DecimalPrecision)
+    assert (try decimal_column([.Some(extra)])) is .Err(Error.DecimalPrecision)
+    assert decimal_column([.None, .None])?.null_count() == 2
+    assert decimal_column([])?.data_type() == .Null
+    let zero = polymarket.SignedAmount.parse("0000")?
+    assert decimal_column([.Some(zero)])?.data_type() == arrow.DataType.Decimal128 { precision: 1, scale: 0 }
+}
+test "decimal columns compose with Arrow arrays and explicit page limit metadata" {
+    let t = Table.new()
+    let val = polymarket.SignedAmount.parse("0.1000")?
+    t.add("price", decimal_column([.None, .Some(val)])?)?
+    assert (try t.add("price", arrow.Array.from_i64s([0, 1]))) is .Err(Error.DuplicateColumn)
+    assert (try t.add("id", arrow.Array.from_i64s([1]))) is .Err(Error.Arrow(.LengthMismatch))
+    t.add("id", arrow.Array.from_i64s([1, 2]))?
+    let batch = t.finish(true)?
+    assert batch.num_rows() == 2 && batch.num_columns() == 2
+    assert batch.schema().metadata[0].key == "polymarket_truncated"
+    assert batch.schema().metadata[1].key == "polymarket_limit_reached"
+    let bytes = arrow.write_stream(batch.schema(), [batch.clone()])?
+    let (schema, batches) = arrow.read_stream(bytes.view_of())?
+    assert schema == batch.schema()
+    assert batches[0].column(0).null_count() == 1
+    let empty = Table.new().finish()?
+    assert empty.num_rows() == 0 && empty.schema().metadata.is_empty()
+}
