@@ -109,11 +109,17 @@ pub fn SharedFeed.closed(stream: SharedFeed) -> bool {
 
 // Return None if the last owner left. Never hold the registry lock across
 // network I/O, protocol parsing, or calls to transport and clock providers.
-priv fn sync_route(mut stream: SharedFeed) -> Option<Vec<str>> fails { Error } {
+priv fn sync_route(mut stream: SharedFeed) -> Option<Vec<str>> needs { std.sys.Clock } fails { Error } {
+    let now = std.sys.Clock.now()
     let id = stream.socket
     let current = stream.revision
     let changed = std.sync.Shared.with_mutex<StreamState, Option<(u64, u64, Option<Feed>)>>(stream.state, |mut s: StreamState| -> Option<(u64, u64, Option<Feed>)> {
         let .Some(i) = route_index(s, id) else { return .None }
+        // Quiet-time recovery changes placement of future subscriptions.
+        // Leave existing filters in place even during a cooldown.
+        if s.list.routes[i].pressure.loss.is_some() && capacity_at(s.list.routes[i].pressure, now) == 64 {
+            s.list.routes[i].pressure = PriceCapacity {}
+        }
         if s.revision == current { return .Some((current, s.list.last_watch, .None)) }
         .Some((s.revision, s.list.last_watch, .Some(s.list.routes[i].feed.clone())))
     })
@@ -150,10 +156,16 @@ pub fn SharedFeed.poll(mut stream: SharedFeed) -> Option<Vec<std.Redacted<str>>>
 }
 
 pub fn SharedFeed.dropped(stream: SharedFeed, count: u64) {
+    report_loss(stream, count, .None)
+}
+priv fn report_loss(stream: SharedFeed, count: u64, when: Option<u64>) {
     if count == 0 { return }
     let id = stream.socket
     let channel = stream.channel()
     std.sync.Shared.with_mutex<StreamState, ()>(stream.state, |mut s: StreamState| {
+        if when is .Some(now) && route_index(s, id) is .Some(i) {
+            record_price_loss(mut s.list.routes[i].pressure, now)
+        }
         clear_price_history(mut s, id, .None)
         announce(mut s, id, .Dropped { channel, count })
     })
@@ -165,7 +177,10 @@ pub fn SharedFeed.receive(mut stream: SharedFeed, raw: str) -> Option<std.Redact
     if std.tasks.scope_cancelled() { fail .Cancelled }
     let step = stream.driver.receive(raw)?
     let id = stream.socket
-    stream.dropped(step.dropped)
+    // Only an explicit Polybolt loss report is a load signal. Malformed
+    // frames invalidate local history but do not penalize the server.
+    let when: Option<u64> = if stream.driver.prices.reported_loss { .Some(std.sys.Clock.now()) } else { .None }
+    report_loss(stream, step.dropped, when)
     for event in step.events {
         // The rejected owners are removed below. A future, independently
         // registered watch may request the filter again.

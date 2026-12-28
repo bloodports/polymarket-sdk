@@ -46,6 +46,12 @@ Use `client.stream_pool()?` with `polymarket_native.SharedFeeds`, `std.sys.Host`
 
 Each pool belongs to one fixed client and credential scope. Provider and Chainlink key boundaries are preserved. Removing a filter leaves unrelated price keys on their original sockets. Reconnects reset both sequence and acceptance state. The [comparative replay](../examples/discover/shared_feeds.blood) exercises wire changes and listener delivery with a separate registration and removal.
 
+### Placement after reported loss
+
+A positive Polybolt `dropped` count halves that socket's target for new filters, from 64 down to a minimum of one. Reports within five seconds count once. Polling after 60 quiet seconds restores the full target. A smaller `price_limit` on `stream_pool` remains a hard ceiling. These rules affect new keys only. Existing filters keep their sockets and another reader of the same key can still join.
+
+A malformed message or an unrecognized binary frame is reported to readers as a loss. It does not lower the target. For a manually managed driver, use `PriceCapacity.record_loss()` on server reports and `.target()` when placing new filters.
+
 ### Join an active Polybolt filter
 
 A new reader on a shared price key receives its current confirmation, then the latest `PriceData.Snapshot` when available. `.Updates` readers skip the snapshot. The SDK maintains the same two-minute history even if earlier readers selected only updates. Equal timestamps replace a point, a new source starts a new history and an older equity quote can still change market status. A new snapshot keeps the data timestamp, never the reader's join time. Check freshness separately.

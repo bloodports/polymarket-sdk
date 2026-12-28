@@ -1,0 +1,78 @@
+namespace polymarket
+
+priv fn many_symbols(n: u64) -> Topic {
+    let ids: Vec<str> = []
+    for i in 0..n { ids.push("asset${i}usd") }
+    .Prices(PriceSubscription { provider: .Pyth, query: .Crypto(ids) })
+}
+priv const PRICE_LOSS: str = r#"{"v":1,"seq":1,"ts":14,"dropped":7,"channel":"price.crypto","payload":{"symbol":"asset0usd","source":"pyth","timestamp":13,"value":6.1,"full_accuracy_value":"6.10"}}"#
+priv fn key_socket(pool: StreamPool, symbol: str) -> u64 {
+    std.sync.Shared.with_mutex<StreamState, u64>(pool.state, |mut state: StreamState| -> u64 {
+        shard_of(state.list, symbol)
+    })
+}
+test "price capacity sends only new filters elsewhere after loss and recovers after a quiet minute" {
+    provide { std.sys.Clock.Test } {
+        let pool = feed_client()?.stream_pool()?
+        defer pool.close()
+        let first = pool.subscribe([many_symbols(32)])?
+        defer first.close()
+        let peer = open_shared_feed(pool, 1)?
+        defer release_shared_feed(move peer)
+        start_prices(mut peer)?
+        for _ in 0..32 { let _ = peer.receive(CRYPTO_ACK)? }
+        assert first.ready()? && pool.connections() == 1
+        let _ = peer.receive(PRICE_LOSS)?
+        let reused = pool.subscribe([one_symbol("asset0usd")])?
+        defer reused.close()
+        join_prices(mut peer)?
+        assert pool.connections() == 1 && reused.ready()?
+        let history = replayed_prices(reused)?
+        assert history.dropped == .Some(7)
+        let more = pool.subscribe([one_symbol("ethusd")])?
+        defer more.close()
+        assert pool.connections() == 2 && key_socket(pool, "ethusd") == 2
+        for i in 0..32 { assert key_socket(pool, "asset${i}usd") == 1 }
+        std.sys.Clock.TestControl.advance(std.time.millis(59999))
+        let _ = peer.poll()?
+        peer.written()
+        let other = pool.subscribe([one_symbol("solusd")])?
+        defer other.close()
+        assert key_socket(pool, "solusd") == 2
+        std.sys.Clock.TestControl.advance(std.time.millis(1))
+        let _ = peer.poll()?
+        peer.written()
+        let latest = pool.subscribe([one_symbol("newusd")])?
+        defer latest.close()
+        assert key_socket(pool, "newusd") == 1 && key_socket(pool, "solusd") == 2
+        assert first.ready()? && pool.connections() == 2
+    }
+}
+test "price capacity counts only explicit loss and never penalizes a different socket" {
+    provide { std.sys.Clock.Test } {
+        let pool = feed_client()?.stream_pool()?
+        defer pool.close()
+        let first = pool.subscribe([many_symbols(16)])?
+        defer first.close()
+        let peer = open_shared_feed(pool, 1)?
+        defer release_shared_feed(move peer)
+        start_prices(mut peer)?
+        for _ in 0..16 { let _ = peer.receive(CRYPTO_ACK)? }
+        let _ = peer.receive(PRICE_LOSS)?
+        let _ = peer.receive(PRICE_LOSS)?
+        std.sys.Clock.TestControl.advance(std.time.seconds(5))
+        peer.dropped(99)
+        let _ = peer.receive("broken")?
+        let test_key = pool.subscribe([one_symbol("ethusd")])?
+        assert pool.connections() == 1 && key_socket(pool, "ethusd") == 1
+        test_key.close()
+        let _ = peer.receive(PRICE_LOSS)?
+        let other = pool.subscribe([one_symbol("ethusd")])?
+        defer other.close()
+        assert pool.connections() == 2 && key_socket(pool, "ethusd") == 2
+        let batch = pool.subscribe([many_symbols(50)])?
+        defer batch.close()
+        assert pool.connections() == 2 && key_socket(pool, "asset49usd") == 2
+        assert key_socket(pool, "asset0usd") == 1
+    }
+}

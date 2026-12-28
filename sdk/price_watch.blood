@@ -3,7 +3,7 @@ namespace polymarket
 // One outstanding request per price socket. Recalculate deltas from the
 // latest desired state only after that request has been acknowledged.
 priv struct PriceState {
-    capture_history: bool = false,
+    capture_history: bool = false, reported_loss: bool = false,
     pending: Option<PricePending> = .None,
     authorized: bool = false, dirty: bool = false, rid: u64 = 1,
     active: Vec<PriceKey> = [], rejected: Vec<PriceKey> = [],
@@ -68,6 +68,7 @@ priv fn next_price_frame(mut state: PriceState, wanted: PriceGroup) -> Option<st
     .Some(delta.frame(state.rid, subscribe))
 }
 priv fn process_price(mut sequences: Vec<ChannelSequence>, mut state: PriceState, group: PriceGroup, raw: str) -> FeedStep fails { Error } {
+    state.reported_loss = false
     if state.pending is .Some(before) {
         let p = before.clone()
         if p.accept(raw)? is .Some(ack) {
@@ -98,6 +99,7 @@ priv fn process_price(mut sequences: Vec<ChannelSequence>, mut state: PriceState
     // Count before local filtering. The sequence belongs to the channel,
     // including other symbols and snapshots hidden by the event selector.
     let step = FeedStep { dropped: event.dropped ?? 0 }
+    state.reported_loss = step.dropped > 0
     let channel = event.channel.wire()
     if sequence_gap(mut sequences, channel, event.sequence) is .Some(prev) {
         step.events.push(.SequenceGap { channel: channel.clone(), previous: prev, current: event.sequence })
