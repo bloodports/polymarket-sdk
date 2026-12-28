@@ -279,6 +279,14 @@
       "request": "@cancel_wallet_orders",
       "result": "Cancellation"
     },
+    "trading/createLimitOrder": {
+      "request": "LimitOrder",
+      "result": "OrderRecord"
+    },
+    "trading/createMarketOrder": {
+      "request": "MarketOrder",
+      "result": "OrderRecord"
+    },
     "trading/fetchOrder": {
       "request": "@require_order",
       "result": "OpenOrder"
@@ -290,6 +298,14 @@
     "trading/listWalletOpenOrders": {
       "request": "WalletOrders",
       "result": "WalletOrder"
+    },
+    "trading/placeLimitOrder": {
+      "request": "LimitOrder",
+      "result": "Placement"
+    },
+    "trading/placeMarketOrder": {
+      "request": "MarketOrder",
+      "result": "Placement"
     },
     "trading/postOrder": {
       "order": "OrderRecord",
@@ -767,6 +783,11 @@
       "marketId": "id",
       "sportsMarketType": "sports_type"
     },
+    "LimitOrder": {
+      "builderCode": "builder",
+      "expiration": "expiration_s",
+      "tokenId": "asset_id"
+    },
     "MakerOrder": {
       "feeRateBps": "fee_bps",
       "makerAddress": "maker",
@@ -804,6 +825,17 @@
       "volume1yr": "volume_1y",
       "volume24hr": "volume_24h",
       "volumeClob": "clob_volume"
+    },
+    "MarketOrder": {
+      "amount": "intent.Buy.amount",
+      "builderCode": "builder",
+      "maxPrice": "intent.Buy.max_price",
+      "maxSpend": "intent.Buy.max_spend",
+      "minPrice": "intent.Sell.min_price",
+      "orderType": "fill",
+      "shares": "intent.Sell.shares",
+      "side": "intent",
+      "tokenId": "asset_id"
     },
     "MarketPrices": {
       "lastTradePrice": "last_trade",

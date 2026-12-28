@@ -6,6 +6,7 @@ import re
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from order_projection import placement, portable
 from eth_account.messages import encode_typed_data
 from eth_utils.crypto import keccak
 import httpx
@@ -19,7 +20,7 @@ from polymarket.errors import (
 ADDRESS = "0x" + "0" * 39 + "1"
 SIG = bytes.fromhex("ab" * 64 + "1b")
 CREDS = ApiKeyCreds(apiKey="fixture", secret="dGVzdC1zZWNyZXQ=", passphrase="mock")
-CONTEXT = {r["path"]: r["response"] for r in json.loads(Path("fixtures/trading_context.json").read_text())}
+CONTEXT = json.loads(Path("fixtures/trading_context.json").read_text())
 
 
 def snake(s):
@@ -27,12 +28,13 @@ def snake(s):
 
 
 def project(r):
-    return f"{r.order_id}/{r.status}" if r.ok else "rejected/" + r.message
+    return json.dumps(placement(r), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
 async def run(row):
     op = row["operation"]
     writes, reads, signatures = [], [], []
+    fixtures = {q["path"]: q for q in row.get("context", CONTEXT)}
 
     def sign(*, full_message):
         assert full_message["domain"]["chainId"] == 137
@@ -48,7 +50,8 @@ async def run(row):
             return httpx.Response(200, json={"apiKeys": [CREDS.key]})
         if request.method == "GET":
             reads.append(path)
-            return httpx.Response(200, json=CONTEXT[path])
+            route = fixtures[path]
+            return httpx.Response(route.get("status", 200), json=route["response"])
         assert request.method == "POST"
         assert path == ("/orders" if op == "postOrders" else "/order")
         assert request.headers["POLY_API_KEY"] == CREDS.key
@@ -89,20 +92,24 @@ async def run(row):
             except RequestRejectedError as exc:
                 delay = "-" if exc.retry_after is None else f"{exc.retry_after:g}"
                 reason = f"{exc.status} {exc.restriction or 'unknown'} {delay}"
-            assert sorted(reads) == sorted(row["reads"]), reads
+            prefix = ""
+            if "reads" in row:
+                assert sorted(reads) == sorted(row["reads"]), reads
+            else:
+                prefix = ",".join(str(reads.count(path)) for path in fixtures) + " "
             assert len(writes) == int("response" in row)
             if reason:
-                assert row.get("failure") and len(signatures) == len(writes)
-                return " ".join(writes + [reason])
+                assert (row.get("failure") or "reads" not in row) and len(signatures) == len(writes)
+                return prefix + " ".join(writes + [reason])
             if op == "get_builder_fee_rates":
                 return f"{v.maker} {v.taker}"
             assert len(signatures) == 1
             if op.startswith("create"):
-                return f"{signatures[0]} {v.order_type} {v.maker_amount} {v.taker_amount}"
+                return prefix + f"{signatures[0]} {portable(v)}"
             if op == "waitForOrderFillSettlement":
                 return " ".join(writes + list(v))
             results = v if isinstance(v, tuple) else (v,)
-            return " ".join(writes + list(map(project, results)))
+            return prefix + " ".join(writes + list(map(project, results)))
 
 
 async def main():

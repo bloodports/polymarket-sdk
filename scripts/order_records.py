@@ -3,6 +3,7 @@ import asyncio
 import json
 from pathlib import Path
 
+from order_projection import placement
 from clob_replay import replay, snake
 from eth_account.messages import encode_typed_data
 from eth_utils.crypto import keccak
@@ -33,13 +34,6 @@ def digest(record):
     return "0x" + keccak(b"\x19\x01" + msg.header + msg.body).hex()
 
 
-def project(r):
-    if r.ok:
-        return dict(ok=True, orderId=r.order_id, status=r.status, makingAmount=f"{r.making_amount:f}",
-                    takingAmount=f"{r.taking_amount:f}", tradeIds=r.trade_ids, transactionsHashes=r.transactions_hashes)
-    return dict(ok=False, code=r.code, message=r.message)
-
-
 async def main():
     for row in json.loads(Path("fixtures/order_records.json").read_text()):
         batch = row["operation"] == "postOrders"
@@ -48,7 +42,7 @@ async def main():
         sample = {"method": "POST", "response": row["body"]}
 
         def render(result):
-            items = [project(r) for r in (result if batch else [result])]
+            items = [placement(r) for r in (result if batch else [result])]
             hashes = dict.fromkeys(map(digest, records))
             return " ".join([*hashes, json.dumps(items, sort_keys=True, separators=(",", ":"), ensure_ascii=False)])
 

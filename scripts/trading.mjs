@@ -18,9 +18,15 @@ Date.now = () => 1700000000000
 globalThis.crypto.getRandomValues = bytes => { bytes.fill(0); bytes[bytes.length - 1] = 42; return bytes }
 globalThis.fetch = () => { throw new Error("external fetch forbidden") }
 
+function project(value) {
+  return JSON.stringify(Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])))
+}
+
 async function run(row) {
   const reads = [], writes = [], signatures = []
   const op = row.operation
+  const fixtures = row.context ?? context
+  const finish = result => row.reads ? result : [fixtures.map(q => reads.filter(p => p === q.path).length).join(","), result].join(" ")
   const signer = {
     getAddress: async () => address,
     signTypedData: async t => {
@@ -37,10 +43,10 @@ async function run(row) {
     const path = url.pathname + url.search
     if (path === "/auth/api-keys") return Response.json({ apiKeys: [creds.key] })
     if (req.method === "GET") {
-      const fixture = context.find(item => item.path === path)
+      const fixture = fixtures.find(item => item.path === path)
       assert.ok(fixture, "unexpected read " + path)
       reads.push(path)
-      return Response.json(fixture.response)
+      return Response.json(fixture.response, { status: fixture.status ?? 200 })
     }
     assert.equal(req.method, "POST")
     assert.equal(path, op === "postOrders" ? "/orders" : "/order")
@@ -72,13 +78,12 @@ async function run(row) {
     }
     assert.equal(signatures.length, 1)
     if (op.startsWith("create")) {
-      return [signatures[0], v.orderType, v.makerAmount, v.takerAmount].join(" ")
+      return finish([signatures[0], project(v)].join(" "))
     }
-    const project = r => r.ok ? r.orderId + "/" + r.status : "rejected/" + r.message
     const result = op === "waitForOrderFillSettlement" ? v : (Array.isArray(v) ? v : [v]).map(project)
-    return [...writes, ...result].join(" ")
+    return finish([...writes, ...result].join(" "))
   } catch (e) {
-    if (!row.failure) throw e
+    if (!row.failure && row.reads) throw e
     let reason
     if (e.name === "InsufficientLiquidityError") reason = "depth"
     else if (e.name === "UserInputError") reason = "input"
@@ -88,10 +93,10 @@ async function run(row) {
       reason = [e.status, e.restriction ?? "unknown", e.retryAfter ?? "-"].join(" ")
     } else throw e
     assert.equal(signatures.length, writes.length)
-    return [...writes, reason].join(" ")
+    return finish([...writes, reason].join(" "))
   } finally {
     await s.closeSubscriptions()
-    assert.deepEqual(reads.sort(), row.reads.slice().sort(), op)
+    if (row.reads) assert.deepEqual(reads.sort(), row.reads.slice().sort(), op)
     assert.equal(writes.length, row.response ? 1 : 0, op)
   }
 }
