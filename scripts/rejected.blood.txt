@@ -1,0 +1,52 @@
+namespace discover.negative
+
+pub fn leak_group(c: polymarket.Client) fails { polymarket.Error } {
+    let group = c.subscribe([.Sports])?
+    let _ = group.connections()
+}
+
+pub fn leak_pool(c: polymarket.Client) fails { polymarket.Error } {
+    let pool = c.stream_pool()?
+    let _ = pool.connections()
+}
+
+pub fn leak_watch(pool: polymarket.StreamPool) fails { polymarket.Error } {
+    let reader = pool.subscribe([.Sports])?
+    let _ = reader.closed()
+}
+
+pub fn double_close(move watch: polymarket.StreamWatch) {
+    watch.close()
+    watch.close()
+}
+
+pub fn borrowed_close(w: polymarket.StreamWatch) {
+    w.close()
+}
+
+pub fn wrong_token(c: polymarket.ConditionId) needs { polymarket.Http } fails { polymarket.Error } {
+    let _ = polymarket.fetch_book(c)?
+}
+
+pub fn forged_asset() -> polymarket.AssetId { polymarket.AssetId { value: "invalid" } }
+pub fn forged_amount() -> polymarket.Decimal { polymarket.Decimal { value: "NaN", point: 0 } }
+pub fn excessive_retries() -> polymarket.ReadPolicy { polymarket.ReadPolicy { retries: 6 } }
+pub fn empty_page() -> polymarket.PageSize { 0 }
+pub fn excessive_page() -> polymarket.PageSize { 101 }
+pub fn excessive_rewards() -> polymarket.RewardPageSize { 501 }
+
+pub fn missing_signer() needs { polymarket.AccountHttp, std.sys.Clock } fails { polymarket.Error } {
+    let _ = polymarket.fetch_order("local")?
+}
+
+pub fn missing_transport(id: polymarket.AssetId) fails { polymarket.Error } {
+    let _ = polymarket.fetch_midpoint(id)?
+}
+
+pub fn unsigned_as_signed(order: polymarket.UnsignedOrder) -> polymarket.SignedOrder { order.clone() }
+pub fn forged_order(fields: polymarket.OrderReview) -> polymarket.SignedOrder {
+    polymarket.SignedOrder { fields: fields.clone(), signature: std.Redacted.new("invalid") }
+}
+pub fn missing_typed_signer(order: polymarket.UnsignedOrder) needs { polymarket.EthereumHash } fails { polymarket.Error } {
+    let _ = order.sign()?
+}

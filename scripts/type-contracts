@@ -1,0 +1,60 @@
+#!/usr/bin/env python3
+"""Check that intentionally invalid consumer code fails for the intended reasons."""
+from collections import Counter
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+EXPECTED = {
+    "leak_group": "linear_not_consumed",
+    "leak_pool": "linear_not_consumed",
+    "leak_watch": "linear_not_consumed",
+    "double_close": "use_after_move",
+    "borrowed_close": "moved_read_param",
+    "wrong_token": "type_mismatch",
+    "forged_asset": "privacy_violation",
+    "forged_amount": "privacy_violation",
+    "excessive_retries": "contract_violation_static",
+    "empty_page": "contract_violation_static",
+    "excessive_page": "contract_violation_static",
+    "missing_signer": "service_wiring",
+    "missing_transport": "service_wiring",
+    "excessive_rewards": "contract_violation_static",
+    "unsigned_as_signed": "type_mismatch",
+    "forged_order": "privacy_violation",
+    "missing_typed_signer": "service_wiring"
+}
+
+with tempfile.TemporaryDirectory(prefix="type-contracts-", dir=ROOT.parent) as tmp:
+    root = Path(tmp)
+    for folder in ("sdk", "native", "examples"):
+        shutil.copytree(ROOT / folder, root / folder)
+    for filename in ("workspace.blood", "package.lock"):
+        shutil.copy2(ROOT / filename, root / filename)
+    invalid = root / "examples/discover/rejected.blood"
+    shutil.copyfile(ROOT / "scripts/rejected.blood.txt", invalid)
+    declarations = set(re.findall(r"^pub fn (\w+)\(", invalid.read_text(), re.M))
+    if declarations != set(EXPECTED):
+        raise SystemExit(f"Unmatched type contract names: {declarations ^ set(EXPECTED)}")
+    result = subprocess.run(["blood", "--frozen", "--json", "--all-errors", "check"],
+                            cwd=root, capture_output=True, text=True)
+    if result.returncode != 1:
+        raise SystemExit(f"Expected Blood to reject the test cases, got exit code {result.returncode}: "
+                         f"{result.stderr[:800]}")
+    report = json.loads(result.stdout)
+    reasons = Counter()
+    for message in report["diagnostics"]:
+        header = message.splitlines()[0]
+        code = re.search(r"rejected (\w+):", header)
+        method = re.search(r"discover\.negative\.(\w+)\)", header)
+        if not code or not method or "rejected.blood:" not in header:
+            raise SystemExit(f"Unexpected compiler failure: {message}")
+        reasons[method[1], code[1]] += 1
+    want = Counter(EXPECTED.items())
+    if report["ok"] or want != reasons:
+        raise SystemExit(f"Missing rejections {want - reasons}, unexpected rejections {reasons - want}")
+    print(f"{len(EXPECTED)} invalid consumer programs rejected as expected")

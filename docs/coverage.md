@@ -2,6 +2,12 @@
 
 Run `scripts/ci` from the repository root. This checks every library function for actual execution, using a temporary instrumented copy of `sdk/` and `native/`. It includes private helpers and service implementations. It compares the count with `blood map` and an independent count of layer methods. Unreached entries or a mismatched inventory fail the gate. Tests and example programs drive the libraries but are excluded from the denominator.
 
+## Check type and ownership boundaries
+
+`scripts/type-contracts` asks the pinned compiler to reject [invalid consumer definitions](../scripts/rejected.blood.txt) in a temporary workspace. The check matches every function to its expected diagnostic. It fails on an unexpected success or a stray error, including a missing import. It never runs those definitions.
+
+The negative cases cover leaked groups, pools and readers, double close, consuming a borrowed handle, confusing asset and condition IDs, forged assets, decimals and signed orders, converting unsigned orders directly to signed orders, out-of-range literal page sizes and retry counts, and missing transport and signer effects. Validate runtime input with the corresponding parser or refinement's `.check` method. For example, use `PerpsDepth.check(n)` to check a depth from configuration.
+
 ## Inspect missed paths
 
 Blood 0.0.25 has no built-in source coverage command. For a more detailed local run, use Python 3.12 or newer and a sibling checkout containing Blood's official release. Dependency setup is described in [CONTRIBUTING](../CONTRIBUTING.md).
