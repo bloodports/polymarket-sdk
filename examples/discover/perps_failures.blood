@@ -1,0 +1,31 @@
+namespace discover.perps_failures
+
+priv fn run_case(rows: std.json.DocNode, op: str, change: std.json.DocNode) -> str fails { polymarket.Error } {
+    let it = rows.elems()
+    while it.next(rows) is .Some(row) {
+        if discover.replay.read(row, "operation")? == op { return discover.perps_info.failure(row, change)? }
+    }
+    fail .Schema("unknown public perpetuals action")
+}
+
+pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/perps_failures.json")?)?
+    let base = discover.replay.parse(std.sys.Fs.read_text("fixtures/perps_info.json")?)?
+    let rows = doc.root()
+    let it = rows.elems()
+    let lines = ""
+    while it.next(rows) is .Some(row) {
+        let op = discover.replay.read(row, "operation")?
+        let result = run_case(base.root(), op, row)?
+        if result != discover.replay.read(row, "expected")? { fail .Schema("perps_failures replay $op $result") }
+        lines.push("$op $result\n")
+    }
+    lines
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } { std.sys.Stdio.write_out(cases()?)? }
+}
+test "perps public clients distinguish invalid filters, HTTP errors and malformed data" {
+    provide { std.sys.Host } { assert !cases()?.is_empty() }
+}

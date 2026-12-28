@@ -8,7 +8,7 @@ priv fn read(n: std.json.DocNode, key: str) -> str fails { polymarket.Error } {
     let .Some(node) = n.get(key) else { fail .Schema("fixture field") }
     need(node.as_str())?
 }
-priv struct Exchange { target: str, request: str, response: str }
+priv struct Exchange { target: str, request: str, response: str, status: u64 = 200 }
 priv service Counter { fn total() -> u64 }
 priv layer Replay(rows: Vec<Exchange>, malformed: bool): polymarket.Http, polymarket.BatchHttp, Counter {
     let count: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
@@ -18,14 +18,14 @@ priv layer Replay(rows: Vec<Exchange>, malformed: bool): polymarket.Http, polyma
         if api != .Perps || i >= rows.len() || rows[i].target != path || !rows[i].request.is_empty() {
             fail .Transport("unexpected perps request $path")
         }
-        polymarket.Response { status: 200, body: if malformed { "{}" } else { rows[i].response.clone() } }
+        polymarket.Response { status: rows[i].status, body: if malformed { "{}" } else { rows[i].response.clone() } }
     }
     fn read(route: polymarket.Batch, body: str) -> polymarket.Response fails { polymarket.Error } {
         let i = count.fetch_add(1, .SeqCst)
         if route != .Snapshots || i >= rows.len() || rows[i].target != route.path() || body != rows[i].request {
             fail .Transport("unexpected snapshot input")
         }
-        polymarket.Response { status: 200, body: if malformed { "{}" } else { rows[i].response.clone() } }
+        polymarket.Response { status: rows[i].status, body: if malformed { "{}" } else { rows[i].response.clone() } }
     }
 }
 
@@ -115,8 +115,7 @@ priv fn project(result: Sample) -> str fails { polymarket.Error } {
     }
 }
 
-pub fn sample(row: std.json.DocNode, malformed: bool = false) -> Sample fails { polymarket.Error } {
-    let op = read(row, "operation")?
+priv fn exchanges(row: std.json.DocNode) -> Vec<Exchange> fails { polymarket.Error } {
     let entries: Vec<Exchange> = []
     let requests = need(row.get("requests"))?
     let items = requests.elems()
@@ -125,6 +124,12 @@ pub fn sample(row: std.json.DocNode, malformed: bool = false) -> Sample fails { 
         let request = if q.get("body").is_some() { read(q, "body")? } else { "" }
         entries.push(Exchange { target: read(q, "target")?, request, response })
     }
+    entries
+}
+
+pub fn sample(row: std.json.DocNode, malformed: bool = false) -> Sample fails { polymarket.Error } {
+    let op = read(row, "operation")?
+    let entries = exchanges(row)?
     provide { Replay(entries.clone(), malformed), std.tasks.Tasks.Deterministic } {
         let result = call(op, need(row.get("params"))?)?
         if Counter.total() != entries.len() { fail .Transport("unconsumed exchanges") }
@@ -151,4 +156,29 @@ pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
 }
 test "perps public requests joins snapshots and cursor chains through both SDKs" {
     provide { std.sys.Host } { assert !cases()?.is_empty() }
+}
+
+pub fn failure(base: std.json.DocNode, row: std.json.DocNode) -> str fails { polymarket.Error } {
+    let op = read(row, "operation")?
+    let entries = exchanges(base)?
+    let input = row.get("params")
+    if input.is_none() {
+        entries[0].response = discover.replay.raw(row, "body")?
+        if row.get("status").is_some() { entries[0].status = discover.replay.number(row, "status")? }
+    }
+    provide { Replay(entries, false), std.tasks.Tasks.Deterministic } {
+        if input is .Some(p) {
+            let error = try call(op, p)
+            if error is .Err(.Invalid(_)) && Counter.total() == 0 { return "invalid" }
+            fail .Schema("bad input reached transport")
+        }
+        let result = try call(op, need(base.get("params"))?)
+        if Counter.total() == 0 { fail .Schema("missing request") }
+        match result {
+            .Err(.Api { status, .. }) => return "api $status",
+            .Err(.Schema(_)) => return "schema",
+            .Err(e) => fail e.clone(),
+            .Ok(_) => return "accepted",
+        }
+    }
 }
