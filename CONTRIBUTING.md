@@ -26,6 +26,8 @@ This runs the operation inventory, frozen check, lint, tests, 64-seed property c
 
 Batch small local commits before pushing. The hosted matrix checks the main branch and pull requests. Please include the compiler version, the commands you ran and any checks you skipped with the reason. Keep the Git history free of local compiler installations, dependency checkouts, captures with private headers and build products.
 
+For statement and explicit branch coverage, see [coverage instrumentation and reference runs](docs/coverage.md). To check TypeScript field paths offline, run `scripts/fields discovery/listMarkets signal`.
+
 ## Compare against upstream
 
 Use the exact commits in [the matrix](docs/parity.md). Fetch the two reference checkouts outside this repository. For example, with Node 24, pnpm 10.33.0 and uv installed, run the following from the SDK root.

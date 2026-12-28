@@ -1,0 +1,158 @@
+#!/usr/bin/env python3
+"""Measure Blood statement and written branch coverage in a disposable copy."""
+import argparse
+from collections import Counter, defaultdict
+from pathlib import Path
+import json
+import os
+import re
+import shutil
+import subprocess
+import tarfile
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+REVISION = "427981f4d5a53da52eaa1f70b75170bd23c2de46"
+
+
+def inputs():
+    return sorted(path.relative_to(ROOT) for folder in ("sdk", "native") for path in (ROOT / folder).glob("*.blood")
+                  if not path.name.endswith("_tests.blood") and path.name != "package.blood")
+
+
+def read_points(scanner):
+    # Statements include the final expression and bindings in all nonempty
+    # blocks. Let/defer tails are nested on the surface tree. Their implicit
+    # continuation blocks share a start offset with their first statement.
+    spans = defaultdict(list)
+    for line in subprocess.check_output([scanner, *inputs()], text=True, cwd=ROOT).splitlines():
+        if line.startswith("file "):
+            path = Path(line[5:])
+            spans[path] = []
+            continue
+        role, kind, start, end = line.split()
+        spans[path].append((role, kind, int(start), int(end)))
+    if set(spans) != set(inputs()):
+        raise SystemExit("Missing parser output")
+    return spans
+
+
+def instrument(dest, spans):
+    sites = {}
+    counts = Counter()
+    for path, nodes in spans.items():
+        src = (ROOT / path).read_bytes()
+        inserts = defaultdict(list)
+        for role, kind, a, b in nodes:
+            if role == "continuation" and kind == "block":
+                continue
+            statement = role in ("statement", "tail", "continuation")
+            category = "statement" if statement else "entry" if role == "entry" else "arm"
+            if not (0 <= a < b <= len(src)):
+                raise SystemExit(f"Invalid parser span {path}:{a}..{b}")
+            marker = len(sites) + 1
+            row = src[:a].count(b"\n") + 1
+            sites[marker] = (str(path), row, category, role, a, b)
+            counts[category] += 1
+            code = f'let _ = dbg("P{marker}Q")\n'.encode()
+            if statement:
+                inserts[a].append((1, code))
+            elif kind == "block":
+                if src[a:a+1] != b"{":
+                    raise SystemExit(f"Expected block {path}:{row}")
+                inserts[a+1].append((1, b"\n" + code))
+            else:
+                inserts[a].append((0, b"{ " + code))
+                inserts[b].append((-1, b" }"))
+        output = bytearray()
+        last = 0
+        for offset in sorted(inserts):
+            output.extend(src[last:offset])
+            for _, injection in sorted(inserts[offset]):
+                output.extend(injection)
+            last = offset
+        output.extend(src[last:])
+        (dest / path).write_bytes(output)
+    print("Probe counts", dict(counts), flush=True)
+    return sites
+
+
+def run_tests(dest):
+    with tempfile.TemporaryFile() as log:
+        proc = subprocess.run(["blood", "--frozen", "test", "--engine", "native", "--show-output"],
+                              cwd=dest, env={**os.environ, "BLOOD_NO_VERDICT_CACHE": "1"},
+                              stdout=log, stderr=subprocess.STDOUT)
+        log.seek(0)
+        if proc.returncode:
+            excerpt = [line for line in log if not re.search(rb"P\d+Q", line)]
+            print(b"".join(excerpt[:40] + excerpt[-15:]).decode(errors="replace")[:8000])
+            raise SystemExit(proc.returncode)
+        return {int(i) for line in log for i in re.findall(rb"P(\d+)Q",line)}
+
+
+def summarize(sites, hits):
+    for category in ("entry", "statement", "arm"):
+        ids = {i for i, site in sites.items() if site[2] == category}
+        print(f"{category} {len(ids & hits)}/{len(ids)} ({len(ids & hits) / len(ids):.2%})")
+    return [{"path": file, "line": line, "category": category, "role": role,
+              "start": a, "end": b, "hit": i in hits }
+            for i, (file, line, category, role, a, b) in sites.items()]
+
+
+def build_scanner(checkout, work):
+    # Read a Git tree by object ID. No checkout changes and no network access.
+    source = work / "compiler"
+    source.mkdir()
+    with tempfile.TemporaryFile() as tar:
+        subprocess.run(["git", "-C", checkout, "archive", "--format=tar", REVISION],
+                       stdout=tar, check=True)
+        tar.seek(0)
+        with tarfile.open(fileobj=tar) as archive:
+            archive.extractall(source, filter="data")
+    app = source / "apps" / "sdk_probe"
+    app.mkdir()
+    (app / "package.blood").write_text("""Package {
+    name: "sdk_probe"
+    src: "."
+    entry: "sdk_probe.main"
+    deps: [Dep { name: "blood", caps: [.Net] }]
+}
+""")
+    shutil.copyfile(ROOT / "scripts" / "coverage_points.blood", app / "main.blood")
+    scanner = work / "points"
+    subprocess.run(["blood", "build", "--dev", "sdk_probe.main", "-o", scanner], cwd=source, check=True)
+    return scanner
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("compiler", type=Path, help="Blood Git repository containing the v0.0.25 commit")
+    args = parser.parse_args()
+    version = subprocess.check_output(["blood", "--version"], text=True).strip()
+    if not version.startswith("blood 0.0.25 "):
+        raise SystemExit("Install Blood 0.0.25 first")
+    with tempfile.TemporaryDirectory(prefix="statements-", dir=ROOT.parent) as temp:
+        work = Path(temp)
+        scanner = build_scanner(args.compiler.resolve(), work)
+        dest = work / "subject"
+        dest.mkdir()
+        for folder in ("sdk", "native", "examples", "fixtures"):
+            shutil.copytree(ROOT / folder, dest / folder)
+        for filename in ("workspace.blood", "package.lock"):
+            shutil.copy2(ROOT / filename, dest / filename)
+        sites = instrument(dest, read_points(scanner))
+        hits = run_tests(dest)
+        result = summarize(sites, hits)
+    out = ROOT / "build" / "statement-coverage.json"
+    out.parent.mkdir(exist_ok=True)
+    out.write_text(json.dumps({"compiler": version, "parser": REVISION, "sites": result}, indent=2) + "\n")
+    print(out.relative_to(ROOT))
+    # Keep these independent of upstream language-specific counters.
+    for category, minimum in (("entry", 1.0), ("statement", 0.90), ("arm", 0.80)):
+        selected = [s for s in result if s["category"] == category]
+        if not selected or sum(s["hit"] for s in selected) < minimum * len(selected):
+            raise SystemExit(f"{category} coverage below {minimum:.0%}")
+
+
+if __name__ == "__main__":
+    main()

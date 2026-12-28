@@ -1,0 +1,64 @@
+// Build this optional tool in an isolated copy of the pinned Blood compiler.
+// Emit byte offsets, independent of indentation, line wrapping and comments.
+namespace sdk_probe
+
+priv fn point(mut text: str, tree: blood.Surface, id: blood.SurfaceExprId, role: str) {
+    let expr = tree.exprs[id.index()]
+    let span = expr.span
+    if span.lo == span.hi { return }
+    let kind = match expr.kind {
+        .Block { .. } => "block",
+        .If { .. } => "if",
+        .Match { .. } => "match",
+        .Let { .. } | .LetPat { .. } => "let",
+        .Defer { .. } | .Errdefer { .. } => "defer",
+        .Try { .. } => "try",
+        _ => "expression",
+    }
+    text.push("$role $kind ${span.lo} ${span.hi}\n")
+}
+priv fn points(tree: blood.Surface) -> str {
+    let text = ""
+    for item in tree.items {
+        if item.kind is .Fn { body, .. } { point(mut text, tree, body, "entry") }
+    }
+    for item in tree.members {
+        if item.kind is .Fn { body, .. } { point(mut text, tree, body, "entry") }
+    }
+    for expr in tree.exprs {
+        match expr.kind {
+            .Block { stmts, tail } => {
+                for id in stmts { point(mut text, tree, id, "statement") }
+                if tail is .Some(id) { point(mut text, tree, id, "tail") }
+            },
+            .Let { body, .. } | .Defer { body, .. } | .Errdefer { body, .. } =>
+                point(mut text, tree, body, "continuation"),
+            .Match { arms, .. } | .Try { arms, .. } => {
+                for arm in arms { point(mut text, tree, arm.body, "arm") }
+            },
+            .If { then_branch, else_branch, .. } => {
+                point(mut text, tree, then_branch, "then")
+                if else_branch is .Some(id) { point(mut text, tree, id, "else") }
+            },
+            .LetPat { body, otherwise, .. } => {
+                point(mut text, tree, body, "continuation")
+                if otherwise is .Some(id) { point(mut text, tree, id, "otherwise") }
+            },
+            _ => (),
+        }
+    }
+    text
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, blood.Rejected } {
+    provide { std.sys.Host } {
+        let i: u64 = 0
+        while std.sys.Env.arg(i) is .Some(path) {
+            let data = std.sys.Fs.read_text(path)?
+            let tree = blood.parse(data)?
+            std.sys.Stdio.write_out("file $path\n")?
+            std.sys.Stdio.write_out(points(tree))?
+            i += 1
+        }
+    }
+}

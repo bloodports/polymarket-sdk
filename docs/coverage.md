@@ -1,0 +1,50 @@
+# Test coverage
+
+Run `scripts/ci` from the repository root. This checks every library function for actual execution, using a temporary instrumented copy of `sdk/` and `native/`. It includes private helpers and service implementations. It compares the count with `blood map` and an independent count of layer methods. Unreached entries or a mismatched inventory fail the gate. Tests and example programs drive the libraries but are excluded from the denominator.
+
+## Inspect missed paths
+
+Blood 0.0.25 has no built-in source coverage command. For a more detailed local run, use Python 3.12 or newer and a sibling checkout containing Blood's official release. Dependency setup is described in [CONTRIBUTING](../CONTRIBUTING.md).
+
+```bash
+git clone --branch v0.0.25 --depth=1 https://github.com/anomalyco/blood.git ../blood
+scripts/statement-coverage ../blood
+```
+
+This optional command exports [the pinned Git object](https://github.com/anomalyco/blood/tree/427981f4d5a53da52eaa1f70b75170bd23c2de46) into a temporary directory. It builds [the scanner](../scripts/coverage_points.blood) there against the official parser. It runs the native test suite with verdict caching disabled in a separate disposable directory. The report goes under the SDK's ignored `build/` directory. After setup the run works offline.
+
+| Counter | What earns a hit |
+| --- | --- |
+| Entry | The function or layer method body starts running. |
+| Statement | Execution reaches a written block statement, a binding or the final expression of a nonempty block. Synthetic continuation blocks from `let` and `defer` share their first statement's offset and are counted once. |
+| Arm | A written `if`, `else`, `let else`, `match` or `catch` branch runs. This includes single-expression arms. Implicit fallthrough, compiler-inserted error propagation, short-circuit operands and individual condition combinations are outside this metric. |
+
+The local thresholds are 100% entry, 90% statement and 80% written arms. A statement hit records entry, even if a nested expression then fails. Inspect the misses in `build/statement-coverage.json`. Positions include a one-based line and zero-based byte offsets into the original file. For example, to find untested paths in the WebSocket transports, run
+
+```bash
+python3 - <<'PY'
+import json
+with open("build/statement-coverage.json") as source:
+    sites = json.load(source)["sites"]
+for site in sites:
+    if not site["hit"] and site["path"] in ("native/feeds.blood", "native/stream.blood"):
+        print(site["path"], site["line"], site["role"])
+PY
+```
+
+Instrumentation adds diagnostic output and changes scheduling. In a repeat of the baseline run below, teardown raced a final write notification. That run reached one additional statement and branch body. Always run the ordinary uninstrumented tests too. Use uninstrumented builds for timing. Report implementation coverage independently of the [operation inventory](methods.csv) and [fixture comparisons](parity.md).
+
+## Reference runs
+
+The following local baselines use the [pinned revisions](parity.md) and their own offline suites on x86-64 Linux. The projects expose different public surfaces. Their coverage tools count different units. Percentages are useful for identifying coverage gaps within each project. No comparison of these counters proves equivalent behavior.
+
+| Code | Passing tests | Function coverage | Additional counters |
+| --- | ---: | ---: | --- |
+| TypeScript unified SDK | 1,473 | 1,415 / 2,232 (63.39%) | V8 statements 5,701 / 7,906 (72.10%), branches 2,158 / 3,531 (61.11%), lines 5,557 / 7,689 (72.27%) |
+| Python unified SDK | 3,531 | 1,945 / 2,350 (82.77%, proxy) | coverage.py statements 18,293 / 20,553 (89.00%) |
+| Rust CLOB v2 | 570 | 764 / 918 (83.22%, approximate) | LLVM lines 5,519 / 6,557 (84.17%) |
+| Blood at [faa02e3](https://github.com/tholu/polymarket-blood-sdk/commit/faa02e3) | 466 | 1,492 / 1,492 (100%) | Block statements 8,586 / 9,015 (95.24%), written arms 2,782 / 3,420 (81.35%) |
+
+The TypeScript run used the `types`, `bindings` and `client` Vitest projects and coverage-v8 4.1.2. It included `packages/*/src/**/*.ts` and excluded `**/*.test*.ts` and `**/*.d.ts`. Python used 3.11.18 with `pytest -m 'not integration and not metered' tests/unit --cov=polymarket --cov-report=json`. Its function proxy counts named functions with a nonempty statement set and at least one covered statement. Rust used rustc 1.88.0 with `-C instrument-coverage` and `cargo test --locked --offline --all-features --lib --tests`. LLVM reported three functions with mismatched profile data in the merged report restricted to `src/`. The Rust SDK is an architecture and interoperability reference for the CLOB subset.
+
+The Blood counts include the examples and offline fixture replays as tests. Each property test counts once even though it runs multiple cases. The separate 64-seed pass expands the property suite. The operation-by-operation comparison uses additional pinned upstream tooling and synthetic peers. No private API call or wallet transaction is required.
