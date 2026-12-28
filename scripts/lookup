@@ -409,6 +409,10 @@ def value_catalog():
     public, tests, _ = symbols()
     models = runpy.run_path(str(ROOT / "scripts/fields"))["declarations"]()
     data = json.loads((ROOT / "fixtures/values.json").read_text())
+    type_only = json.loads((ROOT / "fixtures/type-values.json").read_text())
+    if data.keys() & type_only.keys():
+        raise SystemExit("Duplicated TypeScript wire families")
+    data.update(type_only)
     rows = table("values.csv")
     if [r["typescript"] for r in rows] != sorted(data):
         raise SystemExit("docs/values.csv must cover every enum family exactly once, in sorted order")
@@ -428,7 +432,10 @@ def value_catalog():
             note = None
             if (family, member) == ("RfqSide", "No"):
                 note = "Exported constant only. RFQ legs require YES in both unified request schemas."
+            if family in type_only:
+                note = "Exported only as a type by the unified TypeScript client."
             yield {
+                "origin": "declaration" if family in type_only else "runtime",
                 "typescript": family, "member": member, "wire": wire, "blood": owner, "variants": variants,
                 "encoder": encoder, "parser": decoder, "test": test, "guide": "docs/values.md", "note": note,
             }

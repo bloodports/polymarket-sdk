@@ -253,8 +253,8 @@ class LookupTests(unittest.TestCase):
         self.assertNotEqual(wallet["pagination"]["python"], ordinary["pagination"]["python"])
 
     def test_value_references_match_native_enum_variants(self):
-        self.assertEqual(len(self.values), 506)
-        self.assertEqual(len({r["typescript"] for r in self.values}), 80)
+        self.assertEqual(len(self.values), 559)
+        self.assertEqual(len({r["typescript"] for r in self.values}), 93)
         for r in self.values:
             self.assertEqual(r["blood"]["kind"], "enum")
             self.assertEqual(r["encoder"]["kind"], "fn")
@@ -279,6 +279,20 @@ class LookupTests(unittest.TestCase):
         self.assertEqual(len(match("WalletKind.Safe")), 2)
         self.assertEqual(match("price_e6"), [])
         self.assertTrue(LOOKUP["select_values"](self.values, "price_e6"))
+
+    def test_declaration_only_values_are_distinct_from_runtime_constants(self):
+        declared = [r for r in self.values if r["origin"] == "declaration"]
+        runtime = [r for r in self.values if r["origin"] == "runtime"]
+        self.assertEqual(len(declared), 53)
+        self.assertEqual(len(runtime), 506)
+        for group in (declared, runtime):
+            entry, = LOOKUP["select_values"](group, "COMBOSRFQ", True)
+            self.assertEqual(entry["variants"], ["CombosRfq"])
+            self.assertEqual(entry["blood"]["name"], "polymarket.SessionScope")
+        step, = LOOKUP["select_values"](declared, "REGISTRY_PENDING", True)
+        self.assertEqual(step["variants"], ["RegistryPending"])
+        self.assertIn("only as a type", step["note"])
+        self.assertEqual(step["parser"]["name"], "polymarket.AuthorizationStatus.parse")
 
     def test_stale_value_aliases_fail_the_catalog_check(self):
         row = {"typescript": "Kind", "aliases": "A=Old"}
