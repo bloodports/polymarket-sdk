@@ -20,16 +20,15 @@ priv fn page(p: polymarket.Page<polymarket.Reward>) -> polymarket.Reward fails {
     p.items[0].clone()
 }
 
-priv fn action(op: str) -> str needs { polymarket.Http } fails { polymarket.Error } {
+pub enum Sample { Current(polymarket.Reward), Market(polymarket.Reward), Listing(polymarket.Reward), Rebate(polymarket.Rebate), Empty }
+priv fn incentive(op: str) -> Sample needs { polymarket.Http } fails { polymarket.Error } {
     let c = polymarket.ConditionId.parse("0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")?
     match op {
         "listCurrentRewards" => {
-            let r = page(polymarket.rewards(.Current, .Some("YQ=="), .Some(true))?)?
-            "${r.condition_id.text()} ${need(r.sponsors_count)?} ${need(r.daily_total)?.text()} ${r.rates[0].daily.text()}"
+            .Current(page(polymarket.rewards(.Current, .Some("YQ=="), .Some(true))?)?)
         },
         "listMarketRewards" => {
-            let r = page(polymarket.rewards(.Market(c), .Some("YQ=="), .Some(false))?)?
-            "${r.condition_id.text()} ${r.tokens[0].id.text()} ${r.tokens[0].price.text()} ${r.rates[0].daily.text()}"
+            .Market(page(polymarket.rewards(.Market(c), .Some("YQ=="), .Some(false))?)?)
         },
         "listRewardMarkets" => {
             let q = polymarket.RewardFilter {
@@ -40,17 +39,31 @@ priv fn action(op: str) -> str needs { polymarket.Http } fails { polymarket.Erro
                 min_price: .Some(polymarket.Decimal.parse("0.1")?), max_price: .Some(polymarket.Decimal.parse("0.9")?),
                 limit: 2, cursor: .Some("YQ=="),
             }
-            let r = page(polymarket.reward_markets(q)?)?
-            "${need(r.market_id)?} ${need(r.event_id)?} ${need(r.change_24h)?.text()} ${need(r.volume_24h)?.text()} ${need(r.spread)?.text()}"
+            .Listing(page(polymarket.reward_markets(q)?)?)
         },
         "fetchCurrentRebates" => {
             let date = std.time.date(2026, 12, 27) catch { _ => fail .Invalid("date") }
             let maker = polymarket.Address.parse("0x1111111111111111111111111111111111111111")?
             let rows = polymarket.rebates(maker, date)?
-            if rows.is_empty() { return "empty" }
-            "${rows[0].maker.text()} ${rows[0].usdc.text()}"
+            if rows.is_empty() { return .Empty }
+            .Rebate(rows[0].clone())
         },
         _ => fail .Invalid("unknown incentive"),
+    }
+}
+
+pub fn sample(row: std.json.DocNode) -> Sample fails { polymarket.Error } {
+    let target = read(row, "target")?
+    let body = discover.replay.raw(row, "response")?
+    provide { BookHttp(target, body) } { return incentive(read(row, "operation")?)? }
+}
+priv fn action(op: str) -> str needs { polymarket.Http } fails { polymarket.Error } {
+    match incentive(op)? {
+        .Current(r) => "${r.condition_id.text()} ${need(r.sponsors_count)?} ${need(r.daily_total)?.text()} ${r.rates[0].daily.text()}",
+        .Market(r) => "${r.condition_id.text()} ${r.tokens[0].id.text()} ${r.tokens[0].price.text()} ${r.rates[0].daily.text()}",
+        .Listing(r) => "${need(r.market_id)?} ${need(r.event_id)?} ${need(r.change_24h)?.text()} ${need(r.volume_24h)?.text()} ${need(r.spread)?.text()}",
+        .Rebate(r) => "${r.maker.text()} ${r.usdc.text()}",
+        .Empty => "empty",
     }
 }
 

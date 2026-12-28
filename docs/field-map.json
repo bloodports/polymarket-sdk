@@ -206,6 +206,43 @@
     "discovery/search": {
       "request": "@search",
       "result": "Results"
+    },
+    "rewards/fetchCurrentRebates": {
+      "request": "@rebates",
+      "result": "Rebate"
+    },
+    "rewards/fetchOrderScoring": {
+      "request": "@order_scoring"
+    },
+    "rewards/fetchOrdersScoring": {
+      "request": "@orders_scoring"
+    },
+    "rewards/fetchRewardPercentages": {
+      "result": "@reward_percentages"
+    },
+    "rewards/fetchTotalEarningsForUserForDay": {
+      "request": "@total_earnings",
+      "result": "TotalEarning"
+    },
+    "rewards/listCurrentRewards": {
+      "request": "@rewards",
+      "result": "Reward"
+    },
+    "rewards/listMarketRewards": {
+      "request": "@rewards",
+      "result": "Reward"
+    },
+    "rewards/listRewardMarkets": {
+      "request": "RewardFilter",
+      "result": "Reward"
+    },
+    "rewards/listUserEarningsAndMarketsConfig": {
+      "request": "@market_earnings",
+      "result": "MarketEarnings"
+    },
+    "rewards/listUserEarningsForDay": {
+      "request": "@earnings_for_day",
+      "result": "DailyEarning"
     }
   },
   "aliases": {
@@ -317,11 +354,30 @@
       "pageSize": "q.limit",
       "start": "q.window.Range.start_s"
     },
+    "@market_earnings": {
+      "cursor": "q.cursor",
+      "noCompetition": "q.no_competition",
+      "orderBy": "q.order_by",
+      "pageSize": "q.limit",
+      "position": "q.position"
+    },
     "@open_interest": {
       "conditionIds": "ids"
     },
+    "@order_scoring": {
+      "orderId": "id"
+    },
+    "@orders_scoring": {
+      "orderIds": "ids"
+    },
     "@portfolio_snapshot": {
       "conditionIds": "conditions"
+    },
+    "@rebates": {
+      "makerAddress": "maker"
+    },
+    "@rewards": {
+      "conditionId": "source.Market"
     },
     "@search": {
       "ascending": "q.ascending",
@@ -508,9 +564,19 @@
       "profileImage": "image",
       "profileImageOptimized": "optimized"
     },
+    "DailyEarning": {
+      "assetAddress": "value.asset",
+      "assetRate": "value.rate",
+      "earnings": "value.earnings",
+      "makerAddress": "maker"
+    },
     "DataWindow": {
       "end": "Range.end_s",
       "start": "Range.start_s"
+    },
+    "Earning": {
+      "assetAddress": "asset",
+      "assetRate": "rate"
     },
     "Event": {
       "metadata": "metadata_json",
@@ -614,6 +680,20 @@
       "id": "key",
       "slug": "key",
       "url": "key"
+    },
+    "MarketEarnings": {
+      "conditionId": "market.condition_id",
+      "earningPercentage": "percentage",
+      "eventSlug": "market.event_slug",
+      "image": "market.image",
+      "makerAddress": "maker",
+      "marketCompetitiveness": "market.competitiveness",
+      "marketSlug": "market.market_slug",
+      "question": "market.question",
+      "rewardsConfig": "market.rates",
+      "rewardsMaxSpread": "market.max_spread",
+      "rewardsMinSize": "market.minimum_size",
+      "tokens": "market.tokens"
     },
     "MarketMetrics": {
       "liquidityClob": "clob_liquidity",
@@ -754,6 +834,10 @@
       "reactionType": "kind",
       "userAddress": "user"
     },
+    "Rebate": {
+      "makerAddress": "maker",
+      "rebatedFeesUsdc": "usdc"
+    },
     "Reference": {
       "module": "module_name",
       "structuralConditionId": "structural_id"
@@ -779,6 +863,38 @@
       "conditionIds": "Conditions",
       "eventIds": "Events",
       "questionId": "Question"
+    },
+    "Reward": {
+      "groupItemTitle": "group_item",
+      "marketCompetitiveness": "competitiveness",
+      "nativeDailyRate": "daily_native",
+      "oneDayPriceChange": "change_24h",
+      "rewardsConfig": "rates",
+      "rewardsMaxSpread": "max_spread",
+      "rewardsMinSize": "minimum_size",
+      "sponsoredDailyRate": "daily_sponsored",
+      "totalDailyRate": "daily_total",
+      "volume24hr": "volume_24h"
+    },
+    "RewardFilter": {
+      "maxVolume24hr": "max_volume",
+      "minVolume24hr": "min_volume",
+      "pageSize": "limit",
+      "query": "text",
+      "sortDirection": "direction",
+      "tagSlugs": "tags"
+    },
+    "RewardRate": {
+      "assetAddress": "asset",
+      "endDate": "end",
+      "ratePerDay": "daily",
+      "startDate": "start",
+      "totalRewards": "total"
+    },
+    "RewardToken": {
+      "assetId": "id",
+      "outcome": "label",
+      "tokenId": "id"
     },
     "Series": {
       "new": "is_new",
@@ -825,6 +941,13 @@
     "TokenSelector": {
       "assetIds": "Assets",
       "conditionIds": "Conditions"
+    },
+    "TotalEarning": {
+      "assetAddress": "value.asset",
+      "assetRate": "value.rate",
+      "earnings": "value.earnings",
+      "makerAddress": "maker",
+      "sponsoredEarnings": "sponsored"
     },
     "Trade": {
       "bio": "profile.bio",
