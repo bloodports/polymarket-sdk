@@ -79,6 +79,8 @@ pub struct LegMarket {
     pub outcomes: Vec<str>, pub outcome: Option<str>, pub image: Option<str>, pub icon: Option<str>,
     pub category: Option<str>, pub subcategory: Option<str>, pub tags: Vec<str>,
     pub end_date: Option<str>, pub event: Option<LegEvent>,
+    /// A supplied [] is distinct from an absent or null array.
+    pub outcomes_present: bool = true, pub tags_present: bool = true,
 }
 pub struct ComboLeg {
     pub index: u64, pub position_id: AssetId, pub condition_id: ConditionId,
@@ -102,6 +104,7 @@ priv fn leg_market(n: std.json.DocNode) -> LegMarket fails { Error } {
         outcomes: strings(n, "outcomes")?, outcome: optional(n, "outcome")?, image: optional(n, "image_url")?,
         icon: optional(n, "icon_url")?, category: optional(n, "category")?, subcategory: optional(n, "subcategory")?,
         tags: strings(n, "tags")?, end_date: optional(n, "end_date")?, event,
+        outcomes_present: supplied(n, "outcomes"), tags_present: supplied(n, "tags"),
     }
 }
 priv fn leg(n: std.json.DocNode) -> ComboLeg fails { Error } {

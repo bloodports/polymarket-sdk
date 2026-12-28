@@ -28,6 +28,7 @@ pub struct CommentProfile {
     pub bio: Option<str>, pub moderator: Option<bool>, pub creator: Option<bool>,
     pub wallet: Option<str>, pub base_address: Option<str>, pub image: Option<str>,
     pub optimized: Option<ImageInfo>, pub positions: Vec<CommentPosition>,
+    pub positions_present: bool = true,
 }
 priv fn comment_profile(n: std.json.DocNode) -> Option<CommentProfile> fails { Error } {
     let .Some(v) = n.get("profile") else { return .None }
@@ -39,7 +40,7 @@ priv fn comment_profile(n: std.json.DocNode) -> Option<CommentProfile> fails { E
         wallet: if v.get("proxyWallet").is_some() { optional_string(v, "proxyWallet")? } else { optional_string(v, "wallet")? },
         base_address: optional(v, "baseAddress")?, image: optional(v, "profileImage")?,
         optimized: image_info(v, "profileImageOptimized")?,
-        positions: children(v, "positions", { r => try comment_position(r) })?,
+        positions: children(v, "positions", { r => try comment_position(r) })?, positions_present: supplied(v, "positions"),
     })
 }
 pub struct Reaction {
@@ -68,6 +69,8 @@ pub struct Comment {
     pub id: str, pub body: Option<str>, pub created_at: Option<str>, pub updated_at: Option<str>,
     pub parent_comment: Option<str>, pub author: Option<str>, pub reply_to: Option<str>,
     pub entity_type: Option<str>, pub entity_id: Option<str>, pub media: Vec<CommentMedia>,
+    /// Presence describes the field on the wire, independent of list length.
+    pub media_present: bool = true, pub reactions_present: bool = true,
     pub profile: Option<CommentProfile>, pub reactions: Vec<Reaction>, pub reports: Option<u64>,
     pub reaction_count: Option<u64>, pub trade_asset: Option<str>, pub image: Option<str>,
     pub event_slug: Option<str>, pub event_title: Option<str>, pub series_slug: Option<str>, pub series_title: Option<str>,
@@ -77,6 +80,7 @@ priv fn comment(n: std.json.DocNode) -> Comment fails { Error } {
         id: nonempty_string(n, "id")?, body: optional_string(n, "body")?, created_at: optional(n, "createdAt")?,
         updated_at: optional(n, "updatedAt")?, parent_comment: optional_string(n, "parentCommentID")?, author: optional(n, "userAddress")?,
         reply_to: optional(n, "replyAddress")?, entity_type: optional(n, "parentEntityType")?, entity_id: optional(n, "parentEntityID")?,
+        media_present: supplied(n, "media"), reactions_present: supplied(n, "reactions"),
         media: children(n, "media", { r => try media(r) })?, profile: comment_profile(n)?,
         reactions: children(n, "reactions", { r => try reaction(r) })?, reports: optional_uint(n, "reportCount")?,
         reaction_count: optional_uint(n, "reactionCount")?, trade_asset: optional(n, "tradeAsset")?, image: optional(n, "image")?,

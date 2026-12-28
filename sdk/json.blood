@@ -94,6 +94,13 @@ priv fn boolean(n: std.json.DocNode, key: str) -> bool fails { Error } {
     b
 }
 
+// For optional array fields the wire distinguishes an absent/null list
+// from a supplied empty one. Keep existing Vec access for iteration.
+priv fn supplied(n: std.json.DocNode, key: str) -> bool {
+    let .Some(v) = n.get(key) else { return false }
+    !v.is_null()
+}
+
 priv fn children<T>(node: std.json.DocNode, key: str, parse: std.json.DocNode -> Result<T, Error>) -> Vec<T> fails { Error } {
     let .Some(rows) = node.get(key) else { return [] }
     if rows.is_null() { return [] }

@@ -1,0 +1,23 @@
+namespace polymarket
+
+test "combo metadata distinguishes missing field, null array and empty result" {
+    let source = document(r#"[{},{"outcomes":null,"tags":null},{"outcomes":[],"tags":[]},{"outcomes":["a"]}]"#)?
+    for i in 0..4 {
+        let v = leg_market(at(source.root(), i)?)?
+        assert v.outcomes_present == (i >= 2)
+        assert v.tags_present == (i == 2)
+        assert v.outcomes.is_empty() == (i != 3)
+        assert v.tags.is_empty()
+    }
+}
+test "comment authors can have zero known positions or an unavailable list" {
+    let source = document(r#"[{"id":"a","profile":{}},{"id":"b","profile":{"positions":null},"media":null},{"id":"c","profile":{"positions":[]},"reactions":[]},{"id":"d","profile":{"positions":[{}]},"media":[]}]"#)?
+    for i in 0..4 {
+        let v = comment(at(source.root(), i)?)?
+        let .Some(profile) = v.profile else { fail Error.Schema("profile") }
+        assert profile.positions_present == (i >= 2)
+        assert profile.positions.is_empty() == (i != 3)
+        assert v.media_present == (i == 3)
+        assert v.reactions_present == (i == 2)
+    }
+}
