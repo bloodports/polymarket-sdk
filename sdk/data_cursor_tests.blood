@@ -1,0 +1,97 @@
+namespace polymarket
+
+test "data checkpoints preserve comma filters, direction, time and retryable cursor" {
+    let source = TradeQuery {
+        side: .Some(.Sell),
+        filter: DataFilter {
+            event_ids: [3, 5], window: .Full,
+            page: Paging { limit: 25, cursor: .Some("a+") },
+        },
+    }
+    let pages = source.pages()?
+    let target = "/v2/trades?event_id=3%2C5&side=SELL&start=1&limit=25&cursor="
+    provide { DataReply("${target}a%2B", "b/=") } {
+        assert pages.next()?.is_some()
+    }
+    let params = CursorFilters.new()
+    params.add("event_id", .Text("3,5"))
+    params.add("start", .Number(1))
+    params.add("side", .Text("SELL"))
+    let raw = CursorSource.Trades.bind(.Python, params)?.encode(.Key("b/="))?
+    assert pages.checkpoint(.Python)? == .Some(raw.clone())
+    assert pages.checkpoint()? == .Some("b/=")
+    let resumed = source.pages()?.resume(raw, .Python)?
+    source.side = .Some(.Buy)
+    assert (try source.pages()?.resume(raw, .Python)) is .Err(.Pagination(_))
+    provide { DataReply("${target}b%2F%3D", "timeout") } {
+        assert (try resumed.next()) is .Err(.Timeout(_))
+        assert resumed.checkpoint(.Python)? == .Some(raw.clone())
+    }
+    provide { DataReply("${target}b%2F%3D", "") } {
+        assert resumed.next()?.is_some()
+        assert resumed.checkpoint(.Python)?.is_none()
+    }
+}
+
+test "data checkpoints for historical and combo markets resume the right service" {
+    let q = History { window: .Recent(.Hour), limit: 2 }
+    let id = AssetId.parse("7")?
+    provide { PriceArchive("more") } {
+        let pages = q.pages(id)?
+        assert pages.next()?.is_some()
+        let .Some(saved) = pages.checkpoint(.Python)? else { fail Error.Pagination("price token") }
+        let resumed = q.pages(id)?.resume(saved, .Python)?
+        assert resumed.next()? is .Some(p) && p.items[0].price.text() == "0.0150"
+        assert (try q.pages(AssetId.parse("8")?)?.resume(saved, .Python)) is .Err(.Pagination(_))
+    }
+    provide { ComboResponses } {
+        let skip = ConditionId.parse("0x5db999fad322cea2914535aae5517060c3f80ad6d8c0231cde2124a434d16846")?
+        let filter = ComboMarkets { cursor: .Some("a+b"), limit: .Some(1), exclude: [skip] }
+        for f in [CursorFormat.Python, CursorFormat.TypeScript] {
+            let pages = filter.pages()?
+            let .Some(raw) = pages.checkpoint(f)? else { fail Error.Pagination("combo token") }
+            let restarted = pages.resume(raw, f)?
+            assert restarted.collect(.None)?.items.len() == 1
+            if f == .Python {
+                assert (try ComboMarkets {}.pages()?.resume(raw, f)) is .Err(.Pagination(_))
+            }
+        }
+        assert ComboMarkets {}.pages()?.checkpoint()?.is_none()
+    }
+}
+
+test "data checkpoints bind every analytical listing to its endpoint" {
+    let user = demo_account(1)?
+    let page = Paging { cursor: .Some("K+") }
+    let filter = DataFilter { page: page.clone() }
+    let activity = ActivityQuery { user: user.clone(), filter: filter.clone() }.pages()?
+    let holdings = PositionQuery { user: .Some(user.clone()), include_archived: .Some(true), filter }.pages()?
+    let holders = HolderQuery {
+        conditions: [ConditionId.parse(QUERY_SHORT)?], page: page.clone(),
+        min_balance: .Some(Decimal.parse("12.50")?), include_pnl: .Some(true),
+    }.pages()?
+    let board = Board { window: .Some(.Month) }
+    let traders = board.trader_pages(.None, page)?
+    let winners = board.winner_pages(page)?
+    let builders = builder_pages(.Some(.Week), page)?
+    let combo = ComboUser { user, page }
+    let fills = combo.activity_pages()?
+    let positions = combo.position_pages(updated_before_s: .Some(2500))?
+    let .Some(a) = activity.checkpoint(.Python)? else { fail Error.Pagination("activity token") }
+    let .Some(b) = holdings.checkpoint(.Python)? else { fail Error.Pagination("positions token") }
+    let .Some(c) = holders.checkpoint(.Python)? else { fail Error.Pagination("holders token") }
+    let .Some(d) = traders.checkpoint(.Python)? else { fail Error.Pagination("traders token") }
+    let .Some(e) = winners.checkpoint(.Python)? else { fail Error.Pagination("winners token") }
+    let .Some(g) = builders.checkpoint(.Python)? else { fail Error.Pagination("builders token") }
+    let .Some(h) = fills.checkpoint(.Python)? else { fail Error.Pagination("combo activity token") }
+    let .Some(j) = positions.checkpoint(.Python)? else { fail Error.Pagination("combo positions token") }
+    assert activity.resume(a, .Python)?.checkpoint()? == .Some("K+")
+    assert holdings.resume(b, .Python)?.checkpoint()? == .Some("K+")
+    assert holders.resume(c, .Python)?.checkpoint()? == .Some("K+")
+    assert traders.resume(d, .Python)?.checkpoint()? == .Some("K+")
+    assert winners.resume(e, .Python)?.checkpoint()? == .Some("K+")
+    assert builders.resume(g, .Python)?.checkpoint()? == .Some("K+")
+    assert fills.resume(h, .Python)?.checkpoint()? == .Some("K+")
+    assert positions.resume(j, .Python)?.checkpoint()? == .Some("K+")
+    for raw in [a, b, d, e, g, h, j] { assert (try holders.resume(raw, .Python)) is .Err(.Pagination(_)) }
+}

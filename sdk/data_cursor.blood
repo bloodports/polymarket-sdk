@@ -1,0 +1,118 @@
+namespace polymarket
+
+// Python binds keysets to normalized base params. Its Data service passes
+// comma-joined lists as a single string (even for one event ID), and uses
+// the condition_id alias. TypeScript returns the server token verbatim.
+priv fn data_scope(pager: DataPager, source: CursorSource, format: CursorFormat) -> CursorScope fails { Error } {
+    if format == .TypeScript { return source.bind(format)? }
+    let params = CursorFilters.new()
+    for field in grouped_filters(pager.path)? {
+        let v = field.values[0].clone()
+        let key = if field.name == "condition" { "condition_id" } else { field.name.clone() }
+        let value: CursorValue = match key {
+            "include_archived" | "taker_only" | "exclude_deposits_withdrawals" | "include_pnl" => filter_flag(v)?,
+            "start" | "end" | "updated_after" | "updated_before" | "bucket_seconds" => .Number(filter_uint(v)?),
+            "min_balance" | "filter_amount" => .Amount(Decimal.parse(v)?),
+            _ => .Text(v),
+        }
+        params.add(key, move value)
+    }
+    source.bind(format, params)?
+}
+
+priv fn saved_data(pager: DataPager, source: CursorSource, format: CursorFormat) -> Option<str> fails { Error } {
+    let .Some(raw) = pager.cursor else { return .None }
+    .Some(data_scope(pager, source, format)?.encode(.Key(raw.clone()))?)
+}
+priv fn resumed_data(pager: DataPager, source: CursorSource, format: CursorFormat, raw: str) -> DataPager fails { Error } {
+    let key = data_scope(pager, source, format)?.parse_key(raw)?
+    start_pages(pager.path.clone(), .Some(key))?
+}
+
+pub fn ComboPages.cursor_scope(p: ComboPages, format: CursorFormat = .TypeScript) -> CursorScope fails { Error } {
+    let params = CursorFilters.new()
+    if !p.query.exclude.is_empty() {
+        let keys = p.query.exclude.map { c => c.text() }
+        params.add("exclude", .Text(std.text.join(keys, ",")))
+    }
+    CursorSource.ComboMarkets.bind(format, params)?
+}
+pub fn ComboPages.checkpoint(p: ComboPages, format: CursorFormat = .TypeScript) -> Option<str> fails { Error } {
+    let .Some(key) = p.query.cursor else { return .None }
+    .Some(p.cursor_scope(format)?.encode(.Key(key.clone()))?)
+}
+pub fn ComboPages.resume(p: ComboPages, raw: str, format: CursorFormat = .TypeScript) -> ComboPages fails { Error } {
+    let q = p.query.clone()
+    q.cursor = .Some(p.cursor_scope(format)?.parse_key(raw)?)
+    q.pages()?
+}
+
+pub fn TradePages.checkpoint(p: TradePages, format: CursorFormat = .TypeScript) -> Option<str> fails { Error } {
+    saved_data(p.pager, .Trades, format)?
+}
+pub fn TradePages.resume(p: TradePages, raw: str, format: CursorFormat = .TypeScript) -> TradePages fails { Error } {
+    TradePages { pager: resumed_data(p.pager, .Trades, format, raw)? }
+}
+
+pub fn ActivityPages.checkpoint(p: ActivityPages, format: CursorFormat = .TypeScript) -> Option<str> fails { Error } {
+    saved_data(p.pager, .Activity, format)?
+}
+pub fn ActivityPages.resume(p: ActivityPages, raw: str, format: CursorFormat = .TypeScript) -> ActivityPages fails { Error } {
+    ActivityPages { pager: resumed_data(p.pager, .Activity, format, raw)? }
+}
+
+pub fn PositionPages.checkpoint(p: PositionPages, format: CursorFormat = .TypeScript) -> Option<str> fails { Error } {
+    saved_data(p.pager, .Positions, format)?
+}
+pub fn PositionPages.resume(p: PositionPages, raw: str, format: CursorFormat = .TypeScript) -> PositionPages fails { Error } {
+    PositionPages { pager: resumed_data(p.pager, .Positions, format, raw)? }
+}
+
+pub fn HolderPages.checkpoint(p: HolderPages, format: CursorFormat = .TypeScript) -> Option<str> fails { Error } {
+    saved_data(p.pager, .Holders, format)?
+}
+pub fn HolderPages.resume(p: HolderPages, raw: str, format: CursorFormat = .TypeScript) -> HolderPages fails { Error } {
+    HolderPages { pager: resumed_data(p.pager, .Holders, format, raw)? }
+}
+
+pub fn HistoryPages.checkpoint(p: HistoryPages, format: CursorFormat = .TypeScript) -> Option<str> fails { Error } {
+    saved_data(p.pager, .PriceHistory, format)?
+}
+pub fn HistoryPages.resume(p: HistoryPages, raw: str, format: CursorFormat = .TypeScript) -> HistoryPages fails { Error } {
+    HistoryPages { pager: resumed_data(p.pager, .PriceHistory, format, raw)? }
+}
+
+pub fn TraderPages.checkpoint(p: TraderPages, format: CursorFormat = .TypeScript) -> Option<str> fails { Error } {
+    saved_data(p.pager, .Leaderboard, format)?
+}
+pub fn TraderPages.resume(p: TraderPages, raw: str, format: CursorFormat = .TypeScript) -> TraderPages fails { Error } {
+    TraderPages { pager: resumed_data(p.pager, .Leaderboard, format, raw)? }
+}
+
+pub fn WinnerPages.checkpoint(p: WinnerPages, format: CursorFormat = .TypeScript) -> Option<str> fails { Error } {
+    saved_data(p.pager, .BiggestWinners, format)?
+}
+pub fn WinnerPages.resume(p: WinnerPages, raw: str, format: CursorFormat = .TypeScript) -> WinnerPages fails { Error } {
+    WinnerPages { pager: resumed_data(p.pager, .BiggestWinners, format, raw)? }
+}
+
+pub fn BuilderPages.checkpoint(p: BuilderPages, format: CursorFormat = .TypeScript) -> Option<str> fails { Error } {
+    saved_data(p.pager, .BuilderLeaderboard, format)?
+}
+pub fn BuilderPages.resume(p: BuilderPages, raw: str, format: CursorFormat = .TypeScript) -> BuilderPages fails { Error } {
+    BuilderPages { pager: resumed_data(p.pager, .BuilderLeaderboard, format, raw)? }
+}
+
+pub fn ComboPositionPages.checkpoint(p: ComboPositionPages, format: CursorFormat = .TypeScript) -> Option<str> fails { Error } {
+    saved_data(p.pager, .ComboPositions, format)?
+}
+pub fn ComboPositionPages.resume(p: ComboPositionPages, raw: str, format: CursorFormat = .TypeScript) -> ComboPositionPages fails { Error } {
+    ComboPositionPages { pager: resumed_data(p.pager, .ComboPositions, format, raw)? }
+}
+
+pub fn ComboActivityPages.checkpoint(p: ComboActivityPages, format: CursorFormat = .TypeScript) -> Option<str> fails { Error } {
+    saved_data(p.pager, .ComboActivity, format)?
+}
+pub fn ComboActivityPages.resume(p: ComboActivityPages, raw: str, format: CursorFormat = .TypeScript) -> ComboActivityPages fails { Error } {
+    ComboActivityPages { pager: resumed_data(p.pager, .ComboActivity, format, raw)? }
+}
