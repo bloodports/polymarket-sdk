@@ -122,3 +122,19 @@ A protected buy checks the final rounded amounts against the next executable pri
 Prefer `AllowanceRecovery.Never`. The opt-in `AllowanceRecovery.Approve` layer can grant an **unlimited ERC-20 allowance or ERC-1155 operator approval**. It needs a separately supplied wallet execution capability. A qualifying 400 error, insufficient allowance for the exact exchange, confirmed approval and balance refresh permit one retry using the same signed order. A missing refresh endpoint is tolerated. Other refresh failures stop the retry.
 
 [Approval tests](../fixtures/allowance.json) intercept every operation. Cases 1–12 cover collateral buys, 13–24 cover position sells and 25–27 check the opposite sides and legacy conditional tokens. They include exact allowance, one unit short, different spenders, malformed balances, confirmation failure, an absent refresh endpoint and a second refusal. No real approval or submission is part of verification.
+
+## Base units, builder fees and session keys
+
+Use `BalanceQuery.fetch(kind)` to read collateral, conditional or conditional V2 balances. Supply the actual wallet kind, which selects the signature type. Use one `asset_id` for either upstream spelling. The emitted parameter is `token_id`. The amount and each spender allowance are unsigned decimal **integer strings in base units**. Do not divide by a token scale until you know its decimals. `builder_rates(code)` is a public read that returns decimal fractions. For example, 12 basis points becomes 0.0012. A zero builder code is invalid and a 404 reports an unknown builder.
+
+[Python account vectors](../fixtures/account_limits.json) exercise signed reads with an EOA and deposit wallet, empty and multi-spender allowances, uint256 values, fractions smaller than one basis point and invalid or refused inputs. Cases 40–42 document stricter validation in Blood.
+
+Only a deposit wallet owner can manage session keys. The SDK needs the **public** session address. Keep the corresponding private key at the signing provider. Specify the narrowest scopes you need. Omitting them grants all scopes, including new ones covered by `ALL`.
+
+| Entry point | What success proves | Offline cases |
+| --- | --- | --- |
+| `fetch_session_keys` | Owner and registry wallet match. Expiries are Unix seconds. Unknown scopes survive reads. | [Registry](../fixtures/session_keys.json) 1–4, 18 and [read controls](../fixtures/read_policy.json) 51–59 |
+| `authorize_session_key` | A transaction was confirmed and the key appears with the requested scopes and expiry. The handle includes the final hash alongside the relay ID. | 5–13, 20 |
+| `revoke_session_key` | The key is absent from the active registry. Use `revoke_session_key_tracked` then `wait_for_relay` if chain confirmation is also required. | 14–17, 19, 21 |
+
+A timeout is an uncertain outcome. Read the registry and reconcile the relay ID before issuing another command. The fixtures intercept signing, relaying and registry reads. They include the typed digests from both reference SDKs, a signer with the wrong expiry, reordered scopes, failed transactions and unknown operation states.

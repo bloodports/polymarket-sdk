@@ -284,6 +284,13 @@ def portfolio_review():
     return review_queries("portfolio_queries", actions, actions)
 
 
+def check_signed_controls(op):
+    options = {r["expected"] for r in read_cases("read_policy") if r["operation"] == op}
+    required = {"cancelled 0 0", "cancelled 1 0", "ok 3 2", "timeout 1 0", "limited 0 2 2"}
+    if required - options:
+        fail(f"Missing authenticated option comparisons for {op}")
+
+
 def rewards_review():
     public = {"listCurrentRewards", "listMarketRewards", "listRewardMarkets", "fetchCurrentRebates"}
     signed = {"fetchOrderScoring", "fetchOrdersScoring", "fetchRewardPercentages",
@@ -298,10 +305,7 @@ def rewards_review():
                 if ("#" in target) != (row["operation"] in signed):
                     fail(f"Unexpected authentication for {target.split('#')[0]}")
     for op in ("fetchOrderScoring", "fetchOrdersScoring"):
-        options = {r["expected"] for r in read_cases("read_policy") if r["operation"] == op}
-        required = {"cancelled 0 0", "cancelled 1 0", "ok 3 2", "timeout 1 0", "limited 0 2 2"}
-        if required - options:
-            fail(f"Missing authenticated option comparisons for {op}")
+        check_signed_controls(op)
     return review_queries("reward_queries", actions, {op for op in actions if op.startswith("list")})
 
 
@@ -642,10 +646,78 @@ def subscription_review():
     }
 
 
+def limits_review():
+    reviews = {}
+    seen, exercised, failures = set(), defaultdict(set), defaultdict(set)
+    for row in read_cases("account_limits"):
+        op, out = row["operation"], row["expected"]
+        if out in ("invalid", "schema", "api 422"):
+            failures[op].add(out)
+            continue
+        if out.endswith(" unknown"):
+            if row["status"] != 404:
+                fail("Expected an unknown builder")
+            failures[op].add("unknown")
+            continue
+        path, *values = out.split()
+        if op == "get_builder_fee_rates":
+            if "#" in path or len(values) != 2 or not path.startswith("/fees/builder-fees/"):
+                fail("Builder rate projection or authorization")
+        elif "#" not in path or len(values) != 1 + len(row["body"]["allowances"]):
+            fail("Balance projection or authorization")
+        seen.add(op)
+        exercised[op].update(row["params"])
+    for op, params in (("get_balance_allowance", {"assetType", "assetId", "tokenId"}),
+                       ("get_builder_fee_rates", {"builderCode"})):
+        required = {"schema", "invalid", "api 422"}
+        if op == "get_builder_fee_rates":
+            required.add("unknown")
+        if op not in seen or params - exercised[op] or required - failures[op]:
+            fail(f"Incomplete {op} checks")
+        reviews["python/" + op] = dict(request_fields=len(params), result_leaves=2,
+                                       rejections=sorted(failures[op]))
+    return reviews
+
+
+def session_key_review():
+    reviews = limits_review()
+    requests, failures = defaultdict(set), defaultdict(set)
+    for row in read_cases("session_keys"):
+        key, expected = row["key"], row["expected"]
+        digest, result = expected.split(" ", 1)
+        if result in ("input", "failed", "schema"):
+            failures[key].add(result)
+        elif key.endswith("/fetchSessionKeys"):
+            if result != "none" and all(len(item.split("/")) == 3 for item in result.split()):
+                requests[key].add("registry")
+        else:
+            if len(digest) != 66 or not digest.startswith("0x"):
+                fail(f"Missing typed digest in {key}")
+            if key.endswith("/authorizeSessionKey"):
+                grant, transaction, confirmed = result.split()
+                if len(grant.split("/")) != 3 or not transaction or len(confirmed) != 66:
+                    fail("Missing authorized session fields")
+            elif result != "revoked":
+                fail("Missing revocation")
+            requests[key].update(request_paths(row["params"]))
+    for op in ("fetchSessionKeys", "authorizeSessionKey", "revokeSessionKey"):
+        key = "session-keys/" + op
+        expected = {"schema"} if op == "fetchSessionKeys" else {"input", "failed", "schema"}
+        if not requests[key] or expected - failures[key]:
+            fail(f"Missing {key} results or failures")
+        slots = {"request": requests[key]}
+        if op == "fetchSessionKeys":
+            check_signed_controls(op)
+            slots["options"] = {"signal", "retries", "timeout"}
+        reviews[key] = review_slots(key, slots, failures[key])
+    return reviews
+
+
 def check_reviews():
     reviews = {**discovery_review(), **market_review(), **portfolio_review(), **rewards_review(),
                **account_review(), **cancellation_review(), **settlement_review(), **posting_review(),
-               **trading_review(), **client_review(), **subscription_review()}
+               **trading_review(), **client_review(), **subscription_review(),
+               **session_key_review()}
     with (ROOT / "docs/methods.csv").open() as source:
         for row in csv.DictReader(source):
             name = row["group"] + "/" + (row["typescript"] or row["python"])
