@@ -232,6 +232,10 @@
       "request": "@search",
       "result": "Results"
     },
+    "perps/depositToPerps": {
+      "request": "@deposit_to_perps",
+      "result": "TransactionHandle"
+    },
     "rewards/fetchCurrentRebates": {
       "request": "@rebates",
       "result": "Rebate"
@@ -347,6 +351,59 @@
     "trading/waitForOrderFillSettlement": {
       "order": "AcceptedOrder",
       "request": "@wait_for_order_fill_settlement"
+    },
+    "wallet/approveErc1155ForAll": {
+      "request": "ApproveAll",
+      "result": "TransactionHandle"
+    },
+    "wallet/approveErc20": {
+      "request": "Approve",
+      "result": "TransactionHandle"
+    },
+    "wallet/convert": {
+      "request": "NegativeRiskOperation",
+      "result": "TransactionHandle"
+    },
+    "wallet/fetchTradingApprovalsState": {
+      "request": "@fetch_trading_approvals_state",
+      "result": "TradingApprovals"
+    },
+    "wallet/horizontalMerge": {
+      "request": "NegativeRiskOperation",
+      "result": "TransactionHandle"
+    },
+    "wallet/horizontalSplit": {
+      "request": "NegativeRiskOperation",
+      "result": "TransactionHandle"
+    },
+    "wallet/mergePositions": {
+      "request": "PositionChange",
+      "result": "TransactionHandle"
+    },
+    "wallet/prepareConvert": {
+      "request": "NegativeRiskOperation",
+      "result": "@prepare_convert"
+    },
+    "wallet/prepareHorizontalMerge": {
+      "request": "NegativeRiskOperation",
+      "result": "@prepare_horizontal_merge"
+    },
+    "wallet/prepareHorizontalSplit": {
+      "request": "NegativeRiskOperation",
+      "result": "@prepare_horizontal_split"
+    },
+    "wallet/redeemPositions": {
+      "request": "@redeem_positions",
+      "result": "TransactionHandle"
+    },
+    "wallet/setupTradingApprovals": {},
+    "wallet/splitPosition": {
+      "request": "PositionChange",
+      "result": "TransactionHandle"
+    },
+    "wallet/transferErc20": {
+      "request": "Transfer",
+      "result": "TransactionHandle"
     }
   },
   "aliases": {
@@ -458,6 +515,9 @@
       "assetId": "ids",
       "tokenId": "ids"
     },
+    "@fetch_trading_approvals_state": {
+      "user": "wallet"
+    },
     "@find_profile": {
       "address": "user"
     },
@@ -492,6 +552,11 @@
     },
     "@rebates": {
       "makerAddress": "maker"
+    },
+    "@redeem_positions": {
+      "conditionId": "target.Market.Condition",
+      "marketId": "target.Market.Id",
+      "positionId": "target.Position"
     },
     "@require_order": {
       "orderId": "id"
@@ -575,6 +640,23 @@
       "sortDirection": "direction",
       "type": "types",
       "window": "filter.window"
+    },
+    "Approval": {
+      "erc1155": "standard",
+      "erc1155.operatorAddress": "spender",
+      "erc1155.tokenAddress": "token",
+      "erc20": "standard",
+      "erc20.amount": "@Approval.amount:result",
+      "erc20.spenderAddress": "spender",
+      "erc20.tokenAddress": "token"
+    },
+    "Approve": {
+      "spenderAddress": "spender",
+      "tokenAddress": "token"
+    },
+    "ApproveAll": {
+      "operatorAddress": "operator",
+      "tokenAddress": "token"
     },
     "AssetTrade": {
       "price": "trade.price",
@@ -996,6 +1078,9 @@
     "MarketVolume": {
       "takerVolume": "value"
     },
+    "NegativeRiskOperation": {
+      "conditionId": "condition"
+    },
     "Notice": {
       "acceptingOrders": "Registration.accepting_orders",
       "acceptingOrdersTimestamp": "Registration.accepting_at",
@@ -1149,6 +1234,12 @@
       "slug": "market.slug",
       "title": "market.title",
       "tokenId": "asset_id"
+    },
+    "PositionChange": {
+      "abovePositionId": "@ThresholdPair.new:above",
+      "belowPositionId": "@ThresholdPair.new:below",
+      "conditionId": "positions.Market.Condition",
+      "legs": "@ComboLegs.new:legs"
     },
     "PositionMetadata": {
       "module": "module_name"
@@ -1350,13 +1441,20 @@
       "pageSize": "filter.page.limit",
       "window": "filter.window"
     },
+    "TradingApprovals": {
+      "isFullyApproved": "@TradingApprovals.complete:result"
+    },
     "TradingRules": {
       "minimumOrderSize": "minimum_size",
       "minimumTickSize": "tick_size"
     },
     "TransactionHandle": {
       "transactionHash": "hash",
-      "transactionId": "id"
+      "transactionId": "@TransactionHandle.relayer_id:result"
+    },
+    "Transfer": {
+      "recipientAddress": "recipient",
+      "tokenAddress": "token"
     },
     "UserStats": {
       "allTimePnl": "all_time",

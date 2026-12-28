@@ -713,11 +713,77 @@ def session_key_review():
     return reviews
 
 
+def read_controls(op):
+    outcomes = {r["expected"] for r in read_cases("read_policy") if r["operation"] == op}
+    required = {"cancelled 0 0", "cancelled 1 0", "ok 3 0", "timeout 1 0", "limited 0 2 0"}
+    if required - outcomes:
+        fail(f"Missing read option comparisons for {op}")
+    return {"signal", "retries", "timeout"}
+
+
+def wallet_review():
+    """Only credit non-rejected requests observed at the signer or preparation boundary."""
+    requests, failures = defaultdict(set), defaultdict(set)
+    reviews = {}
+    suites = ("wallet_calls", "negative_risk", "wallet_positions", "wallet_batch", "wallet_merges")
+    for suite in suites:
+        for row in read_cases(suite):
+            key, out = row["key"], row["expected"]
+            if out == "input":
+                failures[key].add("input")
+                continue
+            command = "prepare/" if row["operation"].startswith("prepare") else "send/"
+            calls = out.split(" wait ")
+            if not all(c.startswith(command + "0x") and len(c.split("/")) == 4 for c in calls):
+                fail(f"{key} missing ABI projection")
+            if suite == "wallet_batch" and len(calls) != len(row["params"]["calls"]):
+                fail("EOA calls must be confirmed before the next submission")
+            requests[key].update(request_paths(row["params"]))
+    for key, fields in requests.items():
+        if key.startswith("python/"):
+            params = ({"calls", "calls.to", "calls.data", "calls.value", "metadata"}
+                      if key.endswith("execute_transaction") else
+                      {"positions", "positions.condition_id", "positions.position_id", "positions.amount", "metadata"})
+            if params - fields or not failures[key]:
+                fail(f"{key} missing batch cases")
+            reviews[key] = dict(request_fields=len(params), result_leaves=2, rejections=sorted(failures[key]))
+        else:
+            reviews[key] = review_slots(key, {"request": fields}, failures[key])
+    states, steps = set(), set()
+    for row in read_cases("wallet_approvals"):
+        key, out = row["key"], row["expected"]
+        if out == "schema":
+            failures[key].add(out)
+            continue
+        requests[key].update(row["params"])
+        if row["operation"] == "setupTradingApprovals":
+            sends = out.count("send/")
+            if sends != out.count("wait") or not out.endswith("done"):
+                fail("Approval receipts must precede completion")
+            steps.add(sends)
+        else:
+            states.add("explicit" if row["params"] else "implicit")
+            states.add(out.split()[0])
+            for pair in out.split()[1:]:
+                standard, *values = pair.split("/")
+                if standard == "erc20" and int(values[-1]) != 2**256 - 1:
+                    fail("Missing full approval allowance")
+                states.add(standard)
+    if {"explicit", "implicit", "complete", "missing", "erc20", "erc1155"} - states or {0, 1, 17} - steps:
+        fail("Missing approval or setup cases")
+    for op in ("fetchTradingApprovalsState", "setupTradingApprovals"):
+        key = "wallet/" + op
+        options = read_controls(op) if op.startswith("fetch") else set()
+        reviews[key] = review_slots(key, {"request": requests[key], "options": options}, failures[key])
+    return reviews
+
+
 def check_reviews():
     reviews = {**discovery_review(), **market_review(), **portfolio_review(), **rewards_review(),
                **account_review(), **cancellation_review(), **settlement_review(), **posting_review(),
                **trading_review(), **client_review(), **subscription_review(),
-               **session_key_review()}
+               **session_key_review(),
+               **wallet_review()}
     with (ROOT / "docs/methods.csv").open() as source:
         for row in csv.DictReader(source):
             name = row["group"] + "/" + (row["typescript"] or row["python"])
