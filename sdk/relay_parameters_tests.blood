@@ -1,0 +1,35 @@
+namespace polymarket
+
+priv layer ExpectedParams(kind: str, body: str): RelayReads {
+    fn get(target: str) -> Response fails { Error } {
+        if target != "/v1/account/transactions/params?address=${demo_account(1)?.text()}&type=$kind" {
+            fail .Transport("unexpected relay parameter lookup")
+        }
+        Response { status: 200, body: body.clone() }
+    }
+}
+test "explicit relay execution parameters support both creation types and the unified proxy route" {
+    let addr = demo_account(1)?
+    let relay = demo_account(2)?
+    let nonce = Units.maximum()
+    let response = "{\"address\":\"${relay.text()}\",\"nonce\":\"${nonce.text()}\"}"
+    let kinds: Vec<(RelayType, str)> = [
+        (.Safe, "SAFE"), (.Proxy, "PROXY"), (.Wallet, "WALLET"),
+        (.SafeCreate, "SAFE-CREATE"), (.WalletCreate, "WALLET-CREATE"),
+    ]
+    for (kind, tag) in kinds {
+        provide { ExpectedParams(tag, response) } {
+            let params = fetch_execute_params(addr, kind)?
+            assert params.nonce == nonce && params.address == relay
+        }
+    }
+    let broken = "{\"address\":\"${relay.text()}\",\"nonce\":\"-1\"}"
+    provide { ExpectedParams("PROXY", broken), std.tasks.Tasks.Deterministic } {
+        assert (try fetch_execute_params(addr, .Proxy)) is .Err(.Schema(_))
+        let error = scope {
+            std.tasks.scope_token().cancel()
+            try fetch_execute_params(addr, .Proxy)
+        }
+        assert error is .Err(.Cancelled)
+    }
+}

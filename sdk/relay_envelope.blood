@@ -17,15 +17,34 @@ pub struct RelayEnvelope {
 pub fn RelayEnvelope.payload(e: RelayEnvelope) -> std.Redacted<str> { e.body.clone() }
 pub fn RelayEnvelope.nonce(e: RelayEnvelope) -> Units { e.nonce }
 pub fn RelayEnvelope.deadline_s(e: RelayEnvelope) -> Option<u64> { e.deadline }
-priv fn relay_type(kind: WalletKind) -> str fails { Error } {
+/// Includes the two creation variants accepted by the standalone unified
+/// execute-parameters endpoint. Selecting a type never submits a transaction.
+@derive(Copy, Eq, Show)
+pub enum RelayType { Safe, Proxy, SafeCreate, Wallet, WalletCreate }
+pub fn RelayType.wire(kind: RelayType) -> str {
     match kind {
-        .Safe => "SAFE", .Proxy => "PROXY", .Deposit => "WALLET", .Eoa => fail .Invalid("EOA cannot relay"),
+        .Safe => "SAFE", .Proxy => "PROXY", .SafeCreate => "SAFE-CREATE",
+        .Wallet => "WALLET", .WalletCreate => "WALLET-CREATE",
     }
 }
+priv fn relay_type(kind: WalletKind) -> RelayType fails { Error } {
+    match kind {
+        .Safe => .Safe, .Proxy => .Proxy, .Deposit => .Wallet, .Eoa => fail .Invalid("EOA cannot relay"),
+    }
+}
+/// Use the documented relay-payload route for automatic proxy preparation.
 pub fn relay_parameters(w: Wallet) -> RelayParams needs { RelayReads } fails { Error } {
-    // The documented proxy route returns both the relay address and nonce.
-    let route = if w.kind == .Proxy { "/relay-payload" } else { "/v1/account/transactions/params" }
-    let path = "$route?address=${w.signer.text()}&type=${relay_type(w.kind)?}"
+    let kind = relay_type(w.kind)?
+    if kind == .Proxy { return execution_parameters("/relay-payload", w.signer, kind)? }
+    fetch_execute_params(w.signer, kind)?
+}
+/// Query the unified TypeScript helper's specific endpoint for any type.
+pub fn fetch_execute_params(address: Address, kind: RelayType) -> RelayParams needs { RelayReads } fails { Error } {
+    execution_parameters("/v1/account/transactions/params", address, kind)?
+}
+priv fn execution_parameters(route: str, address: Address, kind: RelayType) -> RelayParams needs { RelayReads } fails { Error } {
+    if std.tasks.scope_cancelled() { fail .Cancelled }
+    let path = "$route?address=${address.text()}&type=${kind.wire()}"
     let doc = document(account_body(RelayReads.get(path)?)?)?
     let n = doc.root()
     let nonce = Units.parse(wire_string(n, "nonce")?) catch { _ => fail .Schema("relay nonce") }
@@ -44,7 +63,7 @@ priv fn deposit_envelope(tx: Transaction, factory: Address, nonce: Units, deadli
 priv fn legacy_envelope(tx: Transaction, call: Call, nonce: Units, signature: str, params: str) -> RelayEnvelope fails { Error } {
     let body = "{\"data\":\"${call.data}\",\"from\":\"${tx.wallet.signer.text()}\",\"metadata\":${std.json.encode(tx.metadata)},"
     body.push("\"nonce\":\"${nonce.text()}\",\"proxyWallet\":\"${tx.wallet.funder.text()}\",\"signature\":\"$signature\",")
-    body.push("\"signatureParams\":$params,\"to\":\"${call.to.text()}\",\"type\":\"${relay_type(tx.wallet.kind)?}\"")
+    body.push("\"signatureParams\":$params,\"to\":\"${call.to.text()}\",\"type\":\"${relay_type(tx.wallet.kind)?.wire()}\"")
     if !call.value.is_zero() { body.push(",\"value\":\"${call.value.text()}\"") }
     body.push("}")
     RelayEnvelope { body: std.Redacted.new(move body), nonce, deadline: .None }
