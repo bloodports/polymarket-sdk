@@ -1,0 +1,44 @@
+namespace discover.catalog_tables
+
+priv fn sample(op: str) -> discover.gamma.Sample needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let source = discover.replay.parse(std.sys.Fs.read_text("fixtures/gamma.json")?)?
+    let rows = discover.replay.need(source.root().get("cases"))?
+    let payloads = discover.replay.need(source.root().get("payloads"))?
+    let it = rows.elems()
+    while it.next(rows) is .Some(row) {
+        if discover.replay.read(row, "operation")? == op {
+            let body = discover.replay.raw(payloads, discover.replay.read(row, "payload")?)?
+            return discover.gamma.sample(op, discover.replay.read(row, "target")?, body)?
+        }
+    }
+    fail .Schema("missing catalog sample")
+}
+
+pub fn project(mode: str) -> arrow.RecordBatch needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error, polymarket_frames.Error } {
+    if mode == "gamma-tags" && sample("listTags")? is .Tag(v) {
+        return polymarket_frames.to_arrow<polymarket.Tag>([v])?
+    }
+    if mode == "gamma-teams" && sample("listTeams")? is .Team(v) {
+        return polymarket_frames.to_arrow<polymarket.Team>([v])?
+    }
+    if mode == "gamma-clarifications" && sample("listMarketClarifications")? is .Clarification(v) {
+        return polymarket_frames.to_arrow<polymarket.Clarification>([v])?
+    }
+    fail polymarket.Error.Invalid("catalog table")
+}
+
+test "catalog frames retain typed team IDs, templates, clarification state and scheduling metadata" {
+    provide { std.sys.Host } {
+        assert project("gamma-tags")?.num_columns() == 14
+        assert project("gamma-teams")?.num_columns() == 12
+        assert project("gamma-clarifications")?.num_columns() == 16
+        let absent = polymarket.Tag { id: "1", templates_present: false }
+        let empty = polymarket.Tag { id: "2", templates: [] }
+        let absent_batch = polymarket_frames.to_arrow<polymarket.Tag>([absent])?
+        let empty_batch = polymarket_frames.to_arrow<polymarket.Tag>([empty])?
+        assert absent_batch.column_by_name("templates") is .Some(.Binary(_))
+        assert empty_batch.column_by_name("templates").is_some() && !(empty_batch.column_by_name("templates") is .Some(.Binary(_)))
+        let team = polymarket.Team { id: "999999999999999999999" }
+        assert (try polymarket_frames.to_arrow<polymarket.Team>([team])) is .Err(.IntegerRange)
+    }
+}

@@ -53,6 +53,7 @@ pub struct Tag {
     pub active_count: Option<u64> = .None,
     pub event_count: Option<u64> = .None,
     pub templates: Vec<TagTemplate> = [],
+    pub templates_present: bool = true,
 }
 priv fn tag_node(n: std.json.DocNode) -> Tag fails { Error } {
     Tag {
@@ -70,6 +71,7 @@ priv fn tag_node(n: std.json.DocNode) -> Tag fails { Error } {
         carousel: flag(n, "isCarousel")?,
         active_count: optional_uint(n, "activeEventsCount")?,
         event_count: optional_uint(n, "event_count")?,
+        templates_present: supplied(n, "templates"),
         templates: children(n, "templates", { item => try tag_template(item) })?,
     }
 }

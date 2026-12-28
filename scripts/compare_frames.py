@@ -8,6 +8,7 @@ import subprocess
 import warnings
 
 import community
+import gamma
 import perps_info
 import session_pages
 import session_reads
@@ -131,6 +132,10 @@ def cases():
     yield "community-legs", catalog["listComboPositions"].legs
     yield "community-comments", [catalog["listComments"]]
     yield "community-user", [catalog["listCommentsByUserAddress"]]
+    discovery = {op: item for op, item, _ in gamma.samples()}
+    yield "gamma-tags", [discovery["listTags"]]
+    yield "gamma-teams", [discovery["listTeams"]]
+    yield "gamma-clarifications", [discovery["listMarketClarifications"]]
     yield "traders", [TraderLeaderboardEntry.model_validate(data["listTraderLeaderboard"]["data"][0])]
     yield "builders", [BuilderStanding.model_validate(data["listBuilderLeaderboard"]["data"][0])]
     yield "winners", [MarketBiggestWinner.model_validate(data["listBiggestWinners"]["data"][0])]

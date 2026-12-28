@@ -1,0 +1,106 @@
+namespace polymarket_frames
+
+priv fn numeric_id(value: str) -> Cell fails { Error } {
+    let n = std.num.parse_u64(value) catch { _ => fail .IntegerRange }
+    .Integer(ordinal(n)?)
+}
+
+priv fn struct_cells<T>(items: [T], select: T -> Result<Row, Error>, present: bool = true) -> Cell fails { Error } {
+    if !present && items.is_empty() { return .Missing }
+    let list = Vec.with_capacity<Cell>(items.len())
+    for item in items { list.push(.Struct(select(item)?)) }
+    .List(list)
+}
+
+priv fn gamma_team(v: polymarket.Team) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("id", numeric_id(v.id)?)?
+    r.add("name", text_cell(v.name))?
+    r.add("league", text_cell(v.league))?
+    r.add("record", text_cell(v.record))?
+    r.add("logo", text_cell(v.logo))?
+    r.add("abbreviation", text_cell(v.abbreviation))?
+    r.add("alias", text_cell(v.alias))?
+    r.add("created_at", optional_date_time(v.created_at)?)?
+    r.add("updated_at", optional_date_time(v.updated_at)?)?
+    r.add("provider_id", index_cell(v.provider_id)?)?
+    r.add("color", text_cell(v.color))?
+    r.add("ordering", text_cell(v.ordering))?
+    r
+}
+
+priv fn gamma_market_clarification(v: polymarket.Clarification) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("id", .Integer(ordinal(v.id)?))?
+    r.add("market_id", text_cell(v.market_id))?
+    r.add("event_id", text_cell(v.event_id))?
+    r.add("question_id", text_cell(v.question_id))?
+    r.add("content", text_cell(v.content))?
+    r.add("state", text_cell(v.state))?
+    r.add("clear_book", yes_no(v.clear_book))?
+    r.add("notify_discord", yes_no(v.notify_discord))?
+    r.add("show_in_frontend", yes_no(v.show_in_frontend))?
+    r.add("adapter_address", text_cell(v.adapter))?
+    r.add("neg_risk_request_id", text_cell(v.neg_risk_request_id))?
+    r.add("tx_hash", text_cell(v.transaction_hash))?
+    r.add("created_at", optional_date_time(v.created_at)?)?
+    r.add("queued_at", optional_date_time(v.queued_at)?)?
+    r.add("scheduled_for", optional_date_time(v.scheduled_for)?)?
+    r.add("tx_timestamp", optional_date_time(v.transaction_at)?)?
+    r
+}
+
+priv fn gamma_template_reference(v: polymarket.TagTemplate) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("id", .Text(v.id.clone()))?
+    r.add("display_name", text_cell(v.display_name))?
+    r.add("event_title", text_cell(v.event_title))?
+    r.add("event_slug", text_cell(v.event_slug))?
+    r.add("description", text_cell(v.description))?
+    r.add("resolution_source", text_cell(v.resolution_source))?
+    r.add("markets_order", text_cell(v.order))?
+    r.add("markets_neg_risk", yes_no(v.neg_risk))?
+    r.add("markets_augmented_neg_risk", yes_no(v.augmented))?
+    r.add("markets_show_images", yes_no(v.show_images))?
+    r.add("markets", text_cell(v.markets))?
+    r.add("user_variables", text_cell(v.variables))?
+    r.add("creator_user_id", text_cell(v.creator_id))?
+    r.add("created_at", optional_date_time(v.created_at)?)?
+    r.add("updated_at", optional_date_time(v.updated_at)?)?
+    r
+}
+
+priv fn gamma_tag(v: polymarket.Tag) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("id", .Text(v.id.clone()))?
+    r.add("label", text_cell(v.label))?
+    r.add("slug", text_cell(v.slug))?
+    r.add("force_show", yes_no(v.force_show))?
+    r.add("published_at", optional_date_time(v.published_at)?)?
+    r.add("created_by", index_cell(v.created_by)?)?
+    r.add("updated_by", index_cell(v.updated_by)?)?
+    r.add("created_at", optional_date_time(v.created_at)?)?
+    r.add("updated_at", optional_date_time(v.updated_at)?)?
+    r.add("force_hide", yes_no(v.force_hide))?
+    r.add("is_carousel", yes_no(v.carousel))?
+    r.add("requires_translation", yes_no(v.requires_translation))?
+    r.add("active_events_count", index_cell(v.active_count)?)?
+    r.add("templates", struct_cells(v.templates, { item => try gamma_template_reference(item) }, v.templates_present)?)?
+    r
+}
+
+impl FrameModel for polymarket.Team {
+    fn arrow_batch(rows: [polymarket.Team], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
+        try project_rows(rows, end, { item => try gamma_team(item) })
+    }
+}
+impl FrameModel for polymarket.Clarification {
+    fn arrow_batch(rows: [polymarket.Clarification], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
+        try project_rows(rows, end, { item => try gamma_market_clarification(item) })
+    }
+}
+impl FrameModel for polymarket.Tag {
+    fn arrow_batch(rows: [polymarket.Tag], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
+        try project_rows(rows, end, { item => try gamma_tag(item) })
+    }
+}
