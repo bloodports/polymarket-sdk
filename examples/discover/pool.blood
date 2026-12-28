@@ -79,7 +79,7 @@ pub fn main() -> u8 {
         if std.sys.Env.arg(1) is .Some(mode) {
             system_tls = mode == "--system-proxy"
             if (!system_tls && mode != "--proxy") || std.sys.Env.arg(2).is_some() {
-                std.sys.Stdio.eprintln("Usage: pool (ASSET_ID|--discover) [--proxy|--system-proxy]")
+                std.sys.Stdio.eprintln("Usage: pool (ASSET_ID|--discover|--probe) [--proxy|--system-proxy]")
                 return 2
             }
             proxy = std.sys.Env.var("HTTPS_PROXY")
@@ -90,6 +90,12 @@ pub fn main() -> u8 {
             }
         }
         try {
+            if arg == "--probe" {
+                let .Some(origin) = proxy else { fail polymarket.Error.Invalid("--probe requires --system-proxy") }
+                if !system_tls { fail polymarket.Error.Invalid("--probe requires --system-proxy") }
+                check_feeds(polymarket_native.PublicProxy.parse(origin)?)?
+                return 0
+            }
             let client = polymarket.Client.production()?
             let selection: Option<discover.Selection> = .None
             if arg == "--discover" {

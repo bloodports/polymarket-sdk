@@ -1,0 +1,133 @@
+namespace discover.pool
+
+// Optional, read-only smoke check. End this client's first TLS stream only
+// after an opening snapshot has reached the reader.
+priv shareable service DropFirst { fn interrupt() }
+priv fn dropped(flag: std.sync.Shared<std.sync.Mutex<bool>>) -> bool {
+    std.sync.Shared.with_mutex<bool, bool>(flag, |mut value: bool| -> bool { value })
+}
+priv struct CutPipe { pipe: Pipe, flag: std.sync.Shared<std.sync.Mutex<bool>> }
+impl polymarket_native.SecureFeedStream for CutPipe {
+    fn read_feed(mut wire: CutPipe, mut bytes: std.bytes.Bytes, timeout_ns: u64) -> Result<bool, polymarket.Error> {
+        if dropped(wire.flag) { return .Err(.Transport("deliberate interruption")) }
+        Pipe.read_feed(mut wire.pipe, mut bytes, timeout_ns)
+    }
+    fn write_feed(mut wire: CutPipe, bytes: [u8]) -> Result<(), polymarket.Error> {
+        Pipe.write_feed(mut wire.pipe, bytes)
+    }
+}
+priv fn cut_close(move c: CutPipe) needs { std.sys.Process } {
+    let CutPipe { pipe, flag } = move c
+    std.sync.Shared.release_mutex<bool>(move flag)
+    finish(move pipe)
+}
+priv fn new_signal() -> std.sync.Shared<std.sync.Mutex<bool>> { std.sync.Shared.new_mutex<bool>(false) }
+priv fn finish_signal(move signal: std.sync.Shared<std.sync.Mutex<bool>>) {
+    std.sync.Shared.release_mutex<bool>(move signal)
+}
+priv layer CutOnce(proxy: polymarket_native.PublicProxy): polymarket.SharedConnection, DropFirst needs { std.sys.Random, std.sys.Process, std.sys.Clock } {
+    let count: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    let signal: std.sync.Shared<std.sync.Mutex<bool>> = new_signal()
+    defer finish_signal(move signal)
+    fn interrupt() { std.sync.Shared.with_mutex<bool, ()>(signal, |mut value: bool| { value = true }) }
+    fn listen(mut stream: polymarket.SharedFeed) fails { polymarket.Error } {
+        let n = count.fetch_add(1, .SeqCst)
+        provide { SystemProxy(proxy.clone()) } {
+            if n == 0 {
+                let host = polymarket_native.public_feed_host(stream)?
+                let cmd = connector(host, proxy)
+                let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped()) catch { _ => fail .Transport("openssl") }
+                let c = CutPipe { pipe: Pipe { child: move child }, flag: std.sync.Shared.share<std.sync.Mutex<bool>>(signal) }
+                defer cut_close(move c)
+                polymarket_native.run_public_feed(mut c, mut stream)?
+            } else {
+                polymarket.SharedConnection.listen(mut stream)?
+            }
+        }
+    }
+}
+
+priv fn recover(w: polymarket.StreamWatch, mut b: polymarket.LiveBook) needs { std.sys.Stdio, DropFirst } fails { polymarket.Error } {
+    let saw = false
+    let gap = false
+    loop {
+        match b.read(w, .Some(9500))? {
+            .Message(.Tracking) => {
+                if gap {
+                    std.sys.Stdio.eprintln("Received a replacement snapshot after reconnect")
+                    return
+                }
+                if !saw {
+                    std.sys.Stdio.eprintln("Received the first sequenced snapshot")
+                    DropFirst.interrupt()
+                }
+                saw = true
+            },
+            .Message(.Missing) => {
+                if !saw || gap || b.best_bid().is_some() || b.best_ask().is_some() { fail .Schema("no initial snapshot or stale book") }
+                std.sys.Stdio.eprintln("Disconnected and cleared both sides")
+                gap = true
+            },
+            _ => fail .Schema("missing live evidence"),
+        }
+    }
+}
+priv fn verify_recovery(proxy: polymarket_native.PublicProxy) needs { std.sys.Stdio, std.sys.Random, std.sys.Process, std.sys.Clock, std.tasks.Tasks } fails { polymarket.Error } {
+    let pool = polymarket.Client.production()?.stream_pool()?
+    defer pool.close()
+    let pick = provide { discover.Curl } { discover.choose()? }
+    let b = polymarket.LiveBook.new(pick.book.market, pick.book.asset_id)
+    let w = pool.subscribe([.Market(polymarket.Subscription.new([b.asset_id()], false)?)], 1024)?
+    defer w.close()
+    provide { CutOnce(proxy.clone()) } {
+        scope {
+            let runner = fork { try pool.run(1, true) }
+            let checked = try recover(w, mut b)
+            pool.cancel()
+            let r = std.tasks.Task.join_ok(move runner)
+            r?
+            checked?
+        }
+    }
+}
+priv fn verify_topic(proxy: polymarket_native.PublicProxy, topic: polymarket.Topic) needs { std.sys.Stdio, std.sys.Random, std.sys.Process, std.sys.Clock, std.tasks.Tasks } fails { polymarket.Error } {
+    let pool = polymarket.Client.production()?.stream_pool()?
+    defer pool.close()
+    let w = pool.subscribe([topic.clone()])?
+    defer w.close()
+    provide { SystemProxy(proxy.clone()) } {
+        scope {
+            let runner = fork { try pool.run(0, true) }
+            let result = try w.poll(14500)
+            pool.cancel()
+            let stopped = std.tasks.Task.join_ok(move runner)
+            stopped?
+            match result {
+                .Ok(.Some(.Event { event: .Perps(data), .. })) if data.data is .Ticker(_) => std.sys.Stdio.eprintln("Received a perpetuals ticker"),
+                .Ok(.Some(.Event { event: .Sports(_), .. })) => std.sys.Stdio.eprintln("Received a sports event"),
+                .Ok(.Some(.Event { event: .SportsPatch(_), .. })) => std.sys.Stdio.eprintln("Received a sports patch"),
+                .Ok(.None) => fail .Timeout("no public update in 14.5 seconds"),
+                .Err(err) => fail err.clone(),
+                _ => fail .Schema("expected a public ticker or sports event"),
+            }
+        }
+    }
+}
+
+priv fn check_feeds(proxy: polymarket_native.PublicProxy) needs { std.sys.Stdio, std.sys.Random, std.sys.Process, std.sys.Clock, std.tasks.Tasks } fails { polymarket.Error } {
+    verify_recovery(proxy)?
+    verify_topic(proxy, .Perps(.Tickers(.None)))?
+    verify_topic(proxy, .Sports)?
+}
+
+test "the reconnect probe interrupts the first socket through a shared flag" {
+    let proxy = polymarket_native.PublicProxy.parse("http://proxy.example")?
+    provide { std.sys.Host, CutOnce(proxy) } { DropFirst.interrupt() }
+    let signal = std.sync.Shared.new_mutex<bool>(false)
+    defer finish_signal(move signal)
+    let peer = std.sync.Shared.share<std.sync.Mutex<bool>>(signal)
+    defer std.sync.Shared.release_mutex<bool>(move peer)
+    assert !dropped(peer)
+    std.sync.Shared.with_mutex<bool, ()>(signal, |mut value: bool| { value = true })
+    assert dropped(peer)
+}

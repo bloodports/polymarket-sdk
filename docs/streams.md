@@ -154,7 +154,15 @@ The optional [OpenSSL adapter](../examples/discover/system_tls.blood) implements
 blood --frozen run discover.pool.main -- "$ASSET_ID" --system-proxy
 ```
 
-Use a trusted executable and system trust store. The example fails closed on a certificate error. It never switches providers automatically. In the Linux test environment, Blood 0.0.25 rejected the proxy's leaf certificate with `CertError.BadEncoding`. The explicit system adapter verified the same host with OpenSSL 3.5.7 and delivered a public CLOB snapshot to both readers. Live delivery on other networks and channels remains unverified.
+Use a trusted executable and system trust store. The example fails closed on a certificate error. It never switches providers automatically. In the Linux test environment, Blood 0.0.25 rejected the proxy's leaf certificate with `CertError.BadEncoding`. The explicit system adapter verified the same host with OpenSSL 3.5.7 and delivered a public CLOB snapshot to both readers. The same network delivered a public perps ticker and a sports event. These checks cover one environment and time window. Authenticated channels remain offline-only in development.
+
+To exercise reconnect and the two other public channels, run the [read-only probe](../examples/discover/recovery.blood) explicitly.
+
+```bash
+blood --frozen run discover.pool.main -- --probe --system-proxy
+```
+
+The first reader signals the transport to interrupt **its own connection** after a sequenced snapshot. The probe requires the next disconnect to clear both sides, then waits for a new snapshot on a replacement socket. It also opens a public perpetuals ticker subscription and the public sports feed in turn. It can time out during quiet periods. It uses no credentials, opens no private channels and runs only on explicit request. This check is independent of CI.
 
 ## Select interests
 
