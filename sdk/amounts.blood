@@ -27,15 +27,12 @@ pub fn Units.decimal(v: Units, places: u64 = 6) -> Decimal fails { Error } {
 }
 priv fn scaled(d: Decimal, places: u64, truncate: bool) -> uint.U256 fails { Error } {
     if places > 77 { fail .Precision }
+    if !truncate && has_remainder(d, places) { fail .Precision }
+    if coefficient64(d, places) is .Some(n) { return big(n) }
     let number = d.value[0..d.point].clone()
-    for i in 0..std.num.max(places, d.scale()) {
-        if i >= d.scale() { number.push("0") }
-        else {
-            let at = d.point + 1 + i
-            if i < places { number.push(d.value[at..at + 1]) }
-            else if !truncate && d.value.byte(at) != 48 { fail .Precision }
-        }
-    }
+    let count = std.num.min(places, d.scale())
+    if count > 0 { number.push(d.value[d.point + 1..d.point + 1 + count]) }
+    for _ in count..places { number.push("0") }
     uint.U256.parse_dec(number) catch { _ => fail .Precision }
 }
 pub fn Decimal.units(d: Decimal, places: u64 = 6) -> Units fails { Error } {
