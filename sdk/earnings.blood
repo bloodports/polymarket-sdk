@@ -13,10 +13,12 @@ pub service ScoringHttp {
 pub struct OrderScore { pub id: str, pub scoring: bool }
 pub fn orders_scoring(ids: Vec<str>) -> Vec<OrderScore> needs { AccountSigner, ScoringHttp, std.sys.Clock } fails { Error } {
     if ids.is_empty() || ids.contains("") { fail .Invalid("order ids") }
+    if std.tasks.scope_cancelled() { fail .Cancelled }
     let body = std.json.encode<Vec<str>>(ids)
     let timestamp_s = seconds_now()?
     let input = signing_input(timestamp_s, .Post, "/orders-scoring", body)?
     let auth = AccountSigner.authorize(timestamp_s, input)?
+    if std.tasks.scope_cancelled() { fail .Cancelled }
     let response = ScoringHttp.scores(body, timestamp_s, auth)?
     let doc = document(account_body(move response)?)?
     let n = doc.root()

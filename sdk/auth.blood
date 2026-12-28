@@ -61,9 +61,11 @@ priv fn account_body(move response: Response) -> str fails { Error } {
     response.body
 }
 priv fn account_read(path: str, query_string: str) -> str needs { AccountSigner, AccountHttp, std.sys.Clock } fails { Error } {
+    if std.tasks.scope_cancelled() { fail .Cancelled }
     let seconds = seconds_now()?
     let payload = signing_input(seconds, .Get, path, "")?
     let auth = AccountSigner.authorize(seconds, payload)?
+    if std.tasks.scope_cancelled() { fail .Cancelled }
     let response = AccountHttp.get("$path$query_string", seconds, auth)?
     account_body(move response)?
 }

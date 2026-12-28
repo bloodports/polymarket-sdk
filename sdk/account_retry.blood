@@ -1,0 +1,72 @@
+namespace polymarket
+
+/// The only supported read POST submits a JSON array of order identifiers.
+/// Neither the authorization nor the scores payload should be logged.
+pub enum AccountRead { Get(str), Scores(std.Redacted<str>) }
+pub service AccountReadTransport {
+    fn attempt(read: AccountRead, timestamp_s: u64, auth: Authorization, builder: Option<BuilderProof>, timeout_ms: Option<u64>) -> ReadReply fails { Error }
+}
+
+// GET alone is insufficient. The balance refresh endpoint changes state,
+// and new paths should receive an explicit review before they are replayed.
+priv fn replayable_read(read: AccountRead) -> bool {
+    let .Get(target) = read else { return true }
+    let path = target[0..(target.find("?") ?? target.len())]
+    match path {
+        "/auth/ban-status/closed-only" | "/balance-allowance" | "/notifications" |
+        "/data/orders" | "/data/trades" | "/data/wallet-open-orders" | "/order-scoring" |
+        "/rewards/user" | "/rewards/user/markets" | "/rewards/user/percentages" |
+        "/rewards/user/total" | "/v1/user/session-signers" => true,
+        _ => {
+            if !path.starts_with("/data/order/") { return false }
+            let id = path[12..path.len()]
+            !id.is_empty() && id != "." && id != ".." && !id.contains("/") && !id.contains("\\")
+        },
+    }
+}
+
+// As in ServiceClient, resolve credentials once per page. Retries reuse the
+// identical signature, timestamp and serialized body within that invocation.
+priv fn retry_account_read(policy: ReadPolicy, read: AccountRead, seconds: u64, auth: Authorization, builder: Option<BuilderProof>) -> Response needs { AccountReadTransport, ReadDelay, RateUpdates } fails { Error } {
+    let scoped = if replayable_read(read) { policy } else { ReadPolicy { retries: 0, timeout_ms: policy.timeout_ms } }
+    let state = read_loop(scoped)?
+    loop {
+        if std.tasks.scope_cancelled() { fail .Cancelled }
+        let reply = AccountReadTransport.attempt(read, seconds, auth, builder, scoped.timeout_ms) catch {
+            Error.Transport(msg) => {
+                read_transport_failed(mut state, msg)?
+                continue
+            },
+            e => fail e,
+        }
+        if accept_read(mut state, move reply, true)? is .Some(response) { return response }
+    }
+}
+
+/// Choose a policy in the scope of one operation or of an entire page walk.
+/// Key exchange and mutations are distinct capabilities outside this layer.
+pub layer RetryingAccountReads(policy: ReadPolicy): AccountHttp, ScoringHttp needs { AccountReadTransport, ReadDelay, RateUpdates } {
+    fn get(target: str, timestamp_s: u64, auth: Authorization) -> Response fails { Error } {
+        retry_account_read(policy, .Get(target.clone()), timestamp_s, auth, .None)?
+    }
+    fn scores(body: str, timestamp_s: u64, auth: Authorization) -> Response fails { Error } {
+        retry_account_read(policy, .Scores(std.Redacted.new(body.clone())), timestamp_s, auth, .None)?
+    }
+}
+
+/// Resolve the builder proof once per invocation, outside the retry loop.
+/// A remote signer never receives the account headers or a query string.
+pub layer RetryingBuilderReads(policy: ReadPolicy): AccountHttp, ScoringHttp needs { AccountReadTransport, BuilderSigner, ReadDelay, RateUpdates } {
+    fn get(target: str, timestamp_s: u64, auth: Authorization) -> Response fails { Error } {
+        if std.tasks.scope_cancelled() { fail .Cancelled }
+        let path = target[0..(target.find("?") ?? target.len())].clone()
+        let proof = BuilderSigner.sign(.Get, path, std.Redacted.new(""))?
+        retry_account_read(policy, .Get(target.clone()), timestamp_s, auth, .Some(proof))?
+    }
+    fn scores(body: str, timestamp_s: u64, auth: Authorization) -> Response fails { Error } {
+        if std.tasks.scope_cancelled() { fail .Cancelled }
+        let payload = std.Redacted.new(body.clone())
+        let proof = BuilderSigner.sign(.Post, "/orders-scoring", payload)?
+        retry_account_read(policy, .Scores(payload), timestamp_s, auth, .Some(proof))?
+    }
+}

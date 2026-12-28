@@ -1,0 +1,84 @@
+namespace polymarket
+
+priv service AccountReadCounts { fn calls() -> u64 }
+priv layer AccountSequence(mode: str): AccountReadTransport, AccountReadCounts {
+    let count: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn calls() -> u64 { count.load(.SeqCst) }
+    fn attempt(read: AccountRead, timestamp_s: u64, auth: Authorization, builder: Option<BuilderProof>, timeout_ms: Option<u64>) -> ReadReply fails { Error } {
+        let i = count.fetch_add(1, .SeqCst)
+        if timestamp_s != 1700000000 || timeout_ms != .Some(50) { fail .Schema("policy lost") }
+        let expected = match read {
+            .Get(target) => {
+                let path = target[0..(target.find("?") ?? target.len())]
+                vector("1700000000GET$path")
+            },
+            .Scores(body) => {
+                if !body.eq_str(r#"["a\"b"]"#) { fail .Schema("scores body") }
+                vector("1700000000POST/orders-scoring${body.expose()}")
+            },
+        }
+        if mode == "builder" {
+            let .Some(proof) = builder else { fail .Schema("missing builder") }
+            if !proof.signature.eq_str(expected) || proof.key.eq_str("fixture") { fail .Signing }
+        } else if builder.is_some() { fail .Schema("unexpected builder") }
+        if !auth.signature.eq_str(expected) { fail .Signing }
+        if mode == "timeout" { fail .Timeout("test") }
+        if i == 0 { fail .Transport("unavailable") }
+        if i == 1 { return ReadReply { response: Response { status: 429, body: "", retry_after_s: .Some(1) } } }
+        let value = match read {
+            .Get(_) => r#"{"scoring":true}"#,
+            .Scores(_) => r#"{"a\"b":false}"#,
+        }
+        ReadReply { response: Response { status: 200, body: value } }
+    }
+}
+
+test "authenticated read retries retain one proof and budget for both scoring routes" {
+    let p = ReadPolicy { timeout_ms: .Some(50) }
+    provide { std.sys.Clock.Test, FixtureSigner, AccountSequence("get"), ReadSequence("stable"), RetryingAccountReads(p) } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        assert order_scoring("x+y")?
+        assert AccountReadCounts.calls() == 3 && ReadCounts.waits() == 1300
+    }
+    provide { std.sys.Clock.Test, FixtureSigner, AccountSequence("batch"), ReadSequence("stable"), RetryingAccountReads(p) } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        assert !orders_scoring(["a\"b"])?[0].scoring
+        assert AccountReadCounts.calls() == 3 && ReadCounts.waits() == 1300
+    }
+}
+test "account retries exclude mutating GETs, unknown routes, deadlines and cancellation" {
+    let p = ReadPolicy { retries: 5, timeout_ms: .Some(50), retry_transient_status: true }
+    provide { std.sys.Clock.Test, FixtureSigner, AccountSequence("get"), ReadSequence("stable"), RetryingAccountReads(p) } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        assert (try update_balance_allowance(.Eoa, .Collateral)) is .Err(.Transport(_))
+        assert AccountReadCounts.calls() == 1 && ReadCounts.waits() == 0
+    }
+    provide { std.sys.Clock.Test, FixtureSigner, AccountSequence("timeout"), ReadSequence("stable"), RetryingAccountReads(p) } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        assert (try order_scoring("test")) is .Err(.Timeout(_))
+        assert AccountReadCounts.calls() == 1 && ReadCounts.waits() == 0
+    }
+    provide { std.sys.Clock.Test, FixtureSigner, AccountSequence("get"), ReadSequence("stop"), RetryingAccountReads(p) } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        assert (try order_scoring("test")) is .Err(.Cancelled)
+        assert AccountReadCounts.calls() == 1
+    }
+    for path in ["/auth/api-keys", "/balance-allowance/update", "/new-endpoint", "/data/order/../x", "/data/order/.."] {
+        assert !replayable_read(.Get(path.clone()))
+    }
+    assert replayable_read(.Get("/data/order/abc%2F123"))
+    assert replayable_read(.Get("/rewards/user?date=2026-01-03"))
+}
+
+test "builder and account headers cover the same bytes across retries" {
+    let keys = Credentials {
+        key: std.Redacted.new("builder"), secret: std.Redacted.new("dGVzdC1zZWNyZXQ="), passphrase: std.Redacted.new("test"),
+    }
+    let p = ReadPolicy { timeout_ms: .Some(50) }
+    provide { std.sys.Clock.Test, FixtureSigner, AccountSequence("builder"), ReadSequence("stable"), LocalBuilder(keys), RetryingBuilderReads(p) } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        assert order_scoring("x+y")?
+        assert !orders_scoring(["a\"b"])?[0].scoring
+        assert AccountReadCounts.calls() == 4
+    }
+}

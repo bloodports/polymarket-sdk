@@ -55,13 +55,13 @@ priv fn ReadLoop.backoff(mut state: ReadLoop, ms: u64) needs { ReadDelay } fails
     state.used += 1
     state.delay *= 2
 }
-priv fn ReadLoop.transport_failed(mut state: ReadLoop, message: str) needs { ReadDelay } fails { Error } {
+priv fn read_transport_failed(mut state: ReadLoop, message: str) needs { ReadDelay } fails { Error } {
     if std.tasks.scope_cancelled() { fail .Cancelled }
     if state.used >= state.policy.retries { fail .Transport(message.clone()) }
     let delay = state.delay
     state.backoff(delay)?
 }
-priv fn ReadLoop.accept(mut state: ReadLoop, move reply: ReadReply, clob: bool) -> Option<Response> needs { ReadDelay, RateUpdates } fails { Error } {
+priv fn accept_read(mut state: ReadLoop, move reply: ReadReply, clob: bool) -> Option<Response> needs { ReadDelay, RateUpdates } fails { Error } {
     if std.tasks.scope_cancelled() { fail .Cancelled }
     if clob && reply.rate is .Some(limit) { RateUpdates.observed(limit) }
     if std.tasks.scope_cancelled() { fail .Cancelled }
@@ -97,12 +97,12 @@ priv fn retry_read(policy: ReadPolicy, request: ReadRequest) -> Response needs {
         if std.tasks.scope_cancelled() { fail .Cancelled }
         let reply = ReadTransport.attempt(request, policy.timeout_ms) catch {
             Error.Transport(msg) => {
-                state.transport_failed(msg)?
+                read_transport_failed(mut state, msg)?
                 continue
             },
             e => fail e,
         }
-        if state.accept(move reply, clob)? is .Some(response) { return response }
+        if accept_read(mut state, move reply, clob)? is .Some(response) { return response }
     }
 }
 
