@@ -180,7 +180,7 @@
         ]
       }
     ],
-    "expected": "r q"
+    "expected": "r q confirmation_request r 0x03001122334455667788990011223344556677889900112233445566778899 9,10 BUY YES q 0x0000000000000000000000000000000000000001 0x0000000000000000000000000000000000000001 0 1 2 10 0.3 1700000009999"
   },
   {
     "key": "rfq-session/respondToConfirmation",
@@ -230,7 +230,7 @@
         ]
       }
     ],
-    "expected": "r q"
+    "expected": "r q confirmation_request r 0x03001122334455667788990011223344556677889900112233445566778899 9,10 BUY YES q 0x0000000000000000000000000000000000000001 0x0000000000000000000000000000000000000001 0 1 2 10 0.3 1700000009999"
   },
   {
     "key": "rfq-session/respondToConfirmation",
@@ -355,7 +355,7 @@
         ]
       }
     ],
-    "expected": "r q r 1700000009999"
+    "expected": "r q quote_request r 0x03001122334455667788990011223344556677889900112233445566778899 9,10 BUY YES demo 1 2 notional 3 1700000009999 trade r 0x03001122334455667788990011223344556677889900112233445566778899 9,10 BUY YES demo 0.3 10 1700000009999"
   },
   {
     "key": "rfq-session/quote",
@@ -428,7 +428,7 @@
         ]
       }
     ],
-    "expected": "r q r 1700000009999"
+    "expected": "r q quote_request r 0x03001122334455667788990011223344556677889900112233445566778899 9,10 BUY YES demo 1 2 notional 3 1700000009999 trade r 0x03001122334455667788990011223344556677889900112233445566778899 9,10 BUY YES demo 0.3 10 1700000009999"
   },
   {
     "key": "rfq-session/quote",
@@ -500,7 +500,7 @@
         ]
       }
     ],
-    "expected": "r q r 1700000009999"
+    "expected": "r q quote_request r 0x03001122334455667788990011223344556677889900112233445566778899 9,10 SELL YES demo 1 2 shares 3 1700000009999 trade r 0x03001122334455667788990011223344556677889900112233445566778899 9,10 BUY YES demo 0.3 10 1700000009999"
   },
   {
     "key": "rfq-session/quote",
@@ -573,7 +573,7 @@
         ]
       }
     ],
-    "expected": "r q r 1700000009999"
+    "expected": "r q quote_request r 0x03001122334455667788990011223344556677889900112233445566778899 9,10 SELL YES demo 1 2 shares 3 1700000009999 trade r 0x03001122334455667788990011223344556677889900112233445566778899 9,10 BUY YES demo 0.3 10 1700000009999"
   },
   {
     "key": "rfq-session/quote",
@@ -673,5 +673,974 @@
     ],
     "failure": "invalid",
     "expected": "invalid"
+  },
+  {
+    "key": "rfq-session/connect",
+    "operation": "connect",
+    "params": {},
+    "steps": [
+      {
+        "send": "{\"auth\":{\"apiKey\":\"fixture\",\"passphrase\":\"mock\",\"secret\":\"dGVzdC1zZWNyZXQ=\"},\"identity\":{\"maker_address\":\"0x0000000000000000000000000000000000000001\",\"signature_type\":0,\"signer_address\":\"0x0000000000000000000000000000000000000001\"},\"type\":\"auth\"}",
+        "receive": [
+          {
+            "type": "auth",
+            "success": false,
+            "error": "denied"
+          }
+        ]
+      }
+    ],
+    "failure": "auth",
+    "expected": "auth"
+  },
+  {
+    "key": "rfq-session/close",
+    "operation": "close",
+    "params": {
+      "afterClose": true
+    },
+    "steps": [
+      {
+        "send": "{\"auth\":{\"apiKey\":\"fixture\",\"passphrase\":\"mock\",\"secret\":\"dGVzdC1zZWNyZXQ=\"},\"identity\":{\"maker_address\":\"0x0000000000000000000000000000000000000001\",\"signature_type\":0,\"signer_address\":\"0x0000000000000000000000000000000000000001\"},\"type\":\"auth\"}",
+        "receive": [
+          {
+            "type": "auth",
+            "success": true
+          }
+        ]
+      }
+    ],
+    "expected": "blocked",
+    "failure": "closed"
+  },
+  {
+    "key": "rfq/openRfqSession",
+    "operation": "openRfqSession",
+    "params": {
+      "execution": true
+    },
+    "steps": [
+      {
+        "send": "{\"auth\":{\"apiKey\":\"fixture\",\"passphrase\":\"mock\",\"secret\":\"dGVzdC1zZWNyZXQ=\"},\"identity\":{\"maker_address\":\"0x0000000000000000000000000000000000000001\",\"signature_type\":0,\"signer_address\":\"0x0000000000000000000000000000000000000001\"},\"type\":\"auth\"}",
+        "receive": [
+          {
+            "type": "auth",
+            "success": true
+          },
+          {
+            "type": "ACK_RFQ_QUOTE",
+            "rfq_id": "r",
+            "quote_id": "q"
+          },
+          {
+            "type": "RFQ_EXECUTION_UPDATE",
+            "rfq_id": "r",
+            "status": "MINED",
+            "tx_hash": "0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+          }
+        ]
+      }
+    ],
+    "expected": "execution_update r MINED 0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+  },
+  {
+    "key": "rfq/openRfqSession",
+    "operation": "openRfqSession",
+    "params": {
+      "execution": true
+    },
+    "steps": [
+      {
+        "send": "{\"auth\":{\"apiKey\":\"fixture\",\"passphrase\":\"mock\",\"secret\":\"dGVzdC1zZWNyZXQ=\"},\"identity\":{\"maker_address\":\"0x0000000000000000000000000000000000000001\",\"signature_type\":0,\"signer_address\":\"0x0000000000000000000000000000000000000001\"},\"type\":\"auth\"}",
+        "receive": [
+          {
+            "type": "auth",
+            "success": true
+          },
+          {
+            "type": "ACK_RFQ_QUOTE",
+            "rfq_id": "r",
+            "quote_id": "q"
+          },
+          {
+            "type": "RFQ_EXECUTION_UPDATE",
+            "rfq_id": "r",
+            "status": "MATCHED"
+          }
+        ]
+      }
+    ],
+    "expected": "execution_update r MATCHED -"
+  },
+  {
+    "key": "rfq/openRfqSession",
+    "operation": "openRfqSession",
+    "params": {
+      "execution": true
+    },
+    "steps": [
+      {
+        "send": "{\"auth\":{\"apiKey\":\"fixture\",\"passphrase\":\"mock\",\"secret\":\"dGVzdC1zZWNyZXQ=\"},\"identity\":{\"maker_address\":\"0x0000000000000000000000000000000000000001\",\"signature_type\":0,\"signer_address\":\"0x0000000000000000000000000000000000000001\"},\"type\":\"auth\"}",
+        "receive": [
+          {
+            "type": "auth",
+            "success": true
+          },
+          {
+            "type": "ACK_RFQ_QUOTE",
+            "rfq_id": "r",
+            "quote_id": "q"
+          },
+          {
+            "type": "RFQ_EXECUTION_UPDATE",
+            "rfq_id": "r",
+            "status": "CONFIRMED",
+            "tx_hash": "0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+          }
+        ]
+      }
+    ],
+    "expected": "execution_update r CONFIRMED 0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+  },
+  {
+    "key": "rfq/openRfqSession",
+    "operation": "openRfqSession",
+    "params": {
+      "execution": true
+    },
+    "steps": [
+      {
+        "send": "{\"auth\":{\"apiKey\":\"fixture\",\"passphrase\":\"mock\",\"secret\":\"dGVzdC1zZWNyZXQ=\"},\"identity\":{\"maker_address\":\"0x0000000000000000000000000000000000000001\",\"signature_type\":0,\"signer_address\":\"0x0000000000000000000000000000000000000001\"},\"type\":\"auth\"}",
+        "receive": [
+          {
+            "type": "auth",
+            "success": true
+          },
+          {
+            "type": "ACK_RFQ_QUOTE",
+            "rfq_id": "r",
+            "quote_id": "q"
+          },
+          {
+            "type": "RFQ_EXECUTION_UPDATE",
+            "rfq_id": "r",
+            "status": "RETRYING"
+          }
+        ]
+      }
+    ],
+    "expected": "execution_update r RETRYING -"
+  },
+  {
+    "key": "rfq/openRfqSession",
+    "operation": "openRfqSession",
+    "params": {
+      "execution": true
+    },
+    "steps": [
+      {
+        "send": "{\"auth\":{\"apiKey\":\"fixture\",\"passphrase\":\"mock\",\"secret\":\"dGVzdC1zZWNyZXQ=\"},\"identity\":{\"maker_address\":\"0x0000000000000000000000000000000000000001\",\"signature_type\":0,\"signer_address\":\"0x0000000000000000000000000000000000000001\"},\"type\":\"auth\"}",
+        "receive": [
+          {
+            "type": "auth",
+            "success": true
+          },
+          {
+            "type": "ACK_RFQ_QUOTE",
+            "rfq_id": "r",
+            "quote_id": "q"
+          },
+          {
+            "type": "RFQ_EXECUTION_UPDATE",
+            "rfq_id": "r",
+            "status": "FAILED"
+          }
+        ]
+      }
+    ],
+    "expected": "execution_update r FAILED -"
+  },
+  {
+    "key": "rfq-session/quote",
+    "operation": "quote",
+    "params": {
+      "price": "0",
+      "source": "inventory"
+    },
+    "steps": [
+      {
+        "send": "{\"auth\":{\"apiKey\":\"fixture\",\"passphrase\":\"mock\",\"secret\":\"dGVzdC1zZWNyZXQ=\"},\"identity\":{\"maker_address\":\"0x0000000000000000000000000000000000000001\",\"signature_type\":0,\"signer_address\":\"0x0000000000000000000000000000000000000001\"},\"type\":\"auth\"}",
+        "receive": [
+          {
+            "type": "auth",
+            "success": true
+          },
+          {
+            "type": "FUTURE"
+          },
+          {
+            "type": "RFQ_REQUEST",
+            "rfq_id": "r",
+            "requestor_public_id": "demo",
+            "leg_position_ids": [
+              "9",
+              "10"
+            ],
+            "condition_id": "0x0300112233445566778899001122334455667788990011223344556677889900",
+            "yes_position_id": "1",
+            "no_position_id": "2",
+            "direction": "BUY",
+            "side": "YES",
+            "requested_size": {
+              "unit": "notional",
+              "value_e6": "3000000"
+            },
+            "submission_deadline": 1700000009999
+          }
+        ]
+      }
+    ],
+    "failure": "invalid",
+    "expected": "invalid"
+  },
+  {
+    "key": "rfq-session/quote",
+    "operation": "quote",
+    "params": {
+      "price": "1.01",
+      "source": "inventory"
+    },
+    "steps": [
+      {
+        "send": "{\"auth\":{\"apiKey\":\"fixture\",\"passphrase\":\"mock\",\"secret\":\"dGVzdC1zZWNyZXQ=\"},\"identity\":{\"maker_address\":\"0x0000000000000000000000000000000000000001\",\"signature_type\":0,\"signer_address\":\"0x0000000000000000000000000000000000000001\"},\"type\":\"auth\"}",
+        "receive": [
+          {
+            "type": "auth",
+            "success": true
+          },
+          {
+            "type": "FUTURE"
+          },
+          {
+            "type": "RFQ_REQUEST",
+            "rfq_id": "r",
+            "requestor_public_id": "demo",
+            "leg_position_ids": [
+              "9",
+              "10"
+            ],
+            "condition_id": "0x0300112233445566778899001122334455667788990011223344556677889900",
+            "yes_position_id": "1",
+            "no_position_id": "2",
+            "direction": "BUY",
+            "side": "YES",
+            "requested_size": {
+              "unit": "notional",
+              "value_e6": "3000000"
+            },
+            "submission_deadline": 1700000009999
+          }
+        ]
+      }
+    ],
+    "failure": "invalid",
+    "expected": "invalid"
+  },
+  {
+    "key": "rfq-session/quote",
+    "operation": "quote",
+    "params": {
+      "price": "0.0000001",
+      "source": "inventory"
+    },
+    "steps": [
+      {
+        "send": "{\"auth\":{\"apiKey\":\"fixture\",\"passphrase\":\"mock\",\"secret\":\"dGVzdC1zZWNyZXQ=\"},\"identity\":{\"maker_address\":\"0x0000000000000000000000000000000000000001\",\"signature_type\":0,\"signer_address\":\"0x0000000000000000000000000000000000000001\"},\"type\":\"auth\"}",
+        "receive": [
+          {
+            "type": "auth",
+            "success": true
+          },
+          {
+            "type": "FUTURE"
+          },
+          {
+            "type": "RFQ_REQUEST",
+            "rfq_id": "r",
+            "requestor_public_id": "demo",
+            "leg_position_ids": [
+              "9",
+              "10"
+            ],
+            "condition_id": "0x0300112233445566778899001122334455667788990011223344556677889900",
+            "yes_position_id": "1",
+            "no_position_id": "2",
+            "direction": "BUY",
+            "side": "YES",
+            "requested_size": {
+              "unit": "notional",
+              "value_e6": "3000000"
+            },
+            "submission_deadline": 1700000009999
+          }
+        ]
+      }
+    ],
+    "failure": "invalid",
+    "expected": "invalid"
+  },
+  {
+    "key": "rfq-session/quote",
+    "operation": "quote",
+    "params": {
+      "price": "0.5",
+      "source": "inventory",
+      "size": "0"
+    },
+    "steps": [
+      {
+        "send": "{\"auth\":{\"apiKey\":\"fixture\",\"passphrase\":\"mock\",\"secret\":\"dGVzdC1zZWNyZXQ=\"},\"identity\":{\"maker_address\":\"0x0000000000000000000000000000000000000001\",\"signature_type\":0,\"signer_address\":\"0x0000000000000000000000000000000000000001\"},\"type\":\"auth\"}",
+        "receive": [
+          {
+            "type": "auth",
+            "success": true
+          },
+          {
+            "type": "FUTURE"
+          },
+          {
+            "type": "RFQ_REQUEST",
+            "rfq_id": "r",
+            "requestor_public_id": "demo",
+            "leg_position_ids": [
+              "9",
+              "10"
+            ],
+            "condition_id": "0x0300112233445566778899001122334455667788990011223344556677889900",
+            "yes_position_id": "1",
+            "no_position_id": "2",
+            "direction": "BUY",
+            "side": "YES",
+            "requested_size": {
+              "unit": "notional",
+              "value_e6": "3000000"
+            },
+            "submission_deadline": 1700000009999
+          }
+        ]
+      }
+    ],
+    "failure": "invalid",
+    "expected": "invalid"
+  },
+  {
+    "key": "rfq-session/quote",
+    "operation": "quote",
+    "params": {
+      "price": "0.5",
+      "source": "inventory",
+      "size": "0.0000001"
+    },
+    "steps": [
+      {
+        "send": "{\"auth\":{\"apiKey\":\"fixture\",\"passphrase\":\"mock\",\"secret\":\"dGVzdC1zZWNyZXQ=\"},\"identity\":{\"maker_address\":\"0x0000000000000000000000000000000000000001\",\"signature_type\":0,\"signer_address\":\"0x0000000000000000000000000000000000000001\"},\"type\":\"auth\"}",
+        "receive": [
+          {
+            "type": "auth",
+            "success": true
+          },
+          {
+            "type": "FUTURE"
+          },
+          {
+            "type": "RFQ_REQUEST",
+            "rfq_id": "r",
+            "requestor_public_id": "demo",
+            "leg_position_ids": [
+              "9",
+              "10"
+            ],
+            "condition_id": "0x0300112233445566778899001122334455667788990011223344556677889900",
+            "yes_position_id": "1",
+            "no_position_id": "2",
+            "direction": "BUY",
+            "side": "YES",
+            "requested_size": {
+              "unit": "notional",
+              "value_e6": "3000000"
+            },
+            "submission_deadline": 1700000009999
+          }
+        ]
+      }
+    ],
+    "failure": "invalid",
+    "expected": "invalid"
+  },
+  {
+    "key": "rfq-session/quote",
+    "operation": "quote",
+    "params": {
+      "price": "0.5",
+      "source": "inventory",
+      "size": "9007199254.740992"
+    },
+    "steps": [
+      {
+        "send": "{\"auth\":{\"apiKey\":\"fixture\",\"passphrase\":\"mock\",\"secret\":\"dGVzdC1zZWNyZXQ=\"},\"identity\":{\"maker_address\":\"0x0000000000000000000000000000000000000001\",\"signature_type\":0,\"signer_address\":\"0x0000000000000000000000000000000000000001\"},\"type\":\"auth\"}",
+        "receive": [
+          {
+            "type": "auth",
+            "success": true
+          },
+          {
+            "type": "FUTURE"
+          },
+          {
+            "type": "RFQ_REQUEST",
+            "rfq_id": "r",
+            "requestor_public_id": "demo",
+            "leg_position_ids": [
+              "9",
+              "10"
+            ],
+            "condition_id": "0x0300112233445566778899001122334455667788990011223344556677889900",
+            "yes_position_id": "1",
+            "no_position_id": "2",
+            "direction": "BUY",
+            "side": "YES",
+            "requested_size": {
+              "unit": "notional",
+              "value_e6": "3000000"
+            },
+            "submission_deadline": 1700000009999
+          }
+        ]
+      }
+    ],
+    "failure": "invalid",
+    "expected": "invalid",
+    "pythonQuote": {
+      "send": "{\"price_e6\":\"500000\",\"rfq_id\":\"r\",\"signed_order\":{\"builder\":\"0x0000000000000000000000000000000000000000000000000000000000000000\",\"maker\":\"0x0000000000000000000000000000000000000001\",\"makerAmount\":\"9007199254740992\",\"metadata\":\"0x0000000000000000000000000000000000000000000000000000000000000000\",\"salt\":\"42\",\"side\":1,\"signature\":\"0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab1b\",\"signatureType\":0,\"signer\":\"0x0000000000000000000000000000000000000001\",\"takerAmount\":\"4503599627370496\",\"timestamp\":\"1700000000\",\"tokenId\":\"1\"},\"size_e6\":\"9007199254740992\",\"type\":\"RFQ_QUOTE\"}",
+      "receive": [
+        {
+          "type": "RFQ_TRADE",
+          "rfq_id": "r",
+          "requester_id": "demo",
+          "leg_position_ids": [
+            "9",
+            "10"
+          ],
+          "condition_id": "0x0300112233445566778899001122334455667788990011223344556677889900",
+          "direction": "BUY",
+          "side": "YES",
+          "price_e6": "300000",
+          "size_e6": "10000000",
+          "executed_at": 1700000009999
+        },
+        {
+          "type": "ACK_RFQ_QUOTE",
+          "rfq_id": "stray",
+          "quote_id": "q"
+        },
+        {
+          "type": "ACK_RFQ_QUOTE",
+          "rfq_id": "r",
+          "quote_id": "q"
+        }
+      ]
+    }
+  },
+  {
+    "key": "rfq-session/quote",
+    "operation": "quote",
+    "params": {
+      "price": "0.3",
+      "source": "collateral"
+    },
+    "steps": [
+      {
+        "send": "{\"auth\":{\"apiKey\":\"fixture\",\"passphrase\":\"mock\",\"secret\":\"dGVzdC1zZWNyZXQ=\"},\"identity\":{\"maker_address\":\"0x0000000000000000000000000000000000000001\",\"signature_type\":0,\"signer_address\":\"0x0000000000000000000000000000000000000001\"},\"type\":\"auth\"}",
+        "receive": [
+          {
+            "type": "auth",
+            "success": true
+          },
+          {
+            "type": "ACK_RFQ_QUOTE",
+            "rfq_id": "stray",
+            "quote_id": "q"
+          },
+          {
+            "type": "RFQ_REQUEST"
+          },
+          {
+            "type": "RFQ_CONFIRMATION_REQUEST"
+          },
+          {
+            "type": "RFQ_TRADE"
+          },
+          {
+            "type": "FUTURE"
+          },
+          {
+            "type": "RFQ_REQUEST",
+            "rfq_id": "r",
+            "requestor_public_id": "demo",
+            "leg_position_ids": [
+              "9",
+              "10"
+            ],
+            "condition_id": "0x0300112233445566778899001122334455667788990011223344556677889900",
+            "yes_position_id": "1",
+            "no_position_id": "2",
+            "direction": "BUY",
+            "side": "YES",
+            "requested_size": {
+              "unit": "notional",
+              "value_e6": "3000000"
+            },
+            "submission_deadline": 1700000009999
+          }
+        ]
+      },
+      {
+        "send": "{\"price_e6\":\"300000\",\"rfq_id\":\"r\",\"signed_order\":{\"builder\":\"0x0000000000000000000000000000000000000000000000000000000000000000\",\"maker\":\"0x0000000000000000000000000000000000000001\",\"makerAmount\":\"7000000\",\"metadata\":\"0x0000000000000000000000000000000000000000000000000000000000000000\",\"salt\":\"42\",\"side\":0,\"signature\":\"0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab1b\",\"signatureType\":0,\"signer\":\"0x0000000000000000000000000000000000000001\",\"takerAmount\":\"10000000\",\"timestamp\":\"1700000000\",\"tokenId\":\"2\"},\"size_e6\":\"10000000\",\"type\":\"RFQ_QUOTE\"}",
+        "receive": [
+          {
+            "type": "RFQ_TRADE",
+            "rfq_id": "r",
+            "requester_id": "demo",
+            "leg_position_ids": [
+              "9",
+              "10"
+            ],
+            "condition_id": "0x0300112233445566778899001122334455667788990011223344556677889900",
+            "direction": "BUY",
+            "side": "YES",
+            "price_e6": "300000",
+            "size_e6": "10000000",
+            "executed_at": 1700000009999
+          },
+          {
+            "type": "ACK_RFQ_QUOTE",
+            "rfq_id": "stray",
+            "quote_id": "q"
+          },
+          {
+            "type": "ACK_RFQ_QUOTE",
+            "rfq_id": "r",
+            "quote_id": "q"
+          }
+        ]
+      }
+    ],
+    "expected": "r q quote_request r 0x03001122334455667788990011223344556677889900112233445566778899 9,10 BUY YES demo 1 2 notional 3 1700000009999 trade r 0x03001122334455667788990011223344556677889900112233445566778899 9,10 BUY YES demo 0.3 10 1700000009999"
+  },
+  {
+    "key": "rfq-session/quote",
+    "operation": "quote",
+    "params": {
+      "price": "0.3",
+      "source": "inventory",
+      "size": "1.000001"
+    },
+    "steps": [
+      {
+        "send": "{\"auth\":{\"apiKey\":\"fixture\",\"passphrase\":\"mock\",\"secret\":\"dGVzdC1zZWNyZXQ=\"},\"identity\":{\"maker_address\":\"0x0000000000000000000000000000000000000001\",\"signature_type\":0,\"signer_address\":\"0x0000000000000000000000000000000000000001\"},\"type\":\"auth\"}",
+        "receive": [
+          {
+            "type": "auth",
+            "success": true
+          },
+          {
+            "type": "ACK_RFQ_QUOTE",
+            "rfq_id": "stray",
+            "quote_id": "q"
+          },
+          {
+            "type": "RFQ_REQUEST"
+          },
+          {
+            "type": "RFQ_CONFIRMATION_REQUEST"
+          },
+          {
+            "type": "RFQ_TRADE"
+          },
+          {
+            "type": "FUTURE"
+          },
+          {
+            "type": "RFQ_REQUEST",
+            "rfq_id": "r",
+            "requestor_public_id": "demo",
+            "leg_position_ids": [
+              "9",
+              "10"
+            ],
+            "condition_id": "0x0300112233445566778899001122334455667788990011223344556677889900",
+            "yes_position_id": "1",
+            "no_position_id": "2",
+            "direction": "BUY",
+            "side": "YES",
+            "requested_size": {
+              "unit": "notional",
+              "value_e6": "3000000"
+            },
+            "submission_deadline": 1700000009999
+          }
+        ]
+      },
+      {
+        "send": "{\"price_e6\":\"300000\",\"rfq_id\":\"r\",\"signed_order\":{\"builder\":\"0x0000000000000000000000000000000000000000000000000000000000000000\",\"maker\":\"0x0000000000000000000000000000000000000001\",\"makerAmount\":\"1000001\",\"metadata\":\"0x0000000000000000000000000000000000000000000000000000000000000000\",\"salt\":\"42\",\"side\":1,\"signature\":\"0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab1b\",\"signatureType\":0,\"signer\":\"0x0000000000000000000000000000000000000001\",\"takerAmount\":\"300000\",\"timestamp\":\"1700000000\",\"tokenId\":\"1\"},\"size_e6\":\"1000001\",\"type\":\"RFQ_QUOTE\"}",
+        "receive": [
+          {
+            "type": "RFQ_TRADE",
+            "rfq_id": "r",
+            "requester_id": "demo",
+            "leg_position_ids": [
+              "9",
+              "10"
+            ],
+            "condition_id": "0x0300112233445566778899001122334455667788990011223344556677889900",
+            "direction": "BUY",
+            "side": "YES",
+            "price_e6": "300000",
+            "size_e6": "10000000",
+            "executed_at": 1700000009999
+          },
+          {
+            "type": "ACK_RFQ_QUOTE",
+            "rfq_id": "stray",
+            "quote_id": "q"
+          },
+          {
+            "type": "ACK_RFQ_QUOTE",
+            "rfq_id": "r",
+            "quote_id": "q"
+          }
+        ]
+      }
+    ],
+    "expected": "r q quote_request r 0x03001122334455667788990011223344556677889900112233445566778899 9,10 BUY YES demo 1 2 notional 3 1700000009999 trade r 0x03001122334455667788990011223344556677889900112233445566778899 9,10 BUY YES demo 0.3 10 1700000009999"
+  },
+  {
+    "key": "rfq-session/quote",
+    "operation": "quote",
+    "params": {
+      "price": "0.333333",
+      "source": "inventory"
+    },
+    "steps": [
+      {
+        "send": "{\"auth\":{\"apiKey\":\"fixture\",\"passphrase\":\"mock\",\"secret\":\"dGVzdC1zZWNyZXQ=\"},\"identity\":{\"maker_address\":\"0x0000000000000000000000000000000000000001\",\"signature_type\":0,\"signer_address\":\"0x0000000000000000000000000000000000000001\"},\"type\":\"auth\"}",
+        "receive": [
+          {
+            "type": "auth",
+            "success": true
+          },
+          {
+            "type": "ACK_RFQ_QUOTE",
+            "rfq_id": "stray",
+            "quote_id": "q"
+          },
+          {
+            "type": "RFQ_REQUEST"
+          },
+          {
+            "type": "RFQ_CONFIRMATION_REQUEST"
+          },
+          {
+            "type": "RFQ_TRADE"
+          },
+          {
+            "type": "FUTURE"
+          },
+          {
+            "type": "RFQ_REQUEST",
+            "rfq_id": "r",
+            "requestor_public_id": "demo",
+            "leg_position_ids": [
+              "9",
+              "10"
+            ],
+            "condition_id": "0x0300112233445566778899001122334455667788990011223344556677889900",
+            "yes_position_id": "1",
+            "no_position_id": "2",
+            "direction": "SELL",
+            "side": "YES",
+            "requested_size": {
+              "unit": "shares",
+              "value_e6": "3000000"
+            },
+            "submission_deadline": 1700000009999
+          }
+        ]
+      },
+      {
+        "send": "{\"price_e6\":\"333333\",\"rfq_id\":\"r\",\"signed_order\":{\"builder\":\"0x0000000000000000000000000000000000000000000000000000000000000000\",\"maker\":\"0x0000000000000000000000000000000000000001\",\"makerAmount\":\"3000000\",\"metadata\":\"0x0000000000000000000000000000000000000000000000000000000000000000\",\"salt\":\"42\",\"side\":1,\"signature\":\"0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab1b\",\"signatureType\":0,\"signer\":\"0x0000000000000000000000000000000000000001\",\"takerAmount\":\"2000001\",\"timestamp\":\"1700000000\",\"tokenId\":\"2\"},\"size_e6\":\"3000000\",\"type\":\"RFQ_QUOTE\"}",
+        "receive": [
+          {
+            "type": "RFQ_TRADE",
+            "rfq_id": "r",
+            "requester_id": "demo",
+            "leg_position_ids": [
+              "9",
+              "10"
+            ],
+            "condition_id": "0x0300112233445566778899001122334455667788990011223344556677889900",
+            "direction": "BUY",
+            "side": "YES",
+            "price_e6": "300000",
+            "size_e6": "10000000",
+            "executed_at": 1700000009999
+          },
+          {
+            "type": "ACK_RFQ_QUOTE",
+            "rfq_id": "stray",
+            "quote_id": "q"
+          },
+          {
+            "type": "ACK_RFQ_QUOTE",
+            "rfq_id": "r",
+            "quote_id": "q"
+          }
+        ]
+      }
+    ],
+    "expected": "r q quote_request r 0x03001122334455667788990011223344556677889900112233445566778899 9,10 SELL YES demo 1 2 shares 3 1700000009999 trade r 0x03001122334455667788990011223344556677889900112233445566778899 9,10 BUY YES demo 0.3 10 1700000009999"
+  },
+  {
+    "key": "rfq-session/quote",
+    "operation": "quote",
+    "params": {
+      "price": "0.266667",
+      "source": "collateral",
+      "size": "2.567891"
+    },
+    "steps": [
+      {
+        "send": "{\"auth\":{\"apiKey\":\"fixture\",\"passphrase\":\"mock\",\"secret\":\"dGVzdC1zZWNyZXQ=\"},\"identity\":{\"maker_address\":\"0x0000000000000000000000000000000000000001\",\"signature_type\":0,\"signer_address\":\"0x0000000000000000000000000000000000000001\"},\"type\":\"auth\"}",
+        "receive": [
+          {
+            "type": "auth",
+            "success": true
+          },
+          {
+            "type": "ACK_RFQ_QUOTE",
+            "rfq_id": "stray",
+            "quote_id": "q"
+          },
+          {
+            "type": "RFQ_REQUEST"
+          },
+          {
+            "type": "RFQ_CONFIRMATION_REQUEST"
+          },
+          {
+            "type": "RFQ_TRADE"
+          },
+          {
+            "type": "FUTURE"
+          },
+          {
+            "type": "RFQ_REQUEST",
+            "rfq_id": "r",
+            "requestor_public_id": "demo",
+            "leg_position_ids": [
+              "9",
+              "10"
+            ],
+            "condition_id": "0x0300112233445566778899001122334455667788990011223344556677889900",
+            "yes_position_id": "1",
+            "no_position_id": "2",
+            "direction": "SELL",
+            "side": "YES",
+            "requested_size": {
+              "unit": "shares",
+              "value_e6": "3000000"
+            },
+            "submission_deadline": 1700000009999
+          }
+        ]
+      },
+      {
+        "send": "{\"price_e6\":\"266667\",\"rfq_id\":\"r\",\"signed_order\":{\"builder\":\"0x0000000000000000000000000000000000000000000000000000000000000000\",\"maker\":\"0x0000000000000000000000000000000000000001\",\"makerAmount\":\"684772\",\"metadata\":\"0x0000000000000000000000000000000000000000000000000000000000000000\",\"salt\":\"42\",\"side\":0,\"signature\":\"0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab1b\",\"signatureType\":0,\"signer\":\"0x0000000000000000000000000000000000000001\",\"takerAmount\":\"2567891\",\"timestamp\":\"1700000000\",\"tokenId\":\"1\"},\"size_e6\":\"2567891\",\"type\":\"RFQ_QUOTE\"}",
+        "receive": [
+          {
+            "type": "RFQ_TRADE",
+            "rfq_id": "r",
+            "requester_id": "demo",
+            "leg_position_ids": [
+              "9",
+              "10"
+            ],
+            "condition_id": "0x0300112233445566778899001122334455667788990011223344556677889900",
+            "direction": "BUY",
+            "side": "YES",
+            "price_e6": "300000",
+            "size_e6": "10000000",
+            "executed_at": 1700000009999
+          },
+          {
+            "type": "ACK_RFQ_QUOTE",
+            "rfq_id": "stray",
+            "quote_id": "q"
+          },
+          {
+            "type": "ACK_RFQ_QUOTE",
+            "rfq_id": "r",
+            "quote_id": "q"
+          }
+        ]
+      }
+    ],
+    "expected": "r q quote_request r 0x03001122334455667788990011223344556677889900112233445566778899 9,10 SELL YES demo 1 2 shares 3 1700000009999 trade r 0x03001122334455667788990011223344556677889900112233445566778899 9,10 BUY YES demo 0.3 10 1700000009999"
+  },
+  {
+    "key": "rfq-session/quote",
+    "operation": "quote",
+    "params": {
+      "price": "0.5",
+      "source": "inventory",
+      "size": "9007199254.740991"
+    },
+    "steps": [
+      {
+        "send": "{\"auth\":{\"apiKey\":\"fixture\",\"passphrase\":\"mock\",\"secret\":\"dGVzdC1zZWNyZXQ=\"},\"identity\":{\"maker_address\":\"0x0000000000000000000000000000000000000001\",\"signature_type\":0,\"signer_address\":\"0x0000000000000000000000000000000000000001\"},\"type\":\"auth\"}",
+        "receive": [
+          {
+            "type": "auth",
+            "success": true
+          },
+          {
+            "type": "FUTURE"
+          },
+          {
+            "type": "RFQ_REQUEST",
+            "rfq_id": "r",
+            "requestor_public_id": "demo",
+            "leg_position_ids": [
+              "9",
+              "10"
+            ],
+            "condition_id": "0x0300112233445566778899001122334455667788990011223344556677889900",
+            "yes_position_id": "1",
+            "no_position_id": "2",
+            "direction": "BUY",
+            "side": "YES",
+            "requested_size": {
+              "unit": "notional",
+              "value_e6": "3000000"
+            },
+            "submission_deadline": 1700000009999
+          }
+        ]
+      },
+      {
+        "send": "{\"price_e6\":\"500000\",\"rfq_id\":\"r\",\"signed_order\":{\"builder\":\"0x0000000000000000000000000000000000000000000000000000000000000000\",\"maker\":\"0x0000000000000000000000000000000000000001\",\"makerAmount\":\"9007199254740991\",\"metadata\":\"0x0000000000000000000000000000000000000000000000000000000000000000\",\"salt\":\"42\",\"side\":1,\"signature\":\"0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab1b\",\"signatureType\":0,\"signer\":\"0x0000000000000000000000000000000000000001\",\"takerAmount\":\"4503599627370495\",\"timestamp\":\"1700000000\",\"tokenId\":\"1\"},\"size_e6\":\"9007199254740991\",\"type\":\"RFQ_QUOTE\"}",
+        "receive": [
+          {
+            "type": "RFQ_TRADE",
+            "rfq_id": "r",
+            "requester_id": "demo",
+            "leg_position_ids": [
+              "9",
+              "10"
+            ],
+            "condition_id": "0x0300112233445566778899001122334455667788990011223344556677889900",
+            "direction": "BUY",
+            "side": "YES",
+            "price_e6": "300000",
+            "size_e6": "10000000",
+            "executed_at": 1700000009999
+          },
+          {
+            "type": "ACK_RFQ_QUOTE",
+            "rfq_id": "stray",
+            "quote_id": "q"
+          },
+          {
+            "type": "ACK_RFQ_QUOTE",
+            "rfq_id": "r",
+            "quote_id": "q"
+          }
+        ]
+      }
+    ],
+    "expected": "r q quote_request r 0x03001122334455667788990011223344556677889900112233445566778899 9,10 BUY YES demo 1 2 notional 3 1700000009999 trade r 0x03001122334455667788990011223344556677889900112233445566778899 9,10 BUY YES demo 0.3 10 1700000009999"
+  },
+  {
+    "key": "rfq-session/quote",
+    "operation": "quote",
+    "params": {
+      "price": "0.5",
+      "source": "inventory",
+      "size": "0.000002"
+    },
+    "steps": [
+      {
+        "send": "{\"auth\":{\"apiKey\":\"fixture\",\"passphrase\":\"mock\",\"secret\":\"dGVzdC1zZWNyZXQ=\"},\"identity\":{\"maker_address\":\"0x0000000000000000000000000000000000000001\",\"signature_type\":0,\"signer_address\":\"0x0000000000000000000000000000000000000001\"},\"type\":\"auth\"}",
+        "receive": [
+          {
+            "type": "auth",
+            "success": true
+          },
+          {
+            "type": "FUTURE"
+          },
+          {
+            "type": "RFQ_REQUEST",
+            "rfq_id": "r",
+            "requestor_public_id": "demo",
+            "leg_position_ids": [
+              "9",
+              "10"
+            ],
+            "condition_id": "0x0300112233445566778899001122334455667788990011223344556677889900",
+            "yes_position_id": "1",
+            "no_position_id": "2",
+            "direction": "BUY",
+            "side": "YES",
+            "requested_size": {
+              "unit": "notional",
+              "value_e6": "3000000"
+            },
+            "submission_deadline": 1700000009999
+          }
+        ]
+      },
+      {
+        "send": "{\"price_e6\":\"500000\",\"rfq_id\":\"r\",\"signed_order\":{\"builder\":\"0x0000000000000000000000000000000000000000000000000000000000000000\",\"maker\":\"0x0000000000000000000000000000000000000001\",\"makerAmount\":\"2\",\"metadata\":\"0x0000000000000000000000000000000000000000000000000000000000000000\",\"salt\":\"42\",\"side\":1,\"signature\":\"0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab1b\",\"signatureType\":0,\"signer\":\"0x0000000000000000000000000000000000000001\",\"takerAmount\":\"1\",\"timestamp\":\"1700000000\",\"tokenId\":\"1\"},\"size_e6\":\"2\",\"type\":\"RFQ_QUOTE\"}",
+        "receive": [
+          {
+            "type": "RFQ_TRADE",
+            "rfq_id": "r",
+            "requester_id": "demo",
+            "leg_position_ids": [
+              "9",
+              "10"
+            ],
+            "condition_id": "0x0300112233445566778899001122334455667788990011223344556677889900",
+            "direction": "BUY",
+            "side": "YES",
+            "price_e6": "300000",
+            "size_e6": "10000000",
+            "executed_at": 1700000009999
+          },
+          {
+            "type": "ACK_RFQ_QUOTE",
+            "rfq_id": "stray",
+            "quote_id": "q"
+          },
+          {
+            "type": "ACK_RFQ_QUOTE",
+            "rfq_id": "r",
+            "quote_id": "q"
+          }
+        ]
+      }
+    ],
+    "expected": "r q quote_request r 0x03001122334455667788990011223344556677889900112233445566778899 9,10 BUY YES demo 1 2 notional 3 1700000009999 trade r 0x03001122334455667788990011223344556677889900112233445566778899 9,10 BUY YES demo 0.3 10 1700000009999"
   }
 ]

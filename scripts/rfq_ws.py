@@ -19,10 +19,23 @@ SIG = bytes.fromhex("ab" * 64 + "1b")
 CREDS = ApiKeyCreds(apiKey="fixture", secret="dGVzdC1zZWNyZXQ=", passphrase="mock")
 
 
+def market(event):
+    return " ".join((event.type, event.rfq_id, event.condition_id, ",".join(event.leg_position_ids),
+                     event.direction, event.side))
+
+
+def exact(value):
+    return format(value.normalize(), "f")
+
+
 async def dispatch(client, op, params):
     s = await client.open_rfq_session()
     async with s:
         if op == "openRfqSession":
+            if params.get("execution"):
+                e = await anext(s)
+                assert e.type == "execution_update"
+                return f"{e.type} {e.rfq_id} {e.status} {e.tx_hash or '-'}"
             return "ready"
         if op == "connect":
             assert await client.open_rfq_session() is s
@@ -31,6 +44,12 @@ async def dispatch(client, op, params):
             await s.close()
             await s.close()
             assert s.closed
+            if params.get("afterClose"):
+                try:
+                    await s.cancel_quote(RfqQuoteReference(rfq_id="r", quote_id="q"))
+                except TransportError:
+                    return "blocked"
+                raise AssertionError("post-close call accepted")
             return "closed"
         if op == "quote":
             q = await anext(s)
@@ -38,7 +57,10 @@ async def dispatch(client, op, params):
             ref = await q.quote(**params)
             t = await anext(s)
             assert t.type == "trade"
-            return f"{ref.rfq_id} {ref.quote_id} {t.rfq_id} {t.executed_at}"
+            return " ".join(map(str, (ref.rfq_id, ref.quote_id, market(q), q.requestor_public_id,
+                                      q.yes_position_id, q.no_position_id, q.requested_size.unit,
+                                      exact(q.requested_size.value), q.submission_deadline, market(t),
+                                      t.requester_id, exact(t.price), exact(t.size), t.executed_at)))
         if op == "cancelQuote":
             a = await s.cancel_quote(RfqQuoteReference(rfq_id="r", quote_id="q"))
             return f"{a.rfq_id} {a.quote_id}"
@@ -46,12 +68,17 @@ async def dispatch(client, op, params):
             e = await anext(s)
             assert e.type == "confirmation_request"
             a = await (e.confirm() if params["decision"] == "CONFIRM" else e.decline())
-            return f"{a.rfq_id} {a.quote_id}"
+            return " ".join(map(str, (a.rfq_id, a.quote_id, market(e), e.quote_id, e.signer_address.lower(),
+                                      e.maker_address.lower(), e.signature_type, e.yes_position_id, e.no_position_id,
+                                      exact(e.fill_size), exact(e.price), e.confirm_by)))
         raise AssertionError(op)
 
 
 async def run(row):
     steps, signatures = row["steps"].copy(), []
+    # Python accepts an explicit size above TypeScript's safe integer bound.
+    if "pythonQuote" in row:
+        steps.append(row["pythonQuote"])
     opens, closes = [], []
 
     class Connection:
@@ -64,6 +91,8 @@ async def run(row):
             self.consume = on_message
 
         async def send(self, frame):
+            if closes:
+                return False
             step = steps.pop(0)
             assert json.loads(step["send"]) == frame
             for reply in step["receive"]:
@@ -111,7 +140,7 @@ async def run(row):
                 result = "invalid"
         assert not steps
         assert opens == [1] and closes == [1]
-        assert len(signatures) == int(row["operation"] == "quote" and row.get("failure") != "invalid")
+        assert len(signatures) == int(row["operation"] == "quote" and (row.get("failure") != "invalid" or "pythonQuote" in row))
         return result
 
 

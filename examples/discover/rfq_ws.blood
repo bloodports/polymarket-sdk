@@ -49,6 +49,16 @@ priv fn offer(p: std.json.DocNode) -> polymarket.QuoteOffer fails { polymarket.E
     if p.get("size").is_some() { q.size = .Some(polymarket.Decimal.parse(discover.replay.read(p, "size")?)?) }
     q
 }
+priv fn market(m: polymarket.RfqMarket) -> str fails { polymarket.Error } {
+    if m.side() != .Yes { fail .Schema("RFQ side") }
+    let ids = m.legs.map { id => id.text() }
+    "${m.id} ${m.condition.text()} ${std.text.join(ids, ",")} ${m.direction.wire()} YES"
+}
+priv fn execution(mut session: polymarket.RfqSession) -> str needs { polymarket.SessionSocket, std.sys.Clock } fails { polymarket.Error } {
+    let .Some(event) = session.next()? else { fail .Schema("missing execution") }
+    let .Execution(e) = event else { fail .Schema("expected execution") }
+    "${discover.replay.need(event.event_type())?} ${e.id} ${e.state.wire()} ${e.transaction_hash ?? "-"}"
+}
 priv fn act(op: str, p: std.json.DocNode) -> str needs { polymarket.SessionSocket, polymarket.TypedSigner, polymarket.EthereumHash, std.sys.Clock, std.sys.Random } fails { polymarket.Error } {
     let signer = polymarket.Address.parse(discover.offline_wallet.ADDRESS)?
     let w = polymarket.Wallet { signer: signer.clone(), funder: signer.clone(), kind: .Eoa }
@@ -59,7 +69,7 @@ priv fn act(op: str, p: std.json.DocNode) -> str needs { polymarket.SessionSocke
     defer s.close()
     if s.closed() { fail .Transport("session failed to open") }
     match op {
-        "openRfqSession" => "ready",
+        "openRfqSession" => if p.get("execution").is_none() { "ready" } else { execution(mut s)? },
         "connect" => {
             s.connect(creds)?
             "ready"
@@ -68,6 +78,11 @@ priv fn act(op: str, p: std.json.DocNode) -> str needs { polymarket.SessionSocke
             s.close()
             s.close()
             if !s.closed() { fail .Transport("not closed") }
+            if p.get("afterClose").is_some() {
+                let r = polymarket.QuoteReference { rfq_id: "r", quote_id: "q" }
+                if (try s.cancel_quote(r)) is .Err(.Transport(_)) { return "blocked" }
+                fail .Transport("unexpected command after close")
+            }
             "closed"
         },
         "cancelQuote" => {
@@ -78,13 +93,17 @@ priv fn act(op: str, p: std.json.DocNode) -> str needs { polymarket.SessionSocke
             let .Some(.Confirmation(e)) = s.next()? else { fail .Schema("expected confirmation") }
             let decision: polymarket.Decision = if discover.replay.read(p, "decision")? == "CONFIRM" { .Confirm } else { .Decline }
             let a = s.respond_to_confirmation(e.reference(), decision)?
-            "${a.rfq_id} ${a.quote_id}"
+            let out = "${a.rfq_id} ${a.quote_id} confirmation_request ${market(e.market)?} ${e.quote_id}"
+            out.push(" ${std.text.lower(e.signer.text())} ${std.text.lower(e.maker.text())} ${e.signature_type}")
+            "$out ${e.yes.text()} ${e.no.text()} ${e.fill_size.normalized()} ${e.price.normalized()} ${e.confirm_by_ms}"
         },
         "quote" => {
             let .Some(.Request(q)) = s.next()? else { fail .Schema("expected quote request") }
             let a = s.quote(polymarket.Contracts.polygon()?, q, offer(p)?)?
             let .Some(.Trade(t)) = s.next()? else { fail .Schema("lost interleaved trade") }
-            "${a.rfq_id} ${a.quote_id} ${t.market.id} ${t.executed_at_ms}"
+            let out = "${a.rfq_id} ${a.quote_id} quote_request ${market(q.market)?} ${q.requester} ${q.yes.text()} ${q.no.text()}"
+            out.push(" ${q.size.unit()} ${q.size.value().normalized()} ${q.deadline_ms} trade ${market(t.market)?}")
+            "$out ${t.requester} ${t.price.normalized()} ${t.size.normalized()} ${t.executed_at_ms}"
         },
         _ => fail .Invalid("RFQ action"),
     }
@@ -98,7 +117,7 @@ priv fn run_case(row: std.json.DocNode, op: str) -> str fails { polymarket.Error
         let result = match try act(op, p) {
             .Ok(v) => v.clone(),
             .Err(.RfqRejected { code, .. }) => code.clone(),
-            .Err(.Invalid(_)) => "invalid",
+            .Err(.Invalid(_)) | .Err(.Precision) => "invalid",
             .Err(.Transport("RFQ authentication failed")) => "auth",
             .Err(e) => fail e.clone(),
         }

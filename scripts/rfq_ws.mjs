@@ -55,15 +55,20 @@ async function run(row) {
   const s = await c.beginAuthentication({ wallet: address, credentials: creds }, signer).then(authenticateWith(signer))
   let session
   try {
-    session = await s.openRfqSession()
+    session = row.operation === "connect" ? await s.webSockets.rfqQuoter.connect() : await s.openRfqSession()
     const next = async type => {
       const { value } = await session[Symbol.asyncIterator]().next()
       assert.equal(value.type, type)
       return value
     }
     const p = row.params
+    const market = e => [e.type, e.rfqId, e.conditionId, e.legPositionIds.join(","), e.direction, e.side].join(" ")
     switch (row.operation) {
-      case "openRfqSession": return "ready"
+      case "openRfqSession": {
+        if (!p.execution) return "ready"
+        const e = await next("execution_update")
+        return [e.type, e.rfqId, e.status, e.txHash ?? "-"].join(" ")
+      }
       case "connect":
         assert.equal(await s.webSockets.rfqQuoter.connect(), session)
         return "ready"
@@ -71,12 +76,18 @@ async function run(row) {
         await session.close()
         await session.close()
         assert.ok(session.closed)
+        if (p.afterClose) {
+          await assert.rejects(session.cancelQuote({ rfqId: "r", quoteId: "q" }), { name: "TransportError" })
+          return "blocked"
+        }
         return "closed"
       case "quote": {
         const q = await next("quote_request")
         const ack = await q.quote(p)
         const t = await next("trade")
-        return [ack.rfqId, ack.quoteId, t.rfqId, t.executedAt].join(" ")
+        return [ack.rfqId, ack.quoteId, market(q), q.requestorPublicId, q.yesPositionId, q.noPositionId,
+          q.requestedSize.unit, q.requestedSize.value, q.submissionDeadline, market(t), t.requesterId,
+          t.price, t.size, t.executedAt].join(" ")
       }
       case "cancelQuote": {
         const a = await session.cancelQuote({ rfqId: "r", quoteId: "q" })
@@ -85,7 +96,8 @@ async function run(row) {
       case "respondToConfirmation": {
         const e = await next("confirmation_request")
         const a = await (p.decision === "CONFIRM" ? e.confirm() : e.decline())
-        return [a.rfqId, a.quoteId].join(" ")
+        return [a.rfqId, a.quoteId, market(e), e.quoteId, e.signerAddress.toLowerCase(), e.makerAddress.toLowerCase(),
+          e.signatureType, e.yesPositionId, e.noPositionId, e.fillSize, e.price, e.confirmBy].join(" ")
       }
       default: throw Error("unknown RFQ action")
     }

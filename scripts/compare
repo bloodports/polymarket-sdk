@@ -297,9 +297,9 @@ diff -u fixtures/rfq_requests-py.txt build/py-rfq_requests.txt
 
 (cd "$ts" && node_modules/.bin/tsup packages/client/src/{clients,node,workflow}.ts --format esm --out-dir .compare/rfq_ws --no-dts)
 node scripts/rfq_ws.mjs "$ts" > build/ts-rfq_ws.txt
-"$py/.venv/bin/python" scripts/rfq_ws.py > build/py-rfq_ws.txt
+"$py/.venv/bin/python" -B scripts/rfq_ws.py > build/py-rfq_ws.txt
 blood --frozen run discover.rfq_ws.main > build/blood-rfq_ws.txt
-diff -u build/ts-rfq_ws.txt build/py-rfq_ws.txt
+diff -u fixtures/rfq_ws-py.txt build/py-rfq_ws.txt
 diff -u build/ts-rfq_ws.txt build/blood-rfq_ws.txt
 
 node scripts/owner_keys.mjs "$ts" > build/ts-owner_keys.txt
