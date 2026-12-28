@@ -1,0 +1,88 @@
+namespace measure
+
+// Preserve exact wire spellings during verification, outside the timed loop.
+priv fn side(value: polymarket.TradeSide) -> str fails { polymarket.Error } {
+    match value { .Buy => "BUY", .Sell => "SELL", _ => fail .Schema("unknown side") }
+}
+priv fn projection(item: polymarket.MarketEvent) -> str fails { polymarket.Error } {
+    let .Some(stamp) = item.timestamp_ms else { fail .Schema("timestamp") }
+    let .Some(market) = item.market else { fail .Schema("market") }
+    match item.update {
+        .Best { asset_id, bid: .Some(b), ask: .Some(a), spread: .Some(s) } =>
+            "best_bid_ask $stamp $market ${asset_id.text()} ${b.text()} ${a.text()} ${s.text()}",
+        .Trade { asset_id, side: d, price, size: .Some(q), fee_bps: .Some(f), .. } =>
+            "last_trade_price $stamp $market ${asset_id.text()} ${price.text()} ${q.text()} ${side(d)?} ${f.text()}",
+        .Changes(rows) => {
+            let text = "price_change $stamp $market"
+            for c in rows {
+                let .Some(b) = c.best_bid else { fail .Schema("bid") }
+                let .Some(a) = c.best_ask else { fail .Schema("ask") }
+                text.push(" ${c.asset_id.text()} ${c.price.text()} ${c.size.text()} ${side(c.side)?} ${b.text()} ${a.text()}")
+            }
+            text
+        },
+        .Snapshot { asset_id, bids, asks, .. } => {
+            let text = "book $stamp $market ${asset_id.text()}"
+            for r in bids { text.push(" ${r.price.text()} ${r.size.text()}") }
+            for r in asks { text.push(" ${r.price.text()} ${r.size.text()}") }
+            text
+        },
+        _ => fail .Schema("unexpected message"),
+    }
+}
+
+priv fn sample(mut decoder: polymarket.MarketDecoder, mut result: polymarket.MarketBatch, frames: Vec<str>, k: u64, count: u64) -> u64 fails { polymarket.Error } {
+    let checksum: u64 = 0
+    for i in 0..count {
+        decoder.decode_into(frames[i % 32], mut result)?
+        if result.dropped != 0 || result.events.len() != 1 { fail .Schema("rejected frame") }
+        let event = result.events[0]
+        let .Some(t) = event.timestamp_ms else { fail .Schema("timestamp") }
+        let n: u64 = match event.update {
+            .Best { .. } if k == 0 => 1,
+            .Trade { .. } if k == 1 => 1,
+            .Changes(rows) if k == 2 => rows.len(),
+            .Snapshot { bids, asks, .. } if k == 3 => bids.len() + asks.len(),
+            _ => fail .Schema("event kind"),
+        }
+        checksum += t % 1000 + n
+    }
+    checksum
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } {
+        let command = std.sys.Env.arg(0) ?? ""
+        if command == "ready" {
+            std.sys.Stdio.write_out("ready-a\n")?
+            return
+        }
+        if command != "verify" && command != "run" { fail .Invalid("command") }
+        let names = ["best_bid_ask", "last_trade_price", "price_change", "book"]
+        let counts = [1024u64, 1024u64, 512u64, 32u64]
+        for k in 0..names.len() {
+            let name = names[k].clone()
+            let raw = std.sys.Fs.read_text("$name.ndjson")?
+            let frames = std.text.split(raw, "\n")
+            if frames.len() != 32 { fail .Schema("expected 32 frames") }
+            let decoder = polymarket.MarketDecoder.new()
+            let output = polymarket.MarketBatch {}
+            if command == "verify" {
+                for i in 0..frames.len() {
+                    decoder.decode_into(frames[i], mut output)?
+                    if output.dropped != 0 || output.events.len() != 1 { fail .Schema("rejected frame") }
+                    let text = projection(output.events[0])?
+                    std.sys.Stdio.write_out("$text\n")?
+                }
+            } else {
+                let count = counts[k]
+                for trial in 0..33 {
+                    let start = std.perf.now_ns()
+                    let check = sample(mut decoder, mut output, frames, k, count)?
+                    let elapsed = std.perf.now_ns() - start
+                    if trial >= 8 { std.sys.Stdio.write_out("$name $count $check $elapsed\n")? }
+                }
+            }
+        }
+    }
+}
