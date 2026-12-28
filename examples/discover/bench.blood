@@ -499,3 +499,54 @@ test "perps ticker joins preserve duplicates on both sides of the index threshol
     let unused = "{\"instrument_id\":9001,\"volume\":\"bad\",\"open_price\":\"2.0\",\"klines\":[]}"
     assert (try polymarket.parse_perps_tickers(twice, "$prefix,$duplicate,$unused]")) is .Err(_)
 }
+
+// Preload a real LiveBook from one synthetic frame. Keep the freshness
+// check, both levels and the consumer's numeric conversion inside the loop.
+priv fn quote_input(bid: str, ask: str) -> polymarket.LiveBook fails { polymarket.Error } {
+    let book = fresh_book()?
+    let text = "{\"event_type\":\"book\",\"market\":\"$MARKET\",\"asset_id\":\"$ASSET\",\"epoch\":\"example\",\"seq\":4,\"timestamp\":\"1700000000000\",\"bids\":[{\"price\":\"$bid\",\"size\":\"12\"}],\"asks\":[{\"price\":\"$ask\",\"size\":\"5\"}]}"
+    if book.apply(decode_one(text)?)? != .Tracking { fail .Schema("benchmark quote") }
+    book
+}
+
+priv fn quote_metrics(book: polymarket.LiveBook) -> u64 fails { polymarket.Error } {
+    let .Some(q) = book.fresh_top(1700000000005, 250) else { fail .Schema("stale benchmark") }
+    let spread = q.spread()?
+    if spread.negative { fail .Schema("crossed benchmark") }
+    q.midpoint()?.atoms(7)? + spread.magnitude.atoms(7)?
+}
+
+test "quote benchmark fixtures yield identical half ticks at both scales" {
+    let a = quote_input("0.4975", "0.5000")?
+    let b = quote_input("0.49750000000000000000000", "0.50000000000000000000000")?
+    assert quote_metrics(a)? == 5012500 && quote_metrics(b)? == 5012500
+}
+
+pub fn bench_clob_fresh_top(mut b: std.perf.Bencher) -> u64 {
+    let book = quote_input("0.4975", "0.5000") catch { e => return failed(e) }
+    let sum: u64 = 0
+    while b.step() {
+        let .Some(q) = book.fresh_top(1700000000005, 250) else { return unexpected() }
+        let bid = q.bid.price.atoms(7) catch { e => return failed(e) }
+        let ask = q.ask.price.atoms(7) catch { e => return failed(e) }
+        sum = sum.wrapping_add(bid + ask)
+    }
+    sum
+}
+
+priv fn timed_metrics(mut b: std.perf.Bencher, bid: str, ask: str) -> u64 {
+    let book = quote_input(bid, ask) catch { e => return failed(e) }
+    let sum: u64 = 0
+    while b.step() {
+        let n = quote_metrics(book) catch { e => return failed(e) }
+        sum = sum.wrapping_add(n)
+    }
+    sum
+}
+
+pub fn bench_clob_fresh_metrics(mut b: std.perf.Bencher) -> u64 {
+    timed_metrics(mut b, "0.4975", "0.5000")
+}
+pub fn bench_clob_fresh_metrics_wide(mut b: std.perf.Bencher) -> u64 {
+    timed_metrics(mut b, "0.49750000000000000000000", "0.50000000000000000000000")
+}
