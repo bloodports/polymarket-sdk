@@ -49,21 +49,18 @@ def fail(message):
     raise SystemExit(message)
 
 
-def fingerprint():
+def fingerprint(root=ROOT):
     digest = sha256()
     for folder in ("sdk", "native", "frames", "examples", "fixtures", "scripts", "docs"):
-        for path in sorted((ROOT / folder).rglob("*")):
+        for path in sorted((root / folder).rglob("*")):
             if not path.is_file() or "__pycache__" in path.parts or path.suffix == ".pyc":
                 continue
-            if folder == "docs" and path.name not in (
-                "methods.csv", "field-map.json", "typescript-fields.json", "standalone.csv", "typescript-exports.json",
-                "differences.csv",
-            ):
+            if folder == "docs" and path.suffix not in {".json", ".csv"}:
                 continue
-            digest.update(str(path.relative_to(ROOT)).encode() + b"\0")
+            digest.update(str(path.relative_to(root)).encode() + b"\0")
             digest.update(sha256(path.read_bytes()).digest())
     for name in ("package.lock", "workspace.blood"):
-        digest.update((ROOT / name).read_bytes())
+        digest.update((root / name).read_bytes())
     return digest.hexdigest()
 
 
@@ -1554,7 +1551,8 @@ def checked_decisions():
     return decisions
 
 
-def record(reviews, actions, predictions, helpers, decisions):
+def comparison_report(reviews, actions, predictions, helpers, decisions):
+    check_model_evidence()
     report = {"input_sha256": fingerprint(), "comparisons": {}, "operations": defaultdict(list)}
     cases = defaultdict(list)
     for suite, i, name, key in direct_cases():
@@ -1579,8 +1577,19 @@ def record(reviews, actions, predictions, helpers, decisions):
     report["predictions"] = predictions
     report["reviews"] = reviews
     report["compiler"] = subprocess.check_output(["blood", "--version"], text=True).strip()
-    OUT.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
+    refs = runpy.run_path(str(ROOT / "scripts/parity"))
+    report["upstreams"] = {"typescript": refs["TS"], "python": refs["PYTHON"]}
     return report
+
+
+def verify_report(recorded, current):
+    # Include the ordered links from every operation to its comparison
+    # rows. Checking counts alone would miss swapped or duplicated cases.
+    if not isinstance(recorded, dict):
+        fail("Invalid comparison report. Run scripts/ci --upstreams TS PYTHON.")
+    for key in sorted(recorded.keys() | current.keys()):
+        if key not in recorded or key not in current or recorded[key] != current[key]:
+            fail(f"Comparison report changed at {key}. Run scripts/ci --upstreams TS PYTHON.")
 
 
 def main():
@@ -1596,30 +1605,16 @@ def main():
     decisions = checked_decisions()
     standalone = [r["cases"] for r in actions.values() if r["via"] == "standalone"]
     print(f'{len(actions)} action exports | {len(standalone)} standalone actions across {sum(map(len, standalone))} cases | {len(predictions)} predictions methods')
-    if args.record:
-        check_model_evidence()
-        report = record(reviews, actions, predictions, helpers, decisions)
-    elif args.require_current:
-        if not OUT.exists():
+    if args.record or args.require_current:
+        if args.require_current and not OUT.is_file():
             fail("Missing comparisons. Run scripts/ci --upstreams TS PYTHON.")
-        report = json.loads(OUT.read_text())
-        check_inventory(report["operations"])
-        DIFFERENCES["verify"](decisions, report["comparisons"])
-        if report.get("decisions") != decisions:
-            fail("Difference notes changed. Run scripts/ci --upstreams TS PYTHON.")
-        if report.get("helpers") != helpers:
-            fail("Helper evidence changed. Run scripts/ci --upstreams TS PYTHON.")
-        if report.get("actions") != actions or report.get("predictions") != predictions:
-            fail("Action evidence changed. Run scripts/ci --upstreams TS PYTHON.")
-        if report.get("reviews") != reviews or report["input_sha256"] != fingerprint():
-            fail("Comparison inputs changed. Run scripts/ci --upstreams TS PYTHON.")
-        for suite in (*SUITES, *AUXILIARY):
-            if results(suite)[0] != report["comparisons"][suite or "discovery"]:
-                fail(f"Comparison results changed for {suite}")
-        check_model_evidence()
-        for name in MODEL_SUITES:
-            if results(name)[0] != report["models"][name]:
-                fail(f"Model results changed for {name}")
+        report = comparison_report(reviews, actions, predictions, helpers, decisions)
+        if args.record:
+            staged = OUT.with_suffix(".json.tmp")
+            staged.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
+            staged.replace(OUT)
+        else:
+            verify_report(json.loads(OUT.read_text()), report)
     else:
         direct = Counter(item[3] for item in direct_cases())
         check_inventory(direct)

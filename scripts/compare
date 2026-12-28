@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Run from the repository root with built, pinned upstream checkouts outside it.
 set -euo pipefail
+# Do not let an inherited -O skip assertions in the reference checks.
+unset PYTHONOPTIMIZE
 ts=${1:?path to ts-sdk}
 py=${2:?path to py-sdk}
 test "$(git -C "$ts" rev-parse HEAD)" = 4e6c363532876956054865efe5648f4b5e4e2f93

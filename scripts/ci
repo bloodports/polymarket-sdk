@@ -7,10 +7,12 @@ if [[ $# != 0 && ( $# != 3 || $1 != --upstreams ) ]]; then
     exit 2
 fi
 export BLOOD_NO_VERDICT_CACHE=1
+unset PYTHONOPTIMIZE
 scripts/parity "$@"
 scripts/evidence
 python3 -B scripts/test_bench.py
 python3 -B scripts/test_differences.py
+python3 -B scripts/test_evidence.py
 python3 -B scripts/test_lookup.py
 python3 -B scripts/test_parameters.py
 if [[ $# == 3 ]]; then
