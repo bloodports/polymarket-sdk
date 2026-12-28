@@ -245,7 +245,7 @@ priv fn run_case(row: std.json.DocNode, op: str, cases: std.json.DocNode) -> str
     let scenario = discover.replay.read(row, "scenario")?
     let last = r#"{"data":[],"pagination":{"has_more":false,"next_cursor":null}}"#
     let body = if scenario.starts_with("as of ") { last.clone() } else { sample(cases, op)? }
-    provide { discover.requests.Record(.Data, body, .Some(last)), std.sys.Clock.Test } {
+    provide { discover.requests.Record(.Data, body, .Some(last), 200), std.sys.Clock.Test } {
         std.sys.Clock.TestControl.advance(std.time.seconds(1711296000))
         invoke(scenario) catch {
             polymarket.Error.Invalid(_) => {

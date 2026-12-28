@@ -36,7 +36,7 @@ priv fn run_case(row: std.json.DocNode, op: str) -> str fails { polymarket.Error
     let response = "{\"data\":[$body],\"pagination\":{\"limit\":100,\"offset\":0,\"has_more\":false,\"next_cursor\":null}}"
     let user = polymarket.Address.parse("0x1111111111111111111111111111111111111111")?
     let target = "/v2/activity?exclude_deposits_withdrawals=false&limit=100&user=${user.text()}"
-    provide { discover.requests.Record(.Data, response, .None) } {
+    provide { discover.requests.Record(.Data, response, .None, 200) } {
         let q = polymarket.ActivityQuery { user }
         let result = try q.fetch()
         if discover.requests.Trace.targets() != target { fail .Transport("unexpected activity query") }

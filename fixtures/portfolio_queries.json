@@ -1,0 +1,414 @@
+[
+  {
+    "operation": "listBuilderTrades",
+    "scenario": "no filters",
+    "params": {
+      "builderCode": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "expected": "/builder/trades?builder_code=0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  {
+    "operation": "listBuilderTrades",
+    "scenario": "resume",
+    "params": {
+      "after": "1",
+      "assetId": "1",
+      "before": "2",
+      "builderCode": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "id": "x+y",
+      "cursor": "QQ==",
+      "market": "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    "resume": true,
+    "expected": "/builder/trades?after=1&asset_id=1&before=2&builder_code=0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&id=x%2By&market=0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb&next_cursor=QQ%3D%3D /builder/trades?after=1&asset_id=1&before=2&builder_code=0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&id=x%2By&market=0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb&next_cursor=new%2B"
+  },
+  {
+    "operation": "listBuilderTrades",
+    "scenario": "token alias",
+    "params": {
+      "builderCode": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "tokenId": "123"
+    },
+    "resume": true,
+    "expected": "/builder/trades?asset_id=123&builder_code=0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa /builder/trades?asset_id=123&builder_code=0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&next_cursor=new%2B"
+  },
+  {
+    "operation": "listBuilderTrades",
+    "scenario": "invalid code",
+    "params": {
+      "builderCode": "invalid"
+    },
+    "expected": "invalid"
+  },
+  {
+    "operation": "listBuilderTrades",
+    "scenario": "bad envelope",
+    "params": {
+      "builderCode": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "body": false,
+    "expected": "schema"
+  },
+  {
+    "operation": "listBuilderTrades",
+    "scenario": "bad item",
+    "params": {
+      "builderCode": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "body": {
+      "data": [
+        {
+          "id": "bad"
+        }
+      ],
+      "count": 1,
+      "limit": 10,
+      "next_cursor": "LTE="
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "listBuilderTrades",
+    "scenario": "rejected",
+    "params": {
+      "builderCode": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "body": {
+      "error": "request rejected"
+    },
+    "status": 422,
+    "expected": "api 422"
+  },
+  {
+    "operation": "listComboActivity",
+    "scenario": "no filters",
+    "params": {
+      "user": "0x0000000000000000000000000000000000000001"
+    },
+    "expected": "/v2/activity/combos?limit=100&user=0x0000000000000000000000000000000000000001"
+  },
+  {
+    "operation": "listComboActivity",
+    "scenario": "resume",
+    "params": {
+      "user": "0x0000000000000000000000000000000000000001",
+      "conditionId": [
+        "0x03001122334455667788990011223344556677889900112233445566778899",
+        "0x03001122334455667788990011223344556677889900112233445566778899",
+        "0x03aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ],
+      "pageSize": 2
+    },
+    "resume": true,
+    "expected": "/v2/activity/combos?condition_id=0x03001122334455667788990011223344556677889900112233445566778899%2C0x03aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&limit=2&user=0x0000000000000000000000000000000000000001 /v2/activity/combos?condition_id=0x03001122334455667788990011223344556677889900112233445566778899%2C0x03aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&cursor=new%2B&limit=2&user=0x0000000000000000000000000000000000000001"
+  },
+  {
+    "operation": "listComboActivity",
+    "scenario": "outcome suffix",
+    "params": {
+      "user": "0x0000000000000000000000000000000000000001",
+      "conditionId": [
+        "0x03001122334455667788990011223344556677889900112233445566778899",
+        "0x0300112233445566778899001122334455667788990011223344556677889900",
+        "0x03aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ],
+      "pageSize": 2
+    },
+    "resume": true,
+    "expected": "/v2/activity/combos?condition_id=0x03001122334455667788990011223344556677889900112233445566778899%2C0x03aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&limit=2&user=0x0000000000000000000000000000000000000001 /v2/activity/combos?condition_id=0x03001122334455667788990011223344556677889900112233445566778899%2C0x03aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&cursor=new%2B&limit=2&user=0x0000000000000000000000000000000000000001"
+  },
+  {
+    "operation": "listComboActivity",
+    "scenario": "maximum page",
+    "params": {
+      "user": "0x0000000000000000000000000000000000000001",
+      "pageSize": 1000
+    },
+    "expected": "/v2/activity/combos?limit=1000&user=0x0000000000000000000000000000000000000001"
+  },
+  {
+    "operation": "listComboActivity",
+    "scenario": "excessive page",
+    "params": {
+      "user": "0x0000000000000000000000000000000000000001",
+      "pageSize": 1001
+    },
+    "expected": "invalid"
+  },
+  {
+    "operation": "listComboActivity",
+    "scenario": "too many distinct conditions",
+    "params": {
+      "user": "0x0000000000000000000000000000000000000001",
+      "conditionId": [
+        "0x03000000000000000000000000000000000000000000000000000000000000",
+        "0x03000000000000000000000000000000000000000000000000000000000001",
+        "0x03000000000000000000000000000000000000000000000000000000000002",
+        "0x03000000000000000000000000000000000000000000000000000000000003",
+        "0x03000000000000000000000000000000000000000000000000000000000004",
+        "0x03000000000000000000000000000000000000000000000000000000000005",
+        "0x03000000000000000000000000000000000000000000000000000000000006",
+        "0x03000000000000000000000000000000000000000000000000000000000007",
+        "0x03000000000000000000000000000000000000000000000000000000000008",
+        "0x03000000000000000000000000000000000000000000000000000000000009",
+        "0x0300000000000000000000000000000000000000000000000000000000000a",
+        "0x0300000000000000000000000000000000000000000000000000000000000b",
+        "0x0300000000000000000000000000000000000000000000000000000000000c",
+        "0x0300000000000000000000000000000000000000000000000000000000000d",
+        "0x0300000000000000000000000000000000000000000000000000000000000e",
+        "0x0300000000000000000000000000000000000000000000000000000000000f",
+        "0x03000000000000000000000000000000000000000000000000000000000010",
+        "0x03000000000000000000000000000000000000000000000000000000000011",
+        "0x03000000000000000000000000000000000000000000000000000000000012",
+        "0x03000000000000000000000000000000000000000000000000000000000013",
+        "0x03000000000000000000000000000000000000000000000000000000000014"
+      ]
+    },
+    "expected": "invalid"
+  },
+  {
+    "operation": "listComboActivity",
+    "scenario": "bad envelope",
+    "params": {
+      "user": "0x0000000000000000000000000000000000000001"
+    },
+    "body": false,
+    "expected": "schema"
+  },
+  {
+    "operation": "listComboActivity",
+    "scenario": "bad item",
+    "params": {
+      "user": "0x0000000000000000000000000000000000000001"
+    },
+    "body": {
+      "data": [
+        {
+          "id": "bad"
+        }
+      ],
+      "pagination": {
+        "has_more": false,
+        "next_cursor": null,
+        "offset": 0,
+        "limit": 100
+      }
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "listComboActivity",
+    "scenario": "rejected",
+    "params": {
+      "user": "0x0000000000000000000000000000000000000001"
+    },
+    "body": {
+      "error": "request rejected"
+    },
+    "status": 422,
+    "expected": "api 422"
+  },
+  {
+    "operation": "listComboPositions",
+    "scenario": "no filters",
+    "params": {
+      "user": "0x0000000000000000000000000000000000000001"
+    },
+    "expected": "/v2/positions/combos?limit=100&user=0x0000000000000000000000000000000000000001"
+  },
+  {
+    "operation": "listComboPositions",
+    "scenario": "resume",
+    "params": {
+      "user": "0x0000000000000000000000000000000000000001",
+      "conditionId": [
+        "0x03001122334455667788990011223344556677889900112233445566778899",
+        "0x03001122334455667788990011223344556677889900112233445566778899",
+        "0x03aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ],
+      "status": [
+        "OPEN",
+        "PARTIAL"
+      ],
+      "sortBy": "UPDATED",
+      "sortDirection": "DESC",
+      "updatedAfter": 40,
+      "updatedBefore": 60,
+      "pageSize": 2
+    },
+    "resume": true,
+    "expected": "/v2/positions/combos?condition_id=0x03001122334455667788990011223344556677889900112233445566778899%2C0x03aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&limit=2&sort_by=UPDATED&sort_direction=DESC&status=OPEN%2CPARTIAL&updated_after=40&updated_before=60&user=0x0000000000000000000000000000000000000001 /v2/positions/combos?condition_id=0x03001122334455667788990011223344556677889900112233445566778899%2C0x03aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&cursor=new%2B&limit=2&sort_by=UPDATED&sort_direction=DESC&status=OPEN%2CPARTIAL&updated_after=40&updated_before=60&user=0x0000000000000000000000000000000000000001"
+  },
+  {
+    "operation": "listComboPositions",
+    "scenario": "outcome suffix",
+    "params": {
+      "user": "0x0000000000000000000000000000000000000001",
+      "conditionId": [
+        "0x03001122334455667788990011223344556677889900112233445566778899",
+        "0x0300112233445566778899001122334455667788990011223344556677889900",
+        "0x03aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ],
+      "status": [
+        "OPEN",
+        "PARTIAL"
+      ],
+      "sortBy": "UPDATED",
+      "sortDirection": "DESC",
+      "updatedAfter": 40,
+      "updatedBefore": 60,
+      "pageSize": 2
+    },
+    "resume": true,
+    "expected": "/v2/positions/combos?condition_id=0x03001122334455667788990011223344556677889900112233445566778899%2C0x03aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&limit=2&sort_by=UPDATED&sort_direction=DESC&status=OPEN%2CPARTIAL&updated_after=40&updated_before=60&user=0x0000000000000000000000000000000000000001 /v2/positions/combos?condition_id=0x03001122334455667788990011223344556677889900112233445566778899%2C0x03aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&cursor=new%2B&limit=2&sort_by=UPDATED&sort_direction=DESC&status=OPEN%2CPARTIAL&updated_after=40&updated_before=60&user=0x0000000000000000000000000000000000000001"
+  },
+  {
+    "operation": "listComboPositions",
+    "scenario": "maximum page",
+    "params": {
+      "user": "0x0000000000000000000000000000000000000001",
+      "pageSize": 1000
+    },
+    "expected": "/v2/positions/combos?limit=1000&user=0x0000000000000000000000000000000000000001"
+  },
+  {
+    "operation": "listComboPositions",
+    "scenario": "excessive page",
+    "params": {
+      "user": "0x0000000000000000000000000000000000000001",
+      "pageSize": 1001
+    },
+    "expected": "invalid"
+  },
+  {
+    "operation": "listComboPositions",
+    "scenario": "too many distinct conditions",
+    "params": {
+      "user": "0x0000000000000000000000000000000000000001",
+      "conditionId": [
+        "0x03000000000000000000000000000000000000000000000000000000000000",
+        "0x03000000000000000000000000000000000000000000000000000000000001",
+        "0x03000000000000000000000000000000000000000000000000000000000002",
+        "0x03000000000000000000000000000000000000000000000000000000000003",
+        "0x03000000000000000000000000000000000000000000000000000000000004",
+        "0x03000000000000000000000000000000000000000000000000000000000005",
+        "0x03000000000000000000000000000000000000000000000000000000000006",
+        "0x03000000000000000000000000000000000000000000000000000000000007",
+        "0x03000000000000000000000000000000000000000000000000000000000008",
+        "0x03000000000000000000000000000000000000000000000000000000000009",
+        "0x0300000000000000000000000000000000000000000000000000000000000a",
+        "0x0300000000000000000000000000000000000000000000000000000000000b",
+        "0x0300000000000000000000000000000000000000000000000000000000000c",
+        "0x0300000000000000000000000000000000000000000000000000000000000d",
+        "0x0300000000000000000000000000000000000000000000000000000000000e",
+        "0x0300000000000000000000000000000000000000000000000000000000000f",
+        "0x03000000000000000000000000000000000000000000000000000000000010",
+        "0x03000000000000000000000000000000000000000000000000000000000011",
+        "0x03000000000000000000000000000000000000000000000000000000000012",
+        "0x03000000000000000000000000000000000000000000000000000000000013",
+        "0x03000000000000000000000000000000000000000000000000000000000014"
+      ]
+    },
+    "expected": "invalid"
+  },
+  {
+    "operation": "listComboPositions",
+    "scenario": "redeemable",
+    "params": {
+      "user": "0x0000000000000000000000000000000000000001",
+      "status": "REDEEMABLE",
+      "sortBy": "ENTRY_COST",
+      "sortDirection": "ASC",
+      "updatedAfter": 1,
+      "updatedBefore": 1
+    },
+    "expected": "/v2/positions/combos?limit=100&sort_by=ENTRY_COST&sort_direction=ASC&status=REDEEMABLE&updated_after=1&updated_before=1&user=0x0000000000000000000000000000000000000001"
+  },
+  {
+    "operation": "listComboPositions",
+    "scenario": "mixed status",
+    "params": {
+      "user": "0x0000000000000000000000000000000000000001",
+      "status": [
+        "REDEEMABLE",
+        "OPEN"
+      ]
+    },
+    "expected": "invalid"
+  },
+  {
+    "operation": "listComboPositions",
+    "scenario": "reversed timestamps",
+    "params": {
+      "user": "0x0000000000000000000000000000000000000001",
+      "updatedBefore": 1,
+      "updatedAfter": 2
+    },
+    "expected": "invalid"
+  },
+  {
+    "operation": "listComboPositions",
+    "scenario": "past last second",
+    "params": {
+      "user": "0x0000000000000000000000000000000000000001",
+      "updatedBefore": 253402300800
+    },
+    "expected": "invalid"
+  },
+  {
+    "operation": "listComboPositions",
+    "scenario": "all resolved",
+    "params": {
+      "user": "0x0000000000000000000000000000000000000001",
+      "status": [
+        "RESOLVED_PARTIAL",
+        "RESOLVED_WIN",
+        "RESOLVED_LOSS"
+      ],
+      "sortBy": "CURRENT_VALUE"
+    },
+    "expected": "/v2/positions/combos?limit=100&sort_by=CURRENT_VALUE&status=RESOLVED_PARTIAL%2CRESOLVED_WIN%2CRESOLVED_LOSS&user=0x0000000000000000000000000000000000000001"
+  },
+  {
+    "operation": "listComboPositions",
+    "scenario": "bad envelope",
+    "params": {
+      "user": "0x0000000000000000000000000000000000000001"
+    },
+    "body": false,
+    "expected": "schema"
+  },
+  {
+    "operation": "listComboPositions",
+    "scenario": "bad item",
+    "params": {
+      "user": "0x0000000000000000000000000000000000000001"
+    },
+    "body": {
+      "data": [
+        {
+          "id": "bad"
+        }
+      ],
+      "pagination": {
+        "has_more": false,
+        "next_cursor": null,
+        "offset": 0,
+        "limit": 100
+      }
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "listComboPositions",
+    "scenario": "rejected",
+    "params": {
+      "user": "0x0000000000000000000000000000000000000001"
+    },
+    "body": {
+      "error": "request rejected"
+    },
+    "status": 422,
+    "expected": "api 422"
+  }
+]

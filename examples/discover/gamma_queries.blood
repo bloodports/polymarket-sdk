@@ -401,7 +401,7 @@ priv fn run_case(row: std.json.DocNode, data: std.json.DocNode) -> str fails { p
         _ => .Some("[]"),
     }
     let api: polymarket.Api = if discover.replay.read(row, "operation")? == "listComboMarkets" { .Combos } else { .Gamma }
-    provide { discover.requests.Record(api, body.clone(), last) } {
+    provide { discover.requests.Record(api, body.clone(), last, 200) } {
         invoke(name) catch {
             polymarket.Error.Invalid(_) => {
                 if !discover.requests.Trace.targets().is_empty() { fail .Schema("invalid input reached HTTP") }

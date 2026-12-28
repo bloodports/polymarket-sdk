@@ -27,7 +27,7 @@ pub service Trace { fn targets() -> str }
 priv fn close(move state: std.sync.Mutex<Vec<str>>) {
     let _ = std.sync.Mutex.into_inner<Vec<str>>(move state)
 }
-pub layer Record(origin: polymarket.Api, body: str, final_page: Option<str>): polymarket.Http, Trace {
+pub layer Record(origin: polymarket.Api, body: str, final_page: Option<str>, status: u64): polymarket.Http, Trace {
     let state: std.sync.Mutex<Vec<str>> = std.sync.Mutex.new<Vec<str>>([])
     defer close(move state)
     fn get(api: polymarket.Api, path: str) -> polymarket.Response fails { polymarket.Error } {
@@ -39,7 +39,7 @@ pub layer Record(origin: polymarket.Api, body: str, final_page: Option<str>): po
         if count > 1 && final_page is .Some(last) {
             return polymarket.Response { status: 200, body: last.clone() }
         }
-        polymarket.Response { status: 200, body: body.clone() }
+        polymarket.Response { status, body: body.clone() }
     }
     fn targets() -> str {
         std.sync.Mutex.with<Vec<str>, str>(state, |mut rows: Vec<str>| -> str { std.text.join(rows, " ") })

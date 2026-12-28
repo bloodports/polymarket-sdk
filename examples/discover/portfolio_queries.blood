@@ -1,0 +1,118 @@
+namespace discover.portfolio_queries
+
+priv fn builder(params: std.json.DocNode, resume: bool) needs { polymarket.Http } fails { polymarket.Error } {
+    let code = polymarket.BuilderCode.parse(discover.replay.read(params, "builderCode")?)?
+    let q = polymarket.BuilderTrades { code }
+    if params.get("assetId").is_some() {
+        q.asset_id = .Some(polymarket.AssetId.parse(discover.replay.read(params, "assetId")?)?)
+        q.condition_id = .Some(polymarket.ConditionId.parse(discover.replay.read(params, "market")?)?)
+        q.after = .Some(discover.replay.read(params, "after")?)
+        q.before = .Some(discover.replay.read(params, "before")?)
+        q.id = .Some(discover.replay.read(params, "id")?)
+        q.cursor = .Some(discover.replay.read(params, "cursor")?)
+    }
+    if params.get("tokenId").is_some() {
+        q.asset_id = .Some(polymarket.AssetId.parse(discover.replay.read(params, "tokenId")?)?)
+    }
+    let pages = q.pages()?
+    let _ = discover.replay.need(pages.next()?)?
+    if resume { let _ = discover.replay.need(pages.next()?)? }
+    if pages.next()?.is_some() { fail .Schema("past end") }
+}
+priv fn positions(scenario: str) -> polymarket.ComboFilter {
+    match scenario {
+        "resume" | "outcome suffix" => polymarket.ComboFilter {
+            statuses: [.Open, .Partial], sort: .Some(.Updated), direction: .Some(.Descending),
+            updated_after_s: .Some(40), updated_before_s: .Some(60),
+        },
+        "redeemable" => polymarket.ComboFilter {
+            statuses: [.Redeemable], sort: .Some(.EntryCost), direction: .Some(.Ascending),
+            updated_after_s: .Some(1), updated_before_s: .Some(1),
+        },
+        "mixed status" => polymarket.ComboFilter { statuses: [.Redeemable, .Open] },
+        "reversed timestamps" => polymarket.ComboFilter { updated_after_s: .Some(2), updated_before_s: .Some(1) },
+        "past last second" => polymarket.ComboFilter { updated_before_s: .Some(253402300800) },
+        "all resolved" => polymarket.ComboFilter { statuses: [.ResolvedPartial, .Won, .Lost], sort: .Some(.CurrentValue) },
+        _ => polymarket.ComboFilter {},
+    }
+}
+priv fn invoke(row: std.json.DocNode, op: str, resume: bool) needs { polymarket.Http } fails { polymarket.Error } {
+    let params = discover.replay.need(row.get("params"))?
+    if op == "listBuilderTrades" { return builder(params, resume)? }
+    let wallet = polymarket.Address.parse(discover.replay.read(params, "user")?)?
+    let user = polymarket.ComboUser { user: wallet }
+    if params.get("pageSize").is_some() { user.page.limit = discover.replay.number(params, "pageSize")? }
+    if params.get("conditionId") is .Some(ids) {
+        let it = ids.elems()
+        while it.next(ids) is .Some(v) {
+            user.conditions.push(polymarket.ComboId.parse(discover.replay.need(v.as_str())?)?)
+        }
+    }
+    if op == "listComboPositions" {
+        let pages = user.position_pages(positions(discover.replay.read(row, "scenario")?))?
+        let _ = discover.replay.need(pages.next()?)?
+        if resume { let _ = discover.replay.need(pages.next()?)? }
+        if pages.next()?.is_some() { fail .Schema("past end") }
+    } else {
+        let pages = user.activity_pages()?
+        let _ = discover.replay.need(pages.next()?)?
+        if resume { let _ = discover.replay.need(pages.next()?)? }
+        if pages.next()?.is_some() { fail .Schema("past end") }
+    }
+}
+priv fn sample(cases: std.json.DocNode, op: str) -> str fails { polymarket.Error } {
+    let it = cases.elems()
+    while it.next(cases) is .Some(row) {
+        if discover.replay.read(row, "operation")? == op { return discover.replay.raw(row, "response")? }
+    }
+    fail .Schema("missing sample")
+}
+priv fn run_case(row: std.json.DocNode, op: str, cases: std.json.DocNode) -> str fails { polymarket.Error } {
+    let builder = op == "listBuilderTrades"
+    let api: polymarket.Api = if builder { .Clob } else { .Data }
+    let resume = row.get("resume").is_some()
+    let last = sample(cases, op)?
+    let body = if row.get("body").is_some() {
+        discover.replay.raw(row, "body")?
+    } else if !resume {
+        last.clone()
+    } else if builder {
+        r#"{"limit":100,"count":0,"data":[],"next_cursor":"new+"}"#
+    } else {
+        r#"{"data":[],"pagination":{"has_more":true,"next_cursor":"new+"}}"#
+    }
+    let status = if row.get("status").is_some() { discover.replay.number(row, "status")? } else { 200 }
+    provide { discover.requests.Record(api, body, .Some(last), status) } {
+        invoke(row, op, resume) catch {
+            polymarket.Error.Invalid(_) => {
+                if !discover.requests.Trace.targets().is_empty() { fail .Schema("invalid input reached HTTP") }
+                return "invalid"
+            },
+            polymarket.Error.Schema(_) => return "schema",
+            polymarket.Error.Api { status: code, .. } => return "api $code",
+            e => fail e,
+        }
+        return discover.requests.Trace.targets()
+    }
+}
+
+pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/portfolio_queries.json")?)?
+    let samples = discover.replay.parse(std.sys.Fs.read_text("fixtures/community.json")?)?
+    let rows = doc.root()
+    let it = rows.elems()
+    let lines = ""
+    while it.next(rows) is .Some(row) {
+        let op = discover.replay.read(row, "operation")?
+        let result = run_case(row, op, samples.root())?
+        if result != discover.replay.read(row, "expected")? { fail .Schema("portfolio_queries replay $op $result") }
+        lines.push("$op $result\n")
+    }
+    lines
+}
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } { std.sys.Stdio.write_out(cases()?)? }
+}
+test "builder and combo filters, resumptions, HTTP and schema failures" {
+    provide { std.sys.Host } { assert !cases()?.is_empty() }
+}
