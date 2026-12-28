@@ -67,3 +67,22 @@ blood --frozen run discover.wallet_ready.main
 ```
 
 These three programs use synthetic identities and in-process network substitutes. The last program checks simulated deployment behavior. No live credential, order or transaction is needed.
+
+## Experimental predictions service
+
+Polymarket marks this TypeScript getter as specific to its own UI and warns external consumers against adopting it. It may break even in a patch release. Use the named [discovery](discovery.md) and [market data](market-data.md) APIs for public markets. This compatibility surface has no documented stable resource paths.
+
+`client.predictions()` takes an isolated snapshot of the configured predictions endpoint and its headers. It copies no CLOB credentials. The [wire contract](../sdk/prediction_wire.blood) separates `PredictionReads` from `PredictionWrites`. Wire `polymarket_native.PredictionReader` with `http.Client` and `std.sys.Clock` for one HTTPS hop. Supply `RateUpdates` and `ReadDelay` for `get`. Commands require `PredictionWriter` and `RateUpdates`, and have no retry option. Never send live commands from CI.
+
+| TypeScript | [Blood](../sdk/predictions.blood) |
+| --- | --- |
+| `get` | `get(path, params, options, retries)` defaults to two bounded read retries. A raw HTTP status bypasses status retries. |
+| `post`, `patch` | `post(path, json, options)` and `patch(path, json, options)` take optional, pre-encoded JSON. Preserve the difference between `.None` and `.Some("null")`. |
+| `del` | `delete(path, json, params, options)` accepts both a JSON payload and query pairs. |
+| `json` with optional schema | `.Json` validates syntax and keeps the original text. Use `data.decode` with a typed result callback to validate the payload. |
+| `text`, `arrayBuffer`, `blob`, `empty` | `.Text`, `.Bytes`, `.Blob` with its media type, and `.Empty`. |
+| `raw` | `.Raw` returns the status, ordered header bytes, body, retry hint and quota. The native implementation buffers up to 16 MiB. Treat all these fields as sensitive. |
+
+Query pairs use the form encoding of `URLSearchParams`, including repeated keys. Paths are relative to the endpoint and reject traversal, fragments and raw whitespace. Use `PredictionOptions` to set the 30,000 ms per-attempt timeout or disable it with `.None`. Cancel the containing task scope to stop a request. Per-call headers override defaults by case-insensitive name. Framing and signature headers remain reserved. The SDK supplies its own Blood package metadata. For rejected requests, use the status, machine code and retry hint. The normal error omits free-form response text and raw bodies.
+
+Run `blood --frozen run discover.predictions.main` for the [offline HTTP replay](../examples/discover/predictions.blood). The [matching TypeScript comparison](../scripts/predictions.mjs) exercises only synthetic responses.

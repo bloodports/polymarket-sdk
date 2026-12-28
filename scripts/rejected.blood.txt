@@ -50,3 +50,7 @@ pub fn forged_order(fields: polymarket.OrderReview) -> polymarket.SignedOrder {
 pub fn missing_typed_signer(order: polymarket.UnsignedOrder) needs { polymarket.EthereumHash } fails { polymarket.Error } {
     let _ = order.sign()?
 }
+
+pub fn read_only_predictions(s: polymarket.Predictions) needs { polymarket.PredictionReads, polymarket.ReadDelay, polymarket.RateUpdates } fails { polymarket.Error } {
+    let _ = s.patch("fixture")?
+}
