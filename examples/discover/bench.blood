@@ -271,3 +271,42 @@ test "reusable decoder and book mutation benchmarks check final sizes and sequen
     assert ask.estimate(.Buy(polymarket.Decimal.parse("6000")?))?.text() == "0.6099"
     assert ask.level(.Sell, 99) is .Some(row) && row.price.text() == "0.6099"
 }
+
+// High-level one-asset path. The decoder owns the current frame's
+// scratch storage. Check the cursor so lost events cannot seem faster.
+priv fn ingest_all(mut book: polymarket.LiveBook, wires: Vec<str>, mut decoder: polymarket.MarketDecoder) -> u64 fails { polymarket.Error } {
+    book.reset()
+    for i in 0..wires.len() {
+        let frame = book.ingest(wires[i], mut decoder)?
+        if frame.state != .Tracking || frame.decoded != 1 || frame.dropped != 0 {
+            fail .Schema("incomplete benchmark frame")
+        }
+    }
+    let .Some(seq) = book.sequence() else { fail .Schema("missing cursor") }
+    seq.value
+}
+
+pub fn bench_clob_stream_64_ingest(mut b: std.perf.Bencher) -> u64 {
+    let wires = replay_messages()
+    let book = fresh_book() catch { e => return failed(e) }
+    let decoder = polymarket.MarketDecoder.new()
+    let _ = ingest_all(mut book, wires, mut decoder) catch { e => return failed(e) }
+    let sum = 0u64
+    while b.step() {
+        let seq = ingest_all(mut book, wires, mut decoder) catch { e => return failed(e) }
+        sum = sum.wrapping_add(seq)
+    }
+    sum
+}
+
+test "ingestion benchmark agrees with a separate parse and apply on every level" {
+    let a = fresh_book()?
+    let b = fresh_book()?
+    let decoder = polymarket.MarketDecoder.new()
+    let wires = replay_messages()
+    assert replay(mut a, wires)? == 64
+    assert ingest_all(mut b, wires, mut decoder)? == 64
+    assert a.materialize()? == b.materialize()? && a.materialize()?.is_some()
+    assert a.timestamp_ms() == b.timestamp_ms()
+    assert a.sequence() == b.sequence() && b.fresh(1700000000064, 0)
+}

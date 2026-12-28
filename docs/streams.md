@@ -64,7 +64,7 @@ Each pool belongs to one fixed client and credential scope. Provider and Chainli
 
 Maintain one `LiveBook.new(condition, asset)` for each asset. Pass each message from the associated watch to `book.apply_message(message)?`. A dropped market frame produces `.Gap`. A market disconnect produces `.Missing`. Both states immediately clear both sides. A resolution stays terminal until an explicit `reset()`. Perpetuals and reference price gaps do not affect a CLOB book.
 
-If a watch closes, overflows or fails, reset the book yourself. The queue is no longer available to deliver a final loss notification. Use `defer book.reset()` when a book can outlive its read loop. Rebuilding depth requires a new snapshot. Never apply the first delta after a gap to old levels.
+If you call `watch.next()` or `watch.poll()` directly, reset all its books when the watch closes, overflows or fails. The queue is no longer available to deliver a final loss notification. Use `defer book.reset()` when a book can outlive its read loop. Rebuilding depth requires a new snapshot. Never apply the first delta after a gap to old levels.
 
 A dedicated reader can apply messages and handle terminal failures in one call.
 
@@ -86,6 +86,23 @@ Use `book.info()` for snapshot metadata. Tick and last-trade changes update it w
 `book.materialize()?` returns an independent `Book` in HTTP wire order if the stream supplied a minimum size, a supported tick and the negative-risk flag. Missing fields yield `.None` and an unsupported tick produces a schema error. The exported value can be used with `Book.estimate` or the [Arrow projections](frames.md). Keep the live sequence and freshness checks separate.
 
 Use `book.estimate(.Buy(collateral))?` or `book.estimate(.Sell(shares), .Partial)?` to price directly against the live depth. The exact marginal-price calculation and fill policies are shared with `Book.estimate`. A missing tick requires the caller to provide one, for example `book.estimate(depth, .Full, .Some(.Cent))?`. A supplied tick conflicting with a feed update fails. Both sequenced and unsequenced snapshots support estimation. Run your own freshness check before using an estimate.
+
+### Process your own CLOB frames
+
+Use `book.ingest` with one `MarketDecoder` per connection when your application already has a WebSocket and follows a single asset. Pass a complete text frame each time. The input must come from the CLOB market channel. Control messages, subscriptions and reconnects are the caller's responsibility. The [offline replay](../examples/discover/bench.blood) checks this path against independent decoding and compares every level.
+
+```blood
+pub fn accept_frame(mut book: polymarket.LiveBook, mut decoder: polymarket.MarketDecoder, raw: str, now_ms: u64, max_age_ms: u64) -> bool fails { polymarket.Error } {
+    let frame = book.ingest(raw, mut decoder)?
+    frame.dropped == 0 && frame.decoded > 0 && book.fresh(now_ms, max_age_ms)
+}
+```
+
+The returned `BookFrame` counts decoded entries, including unrelated assets and stale events. A true result from this example means the book meets the age limit after a clean data frame. For a strategy that needs a **new** quote, also compare the previous and current cursor. `PONG` counts as zero events and cannot refresh a quote. A broken JSON document leaves depth unavailable and returns a schema error. Reset on disconnect and wait for a new snapshot.
+
+An array can contain valid and malformed siblings. A loss after a snapshot leaves the book in `.Gap`. If a later snapshot in the same frame restores depth, `dropped` still reports the loss. Shared readers receive loss messages in wire order. Custom drivers can obtain the count before event `i` via `step.loss_before(i)`. Always check `step.loss_before(step.events.len())` too. This last position includes trailing losses and covers a fully invalid frame when `events` is empty.
+
+For several assets on one connection, call `decoder.decode_into(raw, mut batch)?` once with a reusable `MarketBatch {}`. Pass the same batch to each book's `apply_batch` method. On a decode error reset every affected book. `parse_market_batch` is the one-shot version. Use `parse_frame` when you need strict validation of all siblings. The native readers use `receive_reusing` on their own per-connection decoder. Messages over 64 KiB use a temporary JSON document so large snapshots do not permanently expand the reusable tape.
 
 ### Choose a reconnect budget
 
