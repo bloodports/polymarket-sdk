@@ -68,3 +68,14 @@ pub fn leak_review(move pending: polymarket.RelayExecution) {
 pub fn duplicate_review(pending: polymarket.RelayExecution) -> polymarket.RelayExecution {
     pending.clone()
 }
+
+pub fn stale_depth(mut books: polymarket.LiveBooks, id: polymarket.AssetId) -> bool {
+    let .Some(before) = books.get_view(id) else { return false }
+    books.disconnected()
+    before.state() == .Tracking
+}
+
+pub fn escaped_depth(market: polymarket.ConditionId, id: polymarket.AssetId) -> Option<view polymarket.LiveBook> fails { polymarket.Error } {
+    let books = polymarket.LiveBooks.new([(market.clone(), id.clone())])?
+    books.get_view(id)
+}
