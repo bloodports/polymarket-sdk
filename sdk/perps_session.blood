@@ -33,7 +33,7 @@ pub struct PerpsSession {
     priv pod: Option<str> = .None,
     priv builder_request: Option<u64> = .None, priv builder_sent: u64 = 0,
     priv counter: u64 = 0, priv ping: u64 = 0, priv received: u64 = 0,
-    priv queue: Vec<PerpsEvent> = [], priv sequences: Vec<ChannelSequence> = [],
+    priv queue: std.VecDeque<PerpsEvent> = std.VecDeque.new<PerpsEvent>(), priv sequences: Vec<ChannelSequence> = [],
     priv dropped: u64 = 0, priv malformed: u64 = 0,
 }
 pub fn PerpsSession.new(chain_id: u64, credentials: PerpsCredentials, options: PerpsSessionOptions = PerpsSessionOptions {}) -> PerpsSession fails { Error } {
@@ -69,7 +69,7 @@ priv fn disconnect_perps(mut s: PerpsSession) needs { SessionSocket } {
 pub fn PerpsSession.close(mut s: PerpsSession) needs { SessionSocket } {
     disconnect_perps(mut s)
     s.ended = true
-    s.queue = []
+    s.queue = std.VecDeque.new<PerpsEvent>()
 }
 priv fn ensure_perps(s: PerpsSession) fails { Error } {
     if std.tasks.scope_cancelled() { fail .Cancelled }
@@ -85,30 +85,30 @@ priv fn next_request(mut s: PerpsSession) -> u64 fails { Error } {
     s.counter += 1
     s.counter
 }
-priv fn queue_event(mut s: PerpsSession, move event: PerpsEvent) fails { Error } {
+priv fn queue_event(mut s: PerpsSession, move event: PerpsEvent) {
     if s.queue.len() >= s.options.capacity {
-        let _ = s.queue.remove(0) catch { _ => fail .Schema("perps queue") }
+        let _ = s.queue.pop_front()
         s.dropped += 1
     }
-    s.queue.push(move event)
+    s.queue.push_back(move event)
 }
-priv fn deliver_private(mut s: PerpsSession, event: PerpsEvent, predicate: PerpsEvent -> bool, mut matched: Option<PerpsEvent>) fails { Error } {
+priv fn deliver_private(mut s: PerpsSession, move event: PerpsEvent, predicate: PerpsEvent -> bool, mut matched: Option<PerpsEvent>) {
     if matched.is_none() && predicate(event) { matched = .Some(event.clone()) }
-    queue_event(mut s, event.clone())?
+    queue_event(mut s, move event)
 }
-priv fn observe_perps(mut s: PerpsSession, event: PerpsEvent, predicate: PerpsEvent -> bool, mut matched: Option<PerpsEvent>) fails { Error } {
+priv fn observe_perps(mut s: PerpsSession, move event: PerpsEvent, predicate: PerpsEvent -> bool, mut matched: Option<PerpsEvent>) {
     if event is .Update(info, _) {
         if sequence_gap(mut s.sequences, info.channel, info.sequence) is .Some(prev) {
             let gap = PerpsEvent.SequenceGap { channel: info.channel.clone(), previous: prev, current: info.sequence }
-            deliver_private(mut s, gap, predicate, mut matched)?
+            deliver_private(mut s, move gap, predicate, mut matched)
         }
     }
-    deliver_private(mut s, event, predicate, mut matched)?
+    deliver_private(mut s, move event, predicate, mut matched)
 }
-priv fn expire_receipts(mut s: PerpsSession) needs { std.sys.Clock } fails { Error } {
+priv fn expire_receipts(mut s: PerpsSession) needs { std.sys.Clock } {
     if s.builder_request.is_some() && remaining_ms(s.builder_sent, 30000) == 0 {
         s.builder_request = .None
-        queue_event(mut s, .BuilderFillsUnavailable)?
+        queue_event(mut s, .BuilderFillsUnavailable)
     }
 }
 priv fn perps_receive(mut s: PerpsSession, start: u64, timeout_ms: u64, wake_on_notice: bool = false) -> Option<str> needs { SessionSocket, std.sys.Clock } fails { Error } {
@@ -117,7 +117,7 @@ priv fn perps_receive(mut s: PerpsSession, start: u64, timeout_ms: u64, wake_on_
     let left = remaining_ms(start, timeout_ms)
     loop {
         if std.tasks.scope_cancelled() { fail .Cancelled }
-        expire_receipts(mut s)?
+        expire_receipts(mut s)
         if left == 0 || (wake_on_notice && !s.queue.is_empty()) { return .None }
         let now = std.sys.Clock.now()
         if now < s.received || now - s.received > 65000000000 { fail .Transport("stale perps socket") }
@@ -133,7 +133,7 @@ priv fn perps_receive(mut s: PerpsSession, start: u64, timeout_ms: u64, wake_on_
         }
         if SessionSocket.receive(id, wait)? is .Some(raw) {
             s.received = std.sys.Clock.now()
-            expire_receipts(mut s)?
+            expire_receipts(mut s)
             return .Some(raw.clone())
         }
         left = std.num.min(left - wait, remaining_ms(start, timeout_ms))
@@ -148,11 +148,11 @@ priv fn private_message(mut s: PerpsSession, n: std.json.DocNode, expected: u64,
         if s.builder_request == .Some(id) {
             s.builder_request = .None
             let .Some(reply) = n.get("data") else {
-                queue_event(mut s, .BuilderFillsUnavailable)?
+                queue_event(mut s, .BuilderFillsUnavailable)
                 return .None
             }
             let body = std.bytes.to_str(reply.raw_bytes()) catch { _ => fail .Schema("receipt acknowledgement") }
-            if (try perps_ok(body)) is .Err(_) { queue_event(mut s, .BuilderFillsUnavailable)? }
+            if (try perps_ok(body)) is .Err(_) { queue_event(mut s, .BuilderFillsUnavailable) }
             return .None
         }
         if expected == 0 || id != expected { return .None }
@@ -166,8 +166,9 @@ priv fn private_message(mut s: PerpsSession, n: std.json.DocNode, expected: u64,
         let json = std.bytes.to_str(payload.raw_bytes()) catch { _ => fail .Schema("command JSON") }
         return .Some(json)
     }
-    match try private_event(n) {
-        .Ok(.Some(event)) => observe_perps(mut s, event, predicate, mut matched)?,
+    let parsed = try private_event(n)
+    match move parsed {
+        .Ok(.Some(event)) => observe_perps(mut s, move event, predicate, mut matched),
         .Ok(.None) => (),
         .Err(_) => { s.malformed += 1 },
     }
@@ -245,12 +246,12 @@ priv fn open_private_socket(mut s: PerpsSession, resync: bool) needs { SessionSo
                 // Preserve optional readiness semantics, but never let a
                 // command use that dead handle. A later read can reconnect.
                 disconnect_perps(mut s)
-                queue_event(mut s, .BuilderFillsUnavailable)?
+                queue_event(mut s, .BuilderFillsUnavailable)
                 return
             }, _ => ?,
         }
     }
-    if resync { queue_event(mut s, .Reconnect)? }
+    if resync { queue_event(mut s, .Reconnect) }
 }
 pub fn PerpsSession.connect(mut s: PerpsSession) needs { SessionSocket, PerpsReads, std.sys.Clock } fails { Error } {
     ensure_perps(s)?
@@ -275,8 +276,7 @@ priv fn next_private_event(mut s: PerpsSession, timeout_ms: u64) -> Option<Perps
         let ignored: Option<PerpsEvent> = .None
         let _ = perps_frame(mut s, raw, 0, { _ => false }, mut ignored)?
     }
-    let e = s.queue.remove(0) catch { _ => fail .Schema("perps event queue") }
-    .Some(e)
+    s.queue.pop_front()
 }
 /// Reconnect only while reading. An in-flight command fails on loss and
 /// cannot be automatically re-signed or replayed by this loop.

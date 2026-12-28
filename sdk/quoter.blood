@@ -4,7 +4,7 @@ namespace polymarket
 /// serializes commands. Unsolicited events are preserved during acknowledgement
 /// waits. After loss the caller must explicitly open a new session.
 pub struct RfqSession {
-    priv wallet: Wallet, priv socket: SessionLink, priv queue: Vec<RfqEvent> = [],
+    priv wallet: Wallet, priv socket: SessionLink, priv queue: std.VecDeque<RfqEvent> = std.VecDeque.new<RfqEvent>(),
     priv capacity: u64,
 }
 pub fn RfqSession.new(w: Wallet, capacity: u64 = 1024) -> RfqSession fails { Error } {
@@ -15,7 +15,7 @@ pub fn RfqSession.new(w: Wallet, capacity: u64 = 1024) -> RfqSession fails { Err
 pub fn RfqSession.closed(s: RfqSession) -> bool { !s.socket.connected }
 pub fn RfqSession.close(mut s: RfqSession) needs { SessionSocket } {
     close_session_link(mut s.socket)
-    s.queue = []
+    s.queue = std.VecDeque.new<RfqEvent>()
 }
 priv fn quoter_id(s: RfqSession) -> u64 fails { Error } {
     if !s.socket.connected { fail .Transport("RFQ session closed") }
@@ -26,23 +26,22 @@ priv fn next_quoter(id: u64, start: u64, timeout_ms: u64) -> Option<RfqEvent> ne
         if std.tasks.scope_cancelled() { fail .Cancelled }
         let .Some(raw) = socket_read(id, start, timeout_ms)? else { return .None }
         // The unified quoter ignores malformed and unrecognized wire messages.
-        if (try RfqEvent.decode(raw)) is .Ok(event) {
-            if event is .Unknown(_) { continue }
-            if event is .Rejected(e) {
-                if e.request_type is .Some(kind) {
-                    let quote = kind == "RFQ_QUOTE"
-                    if !quote && kind != "RFQ_QUOTE_CANCEL" && kind != "RFQ_CONFIRMATION_RESPONSE" { continue }
-                    if e.rfq_id.is_none() || (!quote && e.quote_id.is_none()) { fail .Transport("uncorrelated RFQ error") }
-                } else { continue }
-            }
-            return .Some(event.clone())
+        let .Ok(event) = try RfqEvent.decode(raw) else { continue }
+        if event is .Unknown(_) { continue }
+        if event is .Rejected(e) {
+            if e.request_type is .Some(kind) {
+                let quote = kind == "RFQ_QUOTE"
+                if !quote && kind != "RFQ_QUOTE_CANCEL" && kind != "RFQ_CONFIRMATION_RESPONSE" { continue }
+                if e.rfq_id.is_none() || (!quote && e.quote_id.is_none()) { fail .Transport("uncorrelated RFQ error") }
+            } else { continue }
         }
+        return .Some(event)
     }
 }
-priv fn push_rfq(mut s: RfqSession, event: RfqEvent) fails { Error } {
+priv fn push_rfq(mut s: RfqSession, move event: RfqEvent) fails { Error } {
     if event.event_type().is_none() { return }
     if s.queue.len() >= s.capacity { fail .Transport("RFQ event queue full") }
-    s.queue.push(event.clone())
+    s.queue.push_back(move event)
 }
 pub fn RfqSession.connect(mut s: RfqSession, credentials: Credentials) needs { SessionSocket, std.sys.Clock } fails { Error } {
     if std.tasks.scope_cancelled() {
@@ -60,7 +59,7 @@ pub fn RfqSession.connect(mut s: RfqSession, credentials: Credentials) needs { S
         match e {
             .Auth(true) => return,
             .Auth(false) => fail .Transport("RFQ authentication failed"),
-            _ => push_rfq(mut s, e)?,
+            _ => push_rfq(mut s, move e)?,
         }
     }
 }
@@ -72,10 +71,7 @@ pub fn open_rfq_session(w: Wallet, credentials: Credentials, capacity: u64 = 102
 pub fn RfqSession.next(mut s: RfqSession, timeout_ms: u64 = 30000) -> Option<RfqEvent> needs { SessionSocket, std.sys.Clock } fails { Error } {
     errdefer s.close()
     if std.tasks.scope_cancelled() { fail .Cancelled }
-    if !s.queue.is_empty() {
-        let event = s.queue.remove(0) catch { _ => fail .Schema("RFQ queue") }
-        return .Some(event)
-    }
+    if !s.queue.is_empty() { return s.queue.pop_front() }
     let id = quoter_id(s)?
     let started = std.sys.Clock.now()
     loop {
@@ -110,8 +106,8 @@ priv fn quoter_roundtrip(mut s: RfqSession, message: std.Redacted<str>, expect: 
     SessionSocket.send(id, message)?
     loop {
         let .Some(e) = next_quoter(id, started, 30000)? else { fail .Timeout("RFQ acknowledgement") }
-        if matches_rfq(expect, e) { return e.clone() }
-        push_rfq(mut s, e)?
+        if matches_rfq(expect, e) { return e }
+        push_rfq(mut s, move e)?
     }
 }
 priv fn quoter_ack(e: RfqEvent) -> QuoteReference fails { Error } {
