@@ -4,7 +4,9 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 
-const { createPublicClient } = await import(resolve(process.argv[2], ".compare/trading/clients.js"))
+const deposit = "0x94bf330955a0b957662feaf878de77bf25f76cd9"
+const { relayerApiKey } = await import(resolve(process.argv[2], ".compare/session_keys/authorization.js"))
+const { createPublicClient, createSecureClient } = await import(resolve(process.argv[2], ".compare/trading/clients.js"))
 const { authenticateWith } = await import(resolve(process.argv[2], ".compare/trading/workflow.js"))
 const address = "0x" + "0".repeat(39) + "1"
 const creds = { key: "fixture", secret: "dGVzdC1zZWNyZXQ=", passphrase: "mock" }
@@ -17,16 +19,21 @@ globalThis.fetch = () => { throw new Error("external fetch forbidden") }
 
 async function run({ operation: op, retries, timeout, cancel, steps }) {
   const controller = new AbortController()
-  const signed = op.endsWith("Scoring")
+  const registry = op === "fetchSessionKeys"
+  const signed = registry || op.endsWith("Scoring")
   let calls = 0, notices = 0, signature
   const fetch = async (input, init) => {
     const req = new Request(input, init)
     if (signed && req.url === "https://clob.polymarket.com/auth/api-keys") return Response.json({ apiKeys: [creds.key] })
+    if (registry && req.url.startsWith("https://relayer-v2.polymarket.com/deployed?")) {
+      assert.equal(new URL(req.url).searchParams.get("address").toLowerCase(), deposit)
+      return Response.json({ deployed: true })
+    }
     const step = steps[calls++]
     assert.ok(step)
     const batch = op === "fetchMidpoints" || op === "fetchOrdersScoring"
     const tag = op === "fetchTag"
-    const url = signed
+    const url = registry ? "https://clob.polymarket.com/v1/user/session-signers" : signed
       ? "https://clob.polymarket.com" + (batch ? "/orders-scoring" : "/order-scoring?order_id=7")
       : tag ? "https://gamma-api.polymarket.com/tags/7"
       : "https://clob.polymarket.com" + (batch ? "/midpoints" : "/midpoint?token_id=7")
@@ -48,12 +55,15 @@ async function run({ operation: op, retries, timeout, cancel, steps }) {
     if (retry !== undefined) headers["retry-after"] = String(retry)
     if (remaining !== undefined) headers["poly-ratelimit-remaining"] = String(remaining)
     if (cancel === "backoff") setImmediate(() => controller.abort())
-    const ok = signed ? (batch ? { 7: true } : { scoring: true }) : tag ? { id: "7" } : batch ? { 7: "0.5" } : { mid: "0.5" }
+    const ok = registry ? { wallet: deposit, signers: [] } : signed ? (batch ? { 7: true } : { scoring: true }) : tag ? { id: "7" } : batch ? { 7: "0.5" } : { mid: "0.5" }
     const raw = type ? body : JSON.stringify(body ?? (status === 200 ? ok : { error: "Busy now" }))
     return new Response(raw, { headers, status })
   }
   const c = createPublicClient({ fetch, onRateLimitUpdate() { notices++ } })
-  const client = signed
+  const client = registry ? await createSecureClient({
+    fetch, signer, wallet: deposit, credentials: creds, apiKey: relayerApiKey({ address, key: "relay-key" }),
+    onRateLimitUpdate() { notices++ },
+  }) : signed
     ? await c.beginAuthentication({ wallet: address, credentials: creds }, signer).then(authenticateWith(signer))
     : c
   let outcome
@@ -62,7 +72,9 @@ async function run({ operation: op, retries, timeout, cancel, steps }) {
     const params = signed
       ? (op === "fetchOrderScoring" ? { orderId: "7" } : { orderIds: ["7"] })
       : op === "fetchTag" ? { id: "7" } : op === "fetchMidpoint" ? { assetId: "7" } : [{ assetId: "7" }]
-    await client[op](params, { retries, timeout, signal: controller.signal })
+    const options = { retries, timeout, signal: controller.signal }
+    if (registry) await client.fetchSessionKeys(options)
+    else await client[op](params, options)
     outcome = "ok"
   } catch (e) {
     switch (e.name) {

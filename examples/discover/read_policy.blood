@@ -20,6 +20,7 @@ priv fn steps(row: std.json.DocNode, op: str) -> Vec<Step> fails { polymarket.Er
             if kind == "application/json" { discover.replay.raw(r, "body")? } else { discover.replay.read(r, "body")? }
         } else if status != 200 { r#"{"error":"Busy now"}"# } else {
             match op {
+                "fetchSessionKeys" => r#"{"wallet":"0x94bf330955a0b957662feaf878de77bf25f76cd9","signers":[]}"#,
                 "fetchOrderScoring" => r#"{"scoring":true}"#,
                 "fetchOrdersScoring" => r#"{"7":true}"#,
                 "fetchTag" => r#"{"id":"7"}"#,
@@ -78,6 +79,7 @@ priv layer Signed: polymarket.AccountReadTransport needs { Answers } {
     fn attempt(read: polymarket.AccountRead, timestamp_s: u64, auth: polymarket.Authorization, builder: Option<polymarket.BuilderProof>, timeout_ms: Option<u64>) -> polymarket.ReadReply fails { polymarket.Error } {
         if builder.is_some() || !auth.api_key.eq_str("fixture") || timestamp_s != 1700000000 { fail .Signing }
         let input = match read {
+            .Get("/v1/user/session-signers") => "1700000000GET/v1/user/session-signers",
             .Get("/order-scoring?order_id=7") => "1700000000GET/order-scoring",
             .Scores(body) => {
                 if !body.eq_str(r#"["7"]"#) { fail .Schema("batch payload changed") }
@@ -91,9 +93,10 @@ priv layer Signed: polymarket.AccountReadTransport needs { Answers } {
     }
 }
 
-priv fn request(op: str) -> str needs { polymarket.Http, polymarket.BatchHttp, polymarket.AccountHttp, polymarket.AccountSigner, polymarket.ScoringHttp, std.sys.Clock } fails { polymarket.Error } {
+priv fn request(op: str, wallet: polymarket.Wallet) -> str needs { polymarket.Http, polymarket.BatchHttp, polymarket.AccountHttp, polymarket.AccountSigner, polymarket.ScoringHttp, std.sys.Clock } fails { polymarket.Error } {
     let token = polymarket.AssetId.parse("7")?
     match op {
+        "fetchSessionKeys" => { let _ = polymarket.fetch_session_keys(wallet)? },
         "fetchOrderScoring" => { let _ = polymarket.order_scoring("7")? },
         "fetchOrdersScoring" => { let _ = polymarket.orders_scoring(["7"])? },
         "fetchTag" => { let _ = polymarket.fetch_tag(.Id(7))? },
@@ -134,6 +137,10 @@ priv fn run_case(row: std.json.DocNode, op: str) -> str fails { polymarket.Error
     let cancel = if row.get("cancel").is_some() { discover.replay.read(row, "cancel")? } else { "" }
     let script = steps(row, op)?
     let wallet = discover.clob_replay.wallet()?
+    if op == "fetchSessionKeys" {
+        wallet.kind = .Deposit
+        wallet.funder = polymarket.Address.parse("0x94bf330955a0b957662feaf878de77bf25f76cd9")?
+    }
     let creds = discover.clob_replay.credentials()
     provide {
         Script(script, policy, cancel == "backoff"), Public, Signed, std.sys.Clock.Test, std.tasks.Tasks.Deterministic,
@@ -142,7 +149,7 @@ priv fn run_case(row: std.json.DocNode, op: str) -> str fails { polymarket.Error
         std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
         let result = scope {
             if cancel == "before" { std.tasks.scope_token().cancel() }
-            request(op) catch { e => outcome(e)? }
+            request(op, wallet) catch { e => outcome(e)? }
         }
         return "$result ${Counts.calls()} ${Counts.notices()}"
     }
