@@ -1,0 +1,56 @@
+namespace polymarket
+
+priv fn probe_quote(id: str) -> MarketEvent fails { Error } {
+    let batch = parse_frame("{\"event_type\":\"best_bid_ask\",\"asset_id\":\"$id\",\"market\":\"$BUILDER_A\",\"best_bid\":\"0.50\"}")?
+    batch[0].clone()
+}
+
+test "market subscriptions preserve first-seen order, membership and exact diffs across sizes" (seed: u64) {
+    // Exercise small, wide and duplicate-heavy lists with the same model.
+    let n = [1u64, 2u64, 8u64, 16u64, 17u64, 32u64, 33u64, 64u64, 127u64, 320u64][seed % 10]
+    let ids: Vec<AssetId> = []
+    let keys: Vec<str> = []
+    for i in 0..n {
+        let id = "${(i * 37 + seed % 1009) % 1009}"
+        ids.push(AssetId.parse(id)?)
+        if i % 3 == 1 { ids.push(ids[0].clone()) }
+        keys.push(id)
+    }
+    let q = Subscription.new(ids, true)?
+    assert q.initial() == "{\"assets_ids\":${std.json.encode(keys)},\"custom_feature_enabled\":true,\"type\":\"market\"}"
+    let missed = probe_quote("2000")?
+    assert q.matches(probe_quote(keys[0])?)
+    assert q.matches(probe_quote(keys[n - 1])?)
+    assert !q.matches(missed)
+    let extra = Subscription.new([AssetId.parse(keys[n - 1])?, AssetId.parse("2000")?, AssetId.parse("2100")?], false)?
+    let merged = Subscription.combine([q.clone(), extra.clone(), q.clone()])?
+    assert merged.matches(missed)
+    assert !extra.matches(missed)
+    assert q.changes(merged) == [r#"{"assets_ids":["2000","2100"],"custom_feature_enabled":true,"operation":"subscribe"}"#]
+    assert merged.changes(q) == [r#"{"assets_ids":["2000","2100"],"operation":"unsubscribe"}"#]
+    assert q.changes(Subscription.combine([q.clone(), q.clone()])?).is_empty()
+    keys.push("2000")
+    keys.push("2100")
+    assert merged.initial() == "{\"assets_ids\":${std.json.encode(keys)},\"custom_feature_enabled\":true,\"type\":\"market\"}"
+}
+
+test "a shared market driver never widens custom event filters after a large replacement" {
+    let ids: Vec<AssetId> = []
+    for i in 0..256 { ids.push(AssetId.parse("$i")?) }
+    let regular = Subscription.new(ids, false)?
+    let custom = Subscription.new([AssetId.parse("300")?], true)?
+    let handle = Client.production()?.subscribe([.Market(regular.clone()), .Market(custom.clone())])?
+    defer handle.close()
+    provide { std.sys.Clock.Test } {
+        let driver = handle.driver(0)?
+        let wire = "{\"event_type\":\"best_bid_ask\",\"market\":\"$BUILDER_A\",\"asset_id\":\"255\",\"best_bid\":\"0.02\"}"
+        assert driver.receive(wire)?.events.is_empty()
+        let quote = probe_quote("300")?
+        assert driver.feed().recipients(.Market(quote)) == [1u64]
+        let enabled = Subscription.new(ids, true)?
+        assert driver.replace_markets([enabled])?.len() == 1
+        assert driver.receive(wire)?.events.len() == 1
+        assert driver.replace_markets([regular, custom])?.len() == 1
+        assert driver.receive(wire)?.events.is_empty()
+    }
+}
