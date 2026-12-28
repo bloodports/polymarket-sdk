@@ -1,0 +1,68 @@
+namespace discover.limit_cursors
+
+priv service Requests { fn total() -> u64 }
+priv layer Capped(op: str, size: u64, max_calls: u64, body: str): polymarket.Http, Requests {
+    let calls: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn total() -> u64 { calls.load(.SeqCst) }
+    fn get(api: polymarket.Api, path: str) -> polymarket.Response fails { polymarket.Error } {
+        let i = calls.fetch_add(1, .SeqCst)
+        let expected = match op {
+            "search" => "/public-search?q=sport&limit_per_type=$size&page=${i + 1}",
+            "listComments" => "/comments?parent_entity_type=Event&parent_entity_id=7&holders_only=true&limit=$size&offset=${size * i}",
+            "listCommentsByUserAddress" => "/comments/user_address/0x1111111111111111111111111111111111111111?limit=$size&offset=${size * i}",
+            _ => fail .Transport(op.clone()),
+        }
+        if i >= max_calls || api != .Gamma || path != expected { fail .Transport(path.clone()) }
+        polymarket.Response { status: 200, body: body.clone() }
+    }
+}
+
+priv fn comment_pages(op: str, size: u64) -> polymarket.CommentPages fails { polymarket.Error } {
+    let .Some(limit) = polymarket.PageSize.check(size) else { fail .Invalid("size") }
+    if op == "listComments" {
+        return polymarket.CommentQuery { limit, holders_only: true }.pages(.Event(7))?
+    }
+    let address = polymarket.Address.parse("0x1111111111111111111111111111111111111111")?
+    polymarket.user_comment_pages(address, polymarket.Offset { limit })?
+}
+
+test "limit cursor bytes agree with both upstream public clients at the last accessible page" {
+    provide { std.sys.Host } {
+        let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/limit_cursors.json")?)?
+        let rows = doc.root()
+        let it = rows.elems()
+        let count: u64 = 0
+        while it.next(rows) is .Some(row) {
+            let op = discover.replay.read(row, "operation")?
+            let size = discover.replay.number(row, "size")?
+            let last = discover.replay.number(row, "pages")?
+            let body = discover.replay.raw(row, "response")?
+            let ts = discover.replay.read(row, "ts")?
+            let py = discover.replay.read(row, "py")?
+            provide { Capped(op, size, last, body) } {
+                if op == "search" {
+                    let pages = polymarket.Search { limit: size }.pages("sport")?
+                    while pages.next()? is .Some(p) {
+                        assert p.has_more && p.limit_reached == (Requests.total() == last)
+                        assert pages.checkpoint()?.is_some() != p.limit_reached
+                    }
+                    assert pages.limit_cursor()? == .Some(ts.clone()) && pages.limit_cursor(.Python)? == .Some(py.clone())
+                    assert (try pages.resume(ts)) is .Err(.Pagination(_))
+                    assert (try pages.resume(py, .Python)) is .Err(.Pagination(_))
+                } else {
+                    let pages = comment_pages(op, size)?
+                    while pages.next()? is .Some(p) {
+                        assert p.has_more && p.limit_reached == (Requests.total() == last)
+                        assert pages.checkpoint()?.is_some() != p.limit_reached
+                    }
+                    assert pages.limit_cursor()? == .Some(ts.clone()) && pages.limit_cursor(.Python)? == .Some(py.clone())
+                    assert (try pages.resume(ts)) is .Err(.Pagination(_))
+                    assert (try pages.resume(py, .Python)) is .Err(.Pagination(_))
+                }
+                assert Requests.total() == last
+            }
+            count += 1
+        }
+        assert count == 3
+    }
+}
