@@ -15,6 +15,7 @@ from polymarket.clients.async_secure import AsyncSecureClient
 from polymarket.errors import RequestRejectedError, UserInputError
 from polymarket.models.clob.api_key import ApiKeyCreds
 from polymarket.streams import _specs
+from offline_http import mock_http
 from price_stream import event_text
 
 ADDRESS = "0x" + "0" * 39 + "1"
@@ -32,7 +33,7 @@ def spec(params):
     return getattr(_specs, kind + "Spec")(**args)
 
 
-async def send(client, request, **kwargs):
+async def send(request):
     assert str(request.url) == "https://clob.polymarket.com/auth/api-keys"
     return httpx.Response(200, json={"apiKeys": [CREDS.key]}, request=request)
 
@@ -266,7 +267,7 @@ async def run(row):
             live.discard(self)
 
     with ExitStack() as stack:
-        stack.enter_context(patch.object(httpx.AsyncClient, "send", send))
+        stack.enter_context(mock_http(send))
         stack.enter_context(patch("polymarket.clients.async_secure.Account.from_key", return_value=SimpleNamespace(address=ADDRESS)))
         for module in ("clob.market", "clob.user", "sports.manager", "perps.market", "realtime.socket"):
             stack.enter_context(patch("polymarket._internal.streams." + module + ".AsyncWebSocketConnection", Local))
@@ -334,10 +335,14 @@ async def main():
     source = json.loads(Path("fixtures/price_stream.json").read_text()) if replay else []
     suite = ("price_rejoins" if rejoins else "price_refusals" if refusals else "price_routing" if routing else
              "price_replays" if replay else "mixed_feeds")
-    for row in json.loads(Path(f"fixtures/{suite}.json").read_text()):
+    cases = json.loads(Path(f"fixtures/{suite}.json").read_text())
+    for number, row in enumerate(cases, 1):
         if replay:
             row["frames"] = source[row["source"] - 1]["frames"]
-        result = await asyncio.wait_for(run(row), timeout=5)
+        try:
+            result = await asyncio.wait_for(run(row), timeout=5)
+        except asyncio.TimeoutError as error:
+            raise AssertionError(f"{suite}:{number} failed to complete in 5s") from error
         print(row["operation"], result, flush=True)
 
 
