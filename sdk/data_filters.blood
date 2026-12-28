@@ -146,13 +146,21 @@ pub struct TradeQuery {
     pub side: Option<Side> = .None, pub filter: DataFilter = DataFilter {},
     pub basis: Option<FilterBasis> = .None, pub minimum: Option<Decimal> = .None,
 }
+pub struct TradePages { priv pager: DataPager }
+pub fn TradePages.next(mut pages: TradePages) -> Option<Page<Trade>> needs { Http } fails { Error } {
+    next_data_page(mut pages.pager, { row => try trade(row) })?
+}
 pub fn TradeQuery.fetch(q: TradeQuery) -> Page<Trade> needs { Http } fails { Error } {
+    let pages = q.pages()?
+    first_data_page(move pages.next()?)?
+}
+pub fn TradeQuery.pages(q: TradeQuery) -> TradePages fails { Error } {
     let p = q.filter.query(q.user, false)?
     p.flag("taker_only", q.taker_only)
     p.minimum(q.basis, q.minimum)
     if q.side is .Some(side) { p.add("side", side.wire()) }
     p.window(q.filter.window)?
-    data_page("/v2/trades${p.suffix()}", q.filter.page, { row => try trade(row) })?
+    TradePages { pager: data_pager("/v2/trades${p.suffix()}", q.filter.page)? }
 }
 
 pub struct ActivityQuery {
@@ -160,7 +168,15 @@ pub struct ActivityQuery {
     pub side: Option<Side> = .None, pub direction: Option<Direction> = .None,
     pub filter: DataFilter = DataFilter {},
 }
+pub struct ActivityPages { priv pager: DataPager }
+pub fn ActivityPages.next(mut pages: ActivityPages) -> Option<Page<Activity>> needs { Http } fails { Error } {
+    next_data_page(mut pages.pager, { row => try activity(row) })?
+}
 pub fn ActivityQuery.fetch(q: ActivityQuery) -> Page<Activity> needs { Http } fails { Error } {
+    let pages = q.pages()?
+    first_data_page(move pages.next()?)?
+}
+pub fn ActivityQuery.pages(q: ActivityQuery) -> ActivityPages fails { Error } {
     let p = q.filter.query(.Some(q.user.clone()), false)?
     let kinds: Vec<str> = []
     for kind in q.types { kinds.push(kind.wire()) }
@@ -169,7 +185,7 @@ pub fn ActivityQuery.fetch(q: ActivityQuery) -> Page<Activity> needs { Http } fa
     if q.direction is .Some(d) { p.add("sort_direction", d.wire()) }
     p.window(q.filter.window)?
     p.add("exclude_deposits_withdrawals", "false")
-    data_page("/v2/activity${p.suffix()}", q.filter.page, { row => try activity(row) })?
+    ActivityPages { pager: data_pager("/v2/activity${p.suffix()}", q.filter.page)? }
 }
 
 pub struct PositionQuery {
@@ -189,7 +205,15 @@ priv fn position_title(s: str) -> Option<str> fails { Error } {
     }
     .Some(s.clone())
 }
+pub struct PositionPages { priv pager: DataPager }
+pub fn PositionPages.next(mut pages: PositionPages) -> Option<Page<Position>> needs { Http } fails { Error } {
+    next_data_page(mut pages.pager, { row => try position(row) })?
+}
 pub fn PositionQuery.fetch(q: PositionQuery) -> Page<Position> needs { Http } fails { Error } {
+    let pages = q.pages()?
+    first_data_page(move pages.next()?)?
+}
+pub fn PositionQuery.pages(q: PositionQuery) -> PositionPages fails { Error } {
     let p = q.filter.query(q.user, true)?
     if q.status is .Some(s) {
         if s == .Closed && q.include_archived == .Some(true) { fail .Invalid("closed and include_archived") }
@@ -202,14 +226,22 @@ pub fn PositionQuery.fetch(q: PositionQuery) -> Page<Position> needs { Http } fa
     if q.sort is .Some(s) { p.add("sort_by", s.wire()) }
     if q.direction is .Some(d) { p.add("sort_direction", d.wire()) }
     p.window(q.filter.window)?
-    data_page("/v2/positions${p.suffix()}", q.filter.page, { row => try position(row) })?
+    PositionPages { pager: data_pager("/v2/positions${p.suffix()}", q.filter.page)? }
 }
 
 pub struct HolderQuery {
     pub conditions: Vec<ConditionId>, pub include_pnl: Option<bool> = .None,
     pub min_balance: Option<Decimal> = .None, pub page: Paging = Paging {},
 }
+pub struct HolderPages { priv pager: DataPager }
+pub fn HolderPages.next(mut pages: HolderPages) -> Option<Page<Holders>> needs { Http } fails { Error } {
+    next_data_page(mut pages.pager, { row => try holders(row) })?
+}
 pub fn HolderQuery.fetch(q: HolderQuery) -> Page<Holders> needs { Http } fails { Error } {
+    let pages = q.pages()?
+    first_data_page(move pages.next()?)?
+}
+pub fn HolderQuery.pages(q: HolderQuery) -> HolderPages fails { Error } {
     let ids = condition_list(q.conditions, true)?
     if ids.is_empty() { fail .Invalid("holders require conditions") }
     if q.include_pnl == .Some(true) && (ids.len() != 1 || q.page.limit > 100) {
@@ -219,5 +251,5 @@ pub fn HolderQuery.fetch(q: HolderQuery) -> Page<Holders> needs { Http } fails {
     p.csv("condition", ids)
     p.flag("include_pnl", q.include_pnl)
     p.amount("min_balance", q.min_balance)
-    data_page("/v2/holders${p.suffix()}", q.page, { row => try holders(row) })?
+    HolderPages { pager: data_pager("/v2/holders${p.suffix()}", q.page)? }
 }

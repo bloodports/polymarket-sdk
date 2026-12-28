@@ -168,10 +168,18 @@ priv fn Board.params(b: Board) -> Query fails { Error } {
     if b.window is .Some(w) { p.add("time_period", w.wire()) }
     p
 }
+pub struct TraderPages { priv pager: DataPager }
+pub fn TraderPages.next(mut pages: TraderPages) -> Option<Page<Trader>> needs { Http } fails { Error } {
+    next_data_page(mut pages.pager, { row => try trader(row) })?
+}
 pub fn Board.traders(b: Board, sort: Option<TraderSort> = .None, page: Paging = Paging {}) -> Page<Trader> needs { Http } fails { Error } {
+    let pages = b.trader_pages(sort, page)?
+    first_data_page(move pages.next()?)?
+}
+pub fn Board.trader_pages(b: Board, sort: Option<TraderSort> = .None, page: Paging = Paging {}) -> TraderPages fails { Error } {
     let p = b.params()?
     if sort is .Some(s) { p.add("sort_by", s.wire()) }
-    data_page("/v2/leaderboard${p.suffix()}", page, { row => try trader(row) })?
+    TraderPages { pager: data_pager("/v2/leaderboard${p.suffix()}", page)? }
 }
 pub fn Board.standing(b: Board, user: Address) -> Option<Standing> needs { Http } fails { Error } {
     let p = b.params()?
@@ -181,9 +189,17 @@ pub fn Board.standing(b: Board, user: Address) -> Option<Standing> needs { Http 
     if n.is_null() { return .None }
     .Some(board_standing(n)?)
 }
+pub struct WinnerPages { priv pager: DataPager }
+pub fn WinnerPages.next(mut pages: WinnerPages) -> Option<Page<Winner>> needs { Http } fails { Error } {
+    next_data_page(mut pages.pager, { row => try winner(row) })?
+}
 pub fn Board.winners(b: Board, page: Paging = Paging {}) -> Page<Winner> needs { Http } fails { Error } {
+    let pages = b.winner_pages(page)?
+    first_data_page(move pages.next()?)?
+}
+pub fn Board.winner_pages(b: Board, page: Paging = Paging {}) -> WinnerPages fails { Error } {
     let p = b.params()?
-    data_page("/v2/biggest-winners${p.suffix()}", page, { row => try winner(row) })?
+    WinnerPages { pager: data_pager("/v2/biggest-winners${p.suffix()}", page)? }
 }
 pub fn traders(q: Paging = Paging {}) -> Page<Trader> needs { Http } fails { Error } {
     Board {}.traders(.None, q)?
@@ -194,14 +210,23 @@ pub fn standing(user: Address) -> Option<Standing> needs { Http } fails { Error 
 pub fn winners(q: Paging = Paging {}) -> Page<Winner> needs { Http } fails { Error } {
     Board {}.winners(q)?
 }
+priv fn ranked_builder(n: std.json.DocNode) -> Builder fails { Error } {
+    let entry = builder(n)?
+    if entry.rank == 0 { fail .Schema("builder rank") }
+    entry
+}
+pub struct BuilderPages { priv pager: DataPager }
+pub fn BuilderPages.next(mut pages: BuilderPages) -> Option<Page<Builder>> needs { Http } fails { Error } {
+    next_data_page(mut pages.pager, { row => try ranked_builder(row) })?
+}
 pub fn builder_standings(window: Option<BoardWindow>, page: Paging = Paging {}) -> Page<Builder> needs { Http } fails { Error } {
+    let pages = builder_pages(window, page)?
+    first_data_page(move pages.next()?)?
+}
+pub fn builder_pages(window: Option<BoardWindow>, page: Paging = Paging {}) -> BuilderPages fails { Error } {
     let p = Query {}
     if window is .Some(w) { p.add("time_period", w.wire()) }
-    let rows = data_page("/v2/builders/leaderboard${p.suffix()}", page, { row => try builder(row) })?
-    for entry in rows.items {
-        if entry.rank == 0 { fail .Schema("builder rank") }
-    }
-    rows
+    BuilderPages { pager: data_pager("/v2/builders/leaderboard${p.suffix()}", page)? }
 }
 pub fn builders(q: Paging = Paging {}) -> Page<Builder> needs { Http } fails { Error } {
     builder_standings(.None, q)?

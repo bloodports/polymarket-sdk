@@ -171,9 +171,17 @@ priv fn combo_query(user: ComboUser) -> Query fails { Error } {
     }
     p
 }
+pub struct ComboActivityPages { priv pager: DataPager }
+pub fn ComboActivityPages.next(mut pages: ComboActivityPages) -> Option<Page<ComboActivity>> needs { Http } fails { Error } {
+    next_data_page(mut pages.pager, { row => try combo_activity_node(row) })?
+}
 pub fn combo_activity(user: ComboUser) -> Page<ComboActivity> needs { Http } fails { Error } {
+    let pages = user.activity_pages()?
+    first_data_page(move pages.next()?)?
+}
+pub fn ComboUser.activity_pages(user: ComboUser) -> ComboActivityPages fails { Error } {
     let p = combo_query(user)?
-    data_page("/v2/activity/combos${p.suffix()}", user.page, { row => try combo_activity_node(row) })?
+    ComboActivityPages { pager: data_pager("/v2/activity/combos${p.suffix()}", user.page)? }
 }
 
 @derive(Copy, Eq)
@@ -190,7 +198,15 @@ pub struct ComboFilter {
     pub statuses: Vec<ComboStatus> = [], pub sort: Option<ComboSort> = .None, pub direction: Option<Direction> = .None,
     pub updated_after_s: Option<u64> = .None, pub updated_before_s: Option<u64> = .None,
 }
+pub struct ComboPositionPages { priv pager: DataPager }
+pub fn ComboPositionPages.next(mut pages: ComboPositionPages) -> Option<Page<ComboPosition>> needs { Http } fails { Error } {
+    next_data_page(mut pages.pager, { row => try combo_position(row) })?
+}
 pub fn combo_positions(user: ComboUser, filter: ComboFilter = ComboFilter {}) -> Page<ComboPosition> needs { Http } fails { Error } {
+    let pages = user.position_pages(filter)?
+    first_data_page(move pages.next()?)?
+}
+pub fn ComboUser.position_pages(user: ComboUser, filter: ComboFilter = ComboFilter {}) -> ComboPositionPages fails { Error } {
     let p = combo_query(user)?
     validate_range(filter.updated_after_s, filter.updated_before_s)?
     if filter.statuses.len() > 1 && filter.statuses.contains(.Redeemable) { fail .Invalid("redeemable is exclusive") }
@@ -206,5 +222,5 @@ pub fn combo_positions(user: ComboUser, filter: ComboFilter = ComboFilter {}) ->
     if filter.direction is .Some(d) { p.add("sort_direction", d.wire()) }
     p.number("updated_after", filter.updated_after_s)
     p.number("updated_before", filter.updated_before_s)
-    data_page("/v2/positions/combos${p.suffix()}", user.page, { row => try combo_position(row) })?
+    ComboPositionPages { pager: data_pager("/v2/positions/combos${p.suffix()}", user.page)? }
 }

@@ -1,0 +1,55 @@
+namespace polymarket
+
+priv layer DataReply(target: str, next: str): Http {
+    fn get(api: Api, path: str) -> Response fails { Error } {
+        if api != .Data || path != target { fail .Transport(path.clone()) }
+        if next == "timeout" { fail .Timeout("page") }
+        if next == "bad" { return Response { status: 200, body: "{}" } }
+        let cursor = if next.is_empty() { "null" } else { std.json.encode(next) }
+        let more = !next.is_empty()
+        let body = "{\"data\":[],\"pagination\":{\"has_more\":$more,\"next_cursor\":$cursor}}"
+        Response { status: 200, body }
+    }
+}
+
+test "data walks preserve filters and can retry timeouts and malformed pages" {
+    let source = TradeQuery {
+        side: .Some(.Sell),
+        filter: DataFilter {
+            event_ids: [3, 5],
+            window: .Full,
+            page: Paging { limit: 25, cursor: .Some("a+") },
+        },
+    }
+    let pages = source.pages()?
+    source.side = .Some(.Buy)
+    let target = "/v2/trades?event_id=3%2C5&side=SELL&start=1&limit=25&cursor="
+    provide { DataReply("${target}a%2B", "b/=") } {
+        assert pages.next()?.is_some()
+    }
+    provide { DataReply("${target}b%2F%3D", "timeout") } {
+        assert (try pages.next()) is .Err(.Timeout(_))
+    }
+    provide { DataReply("${target}b%2F%3D", "bad") } {
+        assert (try pages.next()) is .Err(.Schema(_))
+    }
+    provide { DataReply("${target}b%2F%3D", "a+") } {
+        assert (try pages.next()) is .Err(.Pagination(_))
+    }
+    provide { DataReply("${target}b%2F%3D", "") } {
+        assert pages.next()?.is_some()
+    }
+    provide { DataReply("never", "bad") } {
+        assert pages.next()?.is_none()
+    }
+}
+
+test "data walks reject empty and stuck cursors" {
+    let q = TradeQuery {}
+    q.filter.page.cursor = .Some("")
+    assert (try q.pages()) is .Err(.Invalid(_))
+    q.filter.page.cursor = .Some("old")
+    provide { DataReply("/v2/trades?limit=100&cursor=old", "old") } {
+        assert (try q.fetch()) is .Err(.Pagination(_))
+    }
+}

@@ -22,18 +22,38 @@ pub fn SignedAmount.text(v: SignedAmount) -> str {
 }
 
 pub struct Paging { pub limit: u64 = 100, pub cursor: Option<str> = .None }
-priv fn data_page<T>(path: str, q: Paging, parse: std.json.DocNode -> Result<T, Error>) -> Page<T> needs { Http } fails { Error } {
+
+// Only a successfully decoded page can advance a walk. Keep the validated
+// query and its limit together, including any user-selected starting cursor.
+priv struct DataPager {
+    path: str,
+    cursor: Option<str>,
+    walk: Walk,
+}
+priv fn data_pager(path: str, q: Paging) -> DataPager fails { Error } {
     if q.limit == 0 || q.limit > 1000 { fail .Invalid("page size") }
     let url = path.clone()
     url.push(if path.contains("?") { "&" } else { "?" })
     url.push("limit=${q.limit}")
-    if q.cursor is .Some(c) {
-        if c.is_empty() { fail .Invalid("cursor") }
-        url.push("&cursor=${component(c)}")
-    }
+    check_cursor(q.cursor)?
+    let walk = Walk.new()
+    if q.cursor.is_some() { let _ = walk.advance(q.cursor)? }
+    DataPager { path: url, cursor: q.cursor.clone(), walk }
+}
+priv fn next_data_page<T>(mut pager: DataPager, parse: std.json.DocNode -> Result<T, Error>) -> Option<Page<T>> needs { Http } fails { Error } {
+    if pager.walk.done { return .None }
+    let url = pager.path.clone()
+    if pager.cursor is .Some(c) { url.push("&cursor=${component(c)}") }
     let doc = document(fetch(.Data, url)?)?
     let n = doc.root()
-    Page { items: collect(field(n, "data")?, parse)?, next: data_cursor(n)? }
+    let page = Page<T> { items: collect(field(n, "data")?, parse)?, next: data_cursor(n)? }
+    let _ = pager.walk.advance(page.next)?
+    pager.cursor = page.next.clone()
+    .Some(page)
+}
+priv fn first_data_page<T>(move item: Option<Page<T>>) -> Page<T> fails { Error } {
+    let .Some(page) = item else { fail .Pagination("exhausted") }
+    page
 }
 
 pub enum Anchor { User(Address), Market(ConditionId) }
