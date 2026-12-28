@@ -252,6 +252,77 @@ def replay_calls(commands, refs):
         }
 
 
+def fixture_catalog():
+    """One record per compared output line, including shared protocol vectors."""
+    ledger = runpy.run_path(str(ROOT / "scripts/evidence"))
+    commands = replay_catalog()
+    refs, _ = cases()
+    owners = defaultdict(set)
+    for operation, rows in refs.items():
+        for key in rows:
+            owners[key].add(operation)
+    decisions = ledger["checked_decisions"]()
+    remaining = set(decisions)
+    entries = {"": "compare", "order": "orders", "perps": "perps_vectors"}
+    for suite in (*ledger["SUITES"], *ledger["AUXILIARY"]):
+        label = suite or "discovery"
+        cmd = entries.get(suite, suite)
+        source_file = f"examples/discover/{cmd}.blood"
+        if not (ROOT / source_file).is_file():
+            raise SystemExit(f"no Blood source for {label}")
+        output = "build/blood" + ("-" + suite if suite else "") + ".txt"
+        standalone = ["blood", "--frozen", "run", f"discover.{cmd}.main"]
+        if suite == "streams":
+            # This checks the decoder itself. It has no client-method owner
+            # and runs independently from the linked action replay binary.
+            if " ".join(standalone) + " > " + output not in source("scripts/compare-streams"):
+                raise SystemExit("unrecognized protocol stream replay")
+            argv, cursors = None, None
+        else:
+            if cmd not in commands or commands[cmd][1] != output:
+                raise SystemExit(f"unrecognized replay for {label}")
+            argv, cursors = ["build/replays", cmd], commands[cmd][0]
+        golden = None
+        if suite in ledger["PROJECTIONS"]:
+            golden = "fixtures/" + ledger["PROJECTIONS"][suite] + ".txt"
+            size = len(ledger["projection_bytes"](suite).decode().splitlines())
+        else:
+            size = len(ledger["read_cases"](suite))
+        languages = ledger["LANGUAGES_BY_SUITE"].get(suite, ledger["LANGUAGES"])[:-1]
+        for row in range(1, size + 1):
+            key = f"{label}:{row}"
+            operations = sorted(owners.pop(key, ()))
+            if bool(operations) == bool(golden):
+                raise SystemExit(f"expected a named operation or a protocol projection for {key}")
+            decisions_for_row = {}
+            for lang in languages:
+                decision = f"{key}:{lang}"
+                if decision in decisions:
+                    decisions_for_row[decision] = decisions[decision]
+                    remaining.remove(decision)
+            yield {
+                "id": key, "suite": label, "row": row, "operations": operations,
+                "references": list(languages), "decisions": decisions_for_row,
+                "source": source_file, "expected": golden, "output": output,
+                "standalone_argv": standalone, "argv": argv, "reference_cursors": cursors,
+            }
+    if owners or remaining:
+        raise SystemExit(f"unresolved fixture links {sorted(owners)} or differences {sorted(remaining)}")
+
+
+def select_fixtures(rows, term):
+    if term is None:
+        return rows
+    return [r for r in rows if term == r["suite"] or term == r["id"] or term in r["decisions"]]
+
+
+def describe_fixture(row):
+    print(row["id"], ", ".join(row["operations"]) or row["source"])
+    print("  " + " ".join(row["standalone_argv"]))
+    for key, item in row["decisions"].items():
+        print(f'  {key} [{item["category"]}] {item["decision"]}')
+
+
 def public_http_only(declarations):
     # --needs Http also matches signed workflows which fetch public metadata.
     # Require a public transport and exclude every other direct effect except
@@ -735,6 +806,7 @@ def main():
     parser.add_argument("--python-export", action="store_true", help="find Python root types, helpers, exceptions and migration notes")
     parser.add_argument("--context", action="store_true", help="resolve one or more exact operations as JSON, in input order")
     parser.add_argument("--one", action="store_true", help="require exactly one exact match or exit without output")
+    parser.add_argument("--fixture", action="store_true", help="find a comparison by suite, SUITE:ROW or SUITE:ROW:REFERENCE decision")
     parser.add_argument("--values", action="store_true", help="find wire values, known codes and matching Blood variants")
     parser.add_argument("--symbol", action="store_true", help="search the entire public Blood surface")
     parser.add_argument("--package", choices=("polymarket", "polymarket_native", "polymarket_frames"),
@@ -772,6 +844,21 @@ def main():
         parser.error("--package, --kind and --source require --symbol")
     if args.values and (args.symbol or args.paginators or args.group or args.needs):
         parser.error("--values accepts --exact, --json and a name, code or wire value")
+    if args.fixture:
+        if (args.check or args.symbol or args.ts_type or args.python_export or args.values or args.context
+                or args.group or args.needs or args.public_http or args.paginators):
+            parser.error("--fixture takes a suite or row and optional --one, --exact or --json")
+        matches = select_fixtures(list(fixture_catalog()), args.name)
+        if args.one:
+            require_single(matches)
+        if args.json:
+            print(json.dumps(matches, indent=2))
+        elif not matches:
+            parser.error("no matching fixture")
+        else:
+            for row in matches:
+                describe_fixture(row)
+        return
     if args.python_export and not args.check:
         matches = select_python_exports(list(python_exports()), args.name, args.exact)
         if args.one:
@@ -810,6 +897,8 @@ def main():
                 describe_type(row)
         return
     if args.check:
+        fixtures = list(fixture_catalog())
+        print(f'{len(fixtures)} fixture rows | {sum(bool(r["expected"]) for r in fixtures)} shared protocol projections')
         types = list(typescript_types(rows))
         print(f'{sum(len(t["exports"]) for t in types)} TypeScript exports with {len(types)} migration records')
         exports = list(python_exports())

@@ -13,6 +13,7 @@ scripts/lookup --public-http --context list_markets get_order_book fetchOrderBoo
 scripts/lookup --symbol polymarket.AssetId.parse --one --json
 scripts/lookup trading/cancelOrder
 scripts/lookup market_failures:66:ts --exact --json
+scripts/lookup --fixture streams:11:ts --one --json
 scripts/lookup --group data --needs Http
 scripts/lookup list_events --paginators --exact --json
 scripts/lookup --symbol LiveBook.apply --exact --json
@@ -43,6 +44,7 @@ scripts/differences market_failures:66 --json
 - For a Python model, run the returned `fields_argv` if present. Inspect every target, including variants and service requirements. Fields on nested types and runtime behavior require separate checks.
 - Use `scripts/fields GROUP/METHOD` for operations with a nonzero `field_count`. Look up `SUITE:ROW` in `scripts/differences` to see why a reference behaves differently. Fixture links represent test coverage. Only `scripts/evidence --require-current` checks for a completed run against this checkout.
 - To trace a failing fixture, look up `SUITE:ROW` or `SUITE:ROW:REFERENCE`. A row can cover several actions. The `replays` array groups **one-based** row numbers by suite. Each entry supplies a `fixture`, a `standalone_argv` for one run and a shorter `argv` for the [prebuilt runner](CONTRIBUTING.md#replay-a-fixture). Run the whole suite before selecting the output row. `reference_cursors` is an optional additional argument produced during an upstream check.
+- Use `scripts/lookup --fixture SUITE:ROW --one --json` to start from a comparison row. It works for the low-level protocol checks with no client-method owner. The `operations` array can be empty. Use `standalone_argv` to rerun the suite, then read the indicated one-based output line. A `:ts` or `:py` suffix selects a reviewed difference for that reference. See [the row index](docs/parity.md#trace-a-comparison-row).
 - To rerun a single contract, pass its fully qualified name as one argument to `blood --frozen test --exact -k`. Check the picked and failed counts. When using JSON output in a subprocess, pass an argument vector without a shell.
 
 ## Find the operation

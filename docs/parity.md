@@ -165,6 +165,21 @@ The lookup is offline. To check for drift, run `scripts/ci --upstreams ../ts-sdk
 
 For arithmetic beyond the client ledger, see [protected BUY sizing](account.md#size-a-buy-before-signing). The three-way grid covers every legal price. A separate set of fee boundary cases records where exact decimal thresholds differ from the two reference implementations.
 
+### Trace a comparison row
+
+```bash
+scripts/lookup --fixture streams:11:ts --one --json
+scripts/lookup --fixture gamma_queries:3 --one --json
+scripts/lookup --fixture --json
+```
+
+The fixture index covers each output line in all 78 comparison suites. It works offline without compiling the SDK. A `SUITE:ROW` query uses **one-based output lines**. A suffix of `:ts` or `:py` matches only a reviewed difference. Omit the row to select a whole suite. Use `--one` to require a unique result and reject empty or ambiguous input before printing any JSON.
+
+- `operations` lists the client or package entries this row exercises. Fifty rows check shared protocol behavior. These have an empty operation list, a Blood source file and a checked-in `expected` file. For example, line 11 of `streams` checks a nonnumeric best bid. The independent stream decoder rejects it.
+- `references` lists the SDKs in the comparison. `decisions` contains the rationale for any differences. Passing the comparison does not imply that all references agreed.
+- Pass `standalone_argv` to a subprocess in a trusted checkout. It runs the whole suite. For an optional prebuilt invocation, use `argv` if present. Append `reference_cursors` only to repeat a run using the corresponding locally generated reference cursors. See [replaying fixtures](../CONTRIBUTING.md#replay-a-fixture).
+- The index describes the fixture set. Check `scripts/evidence --require-current` for a run against the current source.
+
 ### Verify the results
 
 Run `scripts/ci --upstreams ../ts-sdk ../py-sdk` after the setup in [CONTRIBUTING.md](../CONTRIBUTING.md). The optional gate checks pinned revisions, executes both official clients or their bindings on the same fixtures, compares the Blood output and writes `build/comparisons.json`. The report links operation names to fixture rows and fingerprints the inputs and results. `scripts/evidence --require-current` rejects stale results. Use `scripts/parity --require-complete` to check that every operation has passed its scoped offline review. The inventory excludes external providers. Any differences listed below still apply.

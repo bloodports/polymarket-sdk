@@ -2,6 +2,8 @@
 """Check all agent lookups against the pinned compiler and exercise ambiguous names."""
 from pathlib import Path
 import runpy
+import subprocess
+import sys
 import unittest
 
 LOOKUP = runpy.run_path(str(Path(__file__).with_name("lookup")))
@@ -419,6 +421,52 @@ class LookupTests(unittest.TestCase):
         for constants in ({"A": 1}, {"B": 2}):
             with self.assertRaises(SystemExit):
                 list(LOOKUP["native_variants"](row, constants, {"New": None}))
+
+    def test_fixture_lookup_covers_all_operations_and_protocol_projections(self):
+        rows = list(LOOKUP["fixture_catalog"]())
+        by_id = {r["id"]: r for r in rows}
+        self.assertEqual(len(rows), len(by_id))
+        self.assertEqual(len({r["suite"] for r in rows}), 78)
+        self.assertEqual(sum(bool(r["expected"]) for r in rows), 50)
+        self.assertEqual({(r["id"], owner) for r in rows for owner in r["operations"]},
+                         {(key, op["id"]) for op in self.rows for key in op["cases"]})
+        ledger = runpy.run_path(str(Path(__file__).with_name("evidence")))
+        decisions = {key: value for row in rows for key, value in row["decisions"].items()}
+        self.assertEqual(decisions, ledger["checked_decisions"]())
+        for entry in rows:
+            self.assertEqual(entry["id"], f'{entry["suite"]}:{entry["row"]}')
+            self.assertEqual(entry["standalone_argv"][:3], ["blood", "--frozen", "run"])
+            self.assertEqual(entry["source"], entry["standalone_argv"][-1].replace(
+                "discover.", "examples/discover/").replace(".main", ".blood"))
+            self.assertTrue(all(v["reference"] in entry["references"] for v in entry["decisions"].values()))
+        self.assertEqual(by_id["abi:17"]["argv"], ["build/replays", "abi"])
+        self.assertEqual(by_id["order:2"]["argv"], ["build/replays", "orders"])
+        self.assertEqual(by_id["discovery:9"]["expected"], "fixtures/expected.txt")
+        self.assertEqual(by_id["perps:7"]["standalone_argv"][-1], "discover.perps_vectors.main")
+        self.assertEqual(by_id["gamma_queries:1"]["reference_cursors"], "build/gamma_queries-cursors.json")
+        self.assertEqual(by_id["root_helpers:1"]["references"], ["ts"])
+
+    def test_fixture_selector_is_one_based_and_reference_suffix_requires_a_difference(self):
+        rows = list(LOOKUP["fixture_catalog"]())
+        select = LOOKUP["select_fixtures"]
+        self.assertEqual(len(select(rows, "streams")), 15)
+        for term in ("streams:0", "streams:1:", "streams:01", "streams:16", "streams:11:py", "streams:11;bad"):
+            self.assertEqual(select(rows, term), [])
+        row, = select(rows, "streams:11:ts")
+        self.assertEqual(select(rows, "streams:11"), [row])
+        self.assertEqual(row["operations"], [])
+        self.assertIsNone(row["argv"])
+        self.assertEqual(row["standalone_argv"][-1], "discover.streams.main")
+        self.assertEqual(row["decisions"]["streams:11:ts"]["category"], "precision")
+
+    def test_fixture_one_and_incompatible_options_do_not_print_partial_json(self):
+        for args in (["--one", "streams"], ["--one", "streams:0"], ["--context", "streams:11"],
+                     ["--public-http"], ["--check"]):
+            result = subprocess.run([sys.executable, "-B", str(Path(__file__).with_name("lookup")),
+                                     "--fixture", "--json", *args], capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(result.stdout, b"")
+            self.assertNotIn(b"Traceback", result.stderr)
 
     def test_reverse_fixture_lookup_is_exact(self):
         for needle in ("market_failures:66", "market_failures:66:ts"):
