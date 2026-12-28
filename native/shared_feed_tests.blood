@@ -1,0 +1,73 @@
+namespace polymarket_native
+
+priv layer SharedLoopback(url: str): polymarket.SharedConnection needs {
+    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots,
+    http.HostLookup, std.tasks.Tasks,
+} {
+    fn listen(mut stream: polymarket.SharedFeed) fails { polymarket.Error } {
+        drive_shared(mut stream, url, allow_private_ips: true, allow_insecure: true)?
+    }
+}
+
+priv fn shared_updates(pool: polymarket.StreamPool, first: polymarket.StreamWatch, q: polymarket.Subscription) -> bool needs { std.tasks.Tasks, std.sys.Clock } fails { polymarket.Error } {
+    first.wait_ready(3000)?
+    let second = pool.subscribe([.Market(q.clone())])?
+    defer second.close()
+    second.wait_ready(3000)?
+    if pool.connections() != 1 || pool.active_subscriptions() != 2 { return false }
+    first.cancel()
+    if pool.active_subscriptions() != 1 || pool.connections() != 1 { return false }
+    for _ in 0..2 {
+        if !(second.poll(3000)? is .Some(.Dropped { channel: .Market, count: 1 })) { return false }
+    }
+    let .Some(.Event { topic: 0, event: .Market(event) }) = second.poll(3000)? else { return false }
+    event.update is .Best { asset_id, .. } && asset_id.text() == "2" && first.closed()
+}
+
+@timeout(ms: 15000)
+test "shared socket receives masked deltas and closes on last watch after a partial feed failure" {
+    provide { std.sys.Host, http.LiteralLookup, std.tasks.PoolTasks } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let a = polymarket.Subscription.new([polymarket.AssetId.parse("1")?], true)?
+        let b = polymarket.Subscription.new([polymarket.AssetId.parse("2")?], true)?
+        let expected: Vec<str> = [a.initial(), b.update(true), a.update(false)]
+        let message = r#"{"event_type":"best_bid_ask","market":"m","asset_id":"2","best_bid":"0.51"}"#
+        let pool = polymarket.Client.production()?.stream_pool()?
+        defer pool.close()
+        let first = pool.subscribe([.Market(a)])?
+        defer first.close()
+        provide { SharedLoopback("ws://127.0.0.1:$port/ws/market") } {
+            scope {
+                let server = fork { serve_frames(listener, expected, message) ?? false }
+                let runner = fork { try pool.run(0, true) }
+                let updates = try shared_updates(pool, first, b)
+                if !(updates is .Ok(true)) { pool.cancel() }
+                let joined = std.tasks.Task.join_ok(move runner)
+                let peer = std.tasks.Task.join_ok(move server)
+                assert joined.is_ok() && peer && updates is .Ok(true)
+            }
+        }
+        assert pool.connections() == 0 && pool.active_subscriptions() == 0
+    }
+}
+
+@timeout(ms: 6000)
+test "shared socket refuses a cleartext endpoint and handles handshake failure without DNS" {
+    provide { std.sys.Host, http.LiteralLookup, std.tasks.PoolTasks, SharedFeeds } {
+        for secure in [false, true] {
+            let env = polymarket.Environment.production()?
+            if !secure { env.market_socket = "ws://localhost" }
+            let pool = polymarket.Client.new(env).stream_pool()?
+            defer pool.close()
+            let q = polymarket.Subscription.new([polymarket.AssetId.parse("1")?], true)?
+            let watch = pool.subscribe([.Market(q)])?
+            defer watch.close()
+            pool.run(0, true)?
+            assert watch.closed()
+            if secure { assert (try watch.next()) is .Err(.Transport(_)) }
+            else { assert (try watch.next()) is .Err(.Invalid(_)) }
+        }
+    }
+}
