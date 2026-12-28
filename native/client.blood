@@ -1,23 +1,39 @@
 namespace polymarket_native
 
-/// Native adapter. The caller owns transport policy and the lifetime of http.Client.
+priv fn public_response(r: http.ClientResponse, retry_after_s: Option<u64>) -> polymarket.Response fails { polymarket.Error } {
+    let server = r.headers.get("server") ?? ""
+    let body = r.body.to_str() catch { _ => fail .Schema("response encoding") }
+    polymarket.Response {
+        status: r.status.to_u64(), body, retry_after_s, content_type: r.headers.get("content-type"),
+        via_cloudflare: std.text.lower(server).contains("cloudflare"),
+    }
+}
+
+// A caller without a Clock can still consume delta-seconds. DataTransport
+// also supports date-based delays, rate notifications and read policies.
+priv fn public_request(move request: http.ClientRequest) -> polymarket.Response needs { http.Client } fails { polymarket.Error } {
+    let result = one_request(request.with_max_response_bytes(16777216))?
+    let retry_after_s: Option<u64> = .None
+    if result.headers.get("retry-after") is .Some(value) { retry_after_s = try std.num.parse_u64(value) }
+    if result.status == 429 { fail .RateLimited { retry_after_s, rate: quota(result.headers, .None) } }
+    public_response(result, retry_after_s)?
+}
+
+/// One public read. The caller owns the policy and lifetime of http.Client.
 pub layer Public: polymarket.Http needs { http.Client } {
     fn get(api: polymarket.Api, path: str) -> polymarket.Response fails { polymarket.Error } {
-        let r = http.Client.get("${polymarket.origin(api)}$path", max_response_bytes: .Some(16777216)) catch {
-            e => fail .Transport("$e")
+        if !path.starts_with("/") || path.starts_with("//") || path.contains("\\") || path.contains("#") {
+            fail .Invalid("read target")
         }
-        let body = r.body.to_str() catch { std.Malformed {} => fail .Schema("response encoding") }
-        polymarket.Response { status: r.status.to_u64(), body }
+        let request = http.ClientRequest.get("${polymarket.origin(api)}$path")
+        public_request(move request)?
     }
 }
 
 pub layer Batches: polymarket.BatchHttp needs { http.Client } {
     fn read(route: polymarket.Batch, body: str) -> polymarket.Response fails { polymarket.Error } {
         let url = "${polymarket.origin(route.api())}${route.path()}"
-        let r = http.Client.post(url, .Json(body.clone()), max_response_bytes: .Some(16777216)) catch {
-            e => fail .Transport("$e")
-        }
-        let data = r.body.to_str() catch { std.Malformed {} => fail .Schema("response encoding") }
-        polymarket.Response { status: r.status.to_u64(), body: data }
+        let request = http.ClientRequest.post(url)
+        public_request(request.with_json_body(body))?
     }
 }

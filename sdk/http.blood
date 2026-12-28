@@ -18,7 +18,7 @@ pub enum Error {
     Invalid(str),
     Transport(str),
     RateLimited { retry_after_s: Option<u64>, rate: Option<RateLimit> },
-    Api { status: u64, body: str, retry_after_s: Option<u64> },
+    Api { status: u64, body: str, problem: ApiProblem },
     Schema(str),
     Pagination(str),
     InsufficientLiquidity,
@@ -40,7 +40,10 @@ pub enum Error {
     Cancelled,
 }
 
-pub struct Response { pub status: u64, pub body: str, pub retry_after_s: Option<u64> = .None }
+pub struct Response {
+    pub status: u64, pub body: str, pub retry_after_s: Option<u64> = .None,
+    pub content_type: Option<str> = .None, pub via_cloudflare: bool = false,
+}
 
 pub shareable service Http {
     fn get(api: Api, path: str) -> Response fails { Error }
@@ -54,7 +57,8 @@ pub fn fetch(api: Api, path: str) -> str needs { Http } fails { Error } {
 
 priv fn check_status(move response: Response) -> str fails { Error } {
     if response.status < 200 || response.status >= 300 {
-        fail .Api { status: response.status, body: response.body, retry_after_s: response.retry_after_s }
+        let problem = api_failure_details(response)
+        fail .Api { status: response.status, body: response.body, problem }
     }
     response.body
 }

@@ -6,7 +6,7 @@ priv layer Limited: Http {
 
 test "HTTP status and error bodies survive" {
     provide { Limited } {
-        assert (try fetch(.Gamma, "/markets")) == .Err(.Api { status: 429, body: "slow down", retry_after_s: .None })
+        assert (try fetch(.Gamma, "/markets")) == .Err(.Api { status: 429, body: "slow down", problem: ApiProblem { status: 429 } })
     }
 }
 test "cursor encoding preserves UTF-8 bytes" {

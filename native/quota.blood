@@ -53,11 +53,9 @@ priv fn read_reply(move raw: http.ClientRequest, timeout_ms: Option<u64>) -> pol
     let ms = timeout_ms ?? 0
     let config = http.ClientTimeout { connect_ms: ms, headers_ms: ms, total_ms: ms, idle_ms: ms }
     let result = one_request(raw.with_timeout(config).with_max_response_bytes(16777216))?
-    let status = result.status.to_u64()
-    let body = result.body.to_str() catch { _ => fail .Schema("response encoding") }
     let retry_after_s = retry_hint(result.headers)
     polymarket.ReadReply {
-        response: polymarket.Response { status, body, retry_after_s },
+        response: public_response(result, retry_after_s)?,
         rate: quota(result.headers, .None), retry_after_s,
     }
 }

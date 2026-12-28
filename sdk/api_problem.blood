@@ -1,8 +1,13 @@
 namespace polymarket
 
+@derive(Copy, Eq, Show)
+pub enum ApiProblemKind { Gateway, Passthrough, PlainText, Cloudflare, Html, Unrecognized }
+
 /// Parsed details from a public API rejection. The original body remains on
-/// Error.Api. Only recognized JSON envelopes contribute message and code.
+/// Error.Api. HTML and proxy responses never become inferred trading codes.
+@derive(Eq, Show)
 pub struct ApiProblem {
+    pub kind: ApiProblemKind = .Unrecognized,
     pub status: u64, pub message: Option<str> = .None, pub code: Option<str> = .None,
     pub retry_after: Option<Decimal> = .None,
 }
@@ -31,8 +36,10 @@ priv fn problem_json(body: str, status: u64) -> ApiProblem fails { Error } {
     let n = doc.root()
     let code = optional_string(n, "code")?
     if code == .Some("") { code = .None }
+    let kind: ApiProblemKind = .Passthrough
     let message = optional_string(n, "error")?
     if message.is_none() || message == .Some("") {
+        kind = .Gateway
         if code.is_none() { fail .Schema("gateway code") }
         message = .Some(nonempty_string(n, "message")?)
     }
@@ -44,14 +51,35 @@ priv fn problem_json(body: str, status: u64) -> ApiProblem fails { Error } {
         if !v.is_number() { fail .Schema("retry_after_seconds") }
         retry_after = .Some(amount(scalar(v)?)?)
     }
-    ApiProblem { status, message, code, retry_after }
+    ApiProblem { kind, status, message, code, retry_after }
 }
 
-/// Untrusted HTML and invalid error envelopes retain their HTTP status.
+priv fn parse_public_problem(r: Response) -> ApiProblem {
+    let content = std.text.lower(r.content_type.clone() ?? "")
+    let status = r.status
+    if content.is_empty() || content.contains("application/json") {
+        if (try problem_json(r.body, status)) is .Ok(info) { return info.clone() }
+    }
+    if content.contains("text/plain") {
+        let message = r.body.trim()
+        if !message.is_empty() { return ApiProblem { status, kind: .PlainText, message: .Some(message) } }
+    }
+    if r.via_cloudflare { return ApiProblem { status, kind: .Cloudflare } }
+    if content.contains("text/html") || content.contains("application/xhtml+xml") {
+        return ApiProblem { status, kind: .Html }
+    }
+    ApiProblem { status }
+}
+
+priv fn api_failure_details(response: Response) -> ApiProblem {
+    let result = parse_public_problem(response)
+    if response.retry_after_s is .Some(header) { result.retry_after = try Decimal.parse("$header") }
+    result
+}
+
+/// Status is always available, even for an unreadable error page.
 /// Retry-After takes precedence over an exact JSON delay.
 pub fn Error.api_problem(e: Error) -> Option<ApiProblem> {
-    let .Api { status, body, retry_after_s } = e else { return .None }
-    let result = problem_json(body, status) ?? ApiProblem { status }
-    if retry_after_s is .Some(header) { result.retry_after = try Decimal.parse("$header") }
-    .Some(result)
+    let .Api { problem, .. } = e else { return .None }
+    .Some(problem.clone())
 }
