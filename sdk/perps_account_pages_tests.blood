@@ -61,3 +61,58 @@ test "perps fill pages retain no signing authority and cannot mix proxy identiti
     assert (try s.fill_pages(cursor: .Some(""))) is .Err(.Invalid(_))
     assert (try s.fill_pages(start_ms: .Some(2), end_ms: .Some(1))) is .Err(.Invalid(_))
 }
+
+priv layer NoticeSequence(cycle: bool): PerpsReads {
+    fn get(target: str, auth: PerpsCredentials) -> Response fails { Error } {
+        let body = match target {
+            "/v1/account/notifications?cursor=nxt&limit=2&since_seq=80" =>
+                r#"{"items":[{"notification":{"type":"future"}}],"unread":4,"durable_source_seq":90,"has_more":true,"next_cursor":"end"}"#,
+            "/v1/account/notifications?cursor=end&limit=2&since_seq=80" => if cycle {
+                r#"{"items":[],"unread":0,"durable_source_seq":92,"has_more":true,"next_cursor":"nxt"}"#
+            } else {
+                r#"{"items":[],"unread":0,"durable_source_seq":92,"has_more":false,"next_cursor":null}"#
+            },
+            _ => fail .Transport("unexpected notices query"),
+        }
+        Response { status: 200, body }
+    }
+}
+
+test "perps account page walks preserve unknown notice counts and durable sequence through empty pages" {
+    let s = PerpsSession.new(137, synthetic_perps()?)?
+    let pages = s.notification_pages(limit: .Some(2), since_seq: .Some(80))?
+    provide { PerpsAccountStub } {
+        assert pages.next(s)? is .Some(page) && page.skipped_unknown == 1 && page.unread == 2
+        assert pages.cursor() is .Some(q) && q.cursor == .Some("nxt") && q.limit == .Some(2)
+        assert pages.collect(s, .Some(0))?.end == .NotRequested
+    }
+    provide { NoticeSequence(true) } {
+        assert (try pages.collect(s, .None)) is .Err(.Pagination(_))
+        assert pages.next(s)? is .Some(page) && page.skipped_unknown == 1 && page.durable_source_seq == 90
+        assert (try pages.next(s)) is .Err(.Pagination(_))
+        assert pages.cursor() is .Some(q) && q.cursor == .Some("end")
+    }
+    provide { NoticeSequence(false) } {
+        assert pages.collect(s, .None)?.items.is_empty()
+        assert pages.next(s)? is .Some(page) && page.durable_source_seq == 92
+        assert pages.next(s)?.is_none() && pages.cursor().is_none()
+        assert pages.collect(s, .None)?.end == .Complete
+    }
+    assert (try s.notification_pages(limit: .Some(0))) is .Err(.Invalid(_))
+}
+test "perps account page walks keep builder snapshots and follow only usable cursors" {
+    let s = PerpsSession.new(137, synthetic_perps()?)?
+    let filter = PerpsEarningsFilter { start_ms: .Some(0), end_ms: .Some(500), as_of_sequence: .Some(99) }
+    let pages = s.builder_earnings_pages(filter)?
+    provide { PerpsAccountStub } {
+        let rows = pages.collect(s, .Some(1))?
+        assert rows.end == .Complete && rows.items.len() == 1 && rows.items[0].trade_id == 2
+        assert pages.next(s)? is .Some(page) && page.snapshot.as_of_sequence == 99
+        let saved = pages.cursor()
+        assert saved == .Some("A/B=")
+        let resume = s.builder_earnings_pages(filter, saved)?
+        assert resume.next(s)? is .Some(page) && page.items.is_empty() && page.snapshot.end_ms == 500
+        assert resume.next(s)?.is_none() && resume.collect(s, .None)?.end == .Complete
+    }
+    assert (try s.builder_earnings_pages(filter, .Some(""))) is .Err(.Invalid(_))
+}

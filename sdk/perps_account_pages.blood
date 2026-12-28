@@ -42,3 +42,68 @@ pub fn PerpsFillPages.collect(source: PerpsFillPages, s: PerpsSession, limit: Op
     let pages = source.clone()
     collect_cursor<PerpsFill>(limit, { => try pages.next(s) })?
 }
+
+/// Keeps the snapshot and reported cursor available on every page, even
+/// when the reporting interval contains no receipts.
+pub struct BuilderEarningsPages {
+    priv owner: HistoryOwner, priv filter: PerpsEarningsFilter, priv current: Option<str>, priv walk: Walk,
+}
+pub fn PerpsSession.builder_earnings_pages(s: PerpsSession, filter: PerpsEarningsFilter = PerpsEarningsFilter {}, cursor: Option<str> = .None) -> BuilderEarningsPages fails { Error } {
+    let _ = perps_earnings_query(filter)?
+    BuilderEarningsPages { owner: history_owner(s)?, filter, current: cursor.clone(), walk: session_walk(cursor)? }
+}
+pub fn BuilderEarningsPages.cursor(p: BuilderEarningsPages) -> Option<str> { p.current.clone() }
+pub fn BuilderEarningsPages.next(mut p: BuilderEarningsPages, s: PerpsSession) -> Option<BuilderEarningsPage> needs { PerpsReads } fails { Error } {
+    if p.walk.done { return .None }
+    p.owner.check(s)?
+    let page = s.list_builder_earnings(p.filter, p.current)?
+    let _ = p.walk.advance(page.next)?
+    p.current = page.next.clone()
+    .Some(page)
+}
+pub fn BuilderEarningsPages.collect(source: BuilderEarningsPages, s: PerpsSession, limit: Option<u64>) -> Collected<BuilderEarning> needs { PerpsReads } fails { Error } {
+    let pages = source.clone()
+    let c = Collector.new<BuilderEarning>(limit)
+    while c.pending() {
+        let .Some(page) = pages.next(s)? else {
+            c.append([], .Final)?
+            break
+        }
+        c.append(page.items, if page.has_more() { .More } else { .Final })?
+    }
+    c.finish()?
+}
+
+pub struct PerpsNoticePages {
+    priv owner: HistoryOwner, priv query: NoticeQuery, priv walk: Walk,
+}
+pub fn PerpsSession.notification_pages(s: PerpsSession, filter: NoticeQuery = NoticeQuery {}) -> PerpsNoticePages fails { Error } {
+    if filter.limit == .Some(0) { fail .Invalid("notification limit") }
+    PerpsNoticePages { owner: history_owner(s)?, query: filter.clone(), walk: session_walk(filter.cursor)? }
+}
+pub fn PerpsNoticePages.cursor(p: PerpsNoticePages) -> Option<NoticeQuery> {
+    if p.walk.done { .None } else { .Some(p.query.clone()) }
+}
+pub fn PerpsNoticePages.next(mut p: PerpsNoticePages, s: PerpsSession) -> Option<NoticePage> needs { PerpsReads } fails { Error } {
+    if p.walk.done { return .None }
+    p.owner.check(s)?
+    let page = s.list_notifications(p.query)?
+    let cursor: Option<str> = match page.next { .Some(q) => q.cursor.clone(), .None => .None }
+    let _ = p.walk.advance(cursor)?
+    p.query.cursor = cursor
+    .Some(page)
+}
+/// Collect known entries only. Use next when unread counts, high water
+/// marks and the number of skipped future notice kinds also matter.
+pub fn PerpsNoticePages.collect(source: PerpsNoticePages, s: PerpsSession, limit: Option<u64>) -> Collected<NoticeEntry> needs { PerpsReads } fails { Error } {
+    let pages = source.clone()
+    let c = Collector.new<NoticeEntry>(limit)
+    while c.pending() {
+        let .Some(page) = pages.next(s)? else {
+            c.append([], .Final)?
+            break
+        }
+        c.append(page.items, if page.next.is_some() { .More } else { .Final })?
+    }
+    c.finish()?
+}
