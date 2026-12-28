@@ -72,6 +72,24 @@ class Reports(unittest.TestCase):
             with self.subTest(field=key), self.assertRaises(ValueError):
                 fanout_summary([altered])
 
+    def test_pressure_requires_one_survivor_and_positive_intervals(self):
+        collect = delivery["summarize_pressure"]
+        rows = [dict(readers=n, distinct=d, overflows=n - 1, register_ns=10, fill_ns=12, overflow_ns=8)
+                for n in (16, 128, 512) for d in (False, True)]
+        changed = [dict(r, register_ns=30) for r in rows]
+        medians = collect([rows, changed])
+        self.assertEqual(medians["shared-16"]["register_ns"], 20)
+        self.assertEqual(medians["distinct-512"]["fill_ns"], 12)
+        for bad in ([], [rows[:-1]], [rows, rows[::-1]]):
+            with self.assertRaises(ValueError):
+                collect(bad)
+        for field, value in (("readers", 16.0), ("distinct", 0), ("overflows", 16), ("overflows", 15.0),
+                             ("register_ns", False), ("fill_ns", -1), ("overflow_ns", 0)):
+            bad = deepcopy(rows)
+            bad[0][field] = value
+            with self.assertRaises(ValueError):
+                collect([rows, bad])
+
     def test_delivery_validates_complete_ordered_bursts(self):
         rows = [{"burst": n, "messages": 32768, "elapsed_ns": 10**9, "reuse": True,
                  "p50_ns": 3 * n, "p95_ns": 4 * n, "p99_ns": 4 * n, "max_ns": 9 * n} for n in (1, 64)]

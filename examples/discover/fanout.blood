@@ -1,7 +1,8 @@
 namespace discover.fanout
 
-// Measure the producer only. The reader drains every expected inbox and
-// verifies its cursor before allowing the next receive. No external socket.
+// Time the producer with a deterministic acknowledgement between frames.
+// Normal runs drain every expected inbox. The pressure run deliberately
+// leaves the first frame queued. No external socket.
 priv const ASSET: str = "32338220190071351435772801779725302244575775216413325951443816017994629993401"
 priv const OTHER: str = "29511001629851103373879422250363384786224870507366851801711379353345401937803"
 priv const MARKET: str = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -144,11 +145,12 @@ priv fn pc(rows: Vec<u64>, fraction: u64) -> u64 { rows[(rows.len() * fraction +
 
 pub fn main() -> u8 fails { std.sys.IoError } {
     provide { std.sys.Host, std.tasks.PoolTasks } {
+        if std.sys.Env.arg(0) == .Some("pressure") && std.sys.Env.arg(1).is_none() { return report_pressure()? }
         let width: u64 = match std.sys.Env.arg(0) {
             .None | .Some("1") => 1, .Some("2") => 2, .Some("6") => 6, _ => 0,
         }
         if width == 0 || std.sys.Env.arg(1).is_some() {
-            std.sys.Stdio.eprintln("Usage: fanout [1|2|6]")
+            std.sys.Stdio.eprintln("Usage: fanout [1|2|6|pressure]")
             return 2
         }
         for n in [1u64, 16u64, 128u64, 512u64] {

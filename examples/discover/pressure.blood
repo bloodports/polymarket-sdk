@@ -1,0 +1,88 @@
+namespace discover.fanout
+
+// Every reader subscribes to the same pair. Some pools also include
+// a separate, distinct token per reader to exercise a larger wire union.
+@derive(Copy)
+priv struct Pressure {
+    register_ns: u64, fill_ns: u64, overflow_ns: u64,
+}
+priv fn pressure_result(pool: polymarket.StreamPool, readers: Vec<polymarket.StreamWatch>, register_ns: u64) -> Pressure needs { Samples } fails { polymarket.Error } {
+    let fill_ns = Samples.interval()?
+    if pool.active_subscriptions() != readers.len() { fail .Schema("early retirement") }
+    Samples.drained()?
+    let overflow_ns = Samples.interval()?
+    if pool.active_subscriptions() != 1 || pool.connections() != 1 { fail .Schema("expected one active reader") }
+    let survivor = readers.len() - 1
+    for i in 0..survivor {
+        if !readers[i].closed() || !((try readers[i].poll()) is .Err(.StreamOverflow(1))) {
+            fail .Schema("lost overflow reason")
+        }
+    }
+    for seq in [1u64, 2u64] {
+        let .Some(.Event { topic: 0, event: .Market(e) }) = readers[survivor].poll()? else { fail .Schema("missing frame") }
+        let .Changes(rows) = e.update else { fail .Schema("wrong event") }
+        if rows.len() != 2 { fail .Schema("partial frame") }
+        for row in rows {
+            if !(row.sequence is .Some(cursor) && cursor.value == seq) { fail .Schema("wrong revision") }
+        }
+    }
+    if readers[survivor].closed() || readers[survivor].poll()?.is_some() { fail .Schema("duplicate delivery") }
+    Pressure { register_ns, fill_ns, overflow_ns }
+}
+
+priv fn pressure(n: u64, distinct: bool) -> Pressure needs { std.tasks.Tasks, std.sys.Clock, std.sys.Random } fails { polymarket.Error } {
+    let messages: Vec<str> = [delta(1, 2), delta(2, 2)]
+    let pool = polymarket.Client.production()?.stream_pool()?
+    defer pool.close()
+    // Remove a prior reader before timing to rule out densely numbered slots.
+    let common: Vec<polymarket.AssetId> = [polymarket.AssetId.parse(ASSET)?, polymarket.AssetId.parse(OPPOSITE)?]
+    let prior = pool.subscribe([.Market(polymarket.Subscription.new(common, false)?)], 1)?
+    prior.close()
+    let topics: Vec<Vec<polymarket.Topic>> = []
+    for i in 1..n + 1 {
+        let keys = common.clone()
+        if distinct { keys.push(polymarket.AssetId.parse("$i")?) }
+        topics.push([.Market(polymarket.Subscription.new(keys, false)?)])
+    }
+    let readers = Vec.new_linear<polymarket.StreamWatch>()
+    defer close_readers(move readers)
+    let start = std.perf.now_ns()
+    for i in 0..n {
+        let capacity: u64 = if i + 1 == n { 2 } else { 1 }
+        readers.push_linear(pool.subscribe(topics[i], capacity)?)
+    }
+    let registered = std.perf.now_ns() - start
+    provide { Replay(messages) } {
+        scope {
+            let runner = fork { try pool.run(0, true) }
+            let result = try pressure_result(pool, readers, registered)
+            pool.cancel()
+            Samples.stop()
+            let stopped = std.tasks.Task.join_ok(move runner)
+            stopped?
+            result?
+        }
+    }
+}
+
+priv fn report_pressure() -> u8 needs { std.tasks.Tasks, std.sys.Clock, std.sys.Random, std.sys.Stdio } fails { std.sys.IoError } {
+    for n in [16u64, 128u64, 512u64] {
+        for distinct in [false, true] {
+            let sample = pressure(n, distinct) catch { err => {
+                std.sys.Stdio.eprintln("$err")
+                return 1
+            } }
+            std.sys.Stdio.write_out("{\"readers\":$n,\"distinct\":$distinct,\"overflows\":${n - 1},\"register_ns\":${sample.register_ns},\"fill_ns\":${sample.fill_ns},\"overflow_ns\":${sample.overflow_ns}}\n")?
+        }
+    }
+    0
+}
+
+@timeout(ms: 15000)
+test "a peer survives simultaneous shared market queue overflows and receives every revision" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        for n in [2u64, 16u64] {
+            for distinct in [false, true] { let _ = pressure(n, distinct)? }
+        }
+    }
+}

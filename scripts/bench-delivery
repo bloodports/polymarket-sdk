@@ -62,6 +62,29 @@ def summarize_fanout(runs, changes=1):
             for label, group in samples.items()}
 
 
+PRESSURE_FIELDS = ("register_ns", "fill_ns", "overflow_ns")
+
+
+def summarize_pressure(runs):
+    """Compare registration and the first two frames as independent intervals."""
+    if not runs:
+        raise ValueError("No completed runs")
+    expected = [(n, distinct) for n in (16, 128, 512) for distinct in (False, True)]
+    samples = {}
+    for run in runs:
+        if [(r["readers"], r["distinct"]) for r in run] != expected:
+            raise ValueError("Incomplete or unordered pressure results")
+        for row in run:
+            if (type(row["readers"]) is not int or type(row["distinct"]) is not bool
+                    or type(row["overflows"]) is not int or row["overflows"] != row["readers"] - 1
+                    or not all(type(row[t]) is int and row[t] > 0 for t in PRESSURE_FIELDS)):
+                raise ValueError("Invalid pressure sample")
+            mode = "distinct" if row["distinct"] else "shared"
+            samples.setdefault(f"{mode}-{row['readers']}", []).append(row)
+    return {label: {field: statistics.median(r[field] for r in group) for field in PRESSURE_FIELDS}
+            for label, group in samples.items()}
+
+
 def output(*args):
     return subprocess.check_output(args, cwd=ROOT, text=True).strip()
 
@@ -73,6 +96,7 @@ def main():
                         help="restrict the pool to two logical CPUs on Linux")
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--fanout", action="store_true", help="measure dispatch into independent reader queues")
+    modes.add_argument("--pressure", action="store_true", help="time registration and simultaneous queue overflows")
     modes.add_argument("--reuse", action="store_true", help="use one market decoder for the connection")
     parser.add_argument("--changes", type=int, choices=(1, 2, 6),
                         help="price rows per market update for --fanout (default 1)")
@@ -87,8 +111,9 @@ def main():
                                   or not set(args.cpus).issubset(os.sched_getaffinity(0))):
         parser.error("--cpus requires two different available logical CPUs on Linux")
     (ROOT / "build").mkdir(exist_ok=True)
-    program = "discover.fanout.main" if args.fanout else "discover.bench.main"
-    binary = "build/fanout" if args.fanout else "build/delivery"
+    shared = args.fanout or args.pressure
+    program = "discover.fanout.main" if shared else "discover.bench.main"
+    binary = "build/fanout" if shared else "build/delivery"
     subprocess.run(["blood", "--frozen", "build", program, "-o", binary],
                    cwd=ROOT, check=True)
     if args.cpus:
@@ -96,8 +121,12 @@ def main():
     command = [binary] + (["--reuse"] if args.reuse else [])
     if args.fanout:
         command.append(str(changes))
+    elif args.pressure:
+        command.append("pressure")
 
     def collect(rows):
+        if args.pressure:
+            return summarize_pressure(rows)
         return summarize_fanout(rows, changes) if args.fanout else summarize(rows, args.reuse)
 
     runs = []
@@ -119,10 +148,18 @@ def main():
     filename = "delivery-reuse.json" if args.reuse else "delivery.json"
     if args.fanout:
         filename = "fanout.json" if changes == 1 else f"fanout-{changes}.json"
+    elif args.pressure:
+        filename = "pressure.json"
     dest = args.save or (ROOT / "build" / filename)
     dest.parent.mkdir(exist_ok=True, parents=True)
     dest.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
-    if args.fanout:
+    if args.pressure:
+        print("One reader survives the second frame. 'distinct' adds a different token to each subscription.")
+        print("     readers  register (ns)      fill (ns)  overflow (ns)")
+        for label, stats in summary.items():
+            values = " ".join(f"{stats[k]:14.0f}" for k in PRESSURE_FIELDS)
+            print(f"{label:>12} {values}")
+    elif args.fanout:
         print(f"Producer only, {changes} price row(s) per update. 'all' sends to every reader. 'last' sends to one matching reader.")
         print("  readers      p50 (ns)     p95 (ns)     p99 (ns)     max (ns)")
         for label, stats in summary.items():
