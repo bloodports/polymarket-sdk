@@ -118,7 +118,7 @@ pub fn prepare_position_change(c: Contracts, w: Wallet, q: PositionChange, actio
         },
     }
     let metadata = q.metadata ?? label
-    if metadata_length(metadata) > 500 { fail .Invalid("metadata") }
+    if !valid_transaction_metadata(metadata) { fail .Invalid("metadata") }
     Transaction { chain_id: c.chain_id, wallet: w.clone(), calls, metadata: metadata.clone() }
 }
 pub fn split_position(c: Contracts, w: Wallet, q: PositionChange) -> TransactionHandle needs { Http, ChainReader, WalletExecution, EthereumHash } fails { Error } {

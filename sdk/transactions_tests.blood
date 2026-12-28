@@ -54,7 +54,7 @@ test "transaction execution sequences EOA calls and validates the whole batch be
         assert WalletStats.submitted() == 2 && WalletStats.confirmed() == 1
         q.wallet.kind = .Safe
         assert execute_transaction(q)?.id is .Relayed(_)
-        for _ in 0..251 { q.metadata.push("🩸") }
+        for _ in 0..501 { q.metadata.push("🩸") }
         assert (try execute_transaction(q)).is_err()
         q.metadata = ""
         q.calls[0].data = "0xf"

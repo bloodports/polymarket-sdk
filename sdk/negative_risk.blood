@@ -77,7 +77,7 @@ priv fn risk_transaction(c: Contracts, wallet: Wallet, q: NegativeRiskOperation,
         .Merge => "HorizontalMerge ${q.amount.text()} for event $event",
     }
     let metadata = q.metadata ?? label
-    if metadata_length(metadata) > 500 { fail .Invalid("metadata") }
+    if !valid_transaction_metadata(metadata) { fail .Invalid("metadata") }
     Transaction { chain_id: c.chain_id, wallet: wallet.clone(), calls: [call], metadata: metadata.clone() }
 }
 pub fn prepare_convert(c: Contracts, wallet: Wallet, q: NegativeRiskOperation) -> Transaction needs { EthereumHash } fails { Error } {

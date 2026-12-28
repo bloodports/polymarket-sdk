@@ -1,0 +1,27 @@
+namespace discover.gasless_metadata
+
+test "gasless metadata applies the Unicode limit before any signing or dispatch" {
+    provide { std.sys.Host } {
+        let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/gasless_metadata.json")?)?
+        let rows = doc.root()
+        assert rows.len() == 13
+        let it = rows.elems()
+        while it.next(rows) is .Some(row) {
+            let item = discover.replay.read(row, "text")?
+            let copies = discover.replay.number(row, "repeat")?
+            let text = ""
+            for _ in 0..copies { text.push(item) }
+            let accepted = discover.replay.need(row.get("accepted"))?
+            assert accepted.as_bool() == .Some(polymarket.valid_transaction_metadata(text))
+        }
+    }
+}
+
+test "metadata validity depends on code points for any mixture of UTF8 widths" (seed: u64) {
+    let n = seed % 512
+    let m = (seed / 512) % 512
+    let value = ""
+    for _ in 0..n { value.push("🩸") }
+    for i in 0..m { value.push(match i % 3 { 0 => "c", 1 => "δ", _ => "✷" }) }
+    assert polymarket.valid_transaction_metadata(value) == (n + m <= 500)
+}

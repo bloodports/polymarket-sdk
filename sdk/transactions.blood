@@ -49,18 +49,19 @@ pub fn TransactionHandle.wait(h: TransactionHandle) -> Receipt needs { WalletExe
     if receipt.hash.len() != 66 || !valid_hex(receipt.hash) { fail .Schema("receipt hash") }
     receipt
 }
-priv fn metadata_length(s: str) -> u64 {
-    // The TypeScript schema counts UTF-16 code units.
+/// Validate the relayer's metadata bound before building calls or signing.
+/// Both the pinned Zod schema and Python count Unicode code points.
+pub fn valid_transaction_metadata(s: str) -> bool {
+    if s.len() <= 500 { return true }
     let length: u64 = 0
-    for i in 0..s.len() {
-        let c = s.byte(i)
-        if c < 128 || c >= 192 { length += 1 }
-        if c >= 240 { length += 1 }
+    for _ in s.chars() {
+        length += 1
+        if length > 500 { return false }
     }
-    length
+    true
 }
 priv fn validate_transaction(request: Transaction) fails { Error } {
-    if request.chain_id == 0 || request.calls.is_empty() || metadata_length(request.metadata) > 500 {
+    if request.chain_id == 0 || request.calls.is_empty() || !valid_transaction_metadata(request.metadata) {
         fail .Invalid("chain, calls or metadata")
     }
     validate_wallet_identity(request.wallet)?

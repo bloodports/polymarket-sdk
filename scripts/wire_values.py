@@ -6,6 +6,11 @@ import json
 import re
 from pathlib import Path
 from typing import get_args, get_origin, Literal
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from polymarket._internal.actions.relayer import gasless
+from polymarket.errors import UserInputError
 
 from polymarket.environments import PRODUCTION
 from polymarket._internal.wallet import signature_type_for
@@ -123,8 +128,26 @@ def deployment():
         raise AssertionError(f"deployment drift: {sorted(k for k in actual.keys() | expected.keys() if k not in actual or k not in expected or actual[k] != expected[k])}")
 
 
+def metadata():
+    # Stop at the submission boundary. This object cannot sign or send.
+    ctx = SimpleNamespace(api_key=object(), wallet_type="GNOSIS_SAFE")
+    for row in json.loads((ROOT / "fixtures/gasless_metadata.json").read_text()):
+        with patch.object(gasless, "submit_gasless_with_retry_sync") as boundary:
+            try:
+                gasless.prepare_gasless_transaction_sync(ctx, calls=[object()], metadata=row["text"] * row["repeat"])
+            except UserInputError as exc:
+                if row["accepted"] or "metadata" not in str(exc):
+                    raise
+                boundary.assert_not_called()
+            else:
+                if not row["accepted"]:
+                    raise AssertionError("Python accepted oversized metadata")
+                boundary.assert_called_once()
+
+
 def compare():
     deployment()
+    metadata()
     fixture = json.loads((ROOT / "fixtures/values.json").read_text())
     actual = collect()
     # Python's wallet type is a string. Compare names first, then compare

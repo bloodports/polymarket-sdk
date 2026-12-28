@@ -27,11 +27,11 @@ test "standalone transfer approval and deposit preparation need no wallet transp
         assert (try prepare_perps_deposit(c, w, Units.parse("0")?)) is .Err(.Invalid(_))
     }
 }
-test "transaction review and execution both reject oversized UTF16 labels or a mismatched EOA" {
+test "transaction review and execution both reject oversized Unicode labels or a mismatched EOA" {
     let c = Contracts.polygon()?
     let w = demo_wallet()?
     let label = ""
-    for _ in 0..250 { label.push("🩸") }
+    for _ in 0..500 { label.push("🩸") }
     let q = Transfer { token: c.collateral_token.clone(), recipient: w.funder.clone(), amount: Units.parse("1")?, metadata: .Some(label.clone()) }
     provide { BloodKeccak, TxStub } {
         let tx = q.prepare(c, w)?

@@ -25,7 +25,7 @@ pub fn prepare_redemption(c: Contracts, w: Wallet, target: RedeemTarget, metadat
         },
     }
     let text = metadata ?? label
-    if metadata_length(text) > 500 { fail .Invalid("metadata") }
+    if !valid_transaction_metadata(text) { fail .Invalid("metadata") }
     Transaction { chain_id: c.chain_id, wallet: w.clone(), calls, metadata: text.clone() }
 }
 pub fn redeem_positions(c: Contracts, w: Wallet, target: RedeemTarget, metadata: Option<str> = .None) -> TransactionHandle needs { Http, ChainReader, EthereumHash, WalletExecution } fails { Error } {
@@ -65,7 +65,7 @@ pub fn prepare_multiple_merges(c: Contracts, w: Wallet, batch: MergeBatch, metad
     }
     if calls.is_empty() { fail .Invalid("empty merge batch") }
     let text = metadata ?? label
-    if metadata_length(text) > 500 { fail .Invalid("metadata") }
+    if !valid_transaction_metadata(text) { fail .Invalid("metadata") }
     Transaction { chain_id: c.chain_id, wallet: w.clone(), calls, metadata: text.clone() }
 }
 pub fn merge_multiple_positions(c: Contracts, w: Wallet, batch: MergeBatch, metadata: Option<str> = .None) -> TransactionHandle needs { Http, ChainReader, EthereumHash, WalletExecution } fails { Error } {

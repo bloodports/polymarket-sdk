@@ -19,7 +19,7 @@ The index can lag. `TradingApprovals.missing` contains the requirements still un
 - Use `Units.parse` with integer base units. Give each field its actual denomination. Example inputs include `"1000000"` for one token at six decimals and `"0"` for clearing an ERC-20 allowance.
 - Select a market, combo or directional pair with `PositionSet`. A `RedeemTarget` identifies a market or position. The TypeScript market API forbids an amount on redemption.
 - Use `Call.convert(contracts, event, index, units)` or `Call.horizontal(contracts, event, .Split, units)` to encode negative-risk calldata without a wallet. `NegativeRiskEvent.parse` accepts a bytes29 protocol event or its zero-padded bytes32 form. Indices run from zero through `event.arity()` inclusive. That last index denotes Other. A horizontal operation covers every condition, including Other.
-- Keep transaction metadata at or below 500 UTF-16 code units. An emoji can use two. Keep all secrets out of the label.
+- Keep transaction metadata at or below 500 Unicode code points. A single `🩸` counts once. Combining marks count separately. Keep all secrets out of the label.
 - `execute_transaction` validates the batch before dispatch. Direct EOA execution is sequential. It confirms each preceding call, then returns the last handle. A later failure cannot undo an earlier confirmed transaction. A relayed wallet receives one batch.
 - Read `TransactionHandle.relayer_id()` for the optional relay ID. A direct transaction has a chain hash immediately. A relayed one may acquire a hash upon confirmation. Reconcile uncertain outcomes before issuing another command.
 

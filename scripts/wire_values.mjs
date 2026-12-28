@@ -15,7 +15,12 @@ for (const [scope, file] of [[".", "index.js"], ["./actions", "actions/index.js"
       assert.deepEqual(pkg[name], read("fixtures/production.json"))
       continue
     }
-    if (name === "GaslessTransactionMetadataSchema") continue
+    if (name === "GaslessTransactionMetadataSchema") {
+      for (const {text, repeat, accepted} of read("fixtures/gasless_metadata.json")) {
+        assert.equal(pkg[name].safeParse(text.repeat(repeat)).success, accepted, name)
+      }
+      continue
+    }
     const values = pkg[name]
     const direct = {}
     for (const [key, value] of Object.entries(values)) {
