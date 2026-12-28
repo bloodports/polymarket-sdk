@@ -57,3 +57,14 @@ pub fn public_profile(user: Address) -> Profile needs { Http } fails { Error } {
     let doc = document(fetch(.Gamma, "/public-profile?address=${user.text()}")?)?
     profile(doc.root())?
 }
+
+
+/// Unified SDK semantics. An address without a profile returns None.
+/// Use public_profile when a 404 must be retained as an API error.
+pub fn find_profile(user: Address) -> Option<Profile> needs { Http } fails { Error } {
+    let result = public_profile(user) catch {
+        Error.Api { status: 404, .. } => return .None,
+        e => fail e,
+    }
+    .Some(result)
+}

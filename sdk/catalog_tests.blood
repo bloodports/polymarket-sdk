@@ -52,3 +52,29 @@ test "search cap retains has_more and profile is nullable" {
         assert public_profile(Address.parse("0x0000000000000000000000000000000000000001")?)?.pseudonym.is_none()
     }
 }
+
+
+priv layer ProfileResponse(status: u64): Http {
+    fn get(api: Api, path: str) -> Response fails { Error } {
+        if api != .Gamma || !path.starts_with("/public-profile?address=") { fail .Transport("unexpected service") }
+        Response { status, body: "null" }
+    }
+}
+
+test "optional profile returns none only for HTTP 404" {
+    let user = Address.parse("0x0000000000000000000000000000000000000001")?
+    provide { Catalog } {
+        let .Some(profile) = find_profile(user)? else { fail Error.Schema("profile missing") }
+        assert profile.name == .Some("A")
+    }
+    provide { ProfileResponse(404) } {
+        assert find_profile(user)?.is_none()
+        assert (try public_profile(user)) is .Err(.Api { status: 404, .. })
+    }
+    provide { ProfileResponse(403) } {
+        assert (try find_profile(user)) is .Err(.Api { status: 403, .. })
+    }
+    provide { ProfileResponse(200) } {
+        assert (try find_profile(user)) is .Err(.Schema(_))
+    }
+}
