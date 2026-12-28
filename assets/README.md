@@ -61,3 +61,7 @@ GitHub manages the repository avatar and social preview independently of the fil
 The custom lowercase wordmark repeats the diagonal of the stem in the p, l, a and t. The sdk suffix uses IBM Plex Mono SemiBold. Supporting copy uses IBM Plex Mono Regular. The organization tagline is “Everything runs in Blood.”
 
 IBM Plex Mono © 2017 IBM Corp. [SIL Open Font License 1.1](licenses/IBM-Plex-Mono-OFL.txt).
+
+## Editable studio scene
+
+Open [the liquid sculpture](studio/polymarket-sdk.blend) in Blender 5.2.6 LTS. The two volumes follow the flat emblem's vertices. The 85 mm camera, lights, materials, suspended beads and reflective floor are editable. Press F12 to render the separate 3072 × 3072 studio study in Cycles.

@@ -1,3 +1,10 @@
+<picture>
+  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="assets/readme/header-dark.png">
+  <source media="(prefers-reduced-motion: reduce)" srcset="assets/readme/header-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/header-dark.svg">
+  <img src="assets/readme/header-light.svg" width="100%" alt="polymarket sdk — Native Polymarket SDK for Blood. bloodports.org">
+</picture>
+
 # Polymarket SDK for Blood
 
 A native [Blood](https://github.com/anomalyco/blood) library for reading Polymarket markets, following order books and testing account workflows. Decimal quantities stay exact, network access is explicit, and the same public functions work with a live client or an offline fixture.
