@@ -1,0 +1,70 @@
+namespace discover.checkpoint
+
+/// Keep the outer SDK checkpoint separate from the server's query cursor.
+pub struct Segment {
+    pub rows: Vec<polymarket.Point>,
+    pub continuation: Option<str>,
+}
+
+/// Reconstruct the same history request in a new worker. Only the single
+/// call to next needs HTTP. Failed imports and empty cursors fail before it.
+pub fn read_segment(asset: polymarket.AssetId, request: polymarket.History, saved: Option<str>,
+    format: polymarket.CursorFormat = .Python) -> Segment needs { polymarket.Http } fails { polymarket.Error } {
+    let walk = request.pages(asset)?
+    if saved is .Some(raw) { walk = walk.resume(raw, format)? }
+    let .Some(page) = walk.next()? else { fail .Pagination("exhausted history") }
+    Segment { rows: page.items.clone(), continuation: walk.checkpoint(format)? }
+}
+
+// Two synthetic GETs. No connection or credentials are required.
+priv layer Archive: polymarket.Http {
+    fn get(api: polymarket.Api, path: str) -> polymarket.Response fails { polymarket.Error } {
+        if api != .Data { fail .Transport("unexpected service") }
+        let body = match path {
+            "/v2/prices-history?token_id=7&start=1710000000&end=1710003600&bucket_seconds=60&limit=1" =>
+                r#"{"data":[{"timestamp":1710000000,"price":"0.4100","resolution_seconds":60}],"pagination":{"has_more":true,"next_cursor":"page+2="}}"#,
+            "/v2/prices-history?token_id=7&start=1710000000&end=1710003600&bucket_seconds=60&limit=1&cursor=page%2B2%3D" =>
+                r#"{"data":[{"timestamp":1710000060,"price":"0.4175","resolution_seconds":60}],"pagination":{"has_more":false,"next_cursor":null}}"#,
+            _ => fail .Transport("unexpected request"),
+        }
+        polymarket.Response { status: 200, body }
+    }
+}
+
+priv fn history() -> polymarket.History {
+    polymarket.History {
+        window: .Range { start_s: 1710000000, end_s: 1710003600 },
+        bucket_seconds: .Some(60), limit: 1,
+    }
+}
+
+pub fn main() fails { std.sys.IoError, polymarket.Error } {
+    provide { std.sys.Host, Archive } {
+        let asset = polymarket.AssetId.parse("7")?
+        let first = read_segment(asset, history(), .None)?
+        let .Some(key) = first.continuation else { fail polymarket.Error.Pagination("missing continuation") }
+        // Persist the rows and continuation in the same commit, then resume.
+        let second = read_segment(asset, history(), .Some(key.clone()))?
+        for page in [first, second] {
+            for row in page.rows {
+                std.sys.Stdio.write_out("${row.timestamp_s} ${row.price.text()}\n")?
+            }
+        }
+    }
+}
+
+test "consumer hands off a precise historical page and rejects a different asset before I/O" {
+    provide { Archive } {
+        let asset = polymarket.AssetId.parse("7")?
+        let first = read_segment(asset, history(), .None)?
+        assert first.rows.len() == 1 && first.rows[0].price.text() == "0.4100"
+        assert first.continuation.is_some() && first.continuation != .Some("page+2=")
+        let second = read_segment(asset, history(), first.continuation)?
+        assert second.rows[0].price.text() == "0.4175" && second.continuation.is_none()
+        let other = polymarket.AssetId.parse("8")?
+        assert (try read_segment(other, history(), first.continuation)) is .Err(.Pagination(_))
+        let ts = read_segment(asset, history(), .None, .TypeScript)?
+        assert ts.continuation == .Some("page+2=")
+        assert read_segment(asset, history(), ts.continuation, .TypeScript)?.continuation.is_none()
+    }
+}

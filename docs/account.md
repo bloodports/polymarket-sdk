@@ -2,6 +2,8 @@
 
 Run [the offline comparisons](../CONTRIBUTING.md) to reproduce these results. Row numbers start at one. Use the [field map](field-map.json) and `scripts/fields account/listComboPositions` to trace the parameters and model fields, including nested leg details.
 
+See [saving and resuming pages](checkpoints.md) for worker handoffs, cursor formats and replay limits.
+
 ## Builder trades and combo portfolios
 
 These three operations are public reads. The [populated response fixtures](../fixtures/portfolio-models.json) extend the [community examples](../fixtures/community.json). The comparison checks 107 result fields in all three clients. The [query fixtures](../fixtures/portfolio_queries.json) run through the client factories and assert the emitted requests. All three groups include HTTP 422, malformed envelopes and invalid rows.

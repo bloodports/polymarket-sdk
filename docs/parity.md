@@ -11,6 +11,8 @@ Use [methods.csv](methods.csv) for the operation-by-operation inventory. Each ro
 
 Run `scripts/parity` offline to validate mappings. Run `scripts/parity --upstreams ../ts-sdk ../py-sdk` after [installing the pinned development dependencies](../CONTRIBUTING.md). It inspects both TypeScript client factories and their session classes using the upstream type checker. It also walks the Python client and session classes with the Python AST. Add `--require-complete` for the release gate. It fails if any entry remains below verified. Test names are references, so run the tests too. The script cannot prove semantic equivalence by inspecting source text.
 
+See [saving and resuming pages](checkpoints.md) for worker handoffs, cursor formats and replay limits.
+
 ## Check standalone functions
 
 [The additional API table](standalone.csv) covers package functions without a same-named client action, plus the four experimental predictions methods. Read multiple symbols in the Blood column in workflow order or choose the matching overload. For example, `prepareMarketOrderPosting` splits into preparation, delegated signing and an explicit command. Preparing alone cannot post an order.

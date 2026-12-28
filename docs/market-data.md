@@ -2,6 +2,8 @@
 
 This review covers 29 public operations in the pinned clients. The checks run offline with synthetic or recorded public responses. They exercise **113 input paths** and **303 distinct populated result paths**. Scalar and dictionary returns, such as a single midpoint or a map of quotes, have separate value assertions. See [compatibility decisions](parity.md#reading-the-comparison-results) for discrepancies and [methods.csv](methods.csv) for the corresponding Python and Blood names.
 
+See [saving and resuming pages](checkpoints.md) for worker handoffs, cursor formats and replay limits.
+
 ## Collect a bounded sample
 
 Call `.collect(.Some(n))` on a Data API paginator to collect at most `n` items from its current cursor. Choose `.None` explicitly to materialize every remaining item. This is available for trades, activity, positions, price history, holders, trader rankings, winners, builder rankings, combo activity and combo positions. It also works on market, event, combo, comment, builder trade and reward cursors. The same method on open orders, account trades, wallet orders and earnings preserves the authenticated provider requirements.

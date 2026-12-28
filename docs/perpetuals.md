@@ -92,8 +92,8 @@ host. A notification receipt changes state and requires `PerpsWrites`.
 Stop on `.None`, even if the last page contained items. An empty page can
 still carry a continuation. A `.Pagination` failure can mean that one
 millisecond holds too many transfers for a lossless replay. Stop and
-reconcile before advancing the checkpoint. Cursor objects belong to the
-method and SDK instance that produced them.
+reconcile before advancing the checkpoint. Use [typed cursor handoffs](checkpoints.md#perpetuals) to preserve
+filters and inclusive boundary keys across processes.
 
 Run `blood --frozen run discover.session_pages.main` for a credential-free
 replay through the [consumer code](../examples/discover/session_pages.blood).

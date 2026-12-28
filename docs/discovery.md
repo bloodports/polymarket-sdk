@@ -2,6 +2,8 @@
 
 This review covers the 22 discovery actions in [the pinned client inventory](methods.csv). It checks the public surface in Blood, the unified TypeScript client, Python's public async client and the underlying models where appropriate. It uses synthetic HTTP responses. The read-only [example](../examples/discover/main.blood) is a separate smoke check of live market discovery and one book.
 
+See [saving and resuming pages](checkpoints.md) for worker handoffs, cursor formats and replay limits.
+
 ## Walk the catalog
 
 Use `TagQuery`, `TeamQuery`, `SeriesQuery` or `ClarificationQuery` with `.fetch()?` for one slice. For multiple calls, create `.pages()?` once. The starting offset, repeated filters and page size stay bound to the returned `CatalogPages<T>`. A failed request or decode leaves the cursor on that page.
