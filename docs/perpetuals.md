@@ -231,3 +231,32 @@ variant, server resync and a local sequence gap.
 The [replay](../fixtures/session_risk.json) includes a fractional debit of
 one quintillionth, a credit beyond the precise integer range of binary64,
 a partial batch and a reordered response.
+
+### Safe cancellation and partial results
+
+Use `cancel_order(.Exchange(id))` or `cancel_order(.Client(coid))`. The
+batch method `cancel_orders(keys, options)` requires a nonempty vector of
+one identifier type. A command refusal and an individual rejection have
+different outcomes. A successful call can include rejected items.
+
+1. For a first-attempt error, inspect the typed failure. A transport loss
+   leaves execution uncertain. The SDK never repeats a lost first attempt.
+2. On return, **check `report.interrupted` first**. When present, it
+   contains the failure and zero-based `pending_indexes` in the original
+   input. Their last replies are historical. Reconcile those orders before
+   deciding what to do next.
+3. Inspect `report.results`, a single `OrderAck` or a vector in input order.
+   Each exposes `status()`, optional IDs and an optional `error` string.
+   Treat unfamiliar rejection codes as final for that call.
+4. Only `order_in_flight` enters another attempt. The default allows four
+   attempts total and two seconds before starting retries, with full
+   jitter from a 100 ms base up to 1 s. The command expiry can shorten
+   that window. Set `max_attempts: 1` to disable retries.
+5. For a separate stop signal, pass `signal: .Some(source.token())` from
+   a live `std.tasks.CancelSource`. Before dispatch the call fails with
+   `.Cancelled`. Between attempts the last results are retained. The signal
+   does not withdraw a request already sent. Close the source after use.
+
+The [scripted cancellation cases](../fixtures/session_cancel.json) check the
+signed IDs on every attempt. For `[11, 22, 33, 44]`, the next two subsets
+are `[22, 44]` and then `[22]` when only those IDs remain in flight.

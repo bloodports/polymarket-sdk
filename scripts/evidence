@@ -520,6 +520,7 @@ def check_model_evidence():
         (session_read_review(), ("session-fields",)),
         (command_review(), ("event-fields",)),
         (risk_review(), ("risk-fields",)),
+        (perps_cancellation_review(), ("perps-cancel-fields",)),
     ):
         expected = {(key.split("/")[1], leaf) for key in keys for leaf in result_leaves(fields[key])}
         values = set()
@@ -1213,6 +1214,50 @@ def risk_review():
     return reviews
 
 
+def perps_cancellation_review():
+    outcomes, requests = defaultdict(dict), defaultdict(set)
+    for row in read_cases("session_cancel"):
+        key, expected, steps = row["key"], row["expected"], row["attempts"]
+        outcomes[key][row["scenario"]] = expected
+        if expected in ("cancelled", "invalid"):
+            if steps:
+                fail(f"{key} cancelled or invalid input reached signing")
+            continue
+        if not steps:
+            fail(f"{key} no command")
+        if expected.startswith(("ok ", "err ")):
+            requests[key].update(request_paths(row["params"]))
+        for step in steps:
+            if len(step["hash"]) != 66 or not json.loads(step["wire"])["args"]:
+                fail(f"{key} missing signed command")
+        if row["scenario"] == "partial":
+            args = [json.loads(s["wire"])["args"] for s in steps]
+            if args != [[11, 22, 33, 44], [22, 44], [22]]:
+                fail("A completed cancellation was retried")
+        if row["scenario"] == "default limit" and len(steps) != 4:
+            fail("Missing four-attempt default")
+        if row["scenario"] in ("elapsed", "expiry", "disabled", "cancel after send") and len(steps) != 1:
+            fail("Exceeded cancellation retry budget")
+    single = outcomes["perps-session/cancelOrder"]
+    batch = outcomes["perps-session/cancelOrders"]
+    if (single.get("wrong client id") != "schema" or single.get("wrong id") != "schema"
+            or single.get("cancelled before send") != "cancelled" or single.get("zero attempts") != "invalid"
+            or any(single.get(k) != "err 5 - order_in_flight" for k in ("elapsed", "expiry", "disabled", "cancel after send"))):
+        fail("Missing cancellation ID, time bound or abort checks")
+    if (batch.get("reordered") != "schema" or batch.get("batch refused") != "rejected"
+            or not batch.get("interrupted retry", "").endswith("interrupted rejected 1,3")
+            or not batch.get("second failure", "").endswith("interrupted schema 3")
+            or "cancel before retry" not in batch or "partial" not in batch):
+        fail("Missing batch rejection, interruption or index preservation")
+    reviews = {}
+    for key, scenarios in outcomes.items():
+        failures = set(scenarios.values()) & {"schema", "rejected", "invalid", "cancelled"}
+        if len(failures) != 4:
+            fail(f"{key} missing cancellation errors")
+        reviews[key] = review_slots(key, {"request": requests[key]}, failures)
+    return reviews
+
+
 def check_reviews():
     reviews = {**discovery_review(), **market_review(), **portfolio_review(), **rewards_review(),
                **account_review(), **cancellation_review(), **settlement_review(), **posting_review(),
@@ -1228,7 +1273,8 @@ def check_reviews():
                **session_rest_review(),
                **session_lifecycle_review(),
                **command_review(),
-               **risk_review()}
+               **risk_review(),
+               **perps_cancellation_review()}
     with (ROOT / "docs/methods.csv").open() as source:
         for row in csv.DictReader(source):
             name = row["group"] + "/" + (row["typescript"] or row["python"])
