@@ -19,6 +19,41 @@ pub fn first_tags() -> polymarket.Collected<polymarket.Tag> needs { polymarket.H
 
 `.next()?` yields a `Slice<T>` and advances. A short slice ends the traversal. An exactly full last slice can require an empty follow-up request. `.collect(.Some(n))?` checks for extra rows on a copy. Inspect `.end` to distinguish a complete set from the prefix of a longer one. The server applies a maximum page size of 50 for series and 100 for these other listings. Offsets can shift when listings change.
 
+## Keep the original Gamma response
+
+Use `MarketQuery.fetch()` for binary markets. The unified client skips rows with any other outcome count. A keyset page can therefore have zero usable items and still carry a continuation. Read `next` before stopping, or use the standard paginator.
+
+Use `MarketQuery.fetch_raw()` when auditing the feed, collecting unnormalized data, or checking a field that the SDK does not yet know. The same filters, HTTP errors and cursor checks apply. The SDK retains the original JSON only on this path. Projection uses the saved object and makes no additional request.
+
+```blood
+pub fn first_pair() -> Option<polymarket.Market> needs { polymarket.Http } fails { polymarket.Error } {
+    let q = polymarket.MarketQuery {}
+    let page = q.fetch_raw()?
+    for row in page.items {
+        if row.market()? is .Some(m) { return .Some(m) }
+    }
+    .None
+}
+```
+
+| Need | Entry point | Result |
+| --- | --- | --- |
+| All rows on one page | `MarketQuery.fetch_raw()`, `EventQuery.fetch_raw()` | A `Page<GammaMarket>` or `Page<GammaEvent>` with the original continuation. For another request, assign `page.next` to `q.common.page.cursor` only when present. |
+| One object | `MarketDetail.fetch_raw()`, `EventDetail.fetch_raw()` | An ID or slug lookup with the same locale and include flags as the normalized read. |
+| Offline replay | `parse_gamma_markets(body)`, `parse_gamma_events(body)` | Parse keyset responses. For one object, use `GammaMarket.parse(body)` or `GammaEvent.parse(body)`. |
+| Unknown fields | `row.field_json(key)` | `.None` if missing, `.Some("null")` for JSON null. Strings include their JSON quotes. Numbers preserve precision. For many keys, parse `row.json()` once with `std.json.Doc.parse`. |
+| Nested rows | `GammaEvent.markets()` | All original market rows, including pending and categorical markets. Missing or null lists return `.None`. |
+| Binary projection | `GammaMarket.market()`, `GammaEvent.event()` | Apply the standard validation to the saved object. A non-binary market projects to `.None`. A malformed binary market produces a schema error. |
+
+A raw market validates the ID, condition ID, labels, prices, token IDs and position IDs. The arrays can have different lengths. Check each index independently. A raw event checks the ID and defers nested validation. The original object is a snapshot. Mutating a decoded field never changes `json()` or the later projection. Do not infer trading permissions from the presence of a raw field, a token or a price.
+
+### Supplemental models
+
+- Set `EventQuery.include_chat` or `EventDetail.include_chat` to `.Some(true)` to request chats. Inspect `event.extra.chats`. A supplied empty array differs from an absent or null response. Templates, collections, categories and tag labels use the same convention.
+- Check `market.extra.lifecycle` for `rfq_enabled` and deployment flags. Read exact CLOB volume windows, legacy fees and bounds from `market.extra.economics`. The current fee schedule remains on `market.trading.fee_schedule`. Gamma timestamps retain the source text, including mixed formats in `market.extra.timeline.uma_end_date`.
+- Related markets are not necessarily binary. Read `market.extra.related`, then use `labels()` and `prices()` to validate the two independently encoded arrays. The original strings are also available. Treat category elements as untrusted JSON.
+- The [raw field fixture](../fixtures/gamma_attributes.json) compares 190 additional populated fields against the TypeScript Gamma schemas. The [selection fixture](../fixtures/gamma_raw.json) checks five unfiltered snapshots and the two binary rows returned by the unified model. The optional [Arrow models](frames.md) target the normalized paginator results and omit these supplementary fields.
+
 ## Respect server depth limits
 
 - `Search.pages(text)?` keeps results grouped by page. `Search.limit` applies to each category in each request. `pages.collect(.Some(3))?` returns up to three `Results` objects. Each has separate event, profile and tag lists. An empty category, or even an entirely empty page with `has_more`, does not end the search.
