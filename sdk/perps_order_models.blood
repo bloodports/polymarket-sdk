@@ -34,7 +34,9 @@ priv fn trigger_info(n: std.json.DocNode) -> Option<TriggerInfo> fails { Error }
 }
 priv fn parse_perps_builder(n: std.json.DocNode) -> Option<PerpsBuilderTerms> fails { Error } {
     let .Some(v) = n.get("builder") else { return .None }
-    .Some(PerpsBuilderTerms { address: address_field(v, "address")?, fee_rate: amount(nonempty_string(v, "fee_rate")?)? })
+    let rate = nonempty_string(v, "fee_rate")?
+    let fee_rate = Decimal.parse(rate) catch { _ => fail .Schema("builder fee rate") }
+    .Some(PerpsBuilderTerms { address: address_field(v, "address")?, fee_rate })
 }
 pub struct PerpsOrder {
     pub id: u64,
@@ -153,5 +155,27 @@ priv fn order_ack(n: std.json.DocNode, cancellation: bool) -> OrderAck fails { E
         let _ = nonempty_string(n, "error")?
     }
     let builder: Option<PerpsBuilderTerms> = if cancellation { .None } else { parse_perps_builder(n)? }
+    if !cancellation {
+        // A post refusal retains the caller's correlation ID only. Validate
+        // supplied attribution and identifiers even when they are discarded.
+        if error.is_some() {
+            order_id = .None
+            builder = .None
+        } else {
+            let _ = wire_optional_string(n, "error")?
+        }
+    }
     OrderAck { order_id, error, client_id: perps_client_id(n, "coid")?, builder }
+}
+
+/// Decode a single saved order placement reply. A successful placement
+/// must carry its assigned order ID. Inspect status() before using it.
+pub fn OrderAck.decode_post(body: str) -> OrderAck fails { Error } {
+    let doc = document(body)?
+    order_ack(doc.root(), false)?
+}
+/// A cancellation can omit its ID or carry an unfamiliar rejection code.
+pub fn OrderAck.decode_cancel(body: str) -> OrderAck fails { Error } {
+    let doc = document(body)?
+    order_ack(doc.root(), true)?
 }

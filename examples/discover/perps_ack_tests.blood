@@ -21,3 +21,27 @@ test "perps command session replies validate the entire batch before selecting t
         assert (try polymarket.PerpsCommandAck.session(value)) is .Err(.Schema(_))
     }
 }
+
+test "perps ack projections match distinct post and cancel response contracts" {
+    let body = r#"{"status":"err","oid":42,"coid":"0123456789abcdef0123456789abcdef","error":"future-reason","builder":{"address":"0x0000000000000000000000000000000000000011","fee_rate":"0.001"}}"#
+    let post = polymarket.OrderAck.decode_post(body)?
+    let cancel = polymarket.OrderAck.decode_cancel(body)?
+    assert cancel.order_id == .Some(42) && post.order_id.is_none()
+    assert post.client_id == cancel.client_id && post.client_id.is_some()
+    assert post.builder.is_none() && cancel.builder.is_none()
+    assert post.error == .Some("future-reason") && cancel.error == post.error
+    let ok = polymarket.OrderAck.decode_post(r#"{"status":"ok","oid":0,"builder":{"address":"0x0000000000000000000000000000000000000011","fee_rate":"0.0010"}}"#)?
+    assert ok.status() == "ok" && ok.order_id == .Some(0)
+    assert discover.replay.need(ok.builder)?.fee_rate.text() == "0.0010"
+    assert polymarket.OrderAck.decode_cancel(r#"{"status":"ok"}"#)?.order_id.is_none()
+    assert polymarket.OrderAck.decode_post(r#"{"status":"err","error":""}"#)?.error == .Some("")
+    assert polymarket.OrderAck.decode_post(r#"{"status":"err"}"#)?.error == .Some("Perps command was rejected.")
+}
+test "perps ack projections validate discarded properties before returning a refusal" {
+    for bad in [r#"{"status":"ok"}"#, r#"{"status":"ok","oid":2,"error":false}"#, r#"{"status":"err","builder":{}}"#, r#"{"status":"err","oid":-2}"#, r#"{"status":"err","builder":{"address":"0x0000000000000000000000000000000000000011","fee_rate":"1e-2"}}"#] {
+        assert (try polymarket.OrderAck.decode_post(bad)) is .Err(.Schema(_))
+    }
+    for bad in [r#"{"status":"err"}"#, r#"{"status":"err","error":""}"#, r#"{"status":"ok","coid":"foo"}"#] {
+        assert (try polymarket.OrderAck.decode_cancel(bad)) is .Err(.Schema(_))
+    }
+}
