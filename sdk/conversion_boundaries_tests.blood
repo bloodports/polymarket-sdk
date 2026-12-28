@@ -1,0 +1,78 @@
+namespace polymarket
+
+test "atomic conversion round trips the full u64 range at every allowed scale" (seed: u64) {
+    for value in [seed, std.u64.MAX - seed, std.u64.MAX, 0u64] {
+        let units = Units.parse("$value")?
+        for places in 0..20 {
+            let d = units.decimal(places)?
+            assert d.atoms(places)? == value
+            let suffix = if places == 0 { ".000" } else { "000" }
+            let padded = Decimal.parse("000${d.text()}$suffix")?
+            assert padded.atoms(places)? == value
+            assert padded.units(places)? == units
+            if places > 0 && value % 10 != 0 {
+                assert (try d.atoms(places - 1)) == .Err(.Invalid("precision loss"))
+            }
+            if places < 19 && value > std.u64.MAX / 10 {
+                assert (try d.atoms(places + 1)) == .Err(.Invalid("overflow"))
+            }
+        }
+    }
+}
+
+priv fn from_small(value: u64, places: u64) -> Decimal fails { Error } {
+    Units.parse("$value")?.decimal(places)?
+}
+
+test "marginal fills change exactly one atomic unit past every cumulative depth" (seed: u64) {
+    let book = depth_fixture()?
+    book.bids.clear()
+    book.asks.clear()
+    // Quantities in hundred-thousandths and prices in cents. Compute each
+    // boundary independently in integers before asking the SDK to price it.
+    for i in 0..12 {
+        let n = 11 + (seed / (i + 1)) % 99999
+        let shares = from_small(n, 5)?
+        let bid = Price.parse(from_small(30 + i, 2)?.text())?
+        let ask = Price.parse(from_small(70 - i, 2)?.text())?
+        book.bids.push(Level { price: bid, size: shares.clone() })
+        book.asks.push(Level { price: ask, size: shares })
+    }
+    let quantity = 0u64
+    let collateral = 0u64
+    for rank in 0..12 {
+        let i = 11 - rank
+        let n = 11 + (seed / (i + 1)) % 99999
+        quantity += n
+        collateral += n * (70 - i)
+        for below in [0u64, 1u64] {
+            assert book.estimate(.Sell(from_small(quantity - below, 5)?))? == book.bids[i].price
+            assert book.estimate(.Buy(from_small(collateral - below, 7)?))? == book.asks[i].price
+        }
+        let sell = Depth.Sell(from_small(quantity + 1, 5)?)
+        let buy = Depth.Buy(from_small(collateral + 1, 7)?)
+        if i > 0 {
+            assert book.estimate(sell)? == book.bids[i - 1].price
+            assert book.estimate(buy)? == book.asks[i - 1].price
+        } else {
+            assert (try book.estimate(sell)) == .Err(.InsufficientLiquidity)
+            assert (try book.estimate(buy)) == .Err(.InsufficientLiquidity)
+            assert book.estimate(sell, .Partial)? == book.bids[0].price
+            assert book.estimate(buy, .Partial)? == book.asks[0].price
+        }
+    }
+}
+
+test "rescaling preserves error precedence and very large whole balances" {
+    let huge = Decimal.parse("18446744073709551616.101")?
+    assert (try huge.atoms(2)) == .Err(.Invalid("precision loss"))
+    assert (try huge.atoms(3)) == .Err(.Invalid("overflow"))
+    assert (try huge.atoms(20)) == .Err(.Invalid("scale"))
+    let book = depth_fixture()?
+    book.bids[1].size = huge.clone()
+    assert book.estimate(.Sell(huge))?.text() == "0.09"
+    assert book.estimate(.Sell(Decimal.parse("18446744073709551616.1010001")?))?.text() == "0.08"
+    book.asks[1].size = Decimal.parse("1000000000000000000000000000000000000000000000000000")?
+    let cost = Decimal.parse("100000000000000000000000000000000000000000000000000")?
+    assert book.estimate(.Buy(cost))?.text() == "0.1"
+}
