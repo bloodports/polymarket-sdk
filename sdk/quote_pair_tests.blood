@@ -1,0 +1,60 @@
+namespace polymarket
+
+test "paired quotes own two levels per outcome and one cursor in caller order" {
+    let a = AssetId.parse("1")?
+    let b = AssetId.parse("2")?
+    let c = AssetId.parse("3")?
+    let d = AssetId.parse("4")?
+    let books = LiveBooks.new(book_pairs()?)?
+    assert books.fresh_pair(a, b, 100, 0).is_none()
+    books.apply(snapshot()?)?
+    books.apply(second_snapshot()?)?
+    assert books.fresh_pair(a, a, 100, 0).is_none()
+    assert books.fresh_pair(a, c, 100, 0).is_none()
+    assert books.fresh_pair(d, a, 100, 0).is_none()
+    assert books.fresh_pair(a, d, 100, 0).is_none()
+    let .Some(pair) = books.fresh_pair(b, a, 100, 0) else { fail Error.Schema("paired quote") }
+    assert pair.first.asset_id == b && pair.second.asset_id == a
+    assert pair.first.top.ask.size.text() == "80" && pair.second.top.bid.size.text() == "8"
+    assert pair.condition_id.same_bytes(local_book()?.market())
+    assert pair.sequence == Sequence { epoch: "a", value: 7 }
+    books.apply(delta(8, "0.40", "5.00", "BUY")?)?
+    assert books.fresh_pair(a, b, 108, 10).is_none()
+    let next = feed_event(r#""event_type":"price_change","price_changes":[{"asset_id":"2","epoch":"a","seq":8,"price":"0.60","size":"5.00","side":"SELL"}]"#, 109)?
+    books.apply(next)?
+    assert books.fresh_pair(a, b, 109, 0).is_none()
+    assert books.fresh_pair(b, a, 109, 0).is_none()
+    assert books.fresh_pair(b, a, 108, 1).is_none()
+    let .Some(fresh) = books.fresh_pair(a, b, 109, 1) else { fail Error.Schema("pair after catchup") }
+    assert fresh.first.timestamp_ms == 108 && fresh.second.timestamp_ms == 109 && fresh.sequence.value == 8
+    books.disconnected()
+    assert books.fresh_pair(a, b, 109, 100).is_none()
+    assert pair.first.top.ask.price.text() == "0.70" && pair.second.top.bid.price.text() == "0.30"
+    assert fresh.first.top.bid.price.text() == "0.40" && fresh.second.top.ask.price.text() == "0.60"
+}
+
+test "paired quotes reject missing timestamps and sides, skipped cursors and unrelated epochs" {
+    let a = AssetId.parse("1")?
+    let b = AssetId.parse("2")?
+    let books = LiveBooks.new(book_pairs()?)?
+    let condition = local_book()?.market().text()
+    let start = "\"event_type\":\"book\",\"market\":\"$condition\",\"asset_id\":\"2\""
+    let levels = "\"bids\":[{\"price\":\"0.30\",\"size\":\"40\"}],\"asks\":[{\"price\":\"0.70\",\"size\":\"12\"}]"
+    let rows = [
+        "{$start,\"epoch\":\"a\",\"seq\":7,$levels}",
+        "{$start,\"epoch\":\"b\",\"seq\":7,\"timestamp\":\"100\",$levels}",
+        "{$start,\"timestamp\":\"100\",$levels}",
+        "{$start,\"epoch\":\"a\",\"seq\":7,\"timestamp\":\"100\",\"bids\":[],\"asks\":[]}",
+    ]
+    for row in rows {
+        books.reset()
+        books.apply(snapshot()?)?
+        books.apply_batch(parse_market_batch(row)?)?
+        assert books.fresh_pair(a, b, 100, 0).is_none() && books.fresh_pair(b, a, 100, 0).is_none()
+    }
+    books.reset()
+    books.apply(snapshot()?)?
+    books.apply(second_snapshot()?)?
+    books.apply(delta(9, "0.4", "5", "BUY")?)?
+    assert books.fresh_pair(a, b, 109, 10).is_none()
+}
