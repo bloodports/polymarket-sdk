@@ -184,3 +184,19 @@ test "a spent pool revision refuses registration and retires other readers witho
     assert (try other.ready()) is .Err(.Invalid("pool revision exhausted"))
     assert registration_failure(try pool.subscribe([.Sports])) is .Cancelled
 }
+
+test "the final watch identifier remains deliverable and cannot roll over to zero" {
+    let pool = Client.production()?.stream_pool()?
+    defer pool.close()
+    std.sync.Shared.with_mutex<StreamState, ()>(pool.state, |mut s: StreamState| { s.list.last_watch = std.u64.MAX - 1 })
+    let last = pool.subscribe([.Sports], 1)?
+    defer last.close()
+    assert last.id == std.u64.MAX
+    assert registration_failure(try pool.subscribe([.Sports])) is .Invalid(_)
+    std.sync.Shared.with_mutex<StreamState, ()>(pool.state, |mut s: StreamState| {
+        send_watch(mut s, 0, .Dropped { channel: .Sports, count: 0 })
+        fail_watch(mut s, 0, .Timeout("invalid ID"))
+    })
+    push_count(pool, last, 7)
+    assert last.poll()? is .Some(.Dropped { count: 7, .. }) && !last.closed()
+}

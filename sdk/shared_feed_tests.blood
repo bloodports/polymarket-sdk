@@ -161,3 +161,62 @@ test "overlapping market listeners keep independent payloads after an earlier qu
         assert last.poll()?.is_none() && fast.poll()?.is_none()
     }
 }
+
+priv fn assert_market_topics(w: StreamWatch, expected: Vec<u64>) fails { Error } {
+    for index in expected {
+        let .Some(.Event { topic, event: .Market(_) }) = w.poll()? else { fail .Schema("missing market event") }
+        assert topic == index
+    }
+    assert w.poll()?.is_none() && !w.closed()
+}
+
+test "shared market dispatch agrees with independent topic routing after overlapping changes" (seed: u64) {
+    provide { std.sys.Clock.Test } {
+        let client = Client.production()?
+        let pool = client.stream_pool()?
+        defer pool.close()
+        let id = if seed % 2 == 0 { "1" } else { "2" }
+        let more = Subscription.new([AssetId.parse("1")?, AssetId.parse("2")?, AssetId.parse(id)?], seed % 3 == 0)?
+        let topics: Vec<Topic> = [market_interest(id, seed % 5 == 0)?, .Market(more), market_interest(id)?, market_interest("3", false)?]
+        let reference = client.subscribe(topics)?
+        defer reference.close()
+        let feed = reference.driver(0)?.feed()
+        let watch = pool.subscribe(topics, 6)?
+        defer watch.close()
+        let peer = pool.subscribe([market_interest("2")?], 2)?
+        defer peer.close()
+        let conn = open_shared_feed(pool, 1)?
+        defer release_shared_feed(move conn)
+        let _ = conn.initial()?
+        conn.written()
+        let change = r#"{"asset_id":"1","side":"BUY","price":"0.3","size":"1"}"#
+        let other = r#"{"asset_id":"2","side":"SELL","price":"0.7","size":"2"}"#
+        let decoder = MarketDecoder.new()
+        for fields in [
+            r#""event_type":"book","asset_id":"1","bids":[],"asks":[]"#,
+            r#""event_type":"tick_size_change","asset_id":"2","new_tick_size":"0.01""#,
+            r#""event_type":"last_trade_price","asset_id":"3","side":"SELL","price":"0.45""#,
+            "\"event_type\":\"price_change\",\"price_changes\":[$change]",
+            "\"event_type\":\"price_change\",\"price_changes\":[$other,$change,$other]",
+            r#""event_type":"best_bid_ask","asset_id":"2","best_bid":"0.34""#,
+            r#""event_type":"new_market","id":"3""#,
+            r#""event_type":"market_resolved","id":"3","assets_ids":["2","1"]"#,
+        ] {
+            let raw = "{\"market\":\"$BUILDER_A\",\"timestamp\":\"1700000000000\",$fields}"
+            let parsed = parse_frame(raw)?
+            let event = RealtimeEvent.Market(parsed[0].clone())
+            let expected = feed.recipients(event)
+            assert conn.receive_reusing(raw, mut decoder)?.is_none()
+            assert_market_topics(watch, expected)?
+            let second = Subscription.new([AssetId.parse("2")?], true)?
+            if second.matches(parsed[0]) { assert_market_topics(peer, [0])? }
+            else { assert_market_topics(peer, [])? }
+        }
+        peer.cancel()
+        assert conn.poll()?.is_some()
+        let _ = conn.receive_reusing(BEST_ONE, mut decoder)?
+        let last = parse_frame(BEST_ONE)?
+        assert_market_topics(watch, feed.recipients(.Market(last[0].clone())))?
+        assert peer.closed() && peer.poll()?.is_none()
+    }
+}
