@@ -106,6 +106,12 @@ The proxy receives only the destination host and port. Blood handles the TLS han
 
 This provider accepts the production market, sports and public perpetuals sockets. It rejects custom endpoints, extra headers, credentials in proxy URLs, authenticated subscriptions and non-HTTP proxies. The pinned dialer needs an IPv4 address for the proxy. The tunnel has a 10-second setup deadline, an 8 KiB response header limit and no redirect or authentication fallback.
 
+The [two-reader example](../examples/discover/pool.blood) can opt into `HTTPS_PROXY` or `https_proxy`. Set `ASSET_ID` to an active CLOB outcome ID.
+
+```bash
+blood --frozen run discover.pool.main -- "$ASSET_ID" --proxy
+```
+
 ## Select interests
 
 | Topic | Selection | Access |

@@ -42,16 +42,37 @@ pub fn opening(client: polymarket.Client, asset: polymarket.AssetId) -> polymark
     }
 }
 
+priv fn read_market(client: polymarket.Client, asset: polymarket.AssetId, proxy: Option<str>) -> polymarket.MarketEvent needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks } fails { polymarket.Error } {
+    if proxy is .Some(origin) {
+        let tunnel = polymarket_native.PublicProxy.parse(origin)?
+        provide { polymarket_native.PublicProxyFeeds(tunnel) } { return opening(client, asset)? }
+    }
+    provide { polymarket_native.SharedFeeds } { opening(client, asset)? }
+}
+
 pub fn main() -> u8 {
-    provide { std.sys.Host, http.DnsLookup, std.tasks.PoolTasks, polymarket_native.SharedFeeds } {
+    provide { std.sys.Host, http.DnsLookup, std.tasks.PoolTasks } {
         let .Some(arg) = std.sys.Env.arg(0) else {
             std.sys.Stdio.eprintln("Provide one CLOB asset ID")
             return 2
         }
+        let proxy: Option<str> = .None
+        if std.sys.Env.arg(1) is .Some(mode) {
+            if mode != "--proxy" || std.sys.Env.arg(2).is_some() {
+                std.sys.Stdio.eprintln("Usage: pool ASSET_ID [--proxy]")
+                return 2
+            }
+            proxy = std.sys.Env.var("HTTPS_PROXY")
+            if proxy.is_none() { proxy = std.sys.Env.var("https_proxy") }
+            if proxy.is_none() {
+                std.sys.Stdio.eprintln("Set HTTPS_PROXY to the trusted HTTP proxy origin")
+                return 2
+            }
+        }
         try {
             let client = polymarket.Client.production()?
             let asset = polymarket.AssetId.parse(arg)?
-            let book = with_timeout(std.time.seconds(20)) { opening(client, asset)? }
+            let book = with_timeout(std.time.seconds(20)) { read_market(client, asset, proxy)? }
             if book.update is .Snapshot { bids, asks, .. } {
                 std.sys.Stdio.eprintln("Both readers received ${bids.len()} bids and ${asks.len()} asks")
             }
