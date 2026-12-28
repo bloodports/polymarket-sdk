@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 import re
+import sys
 from urllib.parse import parse_qs, urlsplit
 
 from polymarket._internal.actions import clob
@@ -49,7 +50,13 @@ for case in json.loads(Path("fixtures/wire.json").read_text()):
     else:
         assert data == case["body"], operation
     parse = getattr(clob, f"parse_{key}")
-    value = " ".join(map(str, PROJECTIONS[key](parse(case["response"]))))
+    result = parse(case["response"])
+    if "--fields" in sys.argv:
+        if key in ("last_trade_price", "last_trade_prices", "order_book", "order_books"):
+            item = result[0] if isinstance(result, (tuple, list)) else result
+            print(json.dumps({"operation": operation, "value": item.model_dump(mode="json") if item is not None else None}))
+        continue
+    value = " ".join(map(str, PROJECTIONS[key](result)))
     assert value == case["expected"], (operation, value)
     try:
         parse(case["invalid"])

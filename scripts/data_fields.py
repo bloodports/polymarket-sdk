@@ -9,6 +9,9 @@ SAMPLES = ("Trade", "Activity", "Position", "PortfolioValue", "PnlSeries", "User
            "Resolution", "Builder", "BuilderVolume", "Trader", "Standing", "Winner")
 
 
+EXTRA = ("Book", "LastTrade", "AssetTrade")
+
+
 def program():
     arms = "\n".join(f"        .{n}(x) => encode_{n}(x)," for n in SAMPLES)
     return r'''
@@ -55,6 +58,20 @@ priv fn data_samples() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoErr
         let target = discover.replay.read(row, "target")?
         let body = discover.replay.raw(row, "response")?
         let item = data_value(discover.data.sample(op, target, body)?)
+        std.sys.Stdio.write_out("{\"operation\":\"$op\",\"value\":$item}\n")?
+    }
+    let wire = discover.replay.parse(std.sys.Fs.read_text("fixtures/wire.json")?)?
+    let cases = wire.root()
+    let entries = cases.elems()
+    while entries.next(cases) is .Some(row) {
+        let op = discover.replay.read(row, "operation")?
+        let item = match discover.wire.sample(row, "response", op)? {
+            .LastTrade(.Some(v)) => encode_LastTrade(v),
+            .LastTrade(.None) => "null",
+            .AssetTrade(v) => encode_AssetTrade(v),
+            .Book(v) => encode_Book(v),
+            _ => continue,
+        }
         std.sys.Stdio.write_out("{\"operation\":\"$op\",\"value\":$item}\n")?
     }
 }

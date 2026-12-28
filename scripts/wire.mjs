@@ -38,7 +38,14 @@ for (const row of cases) {
     assert.equal(count, 1)
     return value
   }
-  const result = project[row.operation](await invoke(row.response)).join(" ")
+  const value = await invoke(row.response)
+  if (process.argv.includes("--fields")) {
+    if (/^fetch(OrderBook|LastTradePrice)s?$/.test(row.operation)) {
+      console.log(JSON.stringify({ operation: row.operation, value: Array.isArray(value) ? value[0] : value }))
+    }
+    continue
+  }
+  const result = project[row.operation](value).join(" ")
   assert.equal(result, row.expected, row.operation)
   await assert.rejects(invoke(row.invalid), e => e.name === "ZodError")
   console.log(row.operation, result)

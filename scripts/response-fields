@@ -48,7 +48,7 @@ def render(typ, var, queue):
 def program():
     # Build projections from declared public fields only, independently of
     # the path aliases being checked. No source modifications in the SDK.
-    queue = [*SAMPLES, *data_fields.SAMPLES, 'Comment', 'ComboMarket']
+    queue = [*SAMPLES, *data_fields.SAMPLES, *data_fields.EXTRA, 'Comment', 'ComboMarket']
     functions = {}
     while queue:
         name = queue.pop()
@@ -271,13 +271,14 @@ def compare(samples, paths):
 
 
 def normalized_data(value, route, kind, lang):
-    if route.endswith("_s"):
+    if route.endswith("_s") or route.endswith("_ms"):
         def epoch(x):
             if lang == "py":
                 moment = datetime.fromisoformat(x.replace("Z", "+00:00"))
                 delta = moment - datetime(1970, 1, 1, tzinfo=timezone.utc)
-                return delta.days * 86400 + delta.seconds + Decimal(delta.microseconds) / 1_000_000
-            return Decimal(x) / (1000 if lang == "ts" else 1)
+                seconds = delta.days * 86400 + delta.seconds + Decimal(delta.microseconds) / 1_000_000
+                return seconds * 1000 if route.endswith("_ms") else seconds
+            return Decimal(x) / (1000 if lang == "ts" and route.endswith("_s") else 1)
 
         return nested(value, epoch)
     if kind == "ResolutionPayouts" and value is not None:
@@ -404,6 +405,7 @@ def main():
             }.items():
                 samples[lang].extend(load_records(subprocess.check_output(cmd, cwd=work, text=True)))
         names = {r["operation"] for r in json.loads((work / "fixtures/data.json").read_text())}
+        names.update(("fetchLastTradePrice", "fetchLastTradePrices", "fetchOrderBook", "fetchOrderBooks"))
         data = {"blood": [r for r in samples["blood"] if r["operation"] in names]}
         samples["blood"] = [r for r in samples["blood"] if r["operation"] not in names]
         if args.upstreams:
@@ -412,6 +414,8 @@ def main():
                 "py": [py / ".venv/bin/python", "-B", ROOT / "scripts/data.py", "--fields"],
             }.items():
                 data[lang] = load_records(subprocess.check_output(cmd, cwd=work, text=True))
+                cmd[1] = ROOT / f"scripts/wire.{'mjs' if lang == 'ts' else 'py'}"
+                data[lang].extend(load_records(subprocess.check_output(cmd, cwd=work, text=True)))
         compare_data(data, paths)
         compare(samples, paths)
         compare_python(samples, paths)

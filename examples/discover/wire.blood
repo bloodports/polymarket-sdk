@@ -41,45 +41,63 @@ priv fn quote_fields(rows: Vec<polymarket.Quote>) -> str fails { polymarket.Erro
     if rows.len() != 1 { fail .Schema("quote count") }
     "${rows[0].asset_id.text()} ${rows[0].price.text()}"
 }
-priv fn clob(op: str) -> str needs { polymarket.Http, polymarket.BatchHttp } fails { polymarket.Error } {
+pub enum Sample {
+    Price(polymarket.Price),
+    Quotes(Vec<polymarket.Quote>),
+    Prices(Vec<polymarket.Prices>),
+    LastTrade(Option<polymarket.LastTrade>),
+    AssetTrade(polymarket.AssetTrade),
+    Book(polymarket.Book),
+}
+priv fn clob(op: str) -> Sample needs { polymarket.Http, polymarket.BatchHttp } fails { polymarket.Error } {
     let id = polymarket.AssetId.parse("7")?
     match op {
-        "fetchMidpoint" => polymarket.fetch_midpoint(id)?.text(),
-        "fetchMidpoints" => quote_fields(polymarket.fetch_midpoints([id])?)?,
-        "fetchPrice" => polymarket.fetch_price(id, .Buy)?.text(),
+        "fetchMidpoint" => .Price(polymarket.fetch_midpoint(id)?),
+        "fetchMidpoints" => .Quotes(polymarket.fetch_midpoints([id])?),
+        "fetchPrice" => .Price(polymarket.fetch_price(id, .Buy)?),
         "fetchPrices" => {
             let req = polymarket.PriceRequest { asset_id: id, side: .Buy }
-            let items = polymarket.fetch_prices([req])?
-            if items.len() != 1 { fail .Schema("prices count") }
-            let .Some(buy) = items[0].buy else { fail .Schema("price side") }
-            let sell = match items[0].sell { .Some(p) => p.text(), .None => "-" }
-            "${items[0].asset_id.text()} ${buy.text()} $sell"
+            .Prices(polymarket.fetch_prices([req])?)
         },
-        "fetchSpread" => polymarket.fetch_spread(id)?.text(),
-        "fetchSpreads" => quote_fields(polymarket.fetch_spreads([id])?)?,
-        "fetchLastTradePrice" => match polymarket.fetch_last_trade(id)? {
-            .Some(v) => last_trade(v), .None => "-",
-        },
+        "fetchSpread" => .Price(polymarket.fetch_spread(id)?),
+        "fetchSpreads" => .Quotes(polymarket.fetch_spreads([id])?),
+        "fetchLastTradePrice" => .LastTrade(polymarket.fetch_last_trade(id)?),
         "fetchLastTradePrices" => {
-            let result = polymarket.fetch_last_trades([id])?
-            if result.len() != 1 { fail .Schema("last trades count") }
-            "${result[0].asset_id.text()} ${last_trade(result[0].trade)}"
+            let items = polymarket.fetch_last_trades([id])?
+            if items.len() != 1 { fail .Schema("last trades count") }
+            .AssetTrade(items[0].clone())
         },
-        "fetchOrderBook" => book_fields(polymarket.fetch_book(id)?)?,
+        "fetchOrderBook" => .Book(polymarket.fetch_book(id)?),
         "fetchOrderBooks" => {
-            let results = polymarket.fetch_books([id])?
-            if results.len() != 1 { fail .Schema("books count") }
-            book_fields(results[0])?
+            let items = polymarket.fetch_books([id])?
+            if items.len() != 1 { fail .Schema("books count") }
+            .Book(items[0].clone())
         },
         _ => fail .Invalid("unsupported wire operation $op"),
     }
 }
-priv fn response(case_data: std.json.DocNode, field: str, op: str) -> str fails { polymarket.Error } {
+pub fn sample(case_data: std.json.DocNode, field: str, op: str) -> Sample fails { polymarket.Error } {
     let request = Case {
         api: .Clob, target: wire_text(case_data, "target")?, body: wire_raw(case_data, "body")?,
         response: wire_raw(case_data, field)?,
     }
     provide { Fixture(request) } { return clob(op)? }
+}
+priv fn response(case_data: std.json.DocNode, field: str, op: str) -> str fails { polymarket.Error } {
+    match sample(case_data, field, op)? {
+        .Price(price) => price.text(),
+        .Quotes(rows) => quote_fields(rows)?,
+        .Prices(items) => {
+            if items.len() != 1 { fail .Schema("prices count") }
+            let .Some(buy) = items[0].buy else { fail .Schema("price side") }
+            let sell = match items[0].sell { .Some(p) => p.text(), .None => "-" }
+            "${items[0].asset_id.text()} ${buy.text()} $sell"
+        },
+        .LastTrade(.Some(v)) => last_trade(v),
+        .LastTrade(.None) => "-",
+        .AssetTrade(v) => "${v.asset_id.text()} ${last_trade(v.trade)}",
+        .Book(v) => book_fields(v)?,
+    }
 }
 pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
     let raw = std.sys.Fs.read_text("fixtures/wire.json")?
