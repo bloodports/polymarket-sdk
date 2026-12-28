@@ -91,4 +91,55 @@ for (const path of ["clients.ts", "websockets/perps/session.ts", "websockets/rfq
     actions[name] = methods
   }
 }
-console.log(JSON.stringify(inspect ? contracts : actions))
+console.log(JSON.stringify(process.argv[3] === "--exports" ? await packageExports() : inspect ? contracts : actions))
+
+// esbuild removes type-only star re-exports. The compiler checker alone
+// reports hundreds of runtime symbols that cannot be imported by consumers.
+// Use the original declaration for @internal and stability annotations.
+async function packageExports() {
+  const require = createRequire(resolve(pkg, "package.json"))
+  const manifest = require("./package.json")
+  const esbuild = createRequire(require.resolve("tsup"))("esbuild")
+  const entries = Object.entries(manifest.exports).map(([name, entry]) => [
+    name, resolve(pkg, entry.types.replace("./dist/", "./src/").replace(".d.ts", ".ts")),
+  ])
+  const { metafile } = await esbuild.build({
+    entryPoints: entries.map(([, file]) => file),
+    bundle: true, format: "esm", platform: "node", packages: "external",
+    write: false, metafile: true, outdir: "build/in-memory", tsconfig: configPath,
+  })
+  const results = {}
+  for (const [name, source] of entries) {
+    const file = program.getSourceFile(source)
+    const symbols = new Map(checker.getExportsOfModule(checker.getSymbolAtLocation(file)).map(s => [s.name, s]))
+    const info = Object.values(metafile.outputs).find(out => out.entryPoint && resolve(out.entryPoint) === source)
+    if (!info?.exports?.length) throw Error("No package exports for " + name)
+    const groups = {}
+    for (const key of [...info.exports].sort()) {
+      const exported = symbols.get(key)
+      if (!exported) throw Error("No declaration for " + key)
+      const symbol = exported.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(exported) : exported
+      const tags = symbol.getJsDocTags(checker).map(t => t.name)
+      const type = checker.getTypeOfSymbolAtLocation(symbol, symbol.valueDeclaration)
+      let group = type.getCallSignatures().length ? "functions" : type.getConstructSignatures().length ? "classes" : "values"
+      if (key.endsWith("Error")) group = group === "classes" ? "errors" : "guards"
+      if (tags.includes("internal")) group = "internal"
+      const groupNames = groups[group] ??= []
+      groupNames.push(key)
+      for (const tag of ["experimental", "deprecated"]) if (tags.includes(tag)) (groups[tag] ??= []).push(key)
+    }
+    results[name] = groups
+  }
+  // This service is exposed by a property, outside both action inventories.
+  const source = program.getSourceFile(resolve(pkg, "src", "ServiceClient.ts"))
+  const decl = source.statements.find(node => ts.isClassDeclaration(node) && node.name?.text === "ServiceClient")
+  const instance = checker.getTypeAtLocation(decl)
+  const functions = instance.getProperties().filter(p => {
+    if (!/^[a-z]/.test(p.name) || p.getJsDocTags(checker).some(tag => tag.name === "internal")) return false
+    const node = p.valueDeclaration
+    if (ts.getCombinedModifierFlags(node) & (ts.ModifierFlags.Private | ts.ModifierFlags.Protected)) return false
+    return checker.getTypeOfSymbolAtLocation(p, node).getCallSignatures().length > 0
+  }).map(p => p.name).sort()
+  results.predictions = { functions, experimental: functions }
+  return results
+}

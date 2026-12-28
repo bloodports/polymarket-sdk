@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""Check all runtime entry points of the unified TS package outside the method ledger."""
+import argparse
+from collections import Counter
+import csv
+import json
+from pathlib import Path
+import re
+import subprocess
+
+ROOT = Path(__file__).resolve().parents[1]
+PIN = "4e6c363532876956054865efe5648f4b5e4e2f93"
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--upstream", type=Path, help="Pinned TS checkout with native dev dependencies")
+args = parser.parse_args()
+inventory = json.loads((ROOT / "docs/typescript-exports.json").read_text())
+if args.upstream:
+    ref = args.upstream.resolve()
+    commit = subprocess.check_output(["git", "-C", ref, "rev-parse", "HEAD"], text=True).strip()
+    if commit != PIN:
+        raise SystemExit(f"Wrong TypeScript revision {commit}")
+    subprocess.run(["git", "-C", ref, "diff", "--quiet", "HEAD", "--",
+                    "packages/client/src", "packages/client/package.json", "packages/client/tsconfig.build.json"], check=True)
+    names = json.loads(subprocess.check_output(["node", ROOT / "scripts/client-methods.mjs", ref, "--exports"]))
+    actual = {path: {kind: " ".join(values) for kind, values in groups.items()} for path, groups in names.items()}
+    if inventory != actual:
+        for path in sorted(inventory.keys() | actual.keys()):
+            old, new = inventory.get(path, {}), actual.get(path, {})
+            for group in sorted(old.keys() | new.keys()):
+                if old.get(group) != new.get(group):
+                    diff = set(new.get(group, "").split()) ^ set(old.get(group, "").split())
+                    print(path, group, "changed", sorted(diff))
+        raise SystemExit("Package exports changed. Review the upstream package and update the mappings.")
+
+
+def records(path):
+    with (ROOT / "docs" / path).open(newline="") as source:
+        return list(csv.DictReader(source))
+
+
+functions = {(path, name) for path, groups in inventory.items() for name in groups["functions"].split()}
+exports = sum(len(names.split()) for path, groups in inventory.items() if path != "predictions"
+              for group, names in groups.items() if group not in ("experimental", "deprecated"))
+# Only client methods can be the implementation of a standalone action.
+# For instance the Perps session has a different cancelOrder operation.
+methods = Counter(r["typescript"] for r in records("methods.csv") if r["typescript"] and not r["group"].endswith("-session"))
+direct = {(path, name) for path, name in functions if path == "./actions" and methods[name] == 1}
+expected = functions - direct
+rows = records("standalone.csv")
+mapped = {(r["surface"], r["typescript"]) for r in rows}
+if expected != mapped or len(rows) != len(mapped):
+    raise SystemExit(f"Missing {sorted(expected - mapped)} extra {sorted(mapped - expected)} duplicates {len(rows) - len(mapped)}")
+symbols, tests = set(), set()
+for folder in ("sdk", "native", "examples"):
+    for path in (ROOT / folder).rglob("*.blood"):
+        src = path.read_text()
+        if folder != "examples" and not path.name.endswith("_tests.blood"):
+            symbols.update(re.findall(r"^pub (?:shareable )?(?:fn|service|struct|enum|layer) ([\w.]+)", src, re.M))
+        tests.update(re.findall(r'^test "([^"]+)"', src, re.M))
+for row in rows:
+    key = f"{row['surface']} {row['typescript']}"
+    missing = set(row["blood"].split()) - symbols
+    if missing or not row["blood"] or row["evidence"] not in tests:
+        raise SystemExit(f"{key} has missing public symbols {missing} or invalid test evidence")
+    if row["coverage"] not in ("host", "native", "language"):
+        raise SystemExit(f"{key} has unknown coverage class")
+stats = dict(sorted(Counter(r["coverage"] for r in rows).items()))
+print(f"{exports} package exports | {len(direct)} shared actions | {len(rows)} additional mappings including predictions | {stats}")

@@ -11,6 +11,20 @@ Use [methods.csv](methods.csv) for the operation-by-operation inventory. Each ro
 
 Run `scripts/parity` offline to validate mappings. Run `scripts/parity --upstreams ../ts-sdk ../py-sdk` after [installing the pinned development dependencies](../CONTRIBUTING.md). It inspects both TypeScript client factories and their session classes using the upstream type checker. It also walks the Python client and session classes with the Python AST. Add `--require-complete` for the release gate. It fails if any entry remains below verified. Test names are references, so run the tests too. The script cannot prove semantic equivalence by inspecting source text.
 
+## Check standalone functions
+
+[The additional API table](standalone.csv) covers package functions without a same-named client action, plus the four experimental predictions methods. Read multiple symbols in the Blood column in workflow order or choose the matching overload. For example, `prepareMarketOrderPosting` splits into preparation, delegated signing and an explicit command. Preparing alone cannot post an order.
+
+Run `scripts/exports` offline to check the table against the [pinned runtime export inventory](typescript-exports.json). With `--upstream ../ts-sdk`, it examines all six package entry points. It uses esbuild's in-memory export metadata to exclude type-only re-exports, then uses the TypeScript checker to distinguish callables, guards, error classes, constants, experimental APIs and internal helpers. The source pin has 742 export occurrences, counting re-exports on each entry point. Of 210 public package functions, 127 share an action name with the client. The additional table covers 83 more plus the four predictions methods.
+
+| Coverage | Meaning |
+| --- | --- |
+| native | A Blood operation, provider or sequence of operations with local test evidence. Check the comparison ledger separately for differential coverage. |
+| language | Native composition and error matching replace TypeScript action decorators and runtime type guards. Blood has no JavaScript object model. |
+| host | Vendor-specific signing packages and private key management stay in the host. The referenced tests cover the SDK boundary. They do not execute JavaScript wallet libraries. |
+
+The export check measures inventory drift. It does not certify constant-by-constant model parity, runtime equivalence of every TypeScript guard or support for platform-specific host integrations. The `@internal` group includes runtime symbols stripped from the public declarations. Group annotations for experimental and deprecated APIs may overlap other groups.
+
 ## Find a field
 
 Use the offline map for any of the pinned TypeScript operations. Output includes the original request or result path, its Blood name and the declared type.

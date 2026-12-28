@@ -10,8 +10,10 @@ export BLOOD_NO_VERDICT_CACHE=1
 scripts/parity "$@"
 scripts/evidence
 if [[ $# == 3 ]]; then
+    scripts/exports --upstream "$2"
     scripts/fields --upstream "$2"
 else
+    scripts/exports
     scripts/fields
 fi
 scripts/check
