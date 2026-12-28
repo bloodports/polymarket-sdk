@@ -7,6 +7,12 @@ pub fn Address.parse(s: str) -> Address fails { Error } {
     Address { value: s.clone() }
 }
 pub fn Address.text(a: Address) -> str { a.value.clone() }
+// Compare bytes while preserving the response's original capitalization.
+priv fn queried_wallet(n: std.json.DocNode, user: Address) -> Address fails { Error } {
+    let actual = wallet(n)?
+    if !same_address(user, actual) { fail .Schema("unexpected wallet") }
+    actual
+}
 priv fn wallet(n: std.json.DocNode) -> Address fails { Error } {
     let s = required(n, "proxy_wallet")?
     Address.parse(s) catch { _ => fail .Schema("proxy_wallet") }
@@ -69,7 +75,12 @@ pub fn list_positions(a: Anchor, q: Paging = Paging {}) -> Page<Position> needs 
 
 pub struct Holders { pub asset_id: AssetId, pub holders: Vec<Holder> }
 priv fn holders(n: std.json.DocNode) -> Holders fails { Error } {
-    Holders { asset_id: asset(required(n, "token_id")?)?, holders: collect(field(n, "holders")?, { row => try holder(row) })? }
+    let id = asset(required(n, "token_id")?)?
+    let rows = collect(field(n, "holders")?, { row => try holder(row) })?
+    for row in rows {
+        if row.asset_id != id { fail .Schema("holder token mismatch") }
+    }
+    Holders { asset_id: id, holders: rows }
 }
 pub fn list_holders(id: ConditionId, q: Paging = Paging {}) -> Page<Holders> needs { Http } fails { Error } {
     HolderQuery { conditions: [id.clone()], page: q.clone() }.fetch()?

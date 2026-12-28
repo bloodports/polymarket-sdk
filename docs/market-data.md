@@ -69,24 +69,33 @@ Numbers refer to one-based rows in each fixture. The sample column uses **D** fo
 | `fetchLastTradePrice` | W 7–8 | — | 49–50, 78–82, 115–116 | Empty side means no trade. Preserve other unknown strings. |
 | `fetchLastTradePrices` | W 9 | — | 51–52, 83–85, 117 | Sparse results, side and asset validation. |
 | `estimateMarketPrice` | E 1–15 | — | 57–58, 106–108 | Buy by cash, sell by shares, FOK and FAK, precision cutoff and depth exhaustion. |
-| `fetchEventLiveVolume` | D 12 | 34–35 | 23–24 | Global and per-condition volumes, repeated event identifiers. |
-| `fetchOpenInterest` | D 9 | 39–40 | 17–18 | Global and market filters, v2 condition padding. |
-| `fetchResolutions` | D 13 | 30–33 | 25–26 | Question, event and condition selectors, sentinel values and six-place payouts. |
-| `fetchTokenReferences` | D 11 | 36–38 | 21–22 | Condition selector or normalized decimal tokens, structural IDs and final prices. |
-| `listMarketHolders` | D 8 | 14–16, 62 | 15–16 | Minimum balance, PnL limits, profiles and multi-market pages. |
-| `listPriceHistory` | D 10 | 41–60 | 19–20 | Recent intervals, bounded and open ranges, one-point as-of reads, clock and buckets. |
-| `listTrades` | D 1 | 1–5, 63–64 | 1–2 | User or market inputs, events, side, minimum cash or tokens, cursor preservation. |
-| `listActivity` | D 2 | 6–7 | 3–4 | All 18 known kinds, combo and directional IDs, tip sides and evolving variants. |
-| `listPositions` | D 3 | 8–13, 61 | 5–6 | Eligibility, filters, instrument details, status and exact PnL splits. |
-| `fetchPortfolioValue` | D 4 | 29 | 7–8 | Wallet and multiple canonical conditions. |
-| `fetchUserStats` | D 7 | 27 | 13–14 | Join date, wins, views, volumes and lifetime PnL. |
-| `fetchUserVolume` | D 6 | 28 | 11–12 | Full history and explicit epoch windows. |
-| `fetchUserPnl` | D 5 | 26, 65 | 9–10 | Requested interval (including the documented `all` alias) and fidelity, source granularity and all accounting components. |
-| `listTraderLeaderboard` | D 16 | 18, 21 | 31–32 | Sort, category, time period and page boundaries. |
-| `listBiggestWinners` | D 18 | 19–20 | 35–36 | Market versus combo payouts and identifier domains. |
-| `fetchBuilderVolume` | D 15 | 23–24 | 29–30 | Day buckets, default interval and history bounds. |
-| `listBuilderLeaderboard` | D 14 | 17, 22 | 27–28 | Window, rank, active users, builder ID and page size. |
-| `fetchTraderLeaderboardStanding` | D 17 | 25 | 33–34 | Independent PnL and volume ranks, optional category. |
+| `fetchEventLiveVolume` | D 12 | 34–35 | 23–24, 155–156 | Global and per-condition volumes, repeated event identifiers. |
+| `fetchOpenInterest` | D 9 | 39–40 | 17–18, 147–148 | Global and market filters, v2 condition padding. |
+| `fetchResolutions` | D 13 | 30–33 | 25–26, 157–162 | Question, event and condition selectors, sentinel values and six-place payouts. |
+| `fetchTokenReferences` | D 11 | 36–38 | 21–22, 152–154, 179–183 | Condition selector or normalized decimal tokens, structural IDs and final prices. |
+| `listMarketHolders` | D 8 | 14–16, 62 | 15–16, 144–146 | Minimum balance, PnL limits, profiles and multi-market pages. |
+| `listPriceHistory` | D 10 | 41–60 | 19–20, 149–151 | Recent intervals, bounded and open ranges, one-point as-of reads, clock and buckets. |
+| `listTrades` | D 1 | 1–5, 63–64 | 1–2, 120–124 | User or market inputs, events, side, minimum cash or tokens, cursor preservation. |
+| `listActivity` | D 2 | 6–7 | 3–4, 125–127 | All 18 known kinds, combo and directional IDs, tip sides and evolving variants. |
+| `listPositions` | D 3 | 8–13, 61 | 5–6, 128–131 | Eligibility, filters, instrument details, status and exact PnL splits. |
+| `fetchPortfolioValue` | D 4 | 29 | 7–8, 132–134 | Wallet and multiple canonical conditions. |
+| `fetchUserStats` | D 7 | 27 | 13–14, 141–143 | Join date, wins, views, volumes and lifetime PnL. |
+| `fetchUserVolume` | D 6 | 28 | 11–12, 138–140 | Full history and explicit epoch windows. |
+| `fetchUserPnl` | D 5 | 26, 65 | 9–10, 135–137 | Requested interval (including the documented `all` alias) and fidelity, source granularity and all accounting components. |
+| `listTraderLeaderboard` | D 16 | 18, 21 | 31–32, 168–169 | Sort, category, time period and page boundaries. |
+| `listBiggestWinners` | D 18 | 19–20 | 35–36, 174–178 | Market versus combo payouts and identifier domains. |
+| `fetchBuilderVolume` | D 15 | 23–24 | 29–30, 166–167, 184–185 | Day buckets, default interval and history bounds. |
+| `listBuilderLeaderboard` | D 14 | 17, 22 | 27–28, 163–165 | Window, rank, active users, builder ID and page size. |
+| `fetchTraderLeaderboardStanding` | D 17 | 25 | 33–34, 170–173 | Independent PnL and volume ranks, optional category. |
+
+## Validate a Data v2 response
+
+[Responses 120–185](../fixtures/market_failures.json) use the requests from [the 18 Data v2 examples](../fixtures/data.json). They test malformed fields, new enum values, and valid-looking records that belong to a different request. Each goes through a Blood public operation and the two unified clients with an offline HTTP transport. The comparison checks acceptance or rejection. The original 18 examples also compare field values.
+
+- For portfolio value, PnL history, user stats and a single leaderboard standing, check the echoed address against the requested wallet. Letter case can change. The PnL series for an active wallet can still aggregate earlier wallets as the [Data API](https://data-api.polymarket.com/v2/openapi.json) describes.
+- A holder must refer to the outcome token of its group. `TokenSelector.Assets` returns known tokens once in request order. Missing tokens are valid. A condition lookup can expand to a family of related tokens, so the same check would be incorrect there.
+- Bucket dates must be UTC calendar dates in `YYYY-MM-DD` form. A missing or null resolution payout is distinct from a payout of zero. Keep the original decimal scale when inspecting a settlement.
+- Treat `.Schema` as a failed read. Never substitute a previous user's data. Look up a deliberate difference with `scripts/differences market_failures:134 --json`.
 
 ## Reproduce the checks
 

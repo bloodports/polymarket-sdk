@@ -16,7 +16,7 @@ pub fn user_stats(user: Address) -> Option<UserStats> needs { Http } fails { Err
     let n = field(doc.root(), "data")?
     if n.is_null() { return .None }
     .Some(UserStats {
-        wallet: wallet(n)?, traded_market_count: integer(n, "trades")?,
+        wallet: queried_wallet(n, user)?, traded_market_count: integer(n, "trades")?,
         biggest_win: amount(required(n, "biggest_win")?)?, views: integer(n, "views")?,
         joined_s: optional_uint(n, "join_date")?,
         all_time: if n.get("all_time_pnl") is .Some(p) && !p.is_null() { .Some(pnl_point(p)?) } else { .None },

@@ -82,7 +82,9 @@ priv fn builder(n: std.json.DocNode) -> Builder fails { Error } {
 
 pub struct BuilderVolume { pub date: str, pub builder: Builder }
 priv fn builder_point(n: std.json.DocNode) -> BuilderVolume fails { Error } {
-    BuilderVolume { date: required(n, "date")?, builder: builder(n)? }
+    let date = nonempty_string(n, "date")?
+    let _ = std.time.parse_date(date) catch { _ => fail .Schema("builder bucket date") }
+    BuilderVolume { date, builder: builder(n)? }
 }
 
 pub enum WinningPosition {
@@ -194,7 +196,9 @@ pub fn Board.standing(b: Board, user: Address) -> Option<Standing> needs { Http 
     let doc = document(fetch(.Data, "/v2/leaderboard${p.suffix()}")?)?
     let n = field(doc.root(), "data")?
     if n.is_null() { return .None }
-    .Some(board_standing(n)?)
+    let row = board_standing(n)?
+    if !same_address(row.wallet, user) { fail .Schema("unexpected standing wallet") }
+    .Some(row)
 }
 pub struct WinnerPages { priv pager: DataPager }
 pub fn WinnerPages.next(mut pages: WinnerPages) -> Option<Page<Winner>> needs { Http } fails { Error } {

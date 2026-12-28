@@ -1022,5 +1022,1779 @@
       }
     ],
     "expected": "accepted"
+  },
+  {
+    "operation": "listTrades",
+    "scenario": "Malformed trade wallet",
+    "body": {
+      "data": [
+        {
+          "proxy_wallet": "0x00",
+          "condition_id": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "token_id": "7",
+          "side": "BUY",
+          "size": 5,
+          "price": 0.2345,
+          "timestamp": 1750010001,
+          "transaction_hash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "title": "Test",
+          "outcome_index": 999,
+          "slug": "",
+          "pseudonym": "A"
+        }
+      ],
+      "pagination": {
+        "limit": 100,
+        "offset": 0,
+        "has_more": true,
+        "next_cursor": "a+/="
+      }
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "listTrades",
+    "scenario": "Non-binary trade price",
+    "body": {
+      "data": [
+        {
+          "proxy_wallet": "0x1111111111111111111111111111111111111111",
+          "condition_id": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "token_id": "7",
+          "side": "BUY",
+          "size": 5,
+          "price": 1.0001,
+          "timestamp": 1750010001,
+          "transaction_hash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "title": "Test",
+          "outcome_index": 999,
+          "slug": "",
+          "pseudonym": "A"
+        }
+      ],
+      "pagination": {
+        "limit": 100,
+        "offset": 0,
+        "has_more": true,
+        "next_cursor": "a+/="
+      }
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "listTrades",
+    "scenario": "Negative trade size",
+    "body": {
+      "data": [
+        {
+          "proxy_wallet": "0x1111111111111111111111111111111111111111",
+          "condition_id": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "token_id": "7",
+          "side": "BUY",
+          "size": -5,
+          "price": 0.2345,
+          "timestamp": 1750010001,
+          "transaction_hash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "title": "Test",
+          "outcome_index": 999,
+          "slug": "",
+          "pseudonym": "A"
+        }
+      ],
+      "pagination": {
+        "limit": 100,
+        "offset": 0,
+        "has_more": true,
+        "next_cursor": "a+/="
+      }
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "listTrades",
+    "scenario": "Future trade side",
+    "body": {
+      "data": [
+        {
+          "proxy_wallet": "0x1111111111111111111111111111111111111111",
+          "condition_id": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "token_id": "7",
+          "side": "CROSS",
+          "size": 5,
+          "price": 0.2345,
+          "timestamp": 1750010001,
+          "transaction_hash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "title": "Test",
+          "outcome_index": 999,
+          "slug": "",
+          "pseudonym": "A"
+        }
+      ],
+      "pagination": {
+        "limit": 100,
+        "offset": 0,
+        "has_more": true,
+        "next_cursor": "a+/="
+      }
+    },
+    "expected": "accepted"
+  },
+  {
+    "operation": "listTrades",
+    "scenario": "Missing trade timestamp",
+    "body": {
+      "data": [
+        {
+          "proxy_wallet": "0x1111111111111111111111111111111111111111",
+          "condition_id": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "token_id": "7",
+          "side": "BUY",
+          "size": 5,
+          "price": 0.2345,
+          "timestamp": null,
+          "transaction_hash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "title": "Test",
+          "outcome_index": 999,
+          "slug": "",
+          "pseudonym": "A"
+        }
+      ],
+      "pagination": {
+        "limit": 100,
+        "offset": 0,
+        "has_more": true,
+        "next_cursor": "a+/="
+      }
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "listActivity",
+    "scenario": "Fractional activity event time",
+    "body": {
+      "data": [
+        {
+          "proxy_wallet": "0x1111111111111111111111111111111111111111",
+          "condition_id": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "token_id": "7",
+          "side": "BUY",
+          "size": 5,
+          "price": 0.2345,
+          "timestamp": 5.5,
+          "transaction_hash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "title": "Test",
+          "outcome_index": 999,
+          "slug": "test",
+          "pseudonym": "A",
+          "type": "TRADE",
+          "outcome": "Yes",
+          "usdc_size": "1.1725"
+        }
+      ],
+      "pagination": {
+        "limit": 100,
+        "offset": 0,
+        "has_more": true,
+        "next_cursor": "a+/="
+      }
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "listActivity",
+    "scenario": "Malformed activity condition",
+    "body": {
+      "data": [
+        {
+          "proxy_wallet": "0x1111111111111111111111111111111111111111",
+          "condition_id": "0x0",
+          "token_id": "7",
+          "side": "BUY",
+          "size": 5,
+          "price": 0.2345,
+          "timestamp": 1750010001,
+          "transaction_hash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "title": "Test",
+          "outcome_index": 999,
+          "slug": "test",
+          "pseudonym": "A",
+          "type": "TRADE",
+          "outcome": "Yes",
+          "usdc_size": "1.1725"
+        }
+      ],
+      "pagination": {
+        "limit": 100,
+        "offset": 0,
+        "has_more": true,
+        "next_cursor": "a+/="
+      }
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "listActivity",
+    "scenario": "Nonnumeric trade amount",
+    "body": {
+      "data": [
+        {
+          "proxy_wallet": "0x1111111111111111111111111111111111111111",
+          "condition_id": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "token_id": "7",
+          "side": "BUY",
+          "size": 5,
+          "price": 0.2345,
+          "timestamp": 1750010001,
+          "transaction_hash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "title": "Test",
+          "outcome_index": 999,
+          "slug": "test",
+          "pseudonym": "A",
+          "type": "TRADE",
+          "outcome": "Yes",
+          "usdc_size": "invalid"
+        }
+      ],
+      "pagination": {
+        "limit": 100,
+        "offset": 0,
+        "has_more": true,
+        "next_cursor": "a+/="
+      }
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "listPositions",
+    "scenario": "Malformed position asset",
+    "body": {
+      "data": [
+        {
+          "proxy_wallet": "0x1111111111111111111111111111111111111111",
+          "condition_id": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "token_id": "no-token",
+          "current_size": 5,
+          "avg_price": 0.34,
+          "current_price": 0.25,
+          "current_value": 1.25,
+          "total_size": 5,
+          "entry_cost_usdc": 1.7,
+          "entry_fees_usdc": 0.01,
+          "total_cost_usdc": 1.71,
+          "realized_pnl": 0,
+          "unrealized_pnl": -0.46,
+          "total_pnl": "-0.4600",
+          "percent_pnl": -26.9,
+          "percent_realized_pnl": 0,
+          "status": "OPEN",
+          "redeemable": false,
+          "negative_risk": false,
+          "mergeable": true,
+          "verified": false,
+          "archived": false,
+          "opposite_token_id": "8",
+          "metadata": {
+            "module": "directional",
+            "module_id": 4,
+            "instrument": {
+              "kind": "threshold",
+              "index": 3,
+              "bucket_count": 7
+            }
+          },
+          "last_event_at": 1750010001,
+          "first_entry_at": 0
+        }
+      ],
+      "pagination": {
+        "limit": 100,
+        "offset": 0,
+        "has_more": true,
+        "next_cursor": "a+/="
+      }
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "listPositions",
+    "scenario": "Out-of-range position price",
+    "body": {
+      "data": [
+        {
+          "proxy_wallet": "0x1111111111111111111111111111111111111111",
+          "condition_id": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "token_id": "7",
+          "current_size": 5,
+          "avg_price": 0.34,
+          "current_price": 1.1,
+          "current_value": 1.25,
+          "total_size": 5,
+          "entry_cost_usdc": 1.7,
+          "entry_fees_usdc": 0.01,
+          "total_cost_usdc": 1.71,
+          "realized_pnl": 0,
+          "unrealized_pnl": -0.46,
+          "total_pnl": "-0.4600",
+          "percent_pnl": -26.9,
+          "percent_realized_pnl": 0,
+          "status": "OPEN",
+          "redeemable": false,
+          "negative_risk": false,
+          "mergeable": true,
+          "verified": false,
+          "archived": false,
+          "opposite_token_id": "8",
+          "metadata": {
+            "module": "directional",
+            "module_id": 4,
+            "instrument": {
+              "kind": "threshold",
+              "index": 3,
+              "bucket_count": 7
+            }
+          },
+          "last_event_at": 1750010001,
+          "first_entry_at": 0
+        }
+      ],
+      "pagination": {
+        "limit": 100,
+        "offset": 0,
+        "has_more": true,
+        "next_cursor": "a+/="
+      }
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "listPositions",
+    "scenario": "Negative position profit",
+    "body": {
+      "data": [
+        {
+          "proxy_wallet": "0x1111111111111111111111111111111111111111",
+          "condition_id": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "token_id": "7",
+          "current_size": 5,
+          "avg_price": 0.34,
+          "current_price": 0.25,
+          "current_value": 1.25,
+          "total_size": 5,
+          "entry_cost_usdc": 1.7,
+          "entry_fees_usdc": 0.01,
+          "total_cost_usdc": 1.71,
+          "realized_pnl": 0,
+          "unrealized_pnl": -0.46,
+          "total_pnl": "-10000.0001",
+          "percent_pnl": -26.9,
+          "percent_realized_pnl": 0,
+          "status": "OPEN",
+          "redeemable": false,
+          "negative_risk": false,
+          "mergeable": true,
+          "verified": false,
+          "archived": false,
+          "opposite_token_id": "8",
+          "metadata": {
+            "module": "directional",
+            "module_id": 4,
+            "instrument": {
+              "kind": "threshold",
+              "index": 3,
+              "bucket_count": 7
+            }
+          },
+          "last_event_at": 1750010001,
+          "first_entry_at": 0
+        }
+      ],
+      "pagination": {
+        "limit": 100,
+        "offset": 0,
+        "has_more": true,
+        "next_cursor": "a+/="
+      }
+    },
+    "expected": "accepted"
+  },
+  {
+    "operation": "listPositions",
+    "scenario": "Future position status",
+    "body": {
+      "data": [
+        {
+          "proxy_wallet": "0x1111111111111111111111111111111111111111",
+          "condition_id": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "token_id": "7",
+          "current_size": 5,
+          "avg_price": 0.34,
+          "current_price": 0.25,
+          "current_value": 1.25,
+          "total_size": 5,
+          "entry_cost_usdc": 1.7,
+          "entry_fees_usdc": 0.01,
+          "total_cost_usdc": 1.71,
+          "realized_pnl": 0,
+          "unrealized_pnl": -0.46,
+          "total_pnl": "-0.4600",
+          "percent_pnl": -26.9,
+          "percent_realized_pnl": 0,
+          "status": "MIGRATING",
+          "redeemable": false,
+          "negative_risk": false,
+          "mergeable": true,
+          "verified": false,
+          "archived": false,
+          "opposite_token_id": "8",
+          "metadata": {
+            "module": "directional",
+            "module_id": 4,
+            "instrument": {
+              "kind": "threshold",
+              "index": 3,
+              "bucket_count": 7
+            }
+          },
+          "last_event_at": 1750010001,
+          "first_entry_at": 0
+        }
+      ],
+      "pagination": {
+        "limit": 100,
+        "offset": 0,
+        "has_more": true,
+        "next_cursor": "a+/="
+      }
+    },
+    "expected": "accepted"
+  },
+  {
+    "operation": "fetchPortfolioValue",
+    "scenario": "Malformed portfolio wallet",
+    "body": {
+      "data": {
+        "proxy_wallet": "missing",
+        "value": "12.3450"
+      }
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchPortfolioValue",
+    "scenario": "Negative portfolio value",
+    "body": {
+      "data": {
+        "proxy_wallet": "0x1111111111111111111111111111111111111111",
+        "value": -1
+      }
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchPortfolioValue",
+    "scenario": "Different portfolio wallet",
+    "body": {
+      "data": {
+        "proxy_wallet": "0x2222222222222222222222222222222222222222",
+        "value": "12.3450"
+      }
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchUserPnl",
+    "scenario": "Different PnL wallet",
+    "body": {
+      "data": {
+        "proxy_wallet": "0x2222222222222222222222222222222222222222",
+        "interval": "1w",
+        "fidelity": "3h",
+        "source_fidelity": "1h",
+        "points": [
+          {
+            "timestamp": 1749999999,
+            "source_block": 100,
+            "realized_market_pnl": "12.3400",
+            "realized_lp_pnl": "-2.00",
+            "realized_combo_pnl": "0",
+            "realized_pnl": "10.3400",
+            "maker_rebate": "0.00100",
+            "taker_rebate": null,
+            "fees_paid": "0.05",
+            "position_pnl": "-0.21",
+            "withdrawals": "1",
+            "volume": "245.800",
+            "volume_usdc": "71.50",
+            "trade_count": 42,
+            "cashflow_net": "-1.0",
+            "deposits": null
+          }
+        ]
+      }
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchUserPnl",
+    "scenario": "Non-array PnL points",
+    "body": {
+      "data": {
+        "proxy_wallet": "0x1111111111111111111111111111111111111111",
+        "interval": "1w",
+        "fidelity": "3h",
+        "source_fidelity": "1h",
+        "points": false
+      }
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchUserPnl",
+    "scenario": "Invalid PnL amount",
+    "body": {
+      "data": {
+        "proxy_wallet": "0x1111111111111111111111111111111111111111",
+        "interval": "1w",
+        "fidelity": "3h",
+        "source_fidelity": "1h",
+        "points": [
+          {
+            "timestamp": 1749999999,
+            "source_block": 100,
+            "realized_market_pnl": "12.3400",
+            "realized_lp_pnl": "-2.00",
+            "realized_combo_pnl": "0",
+            "realized_pnl": "10.3400",
+            "maker_rebate": "0.00100",
+            "taker_rebate": null,
+            "fees_paid": "0.05",
+            "position_pnl": "USD",
+            "withdrawals": "1",
+            "volume": "245.800",
+            "volume_usdc": "71.50",
+            "trade_count": 42,
+            "cashflow_net": "-1.0",
+            "deposits": null
+          }
+        ]
+      }
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchUserVolume",
+    "scenario": "Negative trade count",
+    "body": {
+      "data": {
+        "volume": "12.00",
+        "volume_usdc": "4.50",
+        "trade_count": -1
+      }
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchUserVolume",
+    "scenario": "Fractional trade count",
+    "body": {
+      "data": {
+        "volume": "12.00",
+        "volume_usdc": "4.50",
+        "trade_count": 3.25
+      }
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchUserVolume",
+    "scenario": "Malformed volume",
+    "body": {
+      "data": {
+        "volume": "12.00",
+        "volume_usdc": false,
+        "trade_count": 2
+      }
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchUserStats",
+    "scenario": "Different profile wallet",
+    "body": {
+      "data": {
+        "proxy_wallet": "0x2222222222222222222222222222222222222222",
+        "trades": 8,
+        "biggest_win": 10.34,
+        "views": 6,
+        "join_date": null,
+        "all_time_pnl": {
+          "timestamp": 1749999999,
+          "source_block": 100,
+          "realized_market_pnl": "12.3400",
+          "realized_lp_pnl": "-2.00",
+          "realized_combo_pnl": "0",
+          "realized_pnl": "10.3400",
+          "maker_rebate": "0.00100",
+          "taker_rebate": null,
+          "fees_paid": "0.05",
+          "position_pnl": "-0.21",
+          "withdrawals": "1",
+          "volume": "245.800",
+          "volume_usdc": "71.50",
+          "trade_count": 42,
+          "cashflow_net": "-1.0",
+          "deposits": null
+        }
+      }
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchUserStats",
+    "scenario": "Negative profile views",
+    "body": {
+      "data": {
+        "proxy_wallet": "0x1111111111111111111111111111111111111111",
+        "trades": 8,
+        "biggest_win": 10.34,
+        "views": -1,
+        "join_date": null,
+        "all_time_pnl": {
+          "timestamp": 1749999999,
+          "source_block": 100,
+          "realized_market_pnl": "12.3400",
+          "realized_lp_pnl": "-2.00",
+          "realized_combo_pnl": "0",
+          "realized_pnl": "10.3400",
+          "maker_rebate": "0.00100",
+          "taker_rebate": null,
+          "fees_paid": "0.05",
+          "position_pnl": "-0.21",
+          "withdrawals": "1",
+          "volume": "245.800",
+          "volume_usdc": "71.50",
+          "trade_count": 42,
+          "cashflow_net": "-1.0",
+          "deposits": null
+        }
+      }
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchUserStats",
+    "scenario": "Missing all-time PnL",
+    "body": {
+      "data": {
+        "proxy_wallet": "0x1111111111111111111111111111111111111111",
+        "trades": 8,
+        "biggest_win": 10.34,
+        "views": 6,
+        "join_date": null,
+        "all_time_pnl": null
+      }
+    },
+    "expected": "accepted"
+  },
+  {
+    "operation": "listMarketHolders",
+    "scenario": "Different holder token",
+    "body": {
+      "data": [
+        {
+          "token_id": "7",
+          "holders": [
+            {
+              "proxy_wallet": "0x1111111111111111111111111111111111111111",
+              "token_id": "8",
+              "amount": "123.4500",
+              "outcome_index": 999,
+              "display_username_public": true,
+              "verified": false,
+              "total_pnl": "-1.10",
+              "bio": "",
+              "pseudonym": "demo",
+              "name": "user",
+              "profile_image": "",
+              "profile_image_optimized": ""
+            }
+          ]
+        }
+      ],
+      "pagination": {
+        "limit": 100,
+        "offset": 0,
+        "has_more": true,
+        "next_cursor": "a+/="
+      }
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "listMarketHolders",
+    "scenario": "Negative holder amount",
+    "body": {
+      "data": [
+        {
+          "token_id": "7",
+          "holders": [
+            {
+              "proxy_wallet": "0x1111111111111111111111111111111111111111",
+              "token_id": "7",
+              "amount": "-0.25",
+              "outcome_index": 999,
+              "display_username_public": true,
+              "verified": false,
+              "total_pnl": "-1.10",
+              "bio": "",
+              "pseudonym": "demo",
+              "name": "user",
+              "profile_image": "",
+              "profile_image_optimized": ""
+            }
+          ]
+        }
+      ],
+      "pagination": {
+        "limit": 100,
+        "offset": 0,
+        "has_more": true,
+        "next_cursor": "a+/="
+      }
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "listMarketHolders",
+    "scenario": "Invalid holder address",
+    "body": {
+      "data": [
+        {
+          "token_id": "7",
+          "holders": [
+            {
+              "proxy_wallet": "not-a-wallet",
+              "token_id": "7",
+              "amount": "123.4500",
+              "outcome_index": 999,
+              "display_username_public": true,
+              "verified": false,
+              "total_pnl": "-1.10",
+              "bio": "",
+              "pseudonym": "demo",
+              "name": "user",
+              "profile_image": "",
+              "profile_image_optimized": ""
+            }
+          ]
+        }
+      ],
+      "pagination": {
+        "limit": 100,
+        "offset": 0,
+        "has_more": true,
+        "next_cursor": "a+/="
+      }
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchOpenInterest",
+    "scenario": "Negative open interest",
+    "body": {
+      "data": [
+        {
+          "condition_id": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "value": -1
+        }
+      ]
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchOpenInterest",
+    "scenario": "Malformed open interest condition",
+    "body": {
+      "data": [
+        {
+          "condition_id": "0x123",
+          "value": "241.01"
+        }
+      ]
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "listPriceHistory",
+    "scenario": "History price above one",
+    "body": {
+      "data": [
+        {
+          "timestamp": 1700000000,
+          "price": 1.001,
+          "resolution_seconds": 60
+        }
+      ],
+      "pagination": {
+        "limit": 2,
+        "offset": 0,
+        "has_more": true,
+        "next_cursor": "a+/="
+      }
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "listPriceHistory",
+    "scenario": "Negative history price",
+    "body": {
+      "data": [
+        {
+          "timestamp": 1700000000,
+          "price": -0.01,
+          "resolution_seconds": 60
+        }
+      ],
+      "pagination": {
+        "limit": 2,
+        "offset": 0,
+        "has_more": true,
+        "next_cursor": "a+/="
+      }
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "listPriceHistory",
+    "scenario": "Fractional resolution seconds",
+    "body": {
+      "data": [
+        {
+          "timestamp": 1700000000,
+          "price": "0.218",
+          "resolution_seconds": 1.5
+        }
+      ],
+      "pagination": {
+        "limit": 2,
+        "offset": 0,
+        "has_more": true,
+        "next_cursor": "a+/="
+      }
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchTokenReferences",
+    "scenario": "Malformed token outcome index",
+    "body": {
+      "data": [
+        {
+          "token_id": "7",
+          "condition_id": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "structural_condition_id": null,
+          "module": "binary",
+          "outcome_index": "index",
+          "clob_index": 0,
+          "outcome": "Down",
+          "opposite_token_id": "8",
+          "resolved": true,
+          "final_price": 1,
+          "title": "Example",
+          "market_slug": "example",
+          "closed": true,
+          "neg_risk": false,
+          "neg_risk_market_id": null,
+          "question_index": null,
+          "event_id": 22,
+          "event_slug": "demo"
+        }
+      ]
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchTokenReferences",
+    "scenario": "Invalid opposite token",
+    "body": {
+      "data": [
+        {
+          "token_id": "7",
+          "condition_id": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "structural_condition_id": null,
+          "module": "binary",
+          "outcome_index": 1,
+          "clob_index": 0,
+          "outcome": "Down",
+          "opposite_token_id": "-8",
+          "resolved": true,
+          "final_price": 1,
+          "title": "Example",
+          "market_slug": "example",
+          "closed": true,
+          "neg_risk": false,
+          "neg_risk_market_id": null,
+          "question_index": null,
+          "event_id": 22,
+          "event_slug": "demo"
+        }
+      ]
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchTokenReferences",
+    "scenario": "Price above full settlement",
+    "body": {
+      "data": [
+        {
+          "token_id": "7",
+          "condition_id": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "structural_condition_id": null,
+          "module": "binary",
+          "outcome_index": 1,
+          "clob_index": 0,
+          "outcome": "Down",
+          "opposite_token_id": "8",
+          "resolved": true,
+          "final_price": 2,
+          "title": "Example",
+          "market_slug": "example",
+          "closed": true,
+          "neg_risk": false,
+          "neg_risk_market_id": null,
+          "question_index": null,
+          "event_id": 22,
+          "event_slug": "demo"
+        }
+      ]
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchEventLiveVolume",
+    "scenario": "Negative event volume",
+    "body": {
+      "data": {
+        "taker_volume_total": -5,
+        "conditions": [
+          {
+            "condition_id": "0x3333333333333333333333333333333333333333333333333333333333333333",
+            "taker_volume": "5.10"
+          }
+        ]
+      }
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchEventLiveVolume",
+    "scenario": "Invalid market volume",
+    "body": {
+      "data": {
+        "taker_volume_total": "5.10",
+        "conditions": [
+          {
+            "condition_id": "0x3333333333333333333333333333333333333333333333333333333333333333",
+            "taker_volume": "NaN"
+          }
+        ]
+      }
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchResolutions",
+    "scenario": "Unreported payouts",
+    "body": {
+      "data": [
+        {
+          "condition_id": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "question_id": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "status": "resolved",
+          "extended_review": false,
+          "was_disputed": true,
+          "new_version_q": false,
+          "price": "69",
+          "transaction_hash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "log_index": "9",
+          "last_update_timestamp": "2023-11-14T22:13:20.123456Z",
+          "payouts": null,
+          "resolved_block": 14,
+          "proposed_price": "0.25",
+          "reproposed_price": "69"
+        }
+      ]
+    },
+    "expected": "accepted"
+  },
+  {
+    "operation": "fetchResolutions",
+    "scenario": "Missing second payout",
+    "body": {
+      "data": [
+        {
+          "condition_id": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "question_id": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "status": "resolved",
+          "extended_review": false,
+          "was_disputed": true,
+          "new_version_q": false,
+          "price": "69",
+          "transaction_hash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "log_index": "9",
+          "last_update_timestamp": "2023-11-14T22:13:20.123456Z",
+          "payouts": [
+            1000000
+          ],
+          "resolved_block": 14,
+          "proposed_price": "0.25",
+          "reproposed_price": "69"
+        }
+      ]
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchResolutions",
+    "scenario": "Negative settlement units",
+    "body": {
+      "data": [
+        {
+          "condition_id": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "question_id": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "status": "resolved",
+          "extended_review": false,
+          "was_disputed": true,
+          "new_version_q": false,
+          "price": "69",
+          "transaction_hash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "log_index": "9",
+          "last_update_timestamp": "2023-11-14T22:13:20.123456Z",
+          "payouts": [
+            -1000,
+            1001000
+          ],
+          "resolved_block": 14,
+          "proposed_price": "0.25",
+          "reproposed_price": "69"
+        }
+      ]
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchResolutions",
+    "scenario": "Nonintegral payout units",
+    "body": {
+      "data": [
+        {
+          "condition_id": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "question_id": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "status": "resolved",
+          "extended_review": false,
+          "was_disputed": true,
+          "new_version_q": false,
+          "price": "69",
+          "transaction_hash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "log_index": "9",
+          "last_update_timestamp": "2023-11-14T22:13:20.123456Z",
+          "payouts": [
+            0.5,
+            999999.5
+          ],
+          "resolved_block": 14,
+          "proposed_price": "0.25",
+          "reproposed_price": "69"
+        }
+      ]
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchResolutions",
+    "scenario": "Log index overflows unsigned 64 bits",
+    "body": {
+      "data": [
+        {
+          "condition_id": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "question_id": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "status": "resolved",
+          "extended_review": false,
+          "was_disputed": true,
+          "new_version_q": false,
+          "price": "69",
+          "transaction_hash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "log_index": "18446744073709551616",
+          "last_update_timestamp": "2023-11-14T22:13:20.123456Z",
+          "payouts": [
+            250000,
+            750000
+          ],
+          "resolved_block": 14,
+          "proposed_price": "0.25",
+          "reproposed_price": "69"
+        }
+      ]
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchResolutions",
+    "scenario": "Negative log index",
+    "body": {
+      "data": [
+        {
+          "condition_id": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "question_id": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "status": "resolved",
+          "extended_review": false,
+          "was_disputed": true,
+          "new_version_q": false,
+          "price": "69",
+          "transaction_hash": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "log_index": "-1",
+          "last_update_timestamp": "2023-11-14T22:13:20.123456Z",
+          "payouts": [
+            250000,
+            750000
+          ],
+          "resolved_block": 14,
+          "proposed_price": "0.25",
+          "reproposed_price": "69"
+        }
+      ]
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "listBuilderLeaderboard",
+    "scenario": "Builder rank zero",
+    "body": {
+      "data": [
+        {
+          "builder_name": "B",
+          "builder_code": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "rank": 0,
+          "active_users": 8,
+          "volume": 200,
+          "profile_image": "",
+          "verified": true
+        }
+      ],
+      "pagination": {
+        "limit": 100,
+        "offset": 0,
+        "has_more": true,
+        "next_cursor": "a+/="
+      }
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "listBuilderLeaderboard",
+    "scenario": "Malformed builder code",
+    "body": {
+      "data": [
+        {
+          "builder_name": "B",
+          "builder_code": "bad",
+          "rank": 1,
+          "active_users": 8,
+          "volume": 200,
+          "profile_image": "",
+          "verified": true
+        }
+      ],
+      "pagination": {
+        "limit": 100,
+        "offset": 0,
+        "has_more": true,
+        "next_cursor": "a+/="
+      }
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "listBuilderLeaderboard",
+    "scenario": "Negative builder user count",
+    "body": {
+      "data": [
+        {
+          "builder_name": "B",
+          "builder_code": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "rank": 1,
+          "active_users": -3,
+          "volume": 200,
+          "profile_image": "",
+          "verified": true
+        }
+      ],
+      "pagination": {
+        "limit": 100,
+        "offset": 0,
+        "has_more": true,
+        "next_cursor": "a+/="
+      }
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchBuilderVolume",
+    "scenario": "Malformed volume builder code",
+    "body": {
+      "data": [
+        {
+          "builder_name": "B",
+          "builder_code": "0x00",
+          "rank": 1,
+          "active_users": 8,
+          "volume": 200,
+          "profile_image": "",
+          "verified": true,
+          "date": "2026-03-22"
+        }
+      ]
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchBuilderVolume",
+    "scenario": "Invalid bucket date",
+    "body": {
+      "data": [
+        {
+          "builder_name": "B",
+          "builder_code": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "rank": 1,
+          "active_users": 8,
+          "volume": 200,
+          "profile_image": "",
+          "verified": true,
+          "date": "bad-date"
+        }
+      ]
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "listTraderLeaderboard",
+    "scenario": "Trader rank zero",
+    "body": {
+      "data": [
+        {
+          "user_id": "0x1111111111111111111111111111111111111111",
+          "volume": 200,
+          "pnl": -5,
+          "user_name": "Test",
+          "verified": true,
+          "profile_image": "",
+          "x_username": "test",
+          "rank": 0
+        }
+      ],
+      "pagination": {
+        "limit": 100,
+        "offset": 0,
+        "has_more": true,
+        "next_cursor": "a+/="
+      }
+    },
+    "expected": "accepted"
+  },
+  {
+    "operation": "listTraderLeaderboard",
+    "scenario": "Malformed trader wallet",
+    "body": {
+      "data": [
+        {
+          "user_id": "0x11",
+          "volume": 200,
+          "pnl": -5,
+          "user_name": "Test",
+          "verified": true,
+          "profile_image": "",
+          "x_username": "test",
+          "rank": 1
+        }
+      ],
+      "pagination": {
+        "limit": 100,
+        "offset": 0,
+        "has_more": true,
+        "next_cursor": "a+/="
+      }
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchTraderLeaderboardStanding",
+    "scenario": "PnL standing rank zero",
+    "body": {
+      "data": {
+        "user_id": "0x1111111111111111111111111111111111111111",
+        "volume": 200,
+        "pnl": -5,
+        "user_name": "Test",
+        "verified": true,
+        "profile_image": "",
+        "x_username": "test",
+        "rank_pnl": 0,
+        "rank_volume": null
+      }
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchTraderLeaderboardStanding",
+    "scenario": "Volume standing rank zero",
+    "body": {
+      "data": {
+        "user_id": "0x1111111111111111111111111111111111111111",
+        "volume": 200,
+        "pnl": -5,
+        "user_name": "Test",
+        "verified": true,
+        "profile_image": "",
+        "x_username": "test",
+        "rank_pnl": 1,
+        "rank_volume": 0
+      }
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchTraderLeaderboardStanding",
+    "scenario": "Different standing wallet",
+    "body": {
+      "data": {
+        "user_id": "0x2222222222222222222222222222222222222222",
+        "volume": 200,
+        "pnl": -5,
+        "user_name": "Test",
+        "verified": true,
+        "profile_image": "",
+        "x_username": "test",
+        "rank_pnl": 1,
+        "rank_volume": null
+      }
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchTraderLeaderboardStanding",
+    "scenario": "Two missing ranks",
+    "body": {
+      "data": {
+        "user_id": "0x1111111111111111111111111111111111111111",
+        "volume": 200,
+        "pnl": -5,
+        "user_name": "Test",
+        "verified": true,
+        "profile_image": "",
+        "x_username": "test",
+        "rank_pnl": null,
+        "rank_volume": null
+      }
+    },
+    "expected": "accepted"
+  },
+  {
+    "operation": "listBiggestWinners",
+    "scenario": "Winner rank zero",
+    "body": {
+      "data": [
+        {
+          "win_rank": 0,
+          "kind": "market",
+          "user_id": "0x1111111111111111111111111111111111111111",
+          "pnl": 20,
+          "resolved_at": 100,
+          "initial_value": 10,
+          "final_value": 30,
+          "condition_id": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "position_id": "7",
+          "event_id": 22,
+          "event_slug": "demo",
+          "event_title": "Question",
+          "user_name": "Test",
+          "profile_image": ""
+        }
+      ],
+      "pagination": {
+        "limit": 100,
+        "offset": 0,
+        "has_more": true,
+        "next_cursor": "a+/="
+      }
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "listBiggestWinners",
+    "scenario": "Malformed winner address",
+    "body": {
+      "data": [
+        {
+          "win_rank": 1,
+          "kind": "market",
+          "user_id": "0x00",
+          "pnl": 20,
+          "resolved_at": 100,
+          "initial_value": 10,
+          "final_value": 30,
+          "condition_id": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "position_id": "7",
+          "event_id": 22,
+          "event_slug": "demo",
+          "event_title": "Question",
+          "user_name": "Test",
+          "profile_image": ""
+        }
+      ],
+      "pagination": {
+        "limit": 100,
+        "offset": 0,
+        "has_more": true,
+        "next_cursor": "a+/="
+      }
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "listBiggestWinners",
+    "scenario": "Combo mislabeled as event",
+    "body": {
+      "data": [
+        {
+          "win_rank": 1,
+          "kind": "combo",
+          "user_id": "0x1111111111111111111111111111111111111111",
+          "pnl": 20,
+          "resolved_at": 100,
+          "initial_value": 10,
+          "final_value": 30,
+          "condition_id": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "position_id": "7",
+          "event_id": 22,
+          "event_slug": "demo",
+          "event_title": "Question",
+          "user_name": "Test",
+          "profile_image": ""
+        }
+      ],
+      "pagination": {
+        "limit": 100,
+        "offset": 0,
+        "has_more": true,
+        "next_cursor": "a+/="
+      }
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "listBiggestWinners",
+    "scenario": "Malformed combo condition",
+    "body": {
+      "data": [
+        {
+          "win_rank": 1,
+          "kind": "combo",
+          "user_id": "0x1111111111111111111111111111111111111111",
+          "pnl": 20,
+          "resolved_at": 100,
+          "initial_value": 10,
+          "final_value": 30,
+          "condition_id": "0x12",
+          "position_id": "7",
+          "event_id": 0,
+          "event_slug": "",
+          "event_title": "Question",
+          "user_name": "Test",
+          "profile_image": ""
+        }
+      ],
+      "pagination": {
+        "limit": 100,
+        "offset": 0,
+        "has_more": true,
+        "next_cursor": "a+/="
+      }
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "listBiggestWinners",
+    "scenario": "Future winner type",
+    "body": {
+      "data": [
+        {
+          "win_rank": 1,
+          "kind": "FUTURE",
+          "user_id": "0x1111111111111111111111111111111111111111",
+          "pnl": 20,
+          "resolved_at": 100,
+          "initial_value": 10,
+          "final_value": 30,
+          "condition_id": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "position_id": "7",
+          "event_id": 22,
+          "event_slug": "demo",
+          "event_title": "Question",
+          "user_name": "Test",
+          "profile_image": ""
+        }
+      ],
+      "pagination": {
+        "limit": 100,
+        "offset": 0,
+        "has_more": true,
+        "next_cursor": "a+/="
+      }
+    },
+    "expected": "accepted"
+  },
+  {
+    "operation": "fetchTokenReferences",
+    "scenario": "Unrequested token returned",
+    "body": {
+      "data": [
+        {
+          "token_id": "9",
+          "condition_id": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "structural_condition_id": null,
+          "module": "binary",
+          "outcome_index": 0,
+          "clob_index": 1,
+          "outcome": "Up",
+          "opposite_token_id": "7",
+          "resolved": true,
+          "final_price": 1,
+          "title": "Example",
+          "market_slug": "example",
+          "closed": true,
+          "neg_risk": false,
+          "neg_risk_market_id": null,
+          "question_index": null,
+          "event_id": 22,
+          "event_slug": "demo"
+        }
+      ]
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchTokenReferences",
+    "scenario": "Unknown first token omitted",
+    "body": {
+      "data": [
+        {
+          "token_id": "8",
+          "condition_id": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "structural_condition_id": null,
+          "module": "binary",
+          "outcome_index": 0,
+          "clob_index": 1,
+          "outcome": "Up",
+          "opposite_token_id": "7",
+          "resolved": true,
+          "final_price": 1,
+          "title": "Example",
+          "market_slug": "example",
+          "closed": true,
+          "neg_risk": false,
+          "neg_risk_market_id": null,
+          "question_index": null,
+          "event_id": 22,
+          "event_slug": "demo"
+        }
+      ]
+    },
+    "expected": "accepted"
+  },
+  {
+    "operation": "fetchTokenReferences",
+    "scenario": "Same token returned twice",
+    "body": {
+      "data": [
+        {
+          "token_id": "7",
+          "condition_id": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "structural_condition_id": null,
+          "module": "binary",
+          "outcome_index": 1,
+          "clob_index": 0,
+          "outcome": "Down",
+          "opposite_token_id": "8",
+          "resolved": true,
+          "final_price": 1,
+          "title": "Example",
+          "market_slug": "example",
+          "closed": true,
+          "neg_risk": false,
+          "neg_risk_market_id": null,
+          "question_index": null,
+          "event_id": 22,
+          "event_slug": "demo"
+        },
+        {
+          "token_id": "7",
+          "condition_id": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "structural_condition_id": null,
+          "module": "binary",
+          "outcome_index": 1,
+          "clob_index": 0,
+          "outcome": "Down",
+          "opposite_token_id": "8",
+          "resolved": true,
+          "final_price": 1,
+          "title": "Example",
+          "market_slug": "example",
+          "closed": true,
+          "neg_risk": false,
+          "neg_risk_market_id": null,
+          "question_index": null,
+          "event_id": 22,
+          "event_slug": "demo"
+        }
+      ]
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchTokenReferences",
+    "scenario": "Returned tokens out of request order",
+    "body": {
+      "data": [
+        {
+          "token_id": "8",
+          "condition_id": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "structural_condition_id": null,
+          "module": "binary",
+          "outcome_index": 0,
+          "clob_index": 1,
+          "outcome": "Up",
+          "opposite_token_id": "7",
+          "resolved": true,
+          "final_price": 1,
+          "title": "Example",
+          "market_slug": "example",
+          "closed": true,
+          "neg_risk": false,
+          "neg_risk_market_id": null,
+          "question_index": null,
+          "event_id": 22,
+          "event_slug": "demo"
+        },
+        {
+          "token_id": "7",
+          "condition_id": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "structural_condition_id": null,
+          "module": "binary",
+          "outcome_index": 1,
+          "clob_index": 0,
+          "outcome": "Down",
+          "opposite_token_id": "8",
+          "resolved": true,
+          "final_price": 1,
+          "title": "Example",
+          "market_slug": "example",
+          "closed": true,
+          "neg_risk": false,
+          "neg_risk_market_id": null,
+          "question_index": null,
+          "event_id": 22,
+          "event_slug": "demo"
+        }
+      ]
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchTokenReferences",
+    "scenario": "Both requested tokens in order",
+    "body": {
+      "data": [
+        {
+          "token_id": "7",
+          "condition_id": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "structural_condition_id": null,
+          "module": "binary",
+          "outcome_index": 1,
+          "clob_index": 0,
+          "outcome": "Down",
+          "opposite_token_id": "8",
+          "resolved": true,
+          "final_price": 1,
+          "title": "Example",
+          "market_slug": "example",
+          "closed": true,
+          "neg_risk": false,
+          "neg_risk_market_id": null,
+          "question_index": null,
+          "event_id": 22,
+          "event_slug": "demo"
+        },
+        {
+          "token_id": "8",
+          "condition_id": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "structural_condition_id": null,
+          "module": "binary",
+          "outcome_index": 0,
+          "clob_index": 1,
+          "outcome": "Up",
+          "opposite_token_id": "7",
+          "resolved": true,
+          "final_price": 1,
+          "title": "Example",
+          "market_slug": "example",
+          "closed": true,
+          "neg_risk": false,
+          "neg_risk_market_id": null,
+          "question_index": null,
+          "event_id": 22,
+          "event_slug": "demo"
+        }
+      ]
+    },
+    "expected": "accepted"
+  },
+  {
+    "operation": "fetchBuilderVolume",
+    "scenario": "Gregorian bucket 2023-02-29",
+    "body": {
+      "data": [
+        {
+          "builder_name": "B",
+          "builder_code": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "rank": 1,
+          "active_users": 8,
+          "volume": 200,
+          "profile_image": "",
+          "verified": true,
+          "date": "2023-02-29"
+        }
+      ]
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "fetchBuilderVolume",
+    "scenario": "Gregorian bucket 2024-02-29",
+    "body": {
+      "data": [
+        {
+          "builder_name": "B",
+          "builder_code": "0x3333333333333333333333333333333333333333333333333333333333333333",
+          "rank": 1,
+          "active_users": 8,
+          "volume": 200,
+          "profile_image": "",
+          "verified": true,
+          "date": "2024-02-29"
+        }
+      ]
+    },
+    "expected": "accepted"
   }
 ]

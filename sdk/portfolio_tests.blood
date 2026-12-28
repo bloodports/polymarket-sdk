@@ -13,7 +13,7 @@ priv layer Portfolio: Http {
         } else if path == "/v2/activity?user=$u&exclude_deposits_withdrawals=false&limit=100" {
             "[{\"proxy_wallet\":\"$u\",\"timestamp\":123,\"type\":\"SPLIT\",\"size\":5,\"usdc_size\":5,\"transaction_hash\":\"$QUERY_PADDED\",\"condition_id\":\"$QUERY_PADDED\",\"event_slug\":\"event\",\"title\":\"test\",\"slug\":\"market\"}]"
         } else if path == "/v2/leaderboard?user=$u" {
-            r#"{"user_id":"0x1111111111111111111111111111111111111111","volume":200,"pnl":-5,"user_name":"Test","verified":true,"profile_image":"","x_username":"test","rank_pnl":1,"rank_volume":null}"#
+            "{\"user_id\":\"$u\",\"volume\":200,\"pnl\":-5,\"user_name\":\"Test\",\"verified\":true,\"profile_image\":\"\",\"x_username\":\"test\",\"rank_pnl\":1,\"rank_volume\":null}"
         } else if path == "/v2/value?user=$u" {
             "{\"proxy_wallet\":\"$u\",\"value\":100.5}"
         } else if path == "/v2/builders/volume?limit=1" {
@@ -37,7 +37,7 @@ test "public user reads distinguish zero from missing data" {
         assert user_volume(user)?.shares.text() == "10.00"
         if user_stats(user)? is .Some(stats) { assert stats.traded_market_count == 8 && stats.joined_s.is_none() }
         else { assert false }
-        if standing(user)? is .Some(row) { assert row.rank_volume.is_none() && row.rank_pnl == .Some(1) }
+        if standing(user)? is .Some(row) { assert same_address(row.wallet, user) && row.rank_volume.is_none() && row.rank_pnl == .Some(1) }
         else { assert false }
     }
 }

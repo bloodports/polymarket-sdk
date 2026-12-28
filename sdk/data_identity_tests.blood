@@ -1,0 +1,25 @@
+namespace polymarket
+
+// A server may normalize the spelling of an address. Compare by value,
+// but keep its wire spelling for consumers that round-trip the record.
+test "single-wallet responses bind the requested address independent of hex case" {
+    let target = "0xAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAa"
+    let normalized = std.text.lower(target)
+    let user = Address.parse(target)?
+    let head = "{\"data\":{\"proxy_wallet\":\"$normalized\""
+    provide { ReferencePage("/v2/value?user=$target", "$head,\"value\":\"4.0020\"}}") } {
+        let snapshot = portfolio_snapshot(user)?
+        assert snapshot.wallet.text() == normalized && snapshot.value.text() == "4.0020"
+    }
+    provide { ReferencePage("/v2/user-stats?user=$target", "$head,\"trades\":4,\"views\":0,\"biggest_win\":0}}") } {
+        assert user_stats(user)? is .Some(row) && row.wallet.text() == normalized
+    }
+    let pnl = "$head,\"interval\":\"1w\",\"fidelity\":\"3h\",\"source_fidelity\":\"1h\",\"points\":[]}}"
+    provide { ReferencePage("/v2/user-pnl?user=$target", pnl) } {
+        assert user_pnl(user)?.wallet.text() == normalized
+    }
+    let account = "{\"data\":{\"user_id\":\"$normalized\",\"volume\":0,\"pnl\":0,\"verified\":false}}"
+    provide { ReferencePage("/v2/leaderboard?user=$target", account) } {
+        assert standing(user)? is .Some(row) && row.wallet.text() == normalized
+    }
+}

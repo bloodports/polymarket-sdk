@@ -292,8 +292,12 @@ def market_review():
                 requests[op].update(request_paths(row["params"]))
                 if row.get("resume") and " " in row["expected"]:
                     requests[op].add("cursor")
+    # Only CLOB actions in market_failures.mjs use the tokenId alias.
+    # The estimate case is constructed separately from the wire fixtures.
+    wire_ops = {"estimateMarketPrice"}
     for row in read_cases("wire"):
         op = row["operation"]
+        wire_ops.add(op)
         actions.add(op)
         # scripts/wire.mjs sends assetId, market_failures.mjs sends its alias.
         requests[op].add("assetId")
@@ -305,7 +309,7 @@ def market_review():
             failures[op].add("schema")
         if row.get("status") == 422 and row["expected"] == "api 422":
             failures[op].add("api 422")
-        if row["expected"] == "accepted":
+        if row["expected"] == "accepted" and op in wire_ops:
             requests[op].add("tokenId")
     fills = set()
     for row in read_cases("depth"):

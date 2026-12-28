@@ -11,7 +11,7 @@ pub fn portfolio_snapshot(user: Address, conditions: Vec<ConditionId> = []) -> P
     p.csv("condition", condition_list(conditions, true)?)
     let doc = document(fetch(.Data, "/v2/value${p.suffix()}")?)?
     let n = field(doc.root(), "data")?
-    PortfolioValue { wallet: wallet(n)?, value: amount(required(n, "value")?)? }
+    PortfolioValue { wallet: queried_wallet(n, user)?, value: amount(required(n, "value")?)? }
 }
 pub fn portfolio_value(user: Address) -> Decimal needs { Http } fails { Error } {
     portfolio_snapshot(user)?.value
@@ -138,7 +138,7 @@ pub fn PnlQuery.fetch(q: PnlQuery) -> PnlSeries needs { Http } fails { Error } {
     let doc = document(fetch(.Data, "/v2/user-pnl${p.suffix()}")?)?
     let n = field(doc.root(), "data")?
     PnlSeries {
-        wallet: wallet(n)?, interval: required(n, "interval")?, fidelity: required(n, "fidelity")?,
+        wallet: queried_wallet(n, q.user)?, interval: required(n, "interval")?, fidelity: required(n, "fidelity")?,
         source_fidelity: required(n, "source_fidelity")?,
         points: collect(field(n, "points")?, { row => try pnl_point(row) })?,
     }

@@ -75,8 +75,7 @@ pub fn TokenSelector.decimals(values: Vec<str>) -> TokenSelector fails { Error }
     if ids.is_empty() { fail .Invalid("empty token selector") }
     .Assets(ids)
 }
-pub fn TokenSelector.path(selector: TokenSelector) -> str fails { Error } {
-    let p = Query {}
+priv fn token_keys(selector: TokenSelector) -> Vec<str> fails { Error } {
     let values: Vec<str> = []
     match selector {
         .Assets(ids) => {
@@ -86,7 +85,6 @@ pub fn TokenSelector.path(selector: TokenSelector) -> str fails { Error } {
                 if !values.contains(key) { values.push(key) }
                 if values.len() > 50 { fail .Invalid("more than 50 distinct assets") }
             }
-            p.csv("token_id", values)
         },
         .Conditions(ids) => {
             for id in ids {
@@ -94,15 +92,34 @@ pub fn TokenSelector.path(selector: TokenSelector) -> str fails { Error } {
                 if !values.contains(key) { values.push(key) }
                 if values.len() > 10 { fail .Invalid("more than 10 distinct conditions") }
             }
-            p.csv("condition", values)
         },
     }
     if values.is_empty() { fail .Invalid("empty token selector") }
+    values
+}
+priv fn token_target(selector: TokenSelector, keys: Vec<str>) -> str {
+    let p = Query {}
+    p.csv(if selector is .Assets(_) { "token_id" } else { "condition" }, keys)
     "/v2/tokens${p.suffix()}"
 }
+pub fn TokenSelector.path(selector: TokenSelector) -> str fails { Error } {
+    token_target(selector, token_keys(selector)?)
+}
 pub fn TokenSelector.fetch(selector: TokenSelector) -> Vec<Reference> needs { Http } fails { Error } {
-    let doc = document(fetch(.Data, selector.path()?)?)?
-    collect(field(doc.root(), "data")?, { row => try reference(row) })?
+    let keys = token_keys(selector)?
+    let doc = document(fetch(.Data, token_target(selector, keys))?)?
+    let rows = collect(field(doc.root(), "data")?, { row => try reference(row) })?
+    // The token selector omits unknown IDs and returns the rest once,
+    // in request order. A condition can legitimately expand to a family.
+    if selector is .Assets(_) {
+        let i: u64 = 0
+        for row in rows {
+            while i < keys.len() && keys[i] != row.asset_id.value { i += 1 }
+            if i == keys.len() { fail .Schema("unexpected token reference") }
+            i += 1
+        }
+    }
+    rows
 }
 pub fn token_references(id: AssetId) -> Vec<Reference> needs { Http } fails { Error } {
     let selector: TokenSelector = .Assets([id.clone()])

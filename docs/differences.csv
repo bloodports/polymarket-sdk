@@ -67,6 +67,24 @@ market_failures,both,77,precision,Reject a negative order book size.
 market_failures,both,81 84 98,compatibility,Keep new trade and price side labels without assigning buy or sell semantics.
 market_failures,both,88 92,precision,Reject midpoint and quote prices outside the unit interval.
 market_failures,ts,108,schema,Report an estimate outside the tradable tick range as a schema error.
+market_failures,py,120 126 132 146 148 169 175,identity,Validate the hexadecimal wallet and condition identifiers before exposing a result.
+market_failures,both,121 129 149 150 154,precision,"Limit trade, position, history and final outcome prices to the closed unit interval."
+market_failures,both,122 133 145 147 155,precision,"Reject negative trade sizes, portfolio value, holdings, open interest and taker volume."
+market_failures,both,123 131 178,compatibility,"Preserve unknown trade sides, position statuses and winner kinds without assigning a known meaning."
+market_failures,py,125,precision,Require integral activity timestamps.
+market_failures,ts,127 137 156,precision,"Require finite decimal amounts before exposing activity, PnL and live volume."
+market_failures,both,128,identity,Reject a malformed position token ID.
+market_failures,both,134 135 141 172,identity,"Require a single-wallet response to identify the requested wallet, allowing hexadecimal case differences."
+market_failures,py,138 142 165,precision,"Use unsigned counts for trades, profile views and active users."
+market_failures,both,144,identity,Require each holder to identify the outcome token of its group.
+market_failures,ts,157,compatibility,The Data v2 resolution schema explicitly permits null payouts.
+market_failures,py,159 160,precision,Require nonnegative integer micro-USDC payout units.
+market_failures,both,161,precision,Reject an oracle log index larger than an unsigned 64-bit integer.
+market_failures,py,162,precision,Reject negative oracle log indexes.
+market_failures,py,163 170 171 174,schema,Use positive builder and winner ranks and positive standing ranks when present.
+market_failures,py,164 166,identity,Require a 32-byte builder code in leaderboard and volume responses.
+market_failures,ts,167 184,schema,Require a real Gregorian calendar date in the documented UTC bucket format.
+market_failures,both,179 181 182,identity,"Only return known requested tokens, once and in request order. Omitted unknown IDs are valid."
 mixed_feeds,ts,34,request,Reject an empty list of subscriptions before opening a socket.
 order_preparation,ts,80 81,precision,Refuse to sign a precomputed order with zero base units after size rounding. These replay trading rows 90 and 91.
 order_records,py,3,compatibility,Retain hexadecimal position IDs through typed data construction and posting.
