@@ -460,6 +460,60 @@ def describe_value(row):
         print("  " + row["note"])
 
 
+def qualified(owner, name):
+    return name if "." in name else owner.split(".", 1)[0] + "." + name
+
+
+def related_types(row, index):
+    # Resolve SDK declarations referenced directly by compiler signatures.
+    # This includes receivers and providers. Never guess a third-party type
+    # or recurse through the fields of a large result graph.
+    names = set()
+    for entry in row["blood"]:
+        for token in re.findall(r"\b(?:\w+\.)*[A-Z]\w*\b", entry["signature"]):
+            full = qualified(entry["name"], token)
+            if full in index and index[full]["kind"] in {"enum", "refined", "service", "struct", "trait"}:
+                names.add(full)
+    return [index[name] for name in sorted(names)]
+
+
+def implementations(index):
+    layers = defaultdict(list)
+    for entry in index.values():
+        if entry["kind"] != "layer":
+            continue
+        signature = entry["signature"].partition(" needs {")[0]
+        _, sep, services = signature.rpartition(": ")
+        if not sep:
+            raise SystemExit(f"Cannot read provided services from {signature}")
+        for service in services.split(", "):
+            name = qualified(entry["name"], service)
+            if name in index and index[name]["kind"] == "service":
+                layers[name].append({k: entry[k] for k in ("name", "signature", "file", "line", "needs")})
+    return layers
+
+
+def context_for(row, types, layers):
+    commands = {"test": ["blood", "--frozen", "test", "-k", row["test"]["name"]]}
+    if row["field_count"]:
+        commands["fields"] = ["scripts/fields", row["id"], "--json"]
+    if row["python"]:
+        commands["parameters"] = ["scripts/parameters", row["id"], "--json"]
+    details = []
+    for item in types:
+        declaration = {key: item[key] for key in ("name", "kind", "file", "line", "source", "members")}
+        if item["kind"] == "service":
+            declaration["layers"] = layers.get(item["name"], [])
+        details.append(declaration)
+    return {"types": details, "argv": commands}
+
+
+def with_context(row, rows):
+    index = {entry["name"]: entry for entry in declarations(rows)}
+    related = with_source(related_types(row, index))
+    return {**row, "context": context_for(row, related, implementations(index))}
+
+
 def require_single(matches):
     """Refuse a missing or ambiguous spelling before printing any payload."""
     if len(matches) == 1:
@@ -487,6 +541,7 @@ def main():
     parser.add_argument("--upstreams", nargs=2, type=Path, metavar=("TS", "PY"),
                         help="with --check, verify paginators against pinned client return types")
     parser.add_argument("--exact", action="store_true", help="disable substring fallback")
+    parser.add_argument("--context", action="store_true", help="one exact operation as JSON with its direct types, provider layers and commands")
     parser.add_argument("--one", action="store_true", help="require exactly one exact match or exit without output")
     parser.add_argument("--values", action="store_true", help="find wire values, known codes and matching Blood variants")
     parser.add_argument("--symbol", action="store_true", help="search the entire public Blood surface")
@@ -498,6 +553,10 @@ def main():
     output.add_argument("--json", action="store_true", help="machine-readable array with all matching records")
     output.add_argument("--check", action="store_true", help="resolve the complete catalog and its source locations")
     args = parser.parse_args()
+    if args.context:
+        if args.check or args.symbol or args.values:
+            parser.error("--context resolves a single operation. Omit --check, --symbol and --values.")
+        args.one = args.json = True
     if args.one:
         if not args.name or args.check:
             parser.error("--one requires a name and cannot be combined with --check")
@@ -542,6 +601,8 @@ def main():
         matches = select(rows, args.name, args.group, args.needs, args.exact)
     if args.one:
         require_single(matches)
+    if args.context:
+        matches = [with_context(matches[0], rows)]
     if args.source:
         matches = with_source(matches)
     if args.json:

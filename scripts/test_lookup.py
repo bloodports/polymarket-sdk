@@ -36,6 +36,43 @@ class LookupTests(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "more"):
             one(LOOKUP["select_values"](self.values, "GatewayKnownErrorCode", exact=True))
 
+    def test_operation_context_is_scoped_to_native_declarations(self):
+        row, = self.find("get_order_book")
+        context = LOOKUP["with_context"](row, self.rows)["context"]
+        types = {t["name"]: t for t in context["types"]}
+        self.assertEqual(types.keys(), {"polymarket.AssetId", "polymarket.Book", "polymarket.Error", "polymarket.Http"})
+        self.assertIn("polymarket.Book.best_ask", types["polymarket.Book"]["members"])
+        self.assertIn("pub bids:", types["polymarket.Book"]["source"])
+        self.assertIn("priv value:", types["polymarket.AssetId"]["source"])
+        providers = {x["name"]: x for x in types["polymarket.Http"]["layers"]}
+        self.assertIn("polymarket.RetryingReads", providers)
+        self.assertEqual(providers["polymarket_native.Public"]["needs"], ["http.Client"])
+        self.assertEqual(context["argv"]["test"], ["blood", "--frozen", "test", "-k", row["test"]["name"]])
+        for script in ("fields", "parameters"):
+            self.assertEqual(context["argv"][script], ["scripts/" + script, row["id"], "--json"])
+
+    def test_direct_types_on_every_operation_resolve_through_blood(self):
+        index = {item["name"]: item for item in self.public}
+        types = {}
+        for row in self.rows:
+            related = LOOKUP["related_types"](row, index)
+            self.assertTrue(related, row["id"])
+            types.update((item["name"], item) for item in related)
+        emitted = LOOKUP["with_source"](list(types.values()))
+        self.assertEqual(types.keys(), {item["name"] for item in emitted if item["source"]})
+
+    def test_context_does_not_invent_external_providers(self):
+        row, = self.find("perps-session/cancelOrder")
+        index = {item["name"]: item for item in self.public}
+        types = {r["name"] for r in LOOKUP["related_types"](row, index)}
+        self.assertIn("polymarket.PerpsSession", types)
+        self.assertIn("polymarket.TypedSigner", types)
+        self.assertNotIn("polymarket.Clock", types)
+        self.assertNotIn("polymarket.TypedSigner", LOOKUP["implementations"](index))
+        custom, = self.find("./actions/prepareLimitOrderPosting")
+        commands = LOOKUP["context_for"](custom, [], {})["argv"]
+        self.assertEqual(set(commands), {"test"})
+
     def test_exact_names_precede_partial_matches(self):
         for name in ("fetchOrderBook", "get_order_book", "fetch_book", "polymarket.fetch_book"):
             with self.subTest(name=name):
