@@ -48,13 +48,13 @@ To control registration and readiness separately, use the following sequence.
 1. Register with `pool.subscribe(topics, capacity)?`. Validation is synchronous. Call it before or during a run. One queue belongs to each watch. The default capacity is 1,024 messages, with a range of 1 through 65,536. A full queue ends only its own watch with `Error.StreamOverflow(capacity)`.
 2. Inside a task scope, start `let runner = fork { try pool.run(5) }`. Use one runner per pool. New watches wake an idle runner. `run(5, true)` also stops and closes the pool once the last watch leaves. `connections()` reports the number of desired sockets, including ones still connecting.
 3. For an acceptance barrier use `watch.wait_ready(10000)?` with a timeout in milliseconds. It leaves the watch active on timeout. `watch.ready()?` is false during a reconnect. Readiness means writes succeeded and Polybolt accepted every requested price key. A `PriceSubscribed` notification can arrive before the full batch settles. Wait for readiness to exclude a later rejection of the whole request. It gives no guarantee that a book snapshot has arrived.
-4. Read `watch.next()?` or use `watch.poll(100)?` to wait up to 100 ms. `poll()?` is nonblocking. A timeout and a local close both yield `.None` from poll. Check `closed()` to distinguish them. A cancelled read scope leaves the watch usable. Terminal socket errors and refused filters fail only the dependent watches. Cancelled or failed watches discard any queued data.
+4. Read `watch.read(.Some(100))?` for `.Message(item)`, `.Idle` or `.Closed`. Use `.Some(0)` for a nonblocking check and omit the argument for an indefinite wait. The lower-level `poll(100)?` returns `.None` on both timeout and local close. Cancelling a waiting task leaves the watch usable. A dequeue that wins the race with task cancellation still delivers its message. Terminal socket errors and refused filters fail only the dependent watches. Cancelled or failed watches discard any queued data.
 5. Call `watch.cancel()` to stop that reader, `pool.close_subscriptions()` to stop all current readers, or `pool.cancel()` to stop the runner permanently. Join the runner with `std.tasks.Task.join_ok(move runner)` and inspect its result. Consume all watches and the pool with `close()` on every path. The last watch leaving an endpoint triggers a clean socket close. No watch or pool close revokes credentials.
 
 | `StreamMessage` | Action |
 | --- | --- |
 | `.Event { topic, event }` | Use the zero-based topic index in this watch. An event matching two filters reaches both. A new price listener can receive a `PriceSubscribed` confirmation and a price history snapshot from the same connection. |
-| `.Disconnected { channel, attempt }` | Invalidate state from that socket before processing any subsequent data. The runner retries the current interests subject to its retry budget. |
+| `.Disconnected { channel, attempt }` | Invalidate state from that socket before processing any subsequent data. The runner emits this notice when it schedules a retry. Terminal failure reaches the reader as an error. |
 | `.Gap { channel, previous, current }` | Resynchronize the affected channel before consuming deltas. |
 | `.Dropped { channel, count }` | Treat malformed frames, unsupported binary frames or reported message loss as a possible data gap. |
 
@@ -77,7 +77,7 @@ pub fn update(mut book: polymarket.LiveBook, watch: polymarket.StreamWatch) -> b
 }
 ```
 
-Omit the timeout to wait indefinitely. Pass `.Some(0)` to check the queue without waiting. `.Idle` preserves the most recent depth. `.Closed` clears it. A terminal reader error, including `StreamOverflow`, invalidates depth before returning the error. A resolved book stays resolved. Only one reader should consume a watch. When multiplexing assets, use `watch.next()` once and pass each message to every affected book through `apply_message`.
+Omit the timeout to wait indefinitely. Pass `.Some(0)` to check the queue without waiting. `.Idle` preserves the most recent depth. `.Closed` clears it. A terminal reader error, including `StreamOverflow`, invalidates depth before returning the error. A resolved book stays resolved. Only one reader should consume a watch. For multiple assets, [apply each message to an indexed set](#follow-both-outcomes-on-one-watch).
 
 Read [a local two-sided quote](market-data.md#read-a-local-quote) with `book.fresh_top(now_ms, maximum_age_ms)`. Check `book.fresh(now_ms, maximum_age_ms)` before relying on deeper levels. It requires a sequenced snapshot, continuity after that snapshot and a timestamp no later than the supplied clock. The [market protocol](https://docs.polymarket.com/api-reference/wss/market) allows the initial cached snapshot to omit its cursor. In that case the book stays `.Unsequenced` even when `sequence()` starts returning a cursor from later changes. Those changes can expose a new gap. They cannot establish that untouched levels in the cached snapshot were current. A full snapshot at the same or a newer cursor establishes `.Tracking`. A fresh epoch can also start from a full snapshot.
 
@@ -88,6 +88,32 @@ Use `book.info()` for snapshot metadata. Tick and last-trade changes update it w
 `book.materialize()?` returns an independent `Book` in HTTP wire order if the stream supplied a minimum size, a supported tick and the negative-risk flag. Missing fields yield `.None` and an unsupported tick produces a schema error. The exported value can be used with `Book.estimate` or the [Arrow projections](frames.md). Keep the live sequence and freshness checks separate.
 
 Use `book.estimate(.Buy(collateral))?` or `book.estimate(.Sell(shares), .Partial)?` to price directly against the live depth. The exact marginal-price calculation and fill policies are shared with `Book.estimate`. A missing tick requires the caller to provide one, for example `book.estimate(depth, .Full, .Some(.Cent))?`. A supplied tick conflicting with a feed update fails. Both sequenced and unsequenced snapshots support estimation. Run your own freshness check before using an estimate.
+
+### Follow both outcomes on one watch
+
+Build a `LiveBooks` set from the condition and asset pairs returned by discovery. Each asset ID must be unique. For a running pool, pass `[.Market(books.subscription())]` to `pool.subscribe_ready`. The subscription keeps the registration order and enables the extra market events. Use `books.subscription(false)` for the basic stream. Close the watch on every exit path.
+
+Call `books.read(watch, .Some(100))?` **once per message**. This applies updates to the indexed assets and returns the original `.Message(message)` for inspection. An `.Idle` poll leaves depth unchanged. A clean close clears unresolved books. An error on receive or application marks them unusable. When using your own socket, call `books.ingest(frame, mut decoder)?` exactly once per complete text frame and `books.disconnected()` on connection loss. The returned counters describe decoded events and damage, including events that leave a quote unchanged.
+
+An asset-specific sequence gap invalidates only that book. Damage without a reliable asset ID clears the whole set at the point of loss. Later snapshots in the same frame can restore individual assets. A resolution stays terminal across reconnects. Call `books.reset()` to explicitly forget every state, including resolutions.
+
+`books.get_view(id)` borrows a book until its last use. Take an owned quote before reading the next message. This [tested example](../examples/discover/pair.blood) requires the same condition, epoch and sequence on two distinct outcomes. It also checks both timestamps and both sides of each book.
+
+```blood
+pub fn aligned_quotes(books: polymarket.LiveBooks, first: polymarket.AssetId,
+    second: polymarket.AssetId, now_ms: u64, max_age_ms: u64)
+    -> Option<(polymarket.TopOfBook, polymarket.TopOfBook)> {
+    if first == second { return .None }
+    let .Some(a) = books.get_view(first) else { return .None }
+    let .Some(b) = books.get_view(second) else { return .None }
+    if a.market() != b.market() || a.sequence() != b.sequence() { return .None }
+    let .Some(left) = a.fresh_top(now_ms, max_age_ms) else { return .None }
+    let .Some(right) = b.fresh_top(now_ms, max_age_ms) else { return .None }
+    .Some((left, right))
+}
+```
+
+Run `blood --frozen run discover.pair.main` to see the second token catch up. The example uses synthetic data with a shared revision. This equality check is a conservative application policy. Two independent counters can coincide by accident. Confirm the feed's sequencing contract before treating equal values as evidence of a shared revision. A quote describes visible liquidity at an instant and gives no guarantee of execution.
 
 ### Choose a reconnect budget
 
@@ -183,7 +209,7 @@ A single group coalesces listeners by endpoint. Polybolt additionally partitions
 - The market and user channels send `PING` every ten seconds and require a `PONG` within 30 seconds. Sports responds to the server's lowercase `ping`. Perpetual data uses a JSON heartbeat.
 - Polybolt uses `wss://ws-live-v2.polymarket.com/ws`. It authenticates before subscribing. Await a `PriceSubscribed` event for each expected symbol. `FeedDriver.awaiting_acceptance()` covers pending login and outstanding filter replies. The low-level `receive` reports individual rejections. `receive_checked` fails on the first refusal. Check the actual price source even when a provider was requested. TWAPs require Chainlink and a key ID.
 - For control updates replay the complete desired watchlist on the first poll of each connection. Changes use ordered deltas. Keep different providers or provider credentials in different controlled groups because the control callback is keyed by channel.
-- `FeedStep.dropped` records malformed items or server-reported losses. Do not trade on a book after a sequence gap. Track one `LiveBook` per asset. Reset on disconnect and wait for a fresh snapshot. Check `state()`, `sequence()` and `fresh(now_ms, max_age_ms)` before using a quote. Unsequenced snapshots cannot establish continuity.
+- `FeedStep.dropped` records malformed items or server-reported losses. Do not trade on a book after a sequence gap. Track one `LiveBook` per asset or use an indexed `LiveBooks` set. Clear depth on disconnect and wait for a fresh snapshot. Check `state()`, `sequence()` and `fresh(now_ms, max_age_ms)` before using a quote. Unsequenced snapshots cannot establish continuity.
 - Reconnect uses bounded full jitter, starting at 250 ms for ordinary feeds and one second for prices, capped at 30 seconds. Policy close 1008 is terminal. Polybolt 4001 and 4008 are terminal, while 4003 uses a ten-second drain window. Retry counts are per connection. In a fixed group, a terminal error cancels sibling sockets. A pool limits terminal errors to watches using the failed socket.
 
 The single-market `stream(subscription, retries)` adapter uses the same close-code policy as the market channel in a group. `Observer.disconnected()` runs once after each connection attempt, including a clean exit. A 1008 close returns `Error.SocketClosed(1008)` immediately. An eligible close retains its numeric status when the retry budget expires. The native adapters discard peer reason text and raw network errors.

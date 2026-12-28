@@ -52,6 +52,11 @@ def populate(root, docs, manifest, frames):
     if quote.count(helper) != 1:
         raise SystemExit("The public quote example differs from its tested source")
     (src / "quote.blood").write_text(quote.replace("namespace discover.quote\n", "namespace quotes.ticks\n", 1))
+    pair = (ROOT / "examples/discover/pair.blood").read_text()
+    helper = snippet((ROOT / "docs/streams.md").read_text(), "pub fn aligned_quotes(")
+    if pair.count(helper) != 1:
+        raise SystemExit("The paired quote example differs from its tested source")
+    (src / "pair.blood").write_text(pair.replace("namespace discover.pair\n", "namespace quotes.pair\n", 1))
     funding = (ROOT / "examples/discover/funding_tests.blood").read_text()
     helper = snippet((ROOT / "docs/checkpoints.md").read_text(), "pub fn funding_window(")
     if funding.count(helper) != 1:
