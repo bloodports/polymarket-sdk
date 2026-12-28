@@ -1,0 +1,128 @@
+namespace polymarket_frames
+
+// Arrow and the Python models here use UTC microseconds. Never round
+// a more precise caller-created timestamp without an explicit decision.
+priv fn micros(v: std.time.Timestamp) -> Cell fails { Error } {
+    if v.ns % 1000 != 0 { fail .TimeRange }
+    .EpochMicros(v.ns / 1000)
+}
+priv fn optional_time(v: Option<std.time.Timestamp>) -> Cell fails { Error } {
+    if v is .Some(t) { micros(t)? } else { .Missing }
+}
+priv fn text_list(items: [str]) -> Cell {
+    let values = Vec.with_capacity<Cell>(items.len())
+    for item in items { values.push(.Text(item.clone())) }
+    .List(values)
+}
+priv fn order_details(mut r: Row, v: polymarket.OpenOrder, associations: bool) fails { Error } {
+    r.add("side", .Text(direction(v.side)))?
+    r.add("price", .Price(v.price.clone()))?
+    r.add("original_size", .Quantity(v.original_size.clone()))?
+    r.add("size_matched", .Quantity(v.size_matched.clone()))?
+    r.add("outcome", .Text(v.outcome.clone()))?
+    r.add("order_type", .Text(v.order_type.clone()))?
+    r.add("status", .Text(v.status.clone()))?
+    if associations { r.add("associate_trades", text_list(v.trades))? }
+    r.add("created_at", micros(v.created_at)?)?
+    r.add("expires_at", optional_time(v.expiration)?)?
+}
+
+priv fn open_order_row(v: polymarket.OpenOrder) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("id", .Text(v.id.clone()))?
+    r.add("market", .Text(v.condition_id.text()))?
+    r.add("condition_id", .Text(v.condition_id.text()))?
+    r.add("asset_id", .Text(v.asset_id.text()))?
+    r.add("owner", text_cell(v.owner))?
+    r.add("maker_address", .Text(v.maker.clone()))?
+    order_details(mut r, v, true)?
+    r.add("token_id", .Text(v.asset_id.text()))?
+    r
+}
+priv fn wallet_order_row(v: polymarket.WalletOrder) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("id", .Text(v.order.id.clone()))?
+    r.add("condition_id", .Text(v.order.condition_id.text()))?
+    r.add("asset_id", .Text(v.order.asset_id.text()))?
+    r.add("maker_address", .Text(v.maker.text()))?
+    r.add("signer_address", .Text(v.signer.text()))?
+    r.add("owner", text_cell(v.order.owner))?
+    order_details(mut r, v.order, false)?
+    r
+}
+priv fn maker_row(v: polymarket.MakerOrder) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("order_id", .Text(v.order_id.clone()))?
+    r.add("asset_id", .Text(v.asset_id.text()))?
+    r.add("maker_address", .Text(v.maker.clone()))?
+    r.add("owner", .Text(v.owner.clone()))?
+    r.add("side", .Text(direction(v.side)))?
+    r.add("price", .Price(v.price.clone()))?
+    r.add("matched_amount", .Quantity(v.matched.clone()))?
+    r.add("outcome", .Text(v.outcome.clone()))?
+    r.add("fee_rate_bps", quantity_cell(v.fee_bps))?
+    r.add("token_id", .Text(v.asset_id.text()))?
+    r
+}
+priv fn account_trade_row(v: polymarket.AccountTrade) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("id", .Text(v.id.clone()))?
+    r.add("market", .Text(v.condition_id.text()))?
+    r.add("condition_id", .Text(v.condition_id.text()))?
+    r.add("asset_id", .Text(v.asset_id.text()))?
+    r.add("owner", .Text(v.owner.clone()))?
+    r.add("maker_address", .Text(v.maker.clone()))?
+    r.add("taker_order_id", .Text(v.taker_order_id.clone()))?
+    r.add("side", .Text(direction(v.side)))?
+    r.add("trader_side", .Text(v.trader_side.clone()))?
+    r.add("price", .Price(v.price.clone()))?
+    r.add("size", .Quantity(v.size.clone()))?
+    r.add("outcome", .Text(v.outcome.clone()))?
+    r.add("status", .Text(v.status.clone()))?
+    r.add("fee_rate_bps", .Quantity(v.fee_bps.clone()))?
+    r.add("bucket_index", .Integer(ordinal(v.bucket)?))?
+    r.add("transaction_hash", text_cell(v.transaction_hash))?
+    let makers = Vec.with_capacity<Cell>(v.maker_orders.len())
+    for item in v.maker_orders { makers.push(.Struct(maker_row(item)?)) }
+    r.add("maker_orders", .List(makers))?
+    r.add("matched_at", micros(v.matched_at)?)?
+    r.add("updated_at", micros(v.updated_at)?)?
+    r.add("token_id", .Text(v.asset_id.text()))?
+    r
+}
+priv fn daily_earning_row(v: polymarket.DailyEarning) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("asset_address", .Text(v.value.asset.clone()))?
+    r.add("asset_rate", .Quantity(v.value.rate.clone()))?
+    r.add("condition_id", .Text(v.condition_id.text()))?
+    r.add("date", micros(v.date)?)?
+    r.add("earnings", .Quantity(v.value.earnings.clone()))?
+    r.add("maker_address", .Text(v.maker.clone()))?
+    r
+}
+
+impl FrameModel for polymarket.OpenOrder {
+    fn arrow_batch(rows: [polymarket.OpenOrder], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
+        try project_rows(rows, end, { item => try open_order_row(item) })
+    }
+}
+impl FrameModel for polymarket.WalletOrder {
+    fn arrow_batch(rows: [polymarket.WalletOrder], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
+        try project_rows(rows, end, { item => try wallet_order_row(item) })
+    }
+}
+impl FrameModel for polymarket.AccountTrade {
+    fn arrow_batch(rows: [polymarket.AccountTrade], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
+        try project_rows(rows, end, { item => try account_trade_row(item) })
+    }
+}
+impl FrameModel for polymarket.MakerOrder {
+    fn arrow_batch(rows: [polymarket.MakerOrder], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
+        try project_rows(rows, end, { item => try maker_row(item) })
+    }
+}
+impl FrameModel for polymarket.DailyEarning {
+    fn arrow_batch(rows: [polymarket.DailyEarning], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
+        try project_rows(rows, end, { item => try daily_earning_row(item) })
+    }
+}

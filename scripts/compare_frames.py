@@ -15,6 +15,7 @@ import polars as pl
 from polars.testing import assert_frame_equal
 import pyarrow as pa
 from pydantic import BaseModel
+from polymarket._internal.actions import account, rewards
 from polymarket.frames import to_arrow, to_pandas, to_polars
 from polymarket.models import OrderBook, PriceHistoryPoint, Trade, Position
 from polymarket.models import MetaHolder, BuilderStanding, TraderLeaderboardEntry, MarketBiggestWinner
@@ -109,6 +110,13 @@ def cases():
     events = json.loads((ROOT / "fixtures/session_reads.json").read_text())
     notices = next(row for row in events if row["operation"] == "listNotifications")
     yield "ledger-all-notices", asyncio.run(session_reads.run(notices))
+    clob = {r["operation"]: r["response"] for r in json.loads((ROOT / "fixtures/account.json").read_text())}
+    yield "account-orders", account.parse_open_orders_page(clob["listOpenOrders"]).items
+    yield "account-wallet", account.parse_wallet_open_orders_page(clob["listWalletOpenOrders"]).items
+    trades = account.parse_account_trades_page(clob["listAccountTrades"]).items
+    yield "account-trades", trades
+    yield "account-makers", trades[0].maker_orders
+    yield "account-daily", rewards.parse_user_earnings_page(clob["listUserEarningsForDay"]).items
     yield "traders", [TraderLeaderboardEntry.model_validate(data["listTraderLeaderboard"]["data"][0])]
     yield "builders", [BuilderStanding.model_validate(data["listBuilderLeaderboard"]["data"][0])]
     yield "winners", [MarketBiggestWinner.model_validate(data["listBiggestWinners"]["data"][0])]
