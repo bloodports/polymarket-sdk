@@ -50,9 +50,15 @@ impl FrameModel for polymarket.Holders {
     fn arrow_batch(rows: [polymarket.Holders], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
         try project_rows(rows, end, { item => try holders_row(item) })
     }
+    fn ipc_stream(rows: [polymarket.Holders], end: polymarket.CollectionEnd) -> Result<std.bytes.Bytes, Error> {
+        try project_stream(rows, end, { item => try holders_row(item) })
+    }
 }
 impl FrameModel for polymarket.Holder {
     fn arrow_batch(rows: [polymarket.Holder], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
         try project_rows(rows, end, { item => try holder_row(item) })
+    }
+    fn ipc_stream(rows: [polymarket.Holder], end: polymarket.CollectionEnd) -> Result<std.bytes.Bytes, Error> {
+        try project_stream(rows, end, { item => try holder_row(item) })
     }
 }

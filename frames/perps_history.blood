@@ -36,14 +36,23 @@ impl FrameModel for polymarket.Candle {
     fn arrow_batch(rows: [polymarket.Candle], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
         try project_rows(rows, end, { item => try candle_row(item) })
     }
+    fn ipc_stream(rows: [polymarket.Candle], end: polymarket.CollectionEnd) -> Result<std.bytes.Bytes, Error> {
+        try project_stream(rows, end, { item => try candle_row(item) })
+    }
 }
 impl FrameModel for polymarket.FundingRate {
     fn arrow_batch(rows: [polymarket.FundingRate], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
         try project_rows(rows, end, { item => try funding_row(item) })
     }
+    fn ipc_stream(rows: [polymarket.FundingRate], end: polymarket.CollectionEnd) -> Result<std.bytes.Bytes, Error> {
+        try project_stream(rows, end, { item => try funding_row(item) })
+    }
 }
 impl FrameModel for polymarket.PerpsTrade {
     fn arrow_batch(rows: [polymarket.PerpsTrade], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
         try project_rows(rows, end, { item => try perps_trade_row(item) })
+    }
+    fn ipc_stream(rows: [polymarket.PerpsTrade], end: polymarket.CollectionEnd) -> Result<std.bytes.Bytes, Error> {
+        try project_stream(rows, end, { item => try perps_trade_row(item) })
     }
 }

@@ -118,28 +118,28 @@ priv fn perps_history(op: str) -> discover.perps_info.Sample needs { std.sys.Fs 
 }
 priv fn project(mode: str) -> arrow.RecordBatch needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error, polymarket_frames.Error } {
     if mode == "traders" && data_sample("listTraderLeaderboard")? is .Trader(v) {
-        return polymarket_frames.to_arrow<polymarket.Trader>([v])?
+        return discover.ipc.checked<polymarket.Trader>([v])?
     }
     if mode == "builders" && data_sample("listBuilderLeaderboard")? is .Builder(v) {
-        return polymarket_frames.to_arrow<polymarket.Builder>([v])?
+        return discover.ipc.checked<polymarket.Builder>([v])?
     }
     if mode == "winners" && data_sample("listBiggestWinners")? is .Winner(v) {
-        return polymarket_frames.to_arrow<polymarket.Winner>([v])?
+        return discover.ipc.checked<polymarket.Winner>([v])?
     }
     if mode == "holders" && data_sample("listMarketHolders")? is .Holders(group) {
-        return polymarket_frames.to_arrow<polymarket.Holders>([group])?
+        return discover.ipc.checked<polymarket.Holders>([group])?
     }
     if mode == "holder" && data_sample("listMarketHolders")? is .Holders(group) {
-        return polymarket_frames.to_arrow<polymarket.Holder>(group.holders)?
+        return discover.ipc.checked<polymarket.Holder>(group.holders)?
     }
     if mode == "candles" && perps_history("listPerpsCandles")? is .Candle(v) {
-        return polymarket_frames.to_arrow<polymarket.Candle>([v])?
+        return discover.ipc.checked<polymarket.Candle>([v])?
     }
     if mode == "funding" && perps_history("listPerpsFundingHistory")? is .Rates(items) {
-        return polymarket_frames.to_arrow<polymarket.FundingRate>(items)?
+        return discover.ipc.checked<polymarket.FundingRate>(items)?
     }
     if mode == "perps-trades" && perps_history("listPerpsTrades")? is .Trades(items) {
-        return polymarket_frames.to_arrow<polymarket.PerpsTrade>(items)?
+        return discover.ipc.checked<polymarket.PerpsTrade>(items)?
     }
     if mode.starts_with("ledger-") { return discover.ledger_tables.project(mode)? }
     if mode.starts_with("account-") { return discover.account_tables.project(mode)? }
@@ -150,7 +150,7 @@ priv fn project(mode: str) -> arrow.RecordBatch needs { std.sys.Fs } fails { std
     if mode == "nested" { return nested_projection()? }
     if mode.starts_with("page-") { return paginated(mode)? }
     if mode == "future" { return polymarket_frames.activities(activity_page(26, 1)?.items)? }
-    if mode == "extended" { return polymarket_frames.to_arrow<polymarket.Activity>(activity_page(0, 27)?.items)? }
+    if mode == "extended" { return discover.ipc.checked<polymarket.Activity>(activity_page(0, 27)?.items)? }
     if mode == "activities" { return polymarket_frames.activities(activity_page(0, 26)?.items)? }
     if mode == "credits" { return polymarket_frames.activities(activity_page(9, 11)?.items)? }
     if mode == "directions" { return polymarket_frames.activities(activity_page(20, 6)?.items)? }
@@ -171,7 +171,7 @@ priv fn project(mode: str) -> arrow.RecordBatch needs { std.sys.Fs } fails { std
         missing.market.event_id = .Some("0")
         if mode == "absent" { return polymarket_frames.positions([missing])? }
         if mode == "binary" { return polymarket_frames.positions([missing, other])? }
-        return polymarket_frames.to_arrow<polymarket.Position>([missing, value, other])?
+        return discover.ipc.checked<polymarket.Position>([missing, value, other])?
     }
     if mode == "trades" || mode == "trade" {
         let .Trade(t) = data_sample("listTrades")? else { fail polymarket.Error.Schema("trade") }
@@ -183,7 +183,7 @@ priv fn project(mode: str) -> arrow.RecordBatch needs { std.sys.Fs } fails { std
         other.market.outcome_index = .Some(0)
         other.market.slug = .Some("yes-no")
         other.profile.bio = .Some("Trader α")
-        return polymarket_frames.to_arrow<polymarket.Trade>([t, other])?
+        return discover.ipc.checked<polymarket.Trade>([t, other])?
     }
     if mode == "history" {
         let page = polymarket.parse_history(std.sys.Fs.read_text("fixtures/history.json")?)?

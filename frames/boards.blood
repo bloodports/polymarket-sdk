@@ -2,10 +2,18 @@ namespace polymarket_frames
 
 // Projection runs on materialized rows only. Preserve the collector's
 // truncation flag even when the last successful page had no items.
-priv fn project_rows<T>(items: [T], end: polymarket.CollectionEnd, select: T -> Result<Row, Error>) -> arrow.RecordBatch fails { Error } {
+priv fn project_cells<T>(items: [T], select: T -> Result<Row, Error>) -> Vec<Row> fails { Error } {
     let rows = Vec.with_capacity<Row>(items.len())
     for item in items { rows.push(select(item)?) }
+    rows
+}
+priv fn project_rows<T>(items: [T], end: polymarket.CollectionEnd, select: T -> Result<Row, Error>) -> arrow.RecordBatch fails { Error } {
+    let rows = project_cells(items, select)?
     records(rows, end)?
+}
+priv fn project_stream<T>(items: [T], end: polymarket.CollectionEnd, select: T -> Result<Row, Error>) -> std.bytes.Bytes fails { Error } {
+    let rows = project_cells(items, select)?
+    records_ipc(rows, end)?
 }
 
 priv fn trader_row(v: polymarket.Trader) -> Row fails { Error } {
@@ -67,14 +75,23 @@ impl FrameModel for polymarket.Trader {
     fn arrow_batch(rows: [polymarket.Trader], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
         try project_rows(rows, end, { item => try trader_row(item) })
     }
+    fn ipc_stream(rows: [polymarket.Trader], end: polymarket.CollectionEnd) -> Result<std.bytes.Bytes, Error> {
+        try project_stream(rows, end, { item => try trader_row(item) })
+    }
 }
 impl FrameModel for polymarket.Builder {
     fn arrow_batch(rows: [polymarket.Builder], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
         try project_rows(rows, end, { item => try builder_row(item) })
     }
+    fn ipc_stream(rows: [polymarket.Builder], end: polymarket.CollectionEnd) -> Result<std.bytes.Bytes, Error> {
+        try project_stream(rows, end, { item => try builder_row(item) })
+    }
 }
 impl FrameModel for polymarket.Winner {
     fn arrow_batch(rows: [polymarket.Winner], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
         try project_rows(rows, end, { item => try winner_row(item) })
+    }
+    fn ipc_stream(rows: [polymarket.Winner], end: polymarket.CollectionEnd) -> Result<std.bytes.Bytes, Error> {
+        try project_stream(rows, end, { item => try winner_row(item) })
     }
 }

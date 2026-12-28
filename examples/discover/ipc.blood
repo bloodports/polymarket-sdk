@@ -1,0 +1,32 @@
+namespace discover.ipc
+
+// Check the public IPC shortcut against a direct Arrow write for every
+// narrow fixture. These same bytes are also read by the Python consumers.
+pub fn checked<T: polymarket_frames.FrameModel>(items: [T], end: polymarket.CollectionEnd = .Complete) -> arrow.RecordBatch fails { polymarket_frames.Error } {
+    let batch = polymarket_frames.to_arrow<T>(items, end)?
+    let encoded = polymarket_frames.to_ipc<T>(items, end)?
+    same(batch, encoded)?
+    batch
+}
+pub fn same(batch: arrow.RecordBatch, encoded: std.bytes.Bytes) fails { polymarket_frames.Error } {
+    let out = arrow.StreamWriter.new(batch.schema().to_owned()) catch { e => fail .Arrow(e) }
+    out.write_batch(batch) catch { e => fail .Arrow(e) }
+    let bytes = out.finish()
+    let a = bytes.view_of()
+    let b = encoded.view_of()
+    if a.len() != b.len() { fail .InvalidRecord }
+    for i in 0..a.len() {
+        if a[i] != b[i] { fail .InvalidRecord }
+    }
+}
+
+test "IPC fixture equality rejects a truncated stream or a changed header" {
+    let batch = polymarket_frames.records([])?
+    let short = std.bytes.Bytes.new()
+    assert (try same(batch, short)) is .Err(.InvalidRecord)
+    let bytes = polymarket_frames.records_ipc([])?
+    let bad = std.bytes.Bytes.new()
+    bad.push_bytes([0])
+    bad.push_bytes(bytes.view_of()[1..bytes.len()])
+    assert (try same(batch, bad)) is .Err(.InvalidRecord)
+}
