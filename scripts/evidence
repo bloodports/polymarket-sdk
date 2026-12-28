@@ -156,8 +156,109 @@ def discovery_review():
     return complete
 
 
+def request_paths(params, prefix=""):
+    """Match nested field paths, without assuming all union branches occur at once."""
+    if isinstance(params, list):
+        for item in params:
+            yield from request_paths(item, prefix)
+    if isinstance(params, dict):
+        for name, value in params.items():
+            yield prefix + name
+            yield from request_paths(value, prefix + name + ".")
+
+
+def result_leaves(slots):
+    paths = slots.get("result", "").split()
+    return {p for p in paths if not any(s.startswith(p + ".") for s in paths)}
+
+
+def market_review():
+    """Review public CLOB reads, Data v2 and the marginal price calculation."""
+    fields = json.loads((ROOT / "docs/typescript-fields.json").read_text())
+    mapped = json.loads((ROOT / "docs/field-map.json").read_text())["operations"]
+    requests, failures = defaultdict(set), defaultdict(set)
+    actions = set()
+    for suite in ("data", "data_queries"):
+        for row in read_cases(suite):
+            op = row["operation"]
+            if suite == "data":
+                actions.add(op)
+            if row["expected"] != "invalid":
+                requests[op].update(request_paths(row["params"]))
+                if row.get("resume") and " " in row["expected"]:
+                    requests[op].add("cursor")
+    for row in read_cases("wire"):
+        op = row["operation"]
+        actions.add(op)
+        # scripts/wire.mjs sends assetId, market_failures.mjs sends its alias.
+        requests[op].add("assetId")
+        if "side=" in row["target"] or any("side" in p for p in row["body"] or []):
+            requests[op].add("side")
+    for row in read_cases("market_failures"):
+        op = row["operation"]
+        if row["body"] is False and row["expected"] == "schema":
+            failures[op].add("schema")
+        if row.get("status") == 422 and row["expected"] == "api 422":
+            failures[op].add("api 422")
+        if row["expected"] == "accepted":
+            requests[op].add("tokenId")
+    fills = set()
+    for row in read_cases("depth"):
+        op = row["operation"]
+        if op == "estimateMarketPrice" and row["expected"] not in ("invalid", "illiquid"):
+            actions.add(op)
+            requests[op].update(("side", "assetId", "amount" if row["side"] == "BUY" else "shares"))
+            if not row.get("defaultOrderType"):
+                requests[op].add("orderType")
+                fills.add((row["side"], row["orderType"]))
+    if fills != {(s, f) for s in ("BUY", "SELL") for f in ("FOK", "FAK")}:
+        fail("Missing order book fill comparison")
+    kinds = {row["body"]["type"] for row in read_cases("activity") if row["expected"] != "schema"}
+    expected = set("TRADE SPLIT MERGE REDEEM CONVERSION MIGRATION REWARD MAKER_REBATE REFERRAL_REWARD "
+                   "YIELD DEPOSIT WITHDRAWAL TAKER_REBATE TIP DIRECTIONAL_SPLIT DIRECTIONAL_MERGE "
+                   "THRESHOLD_COMPOSE THRESHOLD_DECOMPOSE SOMETHING_NEW".split())
+    if not expected.issubset(kinds):
+        fail(f"Missing wallet activity kinds: {sorted(expected - kinds)}")
+    if len(actions) != 29:
+        fail("Review the public market inventory")
+    reviewed = {}
+    for key, slots in fields.items():
+        name = key.split("/")[1]
+        if name not in actions:
+            continue
+        if key not in mapped or failures[name] != {"schema", "api 422"}:
+            fail(f"{key} needs a mapped public response, schema failure and HTTP rejection")
+        missing = set(slots["request"].split()) - requests[name]
+        if missing:
+            fail(f"{key} missing valid request examples for {sorted(missing)}")
+        if set(slots["options"].split()) != {"retries", "signal", "timeout"}:
+            fail(f"{key} review request options")
+        reviewed[key] = dict(request_fields=len(slots["request"].split()),
+                             result_leaves=len(result_leaves(slots)), rejections=sorted(failures[name]))
+    if len(reviewed) != len(actions):
+        fail("Unmapped or ambiguous public action")
+    return reviewed
+
+
+def check_model_evidence():
+    fields = json.loads((ROOT / "docs/typescript-fields.json").read_text())
+    for keys, suites in (
+        (discovery_review(), ("gamma-fields", "combo-pending")),
+        (market_review(), ("data-fields",)),
+    ):
+        expected = {(key.split("/")[1], leaf) for key in keys for leaf in result_leaves(fields[key])}
+        values = set()
+        for suite in suites:
+            for line in (ROOT / "build" / f"blood-{suite}.txt").read_text().splitlines():
+                op, field, value = line.split(" ", 2)
+                if value != "null":
+                    values.add((op, field))
+        if expected != values:
+            fail(f"Review model output for {suites}: {sorted(expected ^ values)}")
+
+
 def check_reviews():
-    reviews = discovery_review()
+    reviews = {**discovery_review(), **market_review()}
     with (ROOT / "docs/methods.csv").open() as source:
         for row in csv.DictReader(source):
             name = row["group"] + "/" + (row["typescript"] or row["python"])
@@ -224,6 +325,7 @@ def main():
     args = parser.parse_args()
     reviews = check_reviews()
     if args.record:
+        check_model_evidence()
         report = record(reviews)
     elif args.require_current:
         if not OUT.exists():
@@ -235,6 +337,7 @@ def main():
         for suite in (*SUITES, *AUXILIARY):
             if results(suite)[0] != report["comparisons"][suite or "discovery"]:
                 fail(f"Comparison results changed for {suite}")
+        check_model_evidence()
         for name in MODEL_SUITES:
             if results(name)[0] != report["models"][name]:
                 fail(f"Model results changed for {name}")
@@ -244,7 +347,7 @@ def main():
         print(f"{sum(direct.values())} named action fixtures spanning {len(direct)} operations")
         params = sum(r["request_fields"] for r in reviews.values())
         leaves = sum(r["result_leaves"] for r in reviews.values())
-        print(f"Discovery fixture inventory: {params} request fields, {leaves} result leaves, {len(reviews)} operations")
+        print(f"Reviewed fixture inventory: {params} request fields, {leaves} result leaves, {len(reviews)} operations")
         return
     comparisons = report["comparisons"]
     total = sum(v["cases"] for v in comparisons.values())

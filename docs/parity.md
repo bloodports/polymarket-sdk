@@ -30,7 +30,7 @@ Run `scripts/response-fields` to check populated discovery, CLOB book and last t
 | Area | Scope and remaining work |
 | --- | --- |
 | Gamma discovery | Binary market and event lists, ID and slug, keyset cursors, version selection, search, tags, teams, sports, series, profiles, comments and clarifications. The [discovery review](discovery.md) links all 22 actions to request, nested model and failure cases. The two comment pagination modes have separate fixtures. Python omits the combo pending flag, so that comparison uses TypeScript. |
-| Market data | Single and batch CLOB books, prices, spreads, midpoints, last trades, tick sizes, negative risk, condition resolution, market info, marginal prices. Depth calculations refuse unrepresentable scales. |
+| Market data | Single and batch CLOB books, prices, spreads, midpoints, last trades, tick sizes, negative risk, condition resolution, market info, marginal prices. Depth calculations refuse unrepresentable scales. See the [market data review](market-data.md) for action-level evidence. |
 | Data v2 | History and as-of lookups, open interest, live volume, traders, winners, builders, activity, positions, public trades, holders, token references, portfolio value, stats, PnL, standing and resolutions. Walkers retain filters and reject cursor cycles. |
 | Rewards | Current, condition and market directories and daily maker rebates. Authenticated earnings and scoring are tracked separately. |
 | Market WebSocket | Initial subscription, add/remove message construction, snapshots, price changes, tick changes, last trade, best quote, listing, resolution, unknown events, per-asset sequence tracking, bounded retry and cancellation. |

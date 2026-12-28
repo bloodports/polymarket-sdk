@@ -1,0 +1,46 @@
+# Market data verification
+
+This review covers 29 public operations in the pinned clients. The checks run offline with synthetic or recorded public responses. They exercise **113 input paths** and **303 distinct populated result paths**. Scalar and dictionary returns, such as a single midpoint or a map of quotes, have separate value assertions. See [compatibility decisions](parity.md#reading-the-comparison-results) for discrepancies and [methods.csv](methods.csv) for the corresponding Python and Blood names.
+
+## Read the evidence
+
+Numbers refer to one-based rows in each fixture. The sample column uses **D** for [Data v2](../fixtures/data.json), **W** for [CLOB](../fixtures/wire.json) and **E** for [depth estimates](../fixtures/depth.json) under `estimates`. The requests column links to [filter and cursor cases](../fixtures/data_queries.json). The responses column covers [the full public clients](../fixtures/market_failures.json) with schema errors, HTTP 422, and additional success and boundary cases for CLOB. A dash means the sample and response cases cover the inputs directly.
+
+| Action | Sample | Requests | Responses | Behavior reviewed |
+| --- | --- | --- | --- | --- |
+| `fetchOrderBook` | W 10 | — | 53–54, 59–73, 118 | Identity, ordering, tick sizes, null fields and legacy hash checks. |
+| `fetchOrderBooks` | W 11 | — | 55–56, 74–77, 119 | Read-only POST, empty response, identity and level guards. |
+| `fetchPrice` | W 3 | — | 41–42, 92–93, 111 | Buy and sell request model, decimal range. |
+| `fetchPrices` | W 4 | — | 43–44, 94–99, 112 | Sparse sides, unknown side, empty prices and batch membership. |
+| `fetchMidpoint` | W 1 | — | 37–38, 86–88, 109 | Exact string parsing, absent and out-of-range values. |
+| `fetchMidpoints` | W 2 | — | 39–40, 89–91, 110 | Sparse and unrequested IDs, typed price values. |
+| `fetchSpread` | W 5 | — | 45–46, 100–102, 113 | Boundary zero and malformed decimal data. |
+| `fetchSpreads` | W 6 | — | 47–48, 103–105, 114 | Empty result, quoted numbers and malformed records. |
+| `fetchLastTradePrice` | W 7–8 | — | 49–50, 78–82, 115–116 | Empty side means no trade. Preserve other unknown strings. |
+| `fetchLastTradePrices` | W 9 | — | 51–52, 83–85, 117 | Sparse results, side and asset validation. |
+| `estimateMarketPrice` | E 1–15 | — | 57–58, 106–108 | Buy by cash, sell by shares, FOK and FAK, precision cutoff and depth exhaustion. |
+| `fetchEventLiveVolume` | D 12 | 34–35 | 23–24 | Global and per-condition volumes, repeated event identifiers. |
+| `fetchOpenInterest` | D 9 | 39–40 | 17–18 | Global and market filters, v2 condition padding. |
+| `fetchResolutions` | D 13 | 30–33 | 25–26 | Question, event and condition selectors, sentinel values and six-place payouts. |
+| `fetchTokenReferences` | D 11 | 36–38 | 21–22 | Condition selector or normalized decimal tokens, structural IDs and final prices. |
+| `listMarketHolders` | D 8 | 14–16, 62 | 15–16 | Minimum balance, PnL limits, profiles and multi-market pages. |
+| `listPriceHistory` | D 10 | 41–60 | 19–20 | Recent intervals, bounded and open ranges, one-point as-of reads, clock and buckets. |
+| `listTrades` | D 1 | 1–5, 63–64 | 1–2 | User or market inputs, events, side, minimum cash or tokens, cursor preservation. |
+| `listActivity` | D 2 | 6–7 | 3–4 | All 18 known kinds, combo and directional IDs, tip sides and evolving variants. |
+| `listPositions` | D 3 | 8–13, 61 | 5–6 | Eligibility, filters, instrument details, status and exact PnL splits. |
+| `fetchPortfolioValue` | D 4 | 29 | 7–8 | Wallet and multiple canonical conditions. |
+| `fetchUserStats` | D 7 | 27 | 13–14 | Join date, wins, views, volumes and lifetime PnL. |
+| `fetchUserVolume` | D 6 | 28 | 11–12 | Full history and explicit epoch windows. |
+| `fetchUserPnl` | D 5 | 26 | 9–10 | Requested interval and fidelity, source granularity and all accounting components. |
+| `listTraderLeaderboard` | D 16 | 18, 21 | 31–32 | Sort, category, time period and page boundaries. |
+| `listBiggestWinners` | D 18 | 19–20 | 35–36 | Market versus combo payouts and identifier domains. |
+| `fetchBuilderVolume` | D 15 | 23–24 | 29–30 | Day buckets, default interval and history bounds. |
+| `listBuilderLeaderboard` | D 14 | 17, 22 | 27–28 | Window, rank, active users, builder ID and page size. |
+| `fetchTraderLeaderboardStanding` | D 17 | 25 | 33–34 | Independent PnL and volume ranks, optional category. |
+
+## Reproduce the checks
+
+- Run `scripts/ci` with the pinned Blood compiler and cached packages. This exercises the Blood projections, page walks and typed failures.
+- Run `scripts/ci --upstreams ../ts-sdk ../py-sdk` with the [reference setup](../CONTRIBUTING.md) to compare all three SDKs. [Additional populated fields](../fixtures/data-models.json) are merged into temporary copies. [The activity cases](../fixtures/activity.json) exercise all known kinds plus a future kind and invalid rows.
+- Run `scripts/fields data/listPriceHistory` or `scripts/fields account/fetchUserPnl points` to locate consumer fields. Epoch seconds in Data, epoch milliseconds in the CLOB book and time-zone-aware timestamps in Python are compared in the same units. No binary floats are used for Blood quantities.
+- Run `scripts/evidence --require-current` to check the local comparison files and the input fingerprint. These results cover schema and behavior at the pinned revisions. They do not measure exchange uptime, historical completeness or live latency.
