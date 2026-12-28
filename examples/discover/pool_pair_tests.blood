@@ -3,7 +3,7 @@ namespace discover.pool
 priv const PAIR_MARKET: str = "0xabababababababababababababababababababababababababababababababab"
 priv layer PairPeer(damaged: bool): polymarket.Http, polymarket.SharedConnection needs { std.sys.Clock, std.tasks.Tasks } {
     fn get(api: polymarket.Api, path: str) -> polymarket.Response fails { polymarket.Error } {
-        if api != .Gamma || path != "/markets/keyset?limit=5&closed=false" { fail .Schema("unexpected request") }
+        if api != .Gamma || path != "/markets/keyset?limit=5&closed=false&order=volume24hr&ascending=false" { fail .Schema("unexpected request") }
         let data = r#"{"markets":[{"id":"1","outcomes":["Yes","No"]},{"id":"2","question":"Which direction?","conditionId":"0xabababababababababababababababababababababababababababababababab","outcomes":["Up","Down"],"clobTokenIds":["7","9"]}]}"#
         polymarket.Response { status: 200, body: data }
     }
@@ -44,4 +44,10 @@ test "paired market example closes on damage while the second token is ahead" {
     provide { std.sys.Clock.Live, std.sys.Random.Fixed, std.tasks.PoolTasks, PairPeer(true) } {
         assert (try show_pair()) == .Err(.Schema("incomplete market stream"))
     }
+}
+
+test "a pair timeout distinguishes inactivity from a previously stale quote" {
+    assert pair_timeout("idle", .None) is .Timeout("idle")
+    let cause = polymarket.PairUnavailable.Stale { leg: .Second, age_ms: 36167 }
+    assert pair_timeout("idle", .Some(cause)) is .Timeout(why) && why.contains("Stale") && why.contains("36167")
 }

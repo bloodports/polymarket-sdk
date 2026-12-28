@@ -137,7 +137,7 @@ Use `try books.checked_pair(first, second, now_ms, max_age_ms)` for diagnostics.
 
 ### Read a live pair
 
-The [public pair reader](../examples/discover/pool_pair.blood) discovers two CLOB assets in the same market, subscribes once, waits for a shared revision and closes its pool before printing the two levels and midpoints. It only uses public data.
+The [public pair reader](../examples/discover/pool_pair.blood) looks at the first five open markets by 24-hour volume and chooses the first eligible binary market. It subscribes to both assets together, waits for a shared revision and closes its pool before printing the two levels and midpoints. A higher volume makes recent depth more likely. Both timestamps still have to pass the age check.
 
 ```bash
 blood --frozen run discover.pool.main -- --pair
@@ -145,7 +145,7 @@ blood --frozen run discover.pool.main -- --pair
 
 On an HTTP CONNECT network, append `--proxy` or opt into the [example's system TLS adapter](#try-system-tls-in-the-example) with `--system-proxy`. To compile and test this path as an independent Git consumer, use `scripts/check-consumer --pair direct` or choose `proxy` or `system-proxy` explicitly. Omit `--pair` for the offline mock peer.
 
-The example gives up after 20 seconds, eight seconds of inactivity or 256 messages. Each quote must be at most 30 seconds old according to the host's UTC clock. Unsequenced initial books, one-sided depth or a slow market can legitimately produce no pair. A loss stops this short example. These time and message limits are example choices.
+The example gives up after 20 seconds, eight seconds of inactivity or 256 messages. Each quote must be at most 30 seconds old according to the host's UTC clock. Unsequenced initial books, one-sided depth or a slow market can legitimately produce no pair. When the reader times out after receiving data it reports the last reason it withheld a quote. A loss stops this short example. These time and message limits are example choices.
 
 ### Choose a reconnect budget
 
