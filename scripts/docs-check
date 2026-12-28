@@ -6,7 +6,7 @@ import re
 from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
-LINK = re.compile(r'\]\(([^\s)]+)\)|<(?:a|img)\b[^>]*?\b(?:href|src)="([^"]+)"')
+LINK = re.compile(r'\]\(([^\s)]+)\)|<(?:a|img|source)\b[^>]*?\b(?:href|src|srcset)="([^"]+)"')
 
 
 @lru_cache(maxsize=None)
@@ -60,7 +60,7 @@ def check(path, url):
 
 
 def main():
-    files = sorted([*ROOT.glob("*.md"), *ROOT.glob("llms.txt"), *(ROOT / "docs").rglob("*.md")])
+    files = sorted([*ROOT.glob("*.md"), *ROOT.glob("llms.txt"), *(ROOT / "docs").rglob("*.md"), *(ROOT / "assets").rglob("*.md")])
     count = 0
     errors = []
     for path in files:
