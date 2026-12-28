@@ -68,3 +68,19 @@ test "setup checks on chain grants only missing pairs and awaits each execution"
         assert WalletStats.submitted() == 3 && WalletStats.confirmed() == 3 && WalletStats.calls() == 4
     }
 }
+test "approval reads resolve the funding wallet and separate grants from operator rights" {
+    provide { ApprovalIndex } {
+        let c = Client.production()?
+        let w = demo_wallet()?
+        assert (try c.trading_approvals()) is .Err(.Invalid("approval wallet"))
+        let explicit = c.trading_approvals(.Some(w.funder.clone()))?
+        assert explicit.missing[0].amount() == .Some(Units.maximum())
+        assert explicit.missing[1].amount().is_none()
+        w.signer = demo_account(3)?
+        w.kind = .Deposit
+        let secured = c.with_account(w, rfq_creds())?
+        assert secured.trading_approvals()?.missing.len() == 2
+        let other = c.with_account(perps_owner()?, rfq_creds())?
+        assert other.trading_approvals(.Some(w.funder.clone()))?.missing.len() == 2
+    }
+}

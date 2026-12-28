@@ -3,6 +3,11 @@ namespace polymarket
 @derive(Copy, Eq, Show)
 pub enum Standard { Erc20, Erc1155 }
 pub struct Approval { pub token: Address, pub spender: Address, pub standard: Standard }
+/// Required allowance, in token base units. ERC-1155 grants operator
+/// permission over all positions and has no numerical allowance.
+pub fn Approval.amount(a: Approval) -> Option<Units> {
+    match a.standard { .Erc20 => .Some(Units.maximum()), .Erc1155 => .None }
+}
 pub struct TradingApprovals { pub missing: Vec<Approval> }
 pub fn TradingApprovals.complete(a: TradingApprovals) -> bool { a.missing.is_empty() }
 
@@ -73,6 +78,18 @@ pub fn parse_trading_approvals(c: Contracts, wallet: Address, body: str) -> Trad
 }
 pub fn fetch_trading_approvals_state(c: Contracts, wallet: Address) -> TradingApprovals needs { Http } fails { Error } {
     parse_trading_approvals(c, wallet, user_data("approvals", wallet)?)?
+}
+/// Read the public index for a specific address or the authenticated
+/// account's funding wallet. This method never calls the account signer.
+pub fn Client.trading_approvals(client: Client, user: Option<Address> = .None) -> TradingApprovals needs { Http } fails { Error } {
+    let owner = match user {
+        .Some(address) => address.clone(),
+        .None => {
+            let .Some(account) = client.account() else { fail .Invalid("approval wallet") }
+            account.wallet()
+        },
+    }
+    fetch_trading_approvals_state(client.environment().contracts, owner)?
 }
 priv fn approval_check(a: Approval, owner: Address) -> Call needs { EthereumHash } {
     let method = match a.standard {
