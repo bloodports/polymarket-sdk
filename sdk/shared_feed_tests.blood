@@ -292,3 +292,64 @@ test "shared market additions and retirements match a fresh subscription plan" (
         }
     }
 }
+
+test "shared market object delivery retains wire precision through malformed and oversized frames" {
+    provide { std.sys.Clock.Test } {
+        let pool = Client.production()?.stream_pool()?
+        defer pool.close()
+        let watch = pool.subscribe([.Sports, market_interest("1")?], 12)?
+        defer watch.close()
+        let live = open_shared_feed(pool, 1)?
+        defer release_shared_feed(move live)
+        let _ = live.initial()?
+        live.written()
+        let decoder = MarketDecoder.new()
+        let exact = std.text.replace(BEST_ONE, "0.4", "0.40000000000000000001")
+        let big = exact.clone()
+        for _ in 0..4096 { big.push("                ") }
+        let _ = live.receive_reusing(exact, mut decoder)?
+        let _ = live.receive_reusing(" $exact", mut decoder)?
+        let _ = live.receive_reusing("[$exact]", mut decoder)?
+        let _ = live.receive_reusing(big, mut decoder)?
+        let bad = std.text.replace(BEST_ONE, "0.4", "bad")
+        let _ = live.receive_reusing("{", mut decoder)?
+        let _ = live.receive_reusing("{}", mut decoder)?
+        let _ = live.receive_reusing(bad, mut decoder)?
+        let _ = live.receive_reusing("[$bad]", mut decoder)?
+        let _ = live.receive_reusing(BEST_TWO, mut decoder)?
+        let _ = live.receive(r#"{"event_type":"future","market":"x"}"#)?
+        let _ = live.receive("PONG")?
+        let _ = live.receive(exact)?
+        for _ in 0..4 {
+            let .Some(.Event { topic: 1, event: .Market(e) }) = watch.poll()? else { fail Error.Schema("missing quote") }
+            assert e.update is .Best { bid: .Some(price), .. } && price.text() == "0.40000000000000000001"
+        }
+        for _ in 0..4 { assert watch.poll()? is .Some(.Dropped { channel: .Market, count: 1 }) }
+        assert_market_topics(watch, [1])?
+    }
+}
+
+test "shared market dispatch narrows the last listener before the socket has polled" {
+    provide { std.sys.Clock.Test } {
+        let pool = Client.production()?.stream_pool()?
+        defer pool.close()
+        let remaining = pool.subscribe([market_interest("1", false)?], 2)?
+        defer remaining.close()
+        let departing = pool.subscribe([market_interest("1")?, market_interest("2")?], 2)?
+        defer departing.close()
+        let live = open_shared_feed(pool, 1)?
+        defer release_shared_feed(move live)
+        let _ = live.initial()?
+        live.written()
+        departing.cancel()
+        // Until poll, the wire union is still wider than the only listener.
+        for raw in [BEST_ONE, BEST_TWO, "[$BEST_ONE,$BEST_TWO]"] { let _ = live.receive(raw)? }
+        assert remaining.poll()?.is_none() && !remaining.closed()
+        assert live.poll()? is .Some(commands) && !commands.is_empty()
+        live.written()
+        let _ = live.receive(BEST_ONE)?
+        let raw = "{\"event_type\":\"book\",\"market\":\"$BUILDER_A\",\"asset_id\":\"1\",\"bids\":[],\"asks\":[]}"
+        let _ = live.receive(raw)?
+        assert_market_topics(remaining, [0])?
+    }
+}
