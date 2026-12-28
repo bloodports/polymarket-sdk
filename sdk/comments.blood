@@ -217,6 +217,7 @@ pub fn comments_by_user(user: Address, q: Offset = Offset {}) -> Slice<Comment> 
 priv enum CommentSource { Thread(Parent), User(Address) }
 pub struct CommentPages {
     priv source: CommentSource, priv query: CommentQuery, priv walk: Walk,
+    priv blocked_offset: Option<u64> = .None,
 }
 priv fn comment_key(cursor: Option<CommentCursor>) -> Option<str> {
     match cursor {
@@ -252,6 +253,9 @@ pub fn CommentPages.next(mut pages: CommentPages) -> Option<CommentPage> needs {
             let q = Offset { limit: pages.query.limit, offset: comment_offset(pages.query.cursor)? }
             user_comments(user, q, pages.query.order, pages.query.ascending)?
         },
+    }
+    if page.limit_reached {
+        pages.blocked_offset = .Some(comment_offset(pages.query.cursor)? + pages.query.limit)
     }
     let _ = pages.walk.advance(comment_key(page.next))?
     pages.query.cursor = page.next.clone()

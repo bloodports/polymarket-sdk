@@ -76,6 +76,7 @@ pub struct SearchPages {
     priv text: str,
     priv query: Search,
     priv done: bool = false,
+    priv limited: bool = false,
 }
 /// Keep the text, category filters and per-category limit fixed on every page.
 pub fn Search.pages(q: Search, text: str) -> SearchPages fails { Error } {
@@ -90,7 +91,10 @@ pub fn SearchPages.next(mut pages: SearchPages) -> Option<Results> needs { Http 
     if result.next is .Some(next) {
         let .Some(n) = PageSize.check(next) else { fail .Pagination("search page out of range") }
         pages.query.page = n
-    } else { pages.done = true }
+    } else {
+        pages.done = true
+        pages.limited = result.limit_reached
+    }
     .Some(result)
 }
 /// The limit counts grouped result pages. Each contains events, profiles

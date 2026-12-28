@@ -36,6 +36,7 @@ test "discovery window groups search categories without losing empty results" {
         assert full.items[2].profiles[0].name == .Some("n")
         assert pages.next()? is .Some(p) && p.next == .Some(99)
         assert pages.next()? is .Some(p) && p.next == .Some(100)
+        assert pages.limit_cursor()?.is_none()
     }
     provide { DiscoveryWindows("[]", "[]") } {
         assert (try pages.next()) is .Err(.Schema(_))
@@ -46,6 +47,11 @@ test "discovery window groups search categories without losing empty results" {
         assert pages.next()? is .Some(p) && p.limit_reached && p.has_more && p.next.is_none()
         assert pages.next()?.is_none()
         assert pages.collect(.None)?.items.is_empty()
+        assert pages.checkpoint()?.is_none()
+        for f in [CursorFormat.TypeScript, CursorFormat.Python] {
+            let .Some(blocked) = pages.limit_cursor(f)? else { fail Error.Pagination("search cap") }
+            assert (try pages.resume(blocked, f)) is .Err(.Pagination(_))
+        }
     }
 }
 test "discovery window counts user replies through the comments offset boundary" {
@@ -64,5 +70,15 @@ test "discovery window counts user replies through the comments offset boundary"
         assert pages.collect(.Some(1))?.end == .DepthLimit
         assert pages.next()? is .Some(p) && p.has_more && p.limit_reached && p.items[0].id == "b"
         assert pages.next()?.is_none()
+        let .Some(blocked) = pages.limit_cursor()? else { fail Error.Pagination("user cap") }
+        assert (try pages.resume(blocked)) is .Err(.Pagination(_))
+    }
+}
+
+test "discovery window does not report a blocked cursor on ordinary completion at the cap" {
+    let pages = Search { page: 100, limit: 2, search_tags: .Some(true) }.pages("A+B")?
+    provide { DiscoveryWindows("{}", "[]") } {
+        assert pages.next()? is .Some(p) && !p.has_more && !p.limit_reached
+        assert pages.checkpoint()?.is_none() && pages.limit_cursor()?.is_none()
     }
 }

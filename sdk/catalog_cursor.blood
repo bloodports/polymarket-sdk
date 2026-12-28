@@ -64,6 +64,13 @@ pub fn SearchPages.checkpoint(p: SearchPages, format: CursorFormat = .TypeScript
     let position = ListingCursor.Search { page: p.query.page, limit: p.query.limit }
     .Some(p.cursor_scope(format)?.encode(position)?)
 }
+/// Return the diagnostic cursor for page 101 only after a capped page.
+/// checkpoint remains empty and resume rejects this value before HTTP.
+pub fn SearchPages.limit_cursor(p: SearchPages, format: CursorFormat = .TypeScript) -> Option<str> fails { Error } {
+    if !p.limited { return .None }
+    let page: u64 = p.query.page
+    .Some(blocked_position(p.cursor_scope(format)?, page + 1, p.query.limit)?)
+}
 pub fn SearchPages.resume(p: SearchPages, raw: str, format: CursorFormat = .TypeScript) -> SearchPages fails { Error } {
     let .Search { page, limit } = p.cursor_scope(format)?.parse(raw)? else { fail .Pagination("expected search page") }
     let q = p.query.clone()

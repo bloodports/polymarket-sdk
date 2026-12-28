@@ -6,6 +6,7 @@ test "comment checkpoints preserve parent, order and inclusive cursor guards" {
             let q = CommentQuery { order: .Some("id") }
             let pages = q.pages(.Event(4))?
             assert pages.checkpoint(f)?.is_none()
+            assert pages.limit_cursor(f)?.is_none()
             assert pages.next()?.is_some()
             let .Some(saved) = pages.checkpoint(f)? else { fail Error.Pagination("keyset comment") }
             let next = q.pages(.EventKey("4"))?.resume(saved, f)?
@@ -35,8 +36,14 @@ test "comment checkpoints migrate earlier offset pages without switching endpoin
             let .Some(saved) = last.checkpoint(f)? else { fail Error.Pagination("offset comment") }
             let changed = CommentQuery { holders_only: true }
             let next = changed.pages(.Event(3))?.resume(saved, f)?
+            assert next.limit_cursor(f)?.is_none()
             assert next.next()? is .Some(t) && t.limit_reached
             assert next.checkpoint(f)?.is_none()
+            let .Some(blocked) = next.limit_cursor(f)? else { fail Error.Pagination("capped offset") }
+            assert (try next.resume(blocked, f)) is .Err(.Pagination(_))
+            assert (try next.cursor_scope(f)?.encode(.Offset(Offset { offset: 201 }))) is .Err(.Pagination(_))
+            assert next.next()?.is_none()
+            assert next.limit_cursor(f)? == .Some(blocked)
         }
     }
 }

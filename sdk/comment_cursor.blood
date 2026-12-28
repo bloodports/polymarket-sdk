@@ -30,7 +30,7 @@ priv fn comment_scope(p: CommentPages, format: CursorFormat, legacy: bool) -> Cu
     }
 }
 pub fn CommentPages.cursor_scope(p: CommentPages, format: CursorFormat = .TypeScript) -> CursorScope fails { Error } {
-    comment_scope(p, format, p.query.cursor is .Some(.Offset(_)))?
+    comment_scope(p, format, p.blocked_offset.is_some() || p.query.cursor is .Some(.Offset(_)))?
 }
 pub fn CommentPages.checkpoint(p: CommentPages, format: CursorFormat = .TypeScript) -> Option<str> fails { Error } {
     let .Some(cursor) = p.query.cursor else { return .None }
@@ -39,6 +39,13 @@ pub fn CommentPages.checkpoint(p: CommentPages, format: CursorFormat = .TypeScri
         .Key(v) => .Key(v.clone()),
     }
     .Some(p.cursor_scope(format)?.encode(position)?)
+}
+
+/// The opaque offset that other SDKs report past the server depth limit.
+/// For diagnostics only. A resume with this value fails before HTTP.
+pub fn CommentPages.limit_cursor(p: CommentPages, format: CursorFormat = .TypeScript) -> Option<str> fails { Error } {
+    let .Some(offset) = p.blocked_offset else { return .None }
+    .Some(blocked_position(p.cursor_scope(format)?, offset, p.query.limit)?)
 }
 
 /// A saved offset continues on the offset endpoint, even for filters that

@@ -115,6 +115,9 @@ priv fn parse_listing(s: CursorScope, n: std.json.DocNode) -> ListingCursor fail
 
 priv fn position_json(s: CursorScope, position: u64, size: u64) -> str fails { Error } {
     let _ = cursor_position(s, position, size)?
+    position_payload(s, position, size)
+}
+priv fn position_payload(s: CursorScope, position: u64, size: u64) -> str {
     if s.format == .TypeScript { return "{\"offset\":$position,\"pageSize\":$size}" }
     let key = if s.kind == .Search { "pg" } else { "o" }
     let pair = "\"$key\":$position"
@@ -144,6 +147,13 @@ pub fn CursorScope.encode(s: CursorScope, cursor: ListingCursor) -> str fails { 
             position_json(s, page, limit)?
         },
     }
-    let text = if s.format == .Python { ascii_cursor_json(json) } else { json }
+    wrap_cursor(s, json)
+}
+priv fn blocked_position(s: CursorScope, position: u64, size: u64) -> str fails { Error } {
+    let _ = portable_uint(size, s.format)?
+    wrap_cursor(s, position_payload(s, position, size))
+}
+priv fn wrap_cursor(s: CursorScope, json: str) -> str {
+    let text = if s.format == .Python { ascii_cursor_json(json) } else { json.clone() }
     std.enc.base64_str(text, .Standard)
 }

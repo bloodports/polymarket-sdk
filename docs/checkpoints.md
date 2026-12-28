@@ -33,6 +33,8 @@ All 41 [paginated operations](paginators.csv) resolve to compiler-checked Blood 
 
 Restoration is local and never signs a request. The next read still needs its usual effects. A resumed walk starts cycle detection at the saved boundary. A restart loses the older in-memory set of requested tokens. Keep a job-level page budget and record processed keys if a restart must also detect a longer cycle. Offsets can shift when listings change.
 
+For search and offset comments, `pages.limit_cursor(format)?` returns the opaque continuation advertised **beyond** the depth cap. It is available for diagnostics after `.next()?` delivers a page with `limit_reached`. It stays separate from `checkpoint`, which returns `.None` at that boundary. Blood rejects the blocked token on resume before making a request. The pinned Python search accepts a page 101 token. Blood uses the TypeScript cap of 100 pages.
+
 ### Which value to save
 
 | Listing | TypeScript | Python |
