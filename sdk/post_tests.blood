@@ -95,3 +95,12 @@ test "trading restrictions distinguish disabled trading and preserve the retry d
     let limited = Error.RateLimited { retry_after_s: .Some(5), rate: .None }
     assert limited.retry_after() == .Some(amount("5")?)
 }
+
+test "normalized placements escape untrusted strings and retain exact amount scale" {
+    let a = parse_placement(r#"{"success":true,"orderID":"a\"b","errorMsg":"","status":"matched","makingAmount":"9007199254740993.10","takingAmount":"0.123400","tradeIDs":["a","b"]}"#)?
+    assert a.json() == r#"{"makingAmount":"9007199254740993.10","ok":true,"orderId":"a\"b","status":"matched","takingAmount":"0.123400","tradeIds":["a","b"],"transactionsHashes":[]}"#
+    let r = parse_placement(r#"{"success":false,"orderID":"","errorMsg":"bad\ninput","status":"future","makingAmount":"","takingAmount":""}"#)?
+    assert r.json() == r#"{"code":"unknown","message":"bad\ninput","ok":false}"#
+    assert RejectionCode.BalanceOrAllowance.wire() == "insufficient_balance_or_allowance"
+    assert PlacementStatus.Delayed.wire() == "delayed"
+}

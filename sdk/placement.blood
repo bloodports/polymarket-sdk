@@ -77,3 +77,32 @@ pub fn parse_placement(body: str) -> Placement fails { Error } {
     let doc = document(body)?
     placement(doc.root())?
 }
+
+/// Normalized status and rejection names shared with the unified client.
+pub fn PlacementStatus.wire(s: PlacementStatus) -> str {
+    match s { .Live => "live", .Matched => "matched", .Delayed => "delayed" }
+}
+pub fn RejectionCode.wire(c: RejectionCode) -> str {
+    match c {
+        .Unmatched => "unmatched", .MarketNotReady => "market_not_ready",
+        .BalanceOrAllowance => "insufficient_balance_or_allowance",
+        .InvalidNonce => "invalid_nonce", .InvalidExpiration => "invalid_expiration",
+        .PostOnlyWouldCross => "post_only_would_cross", .PostOnlyMode => "post_only_mode",
+        .FokNotFilled => "fok_not_filled", .FakNotFilled => "fak_not_filled",
+        .Canceled => "canceled", .Unknown => "unknown",
+    }
+}
+
+/// Normalized result for a downstream consumer. The API's raw response
+/// uses a different schema. Monetary values stay quoted.
+pub fn Placement.json(r: Placement) -> str {
+    match r {
+        .Accepted(a) => {
+            let text = "{\"makingAmount\":\"${a.making.text()}\",\"ok\":true,\"orderId\":${std.json.encode(a.id)},"
+            text.push("\"status\":\"${a.status.wire()}\",\"takingAmount\":\"${a.taking.text()}\",")
+            text.push("\"tradeIds\":${std.json.encode(a.trade_ids)},\"transactionsHashes\":${std.json.encode(a.transaction_hashes)}}")
+            text
+        },
+        .Rejected(e) => "{\"code\":\"${e.code.wire()}\",\"message\":${std.json.encode(e.message)},\"ok\":false}",
+    }
+}
