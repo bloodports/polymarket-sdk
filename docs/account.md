@@ -145,4 +145,6 @@ Only a deposit wallet owner can manage session keys. The SDK needs the **public*
 | `authorize_session_key` | A transaction was confirmed and the key appears with the requested scopes and expiry. The handle includes the final hash alongside the relay ID. | 5–13, 20 |
 | `revoke_session_key` | The key is absent from the active registry. Use `revoke_session_key_tracked` then `wait_for_relay` if chain confirmation is also required. | 14–17, 19, 21 |
 
+For offline reconciliation, pass a saved **response body** to `AuthorizationReply.decode(body)` or `RevocationReply.decode(body)`. Read `transaction_id` and `status`. Only authorizations can also carry `transaction_hash`. Unknown statuses remain visible as `.Unknown(text)`. A new status cannot advance the SDK's confirmation workflow. Use [the wire lookup](values.md) to check which operation a status belongs to.
+
 A timeout is an uncertain outcome. Read the registry and reconcile the relay ID before issuing another command. The fixtures intercept signing, relaying and registry reads. They include the typed digests from both reference SDKs, a signer with the wrong expiry, reordered scopes, failed transactions and unknown operation states.

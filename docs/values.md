@@ -3,6 +3,7 @@
 Use this index for a rejection, a close code, a query parameter or an SDK migration. Run from a checkout with the pinned compiler. These lookups are offline.
 
 ```bash
+scripts/lookup --values REGISTRY_PENDING --one --json
 scripts/lookup --values 1000 --exact
 scripts/lookup --values PRICE_E6_NOT_POSITIVE --exact --json
 scripts/lookup --values GatewayCode.SubmissionOutcomeUnknown --exact
@@ -10,7 +11,7 @@ scripts/lookup --values PerpsOrderStatus --exact --json
 scripts/lookup --symbol PerpsOrder.state --source
 ```
 
-Search by upstream name, wire value or Blood variant. The JSON array returns one row per upstream member. It preserves the wire type, so a numeric close code stays numeric. For code generation, check the array length, `note`, `variants` and the encoder signature. A member can map to a payload-bearing variant or several variants. A `null` parser means the type has no public `.parse` method. Inspect the owning model and its decoding operation.
+Search by upstream name, wire value or Blood variant. The JSON array returns one row per upstream member. The `origin` field distinguishes JavaScript runtime values (`runtime`) from enums exported only as types (`declaration`). The latter still carry real protocol values. For example, `AuthorizationStatus.RegistryPending` encodes `REGISTRY_PENDING`. It preserves the wire type, so a numeric close code stays numeric. For code generation, check the array length, `note`, `variants` and the encoder signature. A member can map to a payload-bearing variant or several variants. A `null` parser means the type has no public `.parse` method. Inspect the owning model and its decoding operation.
 
 A known value in the index does **not** make it a valid request. For example, `RfqSide.No` is exported, but RFQ legs require YES. Several position updates map to `PerpsNotice.Changed`. Their payloads distinguish the changes. Query filters, read models and session events can also share the same spelling with different sets of valid values.
 
@@ -32,10 +33,13 @@ The [pinned export inventory](typescript-exports.json) has 82 distinct public va
 | What is checked | Native consumer evidence |
 | --- | --- |
 | [506 constants](../fixtures/values.json) in [80 families](values.csv), including reverse lookups for numeric TypeScript enums | [Typed values and wire encoders](../examples/discover/value_tests.blood). `scripts/lookup --check` also resolves every member to a declared variant, encoder and test. |
+| [53 more constants](../fixtures/type-values.json) in 13 type-only enums | [Consumer tests](../examples/discover/value_tests.blood) compare each named member. The TypeScript compiler reads all 559 constants across 93 enums, including the 80 runtime families above. |
 | [45 production settings](../fixtures/production.json) including origins, chain, contracts and polling defaults. Python has no predictions endpoint. | [Environment and deployment checks](../examples/discover/environment_tests.blood) |
 | [13 metadata cases](../fixtures/gasless_metadata.json) against `GaslessTransactionMetadataSchema` and Python's gasless preparation with a mocked submission boundary | [Unicode fixtures and property test](../examples/discover/gasless_metadata_tests.blood). The pinned Zod 4.6.7 and Python count Unicode code points. The limit is 500. Combining marks count separately. |
 
-Python contributes 443 shared values in 77 comparable families. The comparison handles string wallet names and numeric signature tags explicitly. It does not infer a finite Python enum for `GatewayKnownErrorCode`, `PerpsInstrumentType` or `WebSocketKnownCloseCode`. Five family differences are checked on every run.
+For type-only exports, Python matches 50 members through 11 finite sets. This includes normalizing the REST trade status prefix. Its approval parser accepts both token standards. Its reaction parser accepts the known heart value and allows other text.
+
+For runtime exports, Python contributes 443 shared values in 77 comparable families. The comparison handles string wallet names and numeric signature tags explicitly. It does not infer a finite Python enum for `GatewayKnownErrorCode`, `PerpsInstrumentType` or `WebSocketKnownCloseCode`. Five family differences are checked on every run.
 
 | Family | Compatibility decision |
 | --- | --- |
