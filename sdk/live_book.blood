@@ -145,7 +145,11 @@ pub fn LiveBook.materialize(b: LiveBook) -> Option<Book> fails { Error } {
 }
 
 priv fn same_market(book: LiveBook, market: Option<str>) -> bool {
-    market is .Some(id) && id == book.market.value
+    let .Some(id) = market else { return false }
+    if id == book.market.value { return true }
+    // A public event may also be constructed outside the decoder. Keep
+    // the required prefix and never infer a missing outcome byte.
+    id.starts_with("0x") && std.text.eq_ignore_ascii_case(id, book.market.value)
 }
 
 /// Apply absolute sizes. Gaps invalidate the entire book until a new snapshot.

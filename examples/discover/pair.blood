@@ -8,7 +8,7 @@ pub fn aligned_quotes(books: polymarket.LiveBooks, first: polymarket.AssetId,
     if first == second { return .None }
     let .Some(a) = books.get_view(first) else { return .None }
     let .Some(b) = books.get_view(second) else { return .None }
-    if a.market() != b.market() || a.sequence() != b.sequence() { return .None }
+    if !a.market().same_bytes(b.market()) || a.sequence() != b.sequence() { return .None }
     let .Some(left) = a.fresh_top(now_ms, max_age_ms) else { return .None }
     let .Some(right) = b.fresh_top(now_ms, max_age_ms) else { return .None }
     .Some((left, right))

@@ -34,6 +34,13 @@ pub fn ConditionId.parse(s: str) -> ConditionId fails { Error } {
 }
 pub fn ConditionId.text(c: ConditionId) -> str { c.value.clone() }
 
+/// Equal wire bytes regardless of hexadecimal letter case. Distinct from
+/// structural equality, which preserves the original representation. No
+/// padding, truncation or changes to the outcome byte are applied.
+pub fn ConditionId.same_bytes(a: ConditionId, b: ConditionId) -> bool {
+    a.value == b.value || std.text.eq_ignore_ascii_case(a.value, b.value)
+}
+
 /// Exact unsigned fixed point. Preserve the supplied scale, including trailing zeros.
 @derive(Eq, Show)
 pub struct Decimal { priv value: str, priv point: u64 }

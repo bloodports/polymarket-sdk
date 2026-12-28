@@ -27,3 +27,38 @@ test "listing and resolution announcements preserve opaque string IDs and nullab
         assert winner == .Some("future-position") && outcome == .Some("0")
     } else { assert false }
 }
+
+test "condition IDs compare hexadecimal bytes without padding or losing the original text" {
+    let a = ConditionId.parse("0xaBaBaBaBaBaBaBaBaBaBaBaBaBaBaBaBaBaBaBaBaBaBaBaBaBaBaBaBaBaBaB")?
+    let b = ConditionId.parse("0xAbAbAbAbAbAbAbAbAbAbAbAbAbAbAbAbAbAbAbAbAbAbAbAbAbAbAbAbAbAbAb")?
+    assert a != b && a.same_bytes(b) && a.same_bytes(a)
+    assert a.text().starts_with("0xaB") && b.text().starts_with("0xAb")
+    let extended = ConditionId.parse("${b.text()}00")?
+    assert !a.same_bytes(extended)
+    assert !extended.same_bytes(ConditionId.parse("${b.text()}01")?)
+}
+
+test "case variants of the same condition deliver snapshots and changes to both book readers" {
+    let market = local_book()?.market()
+    let wire = market.text()
+    let upper = ConditionId.parse("0x${std.text.upper(wire[2..])}")?
+    let id = AssetId.parse("1")?
+    let b = LiveBook.new(upper, id)
+    let set = LiveBooks.new([(upper.clone(), id.clone())])?
+    let snap = snapshot()?
+    assert b.apply(snap)? == .Tracking
+    set.apply(snap)?
+    let change = delta(8, "0.5", "4", "BUY")?
+    let _ = b.apply(change)?
+    set.apply(change)?
+    assert set.get_view(id) is .Some(second) && second.fresh_top(108, 0) == b.fresh_top(108, 0)
+    assert b.best_bid() is .Some(level) && level.price.text() == "0.5"
+    assert b.market() == upper && snap.condition_id() == .Some(market)
+    let resolved = feed_event(r#""event_type":"market_resolved","id":"009""#, 109)?
+    resolved.market = .None
+    assert b.apply(resolved)? == .Tracking
+    resolved.market = .Some(std.text.upper(wire))
+    assert b.apply(resolved)? == .Tracking
+    resolved.market = .Some(wire)
+    assert b.apply(resolved)? == .Resolved
+}

@@ -62,6 +62,8 @@ Each pool belongs to one fixed client and credential scope. Provider and Chainli
 
 ### Follow CLOB depth
 
+Use `event.condition_id()` to retrieve a typed ID. New-market announcements use the separate optional `condition_id`, independent of the opaque `market` string. Unknown events have no inferred condition. Books, price changes, trades, tick sizes, best quotes and resolutions require a 31- or 32-byte hexadecimal condition. A malformed ID counts as damage in the [batch reader](#locate-damage-within-a-batch). Compare parsed IDs with `a.same_bytes(b)` to ignore hexadecimal letter case while preserving width. `text()` and structural equality retain the original spelling.
+
 Maintain one `LiveBook.new(condition, asset)` for each asset. Pass each message from the associated watch to `book.apply_message(message)?`. A dropped market frame produces `.Gap`. A market disconnect produces `.Missing`. Both states immediately clear both sides. A resolution stays terminal until an explicit `reset()`. Perpetuals and reference price gaps do not affect a CLOB book.
 
 If a watch closes, overflows or fails, reset the book yourself. The queue is no longer available to deliver a final loss notification. Use `defer book.reset()` when a book can outlive its read loop. Rebuilding depth requires a new snapshot. Never apply the first delta after a gap to old levels.
@@ -106,14 +108,14 @@ pub fn aligned_quotes(books: polymarket.LiveBooks, first: polymarket.AssetId,
     if first == second { return .None }
     let .Some(a) = books.get_view(first) else { return .None }
     let .Some(b) = books.get_view(second) else { return .None }
-    if a.market() != b.market() || a.sequence() != b.sequence() { return .None }
+    if !a.market().same_bytes(b.market()) || a.sequence() != b.sequence() { return .None }
     let .Some(left) = a.fresh_top(now_ms, max_age_ms) else { return .None }
     let .Some(right) = b.fresh_top(now_ms, max_age_ms) else { return .None }
     .Some((left, right))
 }
 ```
 
-Run `blood --frozen run discover.pair.main` to see the second token catch up. The example uses synthetic data with a shared revision. This equality check is a conservative application policy. Two independent counters can coincide by accident. Confirm the feed's sequencing contract before treating equal values as evidence of a shared revision. A quote describes visible liquidity at an instant and gives no guarantee of execution.
+Run `blood --frozen run discover.pair.main` to see the second token catch up. The unified [market binding](https://github.com/Polymarket/ts-sdk/blob/4e6c363532876956054865efe5648f4b5e4e2f93/packages/bindings/src/subscriptions/clob.ts#L103-L121) specifies that both outcome tokens share the market counter. Track it separately for each asset. The example uses synthetic snapshots. Its equality check is a conservative application policy. Never align unrelated markets by counter alone. A quote describes visible liquidity at an instant and gives no guarantee of execution.
 
 ### Choose a reconnect budget
 

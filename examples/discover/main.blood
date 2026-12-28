@@ -8,7 +8,7 @@ pub fn choose() -> Selection needs { polymarket.Http } fails { polymarket.Error 
         let .Some(id) = market.book_asset(true) else { continue }
         if market.accepting_orders == .Some(false) { continue }
         let book = polymarket.fetch_book(id)?
-        if market.condition_id is .Some(cid) && cid != book.market { fail .Schema("condition mismatch") }
+        if market.condition_id is .Some(cid) && !cid.same_bytes(book.market) { fail .Schema("condition mismatch") }
         let title = market.question.clone() ?? market.id.clone()
         return Selection { title, outcome: market.yes.label.clone(), book }
     }
