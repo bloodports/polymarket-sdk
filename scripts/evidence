@@ -619,6 +619,7 @@ def subscription_review():
     deliveries = set()
     closed = set()
     failures = set()
+    shared = set()
     for row in read_cases("mixed_feeds"):
         output = row["expected"]
         if output in ("invalid", "rejected"):
@@ -626,6 +627,13 @@ def subscription_review():
             continue
         if not output.split()[0].isdigit() or " acks" not in output:
             fail("Missing subscription manager results")
+        if "second" in row:
+            parts = output.split()
+            if (len(parts) != 9 or parts[:2] != ["1", "shared"] or parts[3] != "acks"
+                    or parts[5] != "delivered" or not row.get("after")):
+                fail("Incomplete independent watch transcript")
+            if int(parts[7]) and int(parts[8]):
+                shared.add(row["second"][0]["topic"])
         if row["operation"] == "closeSubscriptions":
             closed.add((row["secure"], int(output.split()[0])))
         for spec in row["subscriptions"]:
@@ -642,6 +650,8 @@ def subscription_review():
         fail(f"Missing subscription types or rejection checks {required - topics}")
     if not {"market", "user", "sports", "perps.tickers", "prices.equity"} <= deliveries:
         fail("Missing overlapping subscription delivery")
+    if not {"market", "user", "sports", "perps.tickers", "prices.equity"} <= shared:
+        fail("Missing shared connection delivery before and after cancelling the first watch")
     if not {(True, 6), (False, 3)} <= closed:
         fail("Missing multi-socket close checks")
     for suite in ("clob_stream", "user_stream", "price_stream", "price_socket", "sports_stream", "perps_stream"):

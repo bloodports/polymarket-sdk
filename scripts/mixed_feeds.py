@@ -35,7 +35,51 @@ async def send(client, request, **kwargs):
     return httpx.Response(200, json={"apiKeys": [CREDS.key]}, request=request)
 
 
+def wire_op(f):
+    kind = f.get("operation", f.get("req", f.get("op")))
+    change = {"subscribe": "+", "unsubscribe": "-", "sub": "+", "unsub": "-"}.get(kind, "=")
+    keys = f.get("assets_ids") or f.get("markets") or f.get("chs") or [s["filter"]["symbol"] for s in f.get("subscriptions", [])]
+    custom = "!" if f.get("custom_feature_enabled") else ""
+    return change + ("auth" if kind == "auth" else ",".join(sorted(keys))) + custom
+
+
+async def churn(c, row, live, opens, writes):
+    first = await c.subscribe([spec(s) for s in row["subscriptions"]])
+    second = await c.subscribe([spec(s) for s in row["second"]])
+    assert len(live) == len(opens) == 1
+    socket = next(iter(live))
+    counts = [0, 0]
+
+    async def read(handle, index):
+        async for event in handle:
+            assert event
+            counts[index] += 1
+
+    async def flush():
+        for _ in range(10):
+            await asyncio.sleep(0)
+
+    left = asyncio.create_task(read(first, 0))
+    right = asyncio.create_task(read(second, 1))
+    await flush()
+    socket.receive(row["incoming"])
+    await flush()
+    await first.close()
+    await left
+    assert len(live) == 1 and socket in live
+    previous = counts[1]
+    socket.receive(row["after"])
+    await flush()
+    trace = "/".join(writes) or "none"
+    await second.close()
+    await right
+    # The Python API resolves each price subscription on acceptance.
+    acks = sum(s.get("onSubscribed", False) for s in row["subscriptions"] + row["second"])
+    return f"{len(opens)} shared {trace} acks {acks} delivered {counts[0]} {previous} {counts[1] - previous}"
+
+
 async def run(row):
+    opens, writes = [], []
     live, demand, accepted = set(), set(), []
 
     class Local:
@@ -47,11 +91,14 @@ async def run(row):
                 demand.add("sports")
             self.receive = kw["on_message"]
             reused = self.is_open
+            if not reused:
+                opens.append(self)
             live.add(self)
             self.is_open = True
             return ConnectResult(reused=reused)
 
         async def send(self, f):
+            writes.append(wire_op(f))
             if f.get("operation") == "unsubscribe" and "markets" in f:
                 demand.difference_update("u" + s for s in f["markets"])
                 if not any(s.startswith("u") for s in demand):
@@ -101,6 +148,8 @@ async def run(row):
             stack.enter_context(patch("polymarket._internal.streams." + module + ".AsyncWebSocketConnection", Local))
         c = await AsyncSecureClient.create(private_key="offline", wallet=ADDRESS, credentials=CREDS) if row["secure"] else AsyncPublicClient()
         try:
+            if "second" in row:
+                return await churn(c, row, live, opens, writes)
             h = await c.subscribe([spec(s) for s in row["subscriptions"]])
             result = " ".join([str(len(live)), *sorted(demand), "acks", *sorted(set(accepted))])
             if "incoming" in row:

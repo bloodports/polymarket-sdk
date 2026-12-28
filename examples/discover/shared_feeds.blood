@@ -1,0 +1,148 @@
+namespace discover.shared_feeds
+
+// Reuse the production adapter boundary. The actor reads the same frames
+// as the fixture peers in the pinned TypeScript and Python clients.
+priv shareable service Timeline {
+    fn deliver(stage: u64) -> bool
+    fn history() -> str
+}
+priv fn wire(mut socket: polymarket.SharedFeed, move payload: str) -> str needs { std.sys.Clock } fails { polymarket.Error } {
+    let doc = discover.replay.parse(payload)?
+    let n = doc.root()
+    let action = ""
+    for k in ["operation", "req", "op"] {
+        if n.get(k).is_some() { action = discover.replay.read(n, k)? }
+    }
+    let kind = match action {
+        "sub" | "subscribe" => "+",
+        "unsub" | "unsubscribe" => "-",
+        _ => "=",
+    }
+    let keys: Vec<str> = []
+    for field in ["assets_ids", "markets", "chs"] {
+        if n.get(field) is .Some(items) {
+            let it = items.elems()
+            while it.next(items) is .Some(s) { keys.push(discover.replay.need(s.as_str())?) }
+        }
+    }
+    if action == "auth" {
+        keys.push("auth")
+        let _ = socket.receive(r#"{"op":"authed","rid":"1"}"#)?
+    }
+    if n.get("subscriptions") is .Some(items) {
+        let it = items.elems()
+        while it.next(items) is .Some(item) {
+            let filter = discover.replay.need(item.get("filter"))?
+            keys.push(discover.replay.read(filter, "symbol")?)
+            let channel = discover.replay.read(item, "channel")?
+            let provider = discover.replay.read(filter, "provider")?
+            let _ = socket.receive("{\"op\":\"subscribed\",\"rid\":\"2\",\"channel\":\"$channel\",\"provider\":\"$provider\"}")?
+        }
+    }
+    keys.sort()
+    let result = kind.clone()
+    for i in 0..keys.len() {
+        if i > 0 { result.push(",") }
+        result.push(keys[i])
+    }
+    if n.get("custom_feature_enabled") is .Some(flag) && flag.as_bool() == .Some(true) { result.push("!") }
+    result
+}
+priv fn record(history: std.sync.Mutex<str>, action: str) {
+    std.sync.Mutex.with<str, ()>(history, |mut out: str| {
+        if !out.is_empty() { out.push("/") }
+        out.push(action)
+    })
+}
+priv fn release_history(move history: std.sync.Mutex<str>) {
+    let _ = std.sync.Mutex.into_inner<str>(move history)
+}
+priv layer Peer(incoming: str, after: str): Timeline, polymarket.SharedConnection needs { std.sys.Clock, std.tasks.Tasks } {
+    let requested: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    let completed: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    let opened: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    let trace: std.sync.Mutex<str> = std.sync.Mutex.new<str>("")
+    defer release_history(move trace)
+    fn history() -> str {
+        let count = opened.load(.SeqCst)
+        let s = std.sync.Mutex.with<str, str>(trace, |mut out: str| -> str { out.clone() })
+        if s.is_empty() { return "$count shared none" }
+        "$count shared $s"
+    }
+    fn deliver(stage: u64) -> bool {
+        requested.store(stage, .SeqCst)
+        scope {
+            for _ in 0..2000 {
+                if completed.load(.SeqCst) == stage { return true }
+                if (try std.tasks.sleep(std.time.millis(1))).is_err() { return false }
+            }
+        }
+        false
+    }
+    fn listen(mut stream: polymarket.SharedFeed) fails { polymarket.Error } {
+        if opened.fetch_add(1, .SeqCst) != 0 { fail .Schema("duplicate connection") }
+        if stream.initial()? is .Some(first) { record(trace, wire(mut stream, first.expose().to_owned())?) }
+        stream.written()
+        scope {
+            loop {
+                let step = requested.load(.SeqCst)
+                let .Some(frames) = stream.poll()? else { return }
+                for frame in frames { record(trace, wire(mut stream, frame.expose().to_owned())?) }
+                stream.written()
+                if step != completed.load(.SeqCst) {
+                    if step == 1 { let _ = stream.receive(incoming)? }
+                    else { let _ = stream.receive(after)? }
+                    completed.store(step, .SeqCst)
+                }
+                std.tasks.sleep(std.time.millis(1)) catch { _ => fail .Cancelled }
+            }
+        }
+    }
+}
+
+priv fn count(w: polymarket.StreamWatch) -> (u64, u64) fails { polymarket.Error } {
+    let events: u64 = 0
+    let acks: u64 = 0
+    while w.poll()? is .Some(message) {
+        match message {
+            .Event { event: .PriceSubscribed(_), .. } => { acks += 1 },
+            .Event { .. } => { events += 1 },
+            .Dropped { .. } => (),
+            _ => fail .Schema("unexpected stream interruption"),
+        }
+    }
+    (events, acks)
+}
+priv fn consume(pool: polymarket.StreamPool, first: polymarket.StreamWatch, topics: Vec<polymarket.Topic>) -> str needs { Timeline, std.sys.Clock, std.tasks.Tasks } fails { polymarket.Error } {
+    first.wait_ready(3000)?
+    let second = pool.subscribe(topics)?
+    defer second.close()
+    second.wait_ready(3000)?
+    if pool.connections() != 1 || !Timeline.deliver(1) { fail .Schema("shared delivery") }
+    let (a, first_ack) = count(first)?
+    let (b, second_ack) = count(second)?
+    first.cancel()
+    if pool.connections() != 1 || !Timeline.deliver(2) { fail .Schema("shared removal") }
+    let (c, extra) = count(second)?
+    if extra != 0 || !first.closed() { fail .Schema("stale acknowledgement") }
+    "${Timeline.history()} acks ${first_ack + second_ack} delivered $a $b $c"
+}
+pub fn replay(client: polymarket.Client, topics: Vec<polymarket.Topic>, other: Vec<polymarket.Topic>, incoming: str, after: str) -> str needs { std.sys.Clock, std.tasks.Tasks } fails { polymarket.Error } {
+    let pool = client.stream_pool()?
+    defer pool.close()
+    let first = pool.subscribe(topics)?
+    defer first.close()
+    provide { std.sys.Random.Fixed, Peer(incoming.clone(), after.clone()) } {
+        scope {
+            let runner = fork { try pool.run(0) }
+            let result = try consume(pool, first, other)
+            pool.cancel()
+            let stopped = std.tasks.Task.join_ok(move runner)
+            if stopped is .Err(err) { fail err.clone() }
+            match result {
+                .Ok(value) => value.clone(),
+                .Err(err) => fail err.clone(),
+            }
+        }
+    }
+}

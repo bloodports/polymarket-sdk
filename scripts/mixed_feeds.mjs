@@ -11,7 +11,7 @@ const fetch = async input => {
   return Response.json({ apiKeys: [credentials.key] })
 }
 globalThis.fetch = () => { throw Error("offline") }
-let live, demand, confirmed, refusal
+let live, demand, confirmed, refusal, openings, writes
 function observe(f, reply) {
   if (f.req === "unsub" || f.operation === "unsubscribe") return
   if (f.type === "market" || f.assets_ids) {
@@ -46,11 +46,13 @@ globalThis.WebSocket = class extends EventTarget {
   constructor(url) {
     super()
     if (new URL(url).hostname === "sports-api.polymarket.com") demand.add("sports")
+    openings++
     live.add(this)
     queueMicrotask(() => { this.readyState = 1; this.dispatchEvent(new Event("open")) })
   }
   send(data) {
     const f = JSON.parse(data)
+    writes.push(wireOp(f))
     observe(f, msg => this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ ...msg, rid: f.rid }) })))
   }
   close() {
@@ -59,7 +61,49 @@ globalThis.WebSocket = class extends EventTarget {
     this.dispatchEvent(new Event("close"))
   }
 }
+function wireOp(f) {
+  const operation = { subscribe: "+", unsubscribe: "-", sub: "+", unsub: "-" }[f.operation ?? f.req ?? f.op] ?? "="
+  const keys = f.assets_ids ?? f.markets ?? f.chs ?? f.subscriptions?.map(s => s.filter.symbol) ?? []
+  const custom = f.custom_feature_enabled ? "!" : ""
+  return operation + (f.op === "auth" ? "auth" : [...keys].sort().join(",")) + custom
+}
+
+async function churn(c, row, specs) {
+  const first = await c.subscribe(specs)
+  const other = row.second.map(spec => spec.onSubscribed ?
+    { ...spec, onSubscribed: ({ symbol }) => { confirmed.push(symbol) } } : spec)
+  const second = await c.subscribe(other)
+  assert.equal(live.size, 1)
+  assert.equal(openings, 1)
+  const acks = [...specs, ...other].filter(s => s.onSubscribed).length
+  assert.equal(confirmed.length, acks)
+  const [socket] = live
+  const deliver = value => socket.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(value) }))
+  const counts = [0, 0]
+  async function read(h, i) {
+    for await (const event of h) { assert.ok(event); counts[i]++ }
+  }
+  const left = read(first, 0)
+  const right = read(second, 1)
+  await new Promise(resolve => setImmediate(resolve))
+  deliver(row.incoming)
+  await new Promise(resolve => setImmediate(resolve))
+  await first.close()
+  await left
+  assert.equal(live.size, 1)
+  assert(live.has(socket))
+  const previous = counts[1]
+  deliver(row.after)
+  await new Promise(resolve => setImmediate(resolve))
+  const trace = writes.join("/") || "none"
+  await second.close()
+  await right
+  return [openings, "shared", trace, "acks", acks, "delivered", counts[0], previous, counts[1] - previous].join(" ")
+}
+
 async function run(row) {
+  openings = 0
+  writes = []
   live = new Set()
   demand = new Set()
   confirmed = []
@@ -70,6 +114,7 @@ async function run(row) {
   try {
     const specs = row.subscriptions.map(spec => spec.onSubscribed ?
       { ...spec, onSubscribed: ({ symbol }) => { confirmed.push(symbol) } } : spec)
+    if (row.second) return await churn(c, row, specs)
     h = await c.subscribe(specs)
     let result = [live.size, ...[...demand].sort(), "acks", ...[...new Set(confirmed)].sort()].join(" ")
     if (row.incoming) {

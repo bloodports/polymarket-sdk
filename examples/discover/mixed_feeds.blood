@@ -118,7 +118,7 @@ priv fn inspect(mut driver: polymarket.FeedDriver, mut demand: Vec<str>, mut acc
         _ => fail .Schema("unexpected socket"),
     }
 }
-priv fn replay(row: std.json.DocNode, op: str) -> str needs { std.sys.Clock, std.sys.Clock.TestControl } fails { polymarket.Error } {
+priv fn replay(row: std.json.DocNode, op: str) -> str needs { std.sys.Clock, std.tasks.Tasks } fails { polymarket.Error } {
     let raw = discover.replay.need(row.get("subscriptions"))?
     let it = raw.elems()
     let topics: Vec<polymarket.Topic> = []
@@ -127,6 +127,15 @@ priv fn replay(row: std.json.DocNode, op: str) -> str needs { std.sys.Clock, std
     if discover.replay.raw(row, "secure")? == "true" {
         c = c.with_account(discover.clob_replay.wallet()?, discover.gateway_replay.credentials())?
     }
+    if row.get("second") is .Some(second) {
+        let other: Vec<polymarket.Topic> = []
+        let extra = second.elems()
+        while extra.next(second) is .Some(n) { other.push(topic(n)?) }
+        return discover.shared_feeds.replay(c, topics, other, discover.replay.raw(row, "incoming")?, discover.replay.raw(row, "after")?)?
+    }
+    provide { std.sys.Clock.Test } { single(row, op, c, topics)? }
+}
+priv fn single(row: std.json.DocNode, op: str, c: polymarket.Client, topics: Vec<polymarket.Topic>) -> str needs { std.sys.Clock, std.sys.Clock.TestControl } fails { polymarket.Error } {
     let session = c.open_session()
     defer session.close()
     let group = session.subscribe(topics)?
@@ -163,31 +172,29 @@ priv fn replay(row: std.json.DocNode, op: str) -> str needs { std.sys.Clock, std
     if row.get("incoming").is_some() { out.push(" delivered $deliveries") }
     out
 }
-pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+pub fn cases() -> str needs { std.sys.Fs, std.tasks.Tasks, std.sys.Clock } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
     let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/mixed_feeds.json")?)?
     let rows = doc.root()
     let it = rows.elems()
     let lines = ""
-    provide { std.sys.Clock.Test } {
-        while it.next(rows) is .Some(row) {
-            let op = discover.replay.read(row, "operation")?
-            let value = replay(row, op) catch {
-                polymarket.Error.Invalid(_) => "invalid",
-                polymarket.Error.RealtimeRejected(reason) => {
-                    if reason.code != "bad_filter" { fail .Schema("wrong refusal") }
-                    "rejected"
-                },
-                _ => ?,
-            }
-            if value != discover.replay.read(row, "expected")? { fail .Schema("merged watchlist") }
-            lines.push("$op $value\n")
+    while it.next(rows) is .Some(row) {
+        let op = discover.replay.read(row, "operation")?
+        let value = replay(row, op) catch {
+            polymarket.Error.Invalid(_) => "invalid",
+            polymarket.Error.RealtimeRejected(reason) => {
+                if reason.code != "bad_filter" { fail .Schema("wrong refusal") }
+                "rejected"
+            },
+            _ => ?,
         }
+        if value != discover.replay.read(row, "expected")? { fail .Schema("merged watchlist") }
+        lines.push("$op $value\n")
     }
     lines
 }
 pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
-    provide { std.sys.Host } { std.sys.Stdio.write_out(cases()?)? }
+    provide { std.sys.Host, std.tasks.PoolTasks } { std.sys.Stdio.write_out(cases()?)? }
 }
 test "mixed subscriptions deliver the requested filters and invalidate drivers on close" {
-    provide { std.sys.Host } { assert !cases()?.is_empty() }
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert !cases()?.is_empty() }
 }
