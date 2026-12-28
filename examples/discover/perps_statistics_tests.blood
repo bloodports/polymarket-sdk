@@ -1,0 +1,36 @@
+namespace discover.perps_statistics
+
+priv layer Statistics: polymarket.Http {
+    fn get(api: polymarket.Api, path: str) -> polymarket.Response fails { polymarket.Error } {
+        if api != .Perps { fail .Transport("unexpected service") }
+        let body = match path {
+            "/v1/info/statistics?instrument_id=7" => r#"[{"instrument_id":7,"symbol":"ABC","volume":"9007199254740993.00","open_price":"2.5000","klines":[[1700000000000,"1.100","2","1.05","1.999999999999999999","100",17]]}]"#,
+            "/v1/info/tickers?instrument_id=7" => r#"[{"instrument_id":7,"symbol":"ABC","index_price":"2.0","mark_price":"2.0","last_price":"2","mid_price":"2.00","open_interest":"2","funding_rate":"-0.01","next_funding":13}]"#,
+            "/v1/info/statistics" => r#"[{"instrument_id":2,"volume":"1","open_price":"2","klines":[]}]"#,
+            _ => fail .Transport(path.clone()),
+        }
+        polymarket.Response { status: 200, body }
+    }
+}
+test "perps statistics retain public candles and agree with the joined ticker" {
+    provide { Statistics, std.tasks.Tasks.Deterministic } {
+        let stats = polymarket.perps_statistics(.Some(7))?
+        let ticker = polymarket.perps_ticker(7)?
+        assert stats.len() == 1 && stats[0].instrument_id == 7 && stats[0].symbol == .Some("ABC")
+        assert stats[0].volume.text() == "9007199254740993.00"
+        assert ticker.volume_24h == .Some(stats[0].volume.clone())
+        assert ticker.open_price == .Some(stats[0].open_price.clone())
+        let bar = stats[0].candles[0]
+        assert bar.trades == 17 && bar.timestamp_ms == 1700000000000
+        assert bar.close.text() == "1.999999999999999999"
+        let all_stats = polymarket.perps_statistics()?
+        assert all_stats[0].symbol.is_none() && all_stats[0].candles.is_empty()
+    }
+}
+test "perps statistics validate every public candle and optional symbol" {
+    for row in [r#"{"instrument_id":1,"symbol":"","volume":"1","open_price":"2","klines":[]}"#,
+                r#"{"instrument_id":2,"volume":"1","open_price":"2","klines":[[0,"0","0","0","0","0",0],[1]]}"#,
+                r#"{"instrument_id":3,"symbol":null,"volume":"1","open_price":"2","klines":[]}"#] {
+        assert (try polymarket.parse_perps_statistics("[$row]")) is .Err(.Schema(_))
+    }
+}

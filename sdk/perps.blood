@@ -146,19 +146,11 @@ pub fn perps_tickers(id: Option<u64> = .None) -> Vec<PerpsTicker> needs { Http, 
     let n = doc.root()
     let it = array(n)?
     while it.next(n) is .Some(row) {
-        let key = wire_uint(row, "instrument_id")?
-        let volume = amount(nonempty_string(row, "volume")?)?
-        let open = amount(nonempty_string(row, "open_price")?)?
-        // The statistics schema includes candles even though the joined
-        // ticker only exposes volume and open price. Reject a torn response.
-        if row.get("symbol").is_some() { let _ = nonempty_string(row, "symbol")? }
-        let candles = field(row, "klines")?
-        let entries = array(candles)?
-        while entries.next(candles) is .Some(k) { let _ = candle(k)? }
+        let entry = perps_statistic(row, false)?
         for i in 0..result.len() {
-            if result[i].instrument_id == key {
-                result[i].open_price = .Some(open.clone())
-                result[i].volume_24h = .Some(volume.clone())
+            if result[i].instrument_id == entry.instrument_id {
+                result[i].open_price = .Some(entry.open_price.clone())
+                result[i].volume_24h = .Some(entry.volume.clone())
             }
         }
     }

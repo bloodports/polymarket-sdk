@@ -1,0 +1,40 @@
+namespace polymarket
+
+/// The full REST statistics row. The ticker action only exposes open price
+/// and volume from this model. Candle timestamps are Unix milliseconds.
+pub struct PerpsStatistic {
+    pub instrument_id: u64,
+    pub symbol: Option<str>,
+    pub volume: Decimal,
+    pub open_price: Decimal,
+    pub candles: Vec<Candle>,
+}
+priv fn perps_statistic(row: std.json.DocNode, retain: bool) -> PerpsStatistic fails { Error } {
+    let symbol = wire_optional_string(row, "symbol")?
+    if symbol is .Some("") { fail .Schema("symbol") }
+    let entries = field(row, "klines")?
+    let it = array(entries)?
+    let candles: Vec<Candle> = []
+    // A ticker read still validates all tuples. It has no use for a
+    // retained copy of each instrument's full kline history.
+    while it.next(entries) is .Some(k) {
+        let value = candle(k)?
+        if retain { candles.push(move value) }
+    }
+    PerpsStatistic {
+        instrument_id: wire_uint(row, "instrument_id")?,
+        symbol,
+        volume: amount(nonempty_string(row, "volume")?)?,
+        open_price: amount(nonempty_string(row, "open_price")?)?,
+        candles,
+    }
+}
+pub fn parse_perps_statistics(body: str) -> Vec<PerpsStatistic> fails { Error } {
+    let doc = document(body)?
+    collect(doc.root(), { row => try perps_statistic(row, true) })?
+}
+/// Fetch the statistics leg of fetchPerpsTickers independently.
+pub fn perps_statistics(id: Option<u64> = .None) -> Vec<PerpsStatistic> needs { Http } fails { Error } {
+    let body = fetch(.Perps, "/v1/info/statistics${instrument_query(id)}")?
+    parse_perps_statistics(body)?
+}
