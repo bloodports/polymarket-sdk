@@ -1,0 +1,17 @@
+namespace polymarket
+
+test "perps trigger classification preserves unknown scope and kind separately" {
+    let source = document(r#"{"kind":"sl","scope":"order","trp":"4.000"}"#)?
+    let t = decode_trigger(source.root())?
+    assert t.trigger_kind() == .Some(.StopLoss) && t.trigger_scope() == .Some(.Order)
+    assert t.trigger_price.text() == "4.000"
+    t.scope = "position"
+    t.kind = "tp"
+    assert t.trigger_kind() == .Some(.TakeProfit) && t.trigger_scope() == .Some(.Position)
+    assert TriggerScope.wire(.Position) == "position" && TriggerScope.wire(.Order) == "order"
+    assert TriggerKind.wire(.TakeProfit) == "tp" && TriggerKind.wire(.StopLoss) == "sl"
+    t.scope = "account"
+    assert t.trigger_scope().is_none() && t.trigger_kind().is_some()
+    t.kind = "future"
+    assert t.trigger_kind().is_none() && t.kind == "future" && t.scope == "account"
+}

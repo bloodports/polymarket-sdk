@@ -1,0 +1,38 @@
+namespace polymarket
+
+// Keep the raw trigger text on TriggerInfo for forward-compatible reads.
+// Only recognized values are eligible for the request encoder.
+@derive(Copy, Eq, Show)
+pub enum TriggerKind { TakeProfit, StopLoss }
+pub fn TriggerKind.parse(value: str) -> Option<TriggerKind> {
+    match value {
+        "tp" => .Some(.TakeProfit),
+        "sl" => .Some(.StopLoss),
+        _ => .None,
+    }
+}
+pub fn TriggerKind.wire(s: TriggerKind) -> str {
+    match s {
+        .TakeProfit => "tp",
+        .StopLoss => "sl",
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum TriggerScope { Order, Position }
+pub fn TriggerScope.parse(value: str) -> Option<TriggerScope> {
+    match value {
+        "order" => .Some(.Order),
+        "position" => .Some(.Position),
+        _ => .None,
+    }
+}
+pub fn TriggerScope.wire(s: TriggerScope) -> str {
+    match s {
+        .Order => "order",
+        .Position => "position",
+    }
+}
+
+pub fn TriggerInfo.trigger_kind(t: TriggerInfo) -> Option<TriggerKind> { TriggerKind.parse(t.kind) }
+pub fn TriggerInfo.trigger_scope(t: TriggerInfo) -> Option<TriggerScope> { TriggerScope.parse(t.scope) }

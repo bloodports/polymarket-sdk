@@ -104,7 +104,7 @@ priv fn validate_exits(exits: ExitOrders, attached: bool) fails { Error } {
     if exits.take_profit is .Some(leg) { validate_leg(leg, false, attached)? }
     if exits.stop_loss is .Some(leg) { validate_leg(leg, true, attached)? }
 }
-priv fn exit_arg(ctx: ExitContext, leg: ExitLeg, kind: str) -> OpArg fails { Error } {
+priv fn exit_arg(ctx: ExitContext, leg: ExitLeg, kind: TriggerKind) -> OpArg fails { Error } {
     let o = OpObject {}
     op_field(mut o, "iid", op_number(ctx.iid))
     op_field(mut o, "buy", op_bool(ctx.buy))
@@ -115,11 +115,11 @@ priv fn exit_arg(ctx: ExitContext, leg: ExitLeg, kind: str) -> OpArg fails { Err
                 op_field(mut o, "p", op_text(p.text()))
             } else { op_field(mut trigger, "market", op_bool(true)) }
             op_field(mut trigger, "trp", op_text(px.text()))
-            op_field(mut trigger, "tpsl", op_text(kind))
+            op_field(mut trigger, "tpsl", op_text(kind.wire()))
         },
         .Trailing { bps, activation } => {
             op_field(mut trigger, "market", op_bool(true))
-            op_field(mut trigger, "tpsl", op_text(kind))
+            op_field(mut trigger, "tpsl", op_text(kind.wire()))
             op_field(mut trigger, "trail_bps", op_number(bps))
             if activation is .Some(p) {
                 op_field(mut trigger, "act", op_text(p.text()))
@@ -139,8 +139,8 @@ priv fn exit_arg(ctx: ExitContext, leg: ExitLeg, kind: str) -> OpArg fails { Err
     op_object(o)
 }
 priv fn append_exits(mut args: Vec<OpArg>, ctx: ExitContext, exits: ExitOrders) fails { Error } {
-    if exits.take_profit is .Some(leg) { args.push(exit_arg(ctx, leg, "tp")?) }
-    if exits.stop_loss is .Some(leg) { args.push(exit_arg(ctx, leg, "sl")?) }
+    if exits.take_profit is .Some(leg) { args.push(exit_arg(ctx, leg, .TakeProfit)?) }
+    if exits.stop_loss is .Some(leg) { args.push(exit_arg(ctx, leg, .StopLoss)?) }
 }
 pub fn PerpsOp.create_orders(orders: Vec<PerpsOrderInput>, builder: Option<PerpsBuilderTerms> = .None, exits: Option<ExitOrders> = .None) -> PerpsOp needs { std.sys.Clock } fails { Error } {
     if orders.is_empty() { fail .Invalid("empty orders") }
