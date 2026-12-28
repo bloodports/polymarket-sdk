@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-# Include private helpers and layer operations. Exclude abstract service
+# Include private helpers, layer operations and trait implementations. Exclude abstract service
 # declarations, which have no body, and compiler-generated accessors.
 # A parameter can itself be a function pointer or a tuple. Stop at
 # the matching argument delimiter so the probe stays outside the signature.
@@ -34,8 +34,8 @@ with tempfile.TemporaryDirectory(prefix="coverage-", dir=ROOT.parent) as tmp:
                 names.append(f"{path.relative_to(root)}:{match[1]}")
                 return header + f'\n        let _ = dbg("BLD_COV_{len(names)}_END")\n        '
             path.write_text(HEADER.sub(add_marker, source))
-    # Cross-check top-level and private functions against the compiler. Layer
-    # operations appear only in layer bodies, outside blood map --kind fn.
+    # Cross-check top-level and private functions against the compiler. Layer and
+    # trait implementations are outside blood map --kind fn.
     declarations = json.loads(subprocess.check_output(
         ["blood", "--frozen", "--json", "map", "sdk", "native", "frames", "--all", "--kind", "fn"],
         cwd=ROOT, text=True))
@@ -44,16 +44,16 @@ with tempfile.TemporaryDirectory(prefix="coverage-", dir=ROOT.parent) as tmp:
     for folder in ("sdk", "native", "frames"):
         for path in (ROOT / folder).glob("*.blood"):
             if not path.name.endswith("_tests.blood"):
-                # Count layer operations independently of how the body is
+                # Count concrete methods independently of how the body is
                 # formatted. A one-line body and an abstract service method
                 # both lack a trailing opening brace.
-                in_layer = False
+                in_impl = False
                 for line in path.read_text().splitlines():
-                    if re.match(r"^(?:pub|priv) layer ", line):
-                        in_layer = True
+                    if re.match(r"^(?:(?:pub|priv) layer |impl\b)", line):
+                        in_impl = True
                     elif line == "}":
-                        in_layer = False
-                    elif in_layer and line.startswith("    fn "):
+                        in_impl = False
+                    elif in_impl and line.startswith("    fn "):
                         expected[str(path.relative_to(ROOT))] += 1
     if actual != expected:
         raise SystemExit(f"Uninstrumented or extra functions: {expected - actual} / {actual - expected}")

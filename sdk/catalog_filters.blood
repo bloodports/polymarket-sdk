@@ -7,13 +7,17 @@ pub struct TagQuery {
     pub locale: Option<str> = .None,
 }
 pub fn TagQuery.fetch(q: TagQuery) -> Slice<Tag> needs { Http } fails { Error } {
+    read_catalog(q.pages()?)?
+}
+/// Start a resumable traversal with fixed filters and page size.
+pub fn TagQuery.pages(q: TagQuery) -> CatalogPages<Tag> fails { Error } {
     let p = Query {}
     p.maybe("order", q.order)
     p.flag("ascending", q.ascending)
     p.flag("include_template", q.include_template)
     p.flag("is_carousel", q.carousel)
     p.maybe("locale", q.locale)
-    catalog("/tags${p.suffix()}", q.page, { row => try tag_node(row) })?
+    catalog<Tag>("/tags${p.suffix()}", q.page)?
 }
 
 pub struct TagDetail {
@@ -66,6 +70,10 @@ pub struct SeriesQuery {
     pub order: Option<str> = .None, pub ascending: Option<bool> = .None,
 }
 pub fn SeriesQuery.fetch(q: SeriesQuery) -> Slice<Series> needs { Http } fails { Error } {
+    read_catalog(q.pages()?)?
+}
+/// Start a resumable traversal with fixed filters and page size.
+pub fn SeriesQuery.pages(q: SeriesQuery) -> CatalogPages<Series> fails { Error } {
     if q.page.limit > 50 { fail .Invalid("series page size") }
     let p = Query {}
     p.many("slug", q.slugs)
@@ -75,7 +83,7 @@ pub fn SeriesQuery.fetch(q: SeriesQuery) -> Slice<Series> needs { Http } fails {
     p.flag("exclude_events", q.exclude_events)
     p.maybe("order", q.order)
     p.flag("ascending", q.ascending)
-    catalog("/series${p.suffix()}", q.page, { row => try series_node(row) })?
+    catalog<Series>("/series${p.suffix()}", q.page)?
 }
 pub fn series_by_id(id: str, locale: Option<str> = .None) -> Series needs { Http } fails { Error } {
     let p = Query {}
@@ -90,6 +98,10 @@ pub struct TeamQuery {
     pub order: Option<str> = .None, pub ascending: Option<bool> = .None,
 }
 pub fn TeamQuery.fetch(q: TeamQuery) -> Slice<Team> needs { Http } fails { Error } {
+    read_catalog(q.pages()?)?
+}
+/// Start a resumable traversal with fixed filters and page size.
+pub fn TeamQuery.pages(q: TeamQuery) -> CatalogPages<Team> fails { Error } {
     let p = Query {}
     p.many("abbreviation", q.abbreviations)
     p.many("league", q.leagues)
@@ -97,7 +109,7 @@ pub fn TeamQuery.fetch(q: TeamQuery) -> Slice<Team> needs { Http } fails { Error
     p.ids("provider_id", q.provider_ids)
     p.maybe("order", q.order)
     p.flag("ascending", q.ascending)
-    catalog("/teams${p.suffix()}", q.page, { row => try team(row) })?
+    catalog<Team>("/teams${p.suffix()}", q.page)?
 }
 
 @derive(Copy, Eq)
@@ -109,6 +121,10 @@ pub struct ClarificationQuery {
     pub order: Option<str> = .None, pub ascending: Option<bool> = .None,
 }
 pub fn ClarificationQuery.fetch(q: ClarificationQuery) -> Slice<Clarification> needs { Http } fails { Error } {
+    read_catalog(q.pages()?)?
+}
+/// Start a resumable traversal with fixed filters and page size.
+pub fn ClarificationQuery.pages(q: ClarificationQuery) -> CatalogPages<Clarification> fails { Error } {
     let p = Query {}
     p.many("market_id", q.market_ids)
     p.many("event_id", q.event_ids)
@@ -123,5 +139,5 @@ pub fn ClarificationQuery.fetch(q: ClarificationQuery) -> Slice<Clarification> n
     p.maybe("tx_hash", q.tx_hash)
     p.maybe("order", q.order)
     p.flag("ascending", q.ascending)
-    catalog("/market-clarifications${p.suffix()}", q.page, { row => try clarification(row) })?
+    catalog<Clarification>("/market-clarifications${p.suffix()}", q.page)?
 }

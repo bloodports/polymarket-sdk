@@ -1,6 +1,6 @@
 # Test coverage
 
-Run `scripts/ci` from the repository root. This checks every library function for actual execution, using a temporary instrumented copy of `sdk/`, `native/` and `frames/`. It includes private helpers and service implementations. It compares the count with `blood map` and an independent count of layer methods. Unreached entries or a mismatched inventory fail the gate. Tests and example programs drive the libraries but are excluded from the denominator.
+Run `scripts/ci` from the repository root. This checks every library function for actual execution, using a temporary instrumented copy of `sdk/`, `native/` and `frames/`. It includes private helpers and service implementations. It compares the count with `blood map` and an independent count of layer and trait methods. Unreached entries or a mismatched inventory fail the gate. Tests and example programs drive the libraries but are excluded from the denominator.
 
 ## Check type and ownership boundaries
 
@@ -21,7 +21,7 @@ This optional command exports [the pinned Git object](https://github.com/anomaly
 
 | Counter | What earns a hit |
 | --- | --- |
-| Entry | The function or layer method body starts running. |
+| Entry | The function, layer method or trait implementation body starts running. |
 | Statement | Execution reaches a written block statement, a binding or the final expression of a nonempty block. Synthetic continuation blocks from `let` and `defer` share their first statement's offset and are counted once. |
 | Arm | A written `if`, `else`, `let else`, `match` or `catch` branch runs. This includes single-expression arms. Implicit fallthrough, compiler-inserted error propagation, short-circuit operands and individual condition combinations are outside this metric. |
 

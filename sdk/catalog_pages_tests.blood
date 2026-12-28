@@ -1,0 +1,74 @@
+namespace polymarket
+
+priv layer CatalogWalk(ending: str): Http {
+    fn get(api: Api, path: str) -> Response fails { Error } {
+        if api != .Gamma { fail .Transport("unexpected service") }
+        let body = match path {
+            "/tags?locale=pt-BR&limit=2&offset=8" => r#"[{"id":"a"},{"id":"b"}]"#,
+            "/tags?locale=pt-BR&limit=2&offset=10" => ending.clone(),
+            "/series?slug=f&slug=g&limit=1&offset=0" => r#"[{"id":"5"}]"#,
+            "/series?slug=f&slug=g&limit=1&offset=1" => "[]",
+            "/teams?league=ab&limit=2&offset=0" => r#"[{"id":7,"ordering":"away"}]"#,
+            "/market-clarifications?event_id=9&limit=2&offset=0" => r#"[{"id":12}]"#,
+            "/tags?limit=1&offset=18446744073709551614" => r#"[{"id":"z"}]"#,
+            _ => fail .Transport(path.clone()),
+        }
+        Response { status: 200, body }
+    }
+}
+
+test "catalog pages keep the initial offset filters and retry the failed response" {
+    let q = TagQuery { page: Offset { limit: 2, offset: 8 }, locale: .Some("pt-BR") }
+    let pages = q.pages()?
+    q.locale = .None
+    provide { CatalogWalk("[]") } {
+        let exact = pages.collect(.Some(2))?
+        assert exact.items.len() == 2 && exact.end == .Complete
+        assert exact.items[1].id == "b"
+    }
+    provide { CatalogWalk(r#"[{"id":"c"}]"#) } {
+        assert pages.collect(.Some(2))?.end == .ItemLimit
+        assert pages.collect(.None)?.items.len() == 3
+        let .Some(first) = pages.next()? else {
+            assert false
+            return
+        }
+        assert first.items[0].id == "a" && first.next == .Some(10)
+    }
+    provide { CatalogWalk("[{}]") } {
+        assert (try pages.next()) is .Err(.Schema(_))
+    }
+    provide { CatalogWalk(r#"[{"id":"c"}]"#) } {
+        let .Some(tail) = pages.next()? else {
+            assert false
+            return
+        }
+        assert tail.next.is_none() && tail.items[0].id == "c"
+        assert pages.next()?.is_none()
+        assert pages.collect(.None)?.items.is_empty()
+    }
+}
+test "catalog pages decode only their declared record type and retain repeated filters" {
+    provide { CatalogWalk("[]") } {
+        let s = SeriesQuery { slugs: ["f", "g"], page: Offset { limit: 1 } }.pages()?
+        let all: Collected<Series> = s.collect(.None)?
+        assert all.end == .Complete && all.items.len() == 1 && all.items[0].id == "5"
+        let t = TeamQuery { leagues: ["ab"], page: Offset { limit: 2 } }.pages()?
+        assert t.collect(.None)?.items[0].ordering == .Some("away")
+        let c = ClarificationQuery { event_ids: ["9"], page: Offset { limit: 2 } }.pages()?
+        assert c.collect(.None)?.items[0].id == 12
+    }
+}
+test "catalog pages guard offset overflow on construction and on resume" {
+    let series = SeriesQuery { page: Offset { limit: 51 } }
+    assert (try series.pages()) is .Err(.Invalid(_))
+    let overflow = TagQuery { page: Offset { limit: 1, offset: std.u64.MAX } }
+    assert (try overflow.pages()) is .Err(.Invalid(_))
+    let pages = TagQuery { page: Offset { limit: 1, offset: std.u64.MAX - 1 } }.pages()?
+    provide { CatalogWalk("[]") } {
+        assert pages.next()?.is_some()
+        assert (try pages.next()) is .Err(.Invalid(_))
+        assert (try pages.collect(.None)) is .Err(.Invalid(_))
+        assert pages.collect(.Some(0))?.end == .NotRequested
+    }
+}

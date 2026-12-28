@@ -4,14 +4,69 @@ namespace polymarket
 pub struct Offset { pub limit: PageSize = 20, pub offset: u64 = 0 }
 pub struct Slice<T> { pub items: Vec<T>, pub next: Option<u64> }
 
-priv fn catalog<T>(path: str, q: Offset, parse: std.json.DocNode -> Result<T, Error>) -> Slice<T> needs { Http } fails { Error } {
+/// Decoder shared by the four offset-based catalog endpoints.
+pub trait CatalogRecord {
+    fn decode_catalog(row: std.json.DocNode) -> Result<Self, Error>
+}
+impl CatalogRecord for Tag {
+    fn decode_catalog(row: std.json.DocNode) -> Result<Tag, Error> { try tag_node(row) }
+}
+impl CatalogRecord for Series {
+    fn decode_catalog(row: std.json.DocNode) -> Result<Series, Error> { try series_node(row) }
+}
+impl CatalogRecord for Team {
+    fn decode_catalog(row: std.json.DocNode) -> Result<Team, Error> { try team(row) }
+}
+impl CatalogRecord for Clarification {
+    fn decode_catalog(row: std.json.DocNode) -> Result<Clarification, Error> { try clarification(row) }
+}
+
+/// Frozen filters for an offset-based Gamma listing. The same endpoint and
+/// decoder are used on every page, even after a transport or schema error.
+pub struct CatalogPages<T> {
+    priv path: str,
+    priv page: Offset,
+    priv done: bool = false,
+}
+priv fn Offset.catalog_end(q: Offset) -> u64 fails { Error } {
     let limit: u64 = q.limit
     if q.offset > std.u64.MAX - limit { fail .Invalid("offset overflow") }
-    let sep = if path.contains("?") { "&" } else { "?" }
-    let doc = document(fetch(.Gamma, "$path${sep}limit=$limit&offset=${q.offset}")?)?
-    let items = collect(doc.root(), parse)?
-    let next: Option<u64> = if items.len() >= limit { .Some(q.offset + limit) } else { .None }
+    q.offset + limit
+}
+priv fn catalog<T>(path: str, q: Offset) -> CatalogPages<T> fails { Error } {
+    let _ = q.catalog_end()?
+    CatalogPages<T> { path: path.clone(), page: q }
+}
+priv fn read_catalog<T: CatalogRecord>(p: CatalogPages<T>) -> Slice<T> needs { Http } fails { Error } {
+    let q = p.page
+    let limit: u64 = q.limit
+    let end = q.catalog_end()?
+    let sep = if p.path.contains("?") { "&" } else { "?" }
+    let doc = document(fetch(.Gamma, "${p.path}${sep}limit=$limit&offset=${q.offset}")?)?
+    let items = collect(doc.root(), { row => T.decode_catalog(row) })?
+    let next: Option<u64> = if items.len() >= limit { .Some(end) } else { .None }
     Slice { items, next }
+}
+/// Advance only after decoding the full response. A short page ends the walk.
+pub fn CatalogPages.next<T: CatalogRecord>(mut p: CatalogPages<T>) -> Option<Slice<T>> needs { Http } fails { Error } {
+    if p.done { return .None }
+    let page = read_catalog(p)?
+    if page.next is .Some(offset) { p.page.offset = offset }
+    else { p.done = true }
+    .Some(page)
+}
+/// Read a bounded prefix without changing the caller's cursor.
+pub fn CatalogPages.collect<T: CatalogRecord + std.Clone>(source: CatalogPages<T>, limit: Option<u64>) -> Collected<T> needs { Http } fails { Error } {
+    let pages = source.clone()
+    let c = Collector.new<T>(limit)
+    while c.pending() {
+        let .Some(page) = pages.next()? else {
+            c.append([], .Final)?
+            break
+        }
+        c.append(page.items, if page.next.is_some() { .More } else { .Final })?
+    }
+    c.finish()?
 }
 
 pub fn list_tags(q: Offset = Offset {}) -> Slice<Tag> needs { Http } fails { Error } {

@@ -2,6 +2,21 @@
 
 This review covers the 22 discovery actions in [the pinned client inventory](methods.csv). It checks the public surface in Blood, the unified TypeScript client, Python's public async client and the underlying models where appropriate. It uses synthetic HTTP responses. The read-only [example](../examples/discover/main.blood) is a separate smoke check of live market discovery and one book.
 
+## Walk the catalog
+
+Use `TagQuery`, `TeamQuery`, `SeriesQuery` or `ClarificationQuery` with `.fetch()?` for one slice. For multiple calls, create `.pages()?` once. The starting offset, repeated filters and page size stay bound to the returned `CatalogPages<T>`. A failed request or decode leaves the cursor on that page.
+
+```blood
+pub fn first_tags() -> polymarket.Collected<polymarket.Tag> needs { polymarket.Http } fails { polymarket.Error } {
+    let q = polymarket.TagQuery {
+        locale: .Some("en"), page: polymarket.Offset { limit: 25 },
+    }
+    q.pages()?.collect(.Some(30))?
+}
+```
+
+`.next()?` yields a `Slice<T>` and advances. A short slice ends the traversal. An exactly full last slice can require an empty follow-up request. `.collect(.Some(n))?` checks for extra rows on a copy. Inspect `.end` to distinguish a complete set from the prefix of a longer one. The server applies a maximum page size of 50 for series and 100 for these other listings. Offsets can shift when listings change.
+
 ## Trace a result
 
 Each number is a one-based row in its fixture. **G** is [gamma.json](../fixtures/gamma.json) under `cases`, **C** is [community.json](../fixtures/community.json). The other columns point into [gamma_queries.json](../fixtures/gamma_queries.json) and [gamma_failures.json](../fixtures/gamma_failures.json). The response cases include HTTP and schema rejections. An empty query column means the primary case covers the full input.
