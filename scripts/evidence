@@ -3,6 +3,7 @@
 import argparse
 from collections import Counter, defaultdict
 import csv
+from decimal import Decimal
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -961,6 +962,52 @@ def perps_public_review():
     return reviews
 
 
+def perps_owner_review():
+    requests, failures = defaultdict(set), defaultdict(set)
+    outcomes = set()
+    for suite in ("owner_keys", "owner_transfer"):
+        for row in read_cases(suite):
+            key = row["key"]
+            digest, *out = row["expected"].split()
+            if "typed" in row:
+                if not digest.startswith("0x") or len(digest) != 66 or not row["steps"]:
+                    fail(f"Missing typed data comparison for {key}")
+            elif digest != "-":
+                fail(f"Unexpected signature for {key}")
+            if row.get("failure"):
+                failures[key].add(row["failure"])
+                continue
+            args = row["params"]
+            requests[key].update(request_paths(args))
+            if key == "perps/openPerpsSession":
+                if (len(out) != 8 or out[2:5] != ["key-ok", "secret-ok", "false"] or out[-1] != "true"
+                        or ("credentials" in args) != (digest == "-")):
+                    fail("Missing proxy identity, credential or lifecycle checks")
+                outcomes.add("resume" if "credentials" in args else "create")
+                if "builderAttribution" in args:
+                    if args.get("includeBuilderFills"):
+                        outcomes.add("receipts")
+                    if out[5] == "-":
+                        outcomes.add("zero")
+                    elif out[5] == args["builderAttribution"]:
+                        cap = row["steps"][1]["response"]["max_fee_rate"]
+                        approval = row["steps"][2]["response"]["data"][0]["max_fee_rate"]
+                        if Decimal(out[6]) != min(Decimal(cap), Decimal(approval)):
+                            fail("Wrong effective fee")
+                        outcomes.add("cap" if out[6] == cap else "approval")
+            elif digest == "-" or len(out) != 1 or not (out[0].isdigit() or out[0] == "revoked"):
+                fail(f"Missing owner receipt for {key}")
+    if outcomes != {"resume", "create", "receipts", "zero", "cap", "approval"}:
+        fail("Missing credential or attribution workflows")
+    reviews = {}
+    for name in ("openPerpsSession", "revokePerpsCredentials", "transferPerpsCollateral", "withdrawFromPerps"):
+        key = "perps/" + name
+        if "schema" not in failures[key]:
+            fail(f"Missing malformed receipt for {key}")
+        reviews[key] = review_slots(key, {"request": requests[key]}, failures[key])
+    return reviews
+
+
 def check_reviews():
     reviews = {**discovery_review(), **market_review(), **portfolio_review(), **rewards_review(),
                **account_review(), **cancellation_review(), **settlement_review(), **posting_review(),
@@ -969,7 +1016,8 @@ def check_reviews():
                **wallet_review(),
                **plan_review(),
                **rfq_review(),
-               **perps_public_review()}
+               **perps_public_review(),
+               **perps_owner_review()}
     with (ROOT / "docs/methods.csv").open() as source:
         for row in csv.DictReader(source):
             name = row["group"] + "/" + (row["typescript"] or row["python"])

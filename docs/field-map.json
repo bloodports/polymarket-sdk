@@ -279,6 +279,19 @@
       "request": "PerpsTradeCursor",
       "result": "PerpsTrade"
     },
+    "perps/openPerpsSession": {
+      "request": "@open_perps_session",
+      "result": "PerpsSession"
+    },
+    "perps/revokePerpsCredentials": {
+      "request": "@revoke_perps_credentials"
+    },
+    "perps/transferPerpsCollateral": {
+      "request": "CollateralTransfer"
+    },
+    "perps/withdrawFromPerps": {
+      "request": "@withdraw_from_perps"
+    },
     "rewards/fetchCurrentRebates": {
       "request": "@rebates",
       "result": "Rebate"
@@ -635,6 +648,13 @@
     },
     "@open_interest": {
       "conditionIds": "ids"
+    },
+    "@open_perps_session": {
+      "builderAttribution": "options.builder",
+      "credentials": "access.Resume",
+      "expiresIn": "access.Create.expires_in_ms",
+      "includeBuilderFills": "options.builder_fills",
+      "label": "access.Create.label"
     },
     "@order_scoring": {
       "orderId": "id"
@@ -1377,6 +1397,13 @@
     "PerpsBook": {
       "timestamp": "timestamp_ms"
     },
+    "PerpsBuilderTerms": {
+      "builderAddress": "address"
+    },
+    "PerpsCredentials": {
+      "expiresAt": "expires_at_ms",
+      "privateKey": "@service:PerpsKeyring"
+    },
     "PerpsFeeTier": {
       "makerFeeRate": "rates.maker",
       "minVolume30d": "min_volume_30d",
@@ -1394,6 +1421,11 @@
     "PerpsRates": {
       "makerFeeRate": "maker",
       "takerFeeRate": "taker"
+    },
+    "PerpsSession": {
+      "builderAttribution": "@PerpsSession.builder_attribution:result",
+      "closed": "@PerpsSession.closed:result",
+      "credentials": "@PerpsSession.credentials:result"
     },
     "PerpsSettlement": {
       "timestamp": "timestamp_ms"

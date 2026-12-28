@@ -38,3 +38,35 @@ has an HTTP rejection and malformed response. The field comparison checks
 fee and settlement models. Registration returns a boolean directly. See the
 [known differences](parity.md) for wire validation and identity checks.
 The [stream guide](streams.md) covers the experimental market feed.
+
+## Owner and proxy boundary
+
+`open_perps_session(contracts, wallet, access, options)` is effectful. Creating
+a proxy registers a key with an owner signature. Resuming verifies the external
+key, checks that the registry belongs to the owner, refreshes the expiry from
+the server, then authenticates the socket. Close the session on every exit.
+
+| TypeScript concept | Blood representation |
+| --- | --- |
+| New credentials | `PerpsAccess.Create(CreatePerpsProxy { ... })` with optional label and a seven-day default lifetime in milliseconds |
+| Saved credentials | `PerpsAccess.Resume(saved)` with `proxy`, redacted `secret` and `expires_at_ms` |
+| Proxy private key | Host-owned `PerpsKeyring` and `TypedSigner`. Bind the same key store to both. Resolve by address, verify ownership in `has_proxy` and sign only for an authorized address. No private key appears in the returned credentials. |
+| Builder selection | `PerpsSessionOptions.builder = .Resolve(address)` checks registration and admission. The smaller of the configured maximum and approved fee applies. Missing or zero approval omits attribution. |
+| Optional receipts | `builder_fills = true` subscribes to `builderFills` separately. A rejected optional subscription produces `.BuilderFillsUnavailable`. |
+
+Protect the proxy secret like a password. Do not log request bodies, key
+material or session headers. Closing a socket leaves the proxy registered.
+`revoke_perps_credentials` is a separate owner-authorized operation.
+If creation was interrupted after signing, check the registry before creating
+another proxy.
+
+`transfer_perps_collateral` signs an internal transfer in decimal units. Its
+optional label is unsigned and limited to 64 UTF-8 bytes.
+`withdraw_from_perps` uses integer base units, an owner signature, the
+wallet as destination and a timestamp in seconds. These operations can move
+funds. Never retry an uncertain outcome automatically.
+
+The [owner fixtures](../fixtures/owner_keys.json) reference synthetic key slots
+and the [internal transfer fixtures](../fixtures/owner_transfer.json) cover
+the TypeScript-only operation. Native tests compare typed payloads, digests,
+request bodies and non-secret session state using intercepted transports.
