@@ -1,0 +1,127 @@
+namespace discover.bench
+
+// One producer and one consumer, both using the public pool API. The
+// producer waits after a fixed burst so a small queue cannot silently lose
+// data. Read the clock before the first decode and after the last apply.
+priv shareable service BurstClock {
+    fn start_ns() -> u64
+    fn acknowledge() fails { polymarket.Error }
+}
+priv fn free_gate(move gate: std.sync.Channel<u8>) { std.sync.Channel.release<u8>(move gate) }
+
+priv layer Replay(wires: Vec<str>, width: u64): polymarket.SharedConnection, BurstClock needs { std.sys.Clock, std.tasks.Tasks } {
+    let gate: std.sync.Channel<u8> = std.sync.Channel.new<u8>(1)
+    let stamp: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    defer free_gate(move gate)
+
+    fn start_ns() -> u64 { stamp.load(.Acquire) }
+    fn acknowledge() fails { polymarket.Error } {
+        if std.sync.Channel.try_send<u8>(gate, 1).is_err() { fail .Schema("duplicate acknowledgement") }
+    }
+    fn listen(mut stream: polymarket.SharedFeed) fails { polymarket.Error } {
+        let .Some(subscription) = stream.initial()? else { fail .Schema("no initial subscription") }
+        if !subscription.expose().contains(ASSET) { fail .Schema("wrong subscription") }
+        stream.written()
+        for i in 0..wires.len() {
+            if stream.closed() { return }
+            if i % width == 0 { stamp.store(std.perf.now_ns(), .Release) }
+            let _ = stream.receive(wires[i])?
+            if (i + 1) % width == 0 {
+                if std.sync.Channel.recv_timeout<u8>(gate, 2000000000).is_err() {
+                    fail .Timeout("waiting for reader")
+                }
+            }
+        }
+        scope {
+            while !stream.closed() {
+                std.tasks.sleep(std.time.millis(1)) catch { _ => fail .Cancelled }
+            }
+        }
+    }
+}
+@derive(Copy)
+priv struct Timing {
+    width: u64, messages: u64, elapsed: u64, p50: u64, p95: u64, p99: u64, maximum: u64,
+}
+priv fn percentile(sorted: Vec<u64>, pc: u64) -> u64 {
+    sorted[(sorted.len() * pc + 99) / 100 - 1]
+}
+
+priv fn consume(w: polymarket.StreamWatch, width: u64, warm: u64, count: u64) -> Timing needs { BurstClock } fails { polymarket.Error } {
+    let book = fresh_book()?
+    let first = 0u64
+    let last = 0u64
+    let spans = Vec.with_capacity<u64>(count / width)
+    for i in 0..warm + count {
+        if book.read(w, .Some(2000))? != .Message(.Tracking) {
+            fail .Schema("lost snapshot or update")
+        }
+        if (i + 1) % width != 0 { continue }
+        let end = std.perf.now_ns()
+        let start = BurstClock.start_ns()
+        if !(book.sequence() is .Some(seq) && seq.value == i + 1) { fail .Schema("wrong sequence") }
+        if i >= warm {
+            if spans.is_empty() { first = start }
+            spans.push(end - start)
+            last = end
+        }
+        BurstClock.acknowledge()?
+    }
+    if spans.len() != count / width || book.level_count(.Buy) != 128 { fail .Schema("incorrect depth") }
+    spans.sort()
+    Timing {
+        width, messages: count, elapsed: last - first, p50: percentile(spans, 50),
+        p95: percentile(spans, 95), p99: percentile(spans, 99), maximum: spans[spans.len() - 1],
+    }
+}
+
+priv fn measure(width: u64, warm: u64, count: u64) -> Timing needs { std.tasks.Tasks, std.sys.Random, std.sys.Clock } fails { polymarket.Error } {
+    if width == 0 || width > 1024 || count == 0 || count > 1000000 || warm == 0 || warm > 1000000 || warm % width != 0 || count % width != 0 {
+        fail .Invalid("expected a whole number of bursts")
+    }
+    let wires = Vec.with_capacity<str>(warm + count)
+    wires.push(initial(128, true))
+    for i in 2..warm + count + 1 { wires.push(change(i, 1127 - (i % 16))) }
+    let pool = polymarket.Client.production()?.stream_pool()?
+    defer pool.close()
+    let interest = polymarket.Subscription.new([polymarket.AssetId.parse(ASSET)?], false)?
+    let watch = pool.subscribe([.Market(interest)], width)?
+    defer watch.close()
+    provide { Replay(wires, width) } {
+        scope {
+            let runner = fork { try pool.run(0, true) }
+            let result = try consume(watch, width, warm, count)
+            pool.cancel()
+            let stopped = std.tasks.Task.join_ok(move runner)
+            stopped?
+            result?
+        }
+    }
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        for width in [1u64, 64u64] {
+            let record = measure(width, 1024, 32768) catch { err => {
+                std.sys.Stdio.eprintln("$err")
+                return 1
+            } }
+            std.sys.Stdio.write_out("{\"burst\":$width,\"messages\":${record.messages},\"elapsed_ns\":${record.elapsed},\"p50_ns\":${record.p50},\"p95_ns\":${record.p95},\"p99_ns\":${record.p99},\"max_ns\":${record.maximum}}\n")?
+        }
+        0
+    }
+}
+
+@timeout(ms: 15000)
+test "delivery timing consumes every update from a shared feed before acknowledging a burst" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        for width in [1u64, 8u64, 64u64] {
+            let t = measure(width, 64, 128)?
+            assert t.width == width && t.messages == 128
+            assert t.p50 <= t.p95 && t.p95 <= t.p99 && t.p99 <= t.maximum && t.maximum <= t.elapsed
+        }
+        assert (try measure(0, 64, 128)) is .Err(.Invalid(_))
+        assert (try measure(8, 1, 128)) is .Err(.Invalid(_))
+        assert (try measure(64, 64, 8)) is .Err(.Invalid(_))
+    }
+}

@@ -83,3 +83,14 @@ Use `scripts/bench` on an idle machine after the correctness checks pass. It run
 The [benchmark source](examples/discover/bench.blood) exercises public, offline operations on synthetic messages. The 64-frame replay includes a 128-level snapshot and 63 ordered updates. Its iteration time covers the entire group. The p95 is calculated from batch averages. It is unsuitable for estimating individual-message latency or network round trips.
 
 For a short run that skips the wrapper, use `blood --frozen bench examples/discover/bench.blood --samples 5 --min-ms 100`. The library and examples do not depend on Python.
+
+### Time the subscription pool and reader
+
+```bash
+blood --frozen build discover.bench.main -o build/delivery
+BLOOD_THREADS=2 build/delivery
+```
+
+[The delivery benchmark](examples/discover/delivery.blood) uses one pool, a synthetic public source in a worker and a reader maintaining a 128-level live book. It waits for the reader to acknowledge each burst. It warms with 1,024 messages including a snapshot, then measures 32,768 deltas. It fails on loss, timeout or wrong sequence. Neither network I/O nor signing is involved.
+
+Each output line is a JSON object. `burst` is the number of messages per timed interval, either 1 or 64. Timing starts immediately before the producer calls `SharedFeed.receive` on the first wire string and ends after the consumer applies the final message through `LiveBook.read`. The p50, p95, p99 and maximum are nearest-rank **whole-burst** nanoseconds. Elapsed time includes the acknowledgements between bursts. Calculate throughput as `messages × 1,000,000,000 / elapsed_ns`. Avoid comparing these readings directly with the isolated benchmark's batch averages.
