@@ -6,11 +6,11 @@ from pathlib import Path
 
 import httpx
 from polymarket.clients._transport import AsyncTransport
-from polymarket.errors import UnexpectedResponseError
+from polymarket.errors import AutoCancelDailyLimitError, RequestRejectedError, UnexpectedResponseError, UserInputError
 from perps_oracle import BASE, CREDENTIALS, offline_signer, session, snake
 
 
-async def run(row, malformed):
+async def run(row, fault=None):
     calls = []
 
     def fetch(request):
@@ -19,7 +19,15 @@ async def run(row, malformed):
         assert request.headers["POLYMARKET-PROXY"] == CREDENTIALS.proxy
         assert request.headers["POLYMARKET-SECRET"] == CREDENTIALS.secret
         calls.append(check(json.loads(request.content), row))
-        return httpx.Response(200, json={} if malformed else row["response"])
+        if fault == "schema":
+            return httpx.Response(200, json={})
+        if fault == "api 422":
+            return httpx.Response(422, json={"error": "refused"})
+        if fault == "daily limit":
+            return httpx.Response(400, json={"error": "auto_cancel_daily_limit_reached"})
+        if fault == "rejected":
+            return httpx.Response(200, json={"status": "err", "error": "schedule_unavailable"})
+        return httpx.Response(200, json=row["response"])
 
     s = session()
     await s._api.close()
@@ -29,30 +37,41 @@ async def run(row, malformed):
             op = row["operation"]
             # Python exposes the same DELETE through the dedicated action.
             name = "cancel_all_orders" if op == "executeDeleteCommand" else snake(op)
+            params = {snake(k): v for k, v in row["params"].items()}
+            if op == "executeDeleteCommand":
+                args = params["op"][1]
+                params = {"instrument_id": args[0] if args else None, "expires_at": params.get("expires_at")}
             with offline_signer() as check:
-                result = await getattr(s, name)(**{snake(k): v for k, v in row["params"].items()})
+                result = await getattr(s, name)(**params)
             value = "ok"
             if op.startswith("create"):
                 t = result.timestamp
                 id_ = result.twap_id if op == "createTwap" else result.chase_id
                 value = f"{id_} {timegm(t.utctimetuple()) * 1000 + t.microsecond // 1000}"
-            assert value == row["expected"]
             return calls[0], value
+        except UserInputError:
+            assert not calls
+            return "-", "invalid"
+        except UnexpectedResponseError:
+            return calls[0], "schema"
+        except AutoCancelDailyLimitError:
+            return calls[0], "daily limit"
+        except RequestRejectedError as exc:
+            return calls[0], "rejected" if exc.status == 200 else "api " + str(exc.status)
         finally:
             await s.close()
-            assert len(calls) == 1, (row["operation"], calls)
+            assert len(calls) == (0 if row["expected"] == "invalid" else 1), row["operation"]
 
 
 async def main():
     for row in json.loads(Path("fixtures/session_rest.json").read_text()):
-        result = await run(row, False)
-        try:
-            await run(row, True)
-        except UnexpectedResponseError:
-            pass
-        else:
-            raise AssertionError(f"{row['operation']} accepted a malformed response")
-        print(row["operation"], *result)
+        digest, result = await run(row)
+        values = [result]
+        for failure in row["failures"]:
+            again, outcome = await run(row, failure)
+            assert digest == again
+            values.append(outcome)
+        print(row["operation"], digest, " | ".join(values))
 
 
 asyncio.run(main())

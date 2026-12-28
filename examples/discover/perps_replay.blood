@@ -55,3 +55,21 @@ pub fn selection(p: std.json.DocNode) -> polymarket.Selection fails { polymarket
     }
     q
 }
+
+pub fn number(p: std.json.DocNode, key: str) -> Option<u64> fails { polymarket.Error } {
+    if p.get(key).is_none() { return .None }
+    .Some(discover.replay.number(p, key)?)
+}
+pub fn flag(p: std.json.DocNode, key: str, fallback: bool = false) -> bool fails { polymarket.Error } {
+    let .Some(n) = p.get(key) else { return fallback }
+    discover.replay.need(n.as_bool())?
+}
+pub fn client_id(p: std.json.DocNode) -> Option<polymarket.ClientOrderId> fails { polymarket.Error } {
+    if p.get("clientOrderId").is_none() { return .None }
+    .Some(polymarket.ClientOrderId.parse(discover.replay.read(p, "clientOrderId")?)?)
+}
+pub fn side(p: std.json.DocNode) -> polymarket.Side fails { polymarket.Error } {
+    match discover.replay.read(p, "side")? {
+        "BUY" => .Buy, "SELL" => .Sell, _ => fail .Invalid("side"),
+    }
+}

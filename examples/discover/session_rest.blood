@@ -4,7 +4,7 @@ priv struct Fixture {
     op: str, method: str, path: str, wire: str, hash: str, expiry: Option<u64>, response: str,
 }
 priv service Counter { fn total() -> u64 }
-priv layer Replay(row: Fixture, malformed: bool): polymarket.PerpsWrites, Counter needs { discover.perps_replay.Signature } {
+priv layer Replay(row: Fixture, fault: str): polymarket.PerpsWrites, Counter needs { discover.perps_replay.Signature } {
     let calls: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
     fn total() -> u64 { calls.load(.SeqCst) }
     fn send(method: polymarket.Method, path: str, body: std.Redacted<str>, auth: polymarket.PerpsCredentials) -> polymarket.Response fails { polymarket.Error } {
@@ -14,65 +14,121 @@ priv layer Replay(row: Fixture, malformed: bool): polymarket.PerpsWrites, Counte
         if auth.proxy.text() != discover.perps_replay.PROXY || auth.secret.expose() != "stub only" { fail .Signing }
         let doc = discover.replay.parse(body.expose())?
         discover.perps_replay.check(doc.root(), row.wire, row.expiry)?
-        polymarket.Response { status: 200, body: if malformed { "{}" } else { row.response.clone() } }
+        match fault {
+            "schema" => polymarket.Response { status: 200, body: "{}" },
+            "api 422" => polymarket.Response { status: 422, body: r#"{"error":"refused"}"# },
+            "daily limit" => polymarket.Response { status: 400, body: r#"{"error":"auto_cancel_daily_limit_reached"}"# },
+            "rejected" => polymarket.Response { status: 200, body: r#"{"status":"err","error":"schedule_unavailable"}"# },
+            _ => polymarket.Response { status: 200, body: row.response.clone() },
+        }
     }
 }
 
-priv fn command(row: Fixture) -> str needs { polymarket.PerpsWrites, polymarket.EthereumHash, polymarket.TypedSigner, std.sys.Clock, std.sys.Random } fails { polymarket.Error } {
+priv fn optional_amount(p: std.json.DocNode, key: str) -> Option<polymarket.Decimal> fails { polymarket.Error } {
+    if p.get(key).is_none() { return .None }
+    .Some(polymarket.Decimal.parse_schedule(discover.replay.read(p, key)?)?)
+}
+
+priv fn twap(p: std.json.DocNode) -> polymarket.TwapInput fails { polymarket.Error } {
+    polymarket.TwapInput {
+        instrument_id: discover.replay.number(p, "instrumentId")?, side: discover.perps_replay.side(p)?,
+        quantity: polymarket.Decimal.parse_schedule(discover.replay.read(p, "quantity")?)?,
+        duration_ms: discover.replay.number(p, "durationMs")?, interval_ms: discover.perps_replay.number(p, "intervalMs")?,
+        randomize: discover.perps_replay.flag(p, "randomize")?, slippage_bps: discover.perps_replay.number(p, "slippageBps")? ?? 0,
+        min_price: optional_amount(p, "minPrice")?, max_price: optional_amount(p, "maxPrice")?,
+        reduce_only: discover.perps_replay.flag(p, "reduceOnly")?, client_id: discover.perps_replay.client_id(p)?,
+    }
+}
+priv fn chase(p: std.json.DocNode) -> polymarket.ChaseInput fails { polymarket.Error } {
+    polymarket.ChaseInput {
+        instrument_id: discover.replay.number(p, "instrumentId")?, side: discover.perps_replay.side(p)?,
+        quantity: polymarket.Decimal.parse_schedule(discover.replay.read(p, "quantity")?)?,
+        limit: optional_amount(p, "limitPrice")?, max_distance: optional_amount(p, "maxDistance")?,
+        max_distance_bps: discover.perps_replay.number(p, "maxDistanceBps")?, post_only: discover.perps_replay.flag(p, "postOnly", true)?,
+        reduce_only: discover.perps_replay.flag(p, "reduceOnly")?, client_id: discover.perps_replay.client_id(p)?,
+    }
+}
+priv fn deletion(p: std.json.DocNode) -> polymarket.PerpsDelete fails { polymarket.Error } {
+    let op = discover.replay.need(p.get("op"))?
+    let kind = discover.replay.need(op.at(0))?
+    if discover.replay.need(kind.as_str())? != "cancelAll" { fail .Schema("command kind") }
+    let args = discover.replay.need(op.at(1))?
+    let id: Option<u64> = .None
+    if args.at(0) is .Some(n) { id = .Some(discover.replay.need(n.as_u64())?) }
+    let action = polymarket.PerpsDelete.AllOrders(id)
+    if action.path() != discover.replay.read(p, "path")? || discover.replay.read(p, "responseSchema")? != "status" { fail .Schema("command contract") }
+    action
+}
+
+priv fn command(row: Fixture, p: std.json.DocNode) -> str needs { polymarket.PerpsWrites, polymarket.EthereumHash, polymarket.TypedSigner, std.sys.Clock, std.sys.Random } fails { polymarket.Error } {
     let s = polymarket.PerpsSession.new(137, discover.perps_replay.credentials()?)?
     match row.op {
-        "cancelAllOrders" => s.cancel_all_orders(.Some(7), row.expiry)?,
-        "executeDeleteCommand" => s.execute_delete_command(.AllOrders(.None), row.expiry)?,
-        "armAutoCancel" => s.arm_auto_cancel(1700000005000, row.expiry)?,
+        "cancelAllOrders" => s.cancel_all_orders(discover.perps_replay.number(p, "instrumentId")?, row.expiry)?,
+        "executeDeleteCommand" => return s.execute_delete_with(deletion(p)?, { n => try discover.replay.read(n, "status") }, row.expiry)?,
+        "armAutoCancel" => s.arm_auto_cancel(discover.replay.number(p, "cancelAt")?, row.expiry)?,
         "disarmAutoCancel" => s.disarm_auto_cancel(row.expiry)?,
         "createTwap" => {
-            let input = polymarket.TwapInput { instrument_id: 7, side: .Sell, quantity: polymarket.Decimal.parse("30")?, duration_ms: 300000 }
-            let r = s.create_twap(input, row.expiry)?
+            let r = s.create_twap(twap(p)?, row.expiry)?
             return "${r.id} ${r.timestamp_ms}"
         },
         "createChase" => {
-            let input = polymarket.ChaseInput { instrument_id: 7, side: .Buy, quantity: polymarket.Decimal.parse("1.0")? }
-            let r = s.create_chase(input, row.expiry)?
+            let r = s.create_chase(chase(p)?, row.expiry)?
             return "${r.id} ${r.timestamp_ms}"
         },
-        "pauseTwap" => s.pause_twap(37, row.expiry)?,
-        "resumeTwap" => s.resume_twap(37, row.expiry)?,
-        "cancelTwap" => s.cancel_twap(37, row.expiry)?,
-        "cancelChase" => s.cancel_chase(89, row.expiry)?,
-        _ => fail .Invalid("unknown command"),
+        "pauseTwap" => s.pause_twap(discover.replay.number(p, "twapId")?, row.expiry)?,
+        "resumeTwap" => s.resume_twap(discover.replay.number(p, "twapId")?, row.expiry)?,
+        "cancelTwap" => s.cancel_twap(discover.replay.number(p, "twapId")?, row.expiry)?,
+        "cancelChase" => s.cancel_chase(discover.replay.number(p, "chaseId")?, row.expiry)?,
+        _ => fail .Schema("unknown command"),
     }
     "ok"
 }
 
-priv fn run_case(row: Fixture, malformed: bool) -> str fails { polymarket.Error } {
+priv fn run_case(row: Fixture, p: std.json.DocNode, fault: str) -> str fails { polymarket.Error } {
     provide { discover.perps_replay.Signer(row.hash, discover.perps_replay.PROXY), polymarket.BloodKeccak, std.sys.Random.Fixed, std.sys.Clock.Test } {
         std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
-        provide { Replay(row.clone(), malformed) } {
-            let outcome = try command(row)
-            if Counter.total() != 1 { fail .Transport("perps command attempt count") }
-            match outcome { .Ok(v) => return v, .Err(e) => fail e }
+        provide { Replay(row.clone(), fault) } {
+            let outcome = try command(row, p)
+            let calls: u64 = if row.hash == "-" { 0 } else { 1 }
+            if Counter.total() != calls { fail .Transport("perps command attempt count") }
+            if (discover.perps_replay.Signature.salt() == std.u64.MAX) != (calls == 0) { fail .Signing }
+            match outcome {
+                .Ok(v) => return v.clone(),
+                .Err(.Schema(_)) => return "schema",
+                .Err(.AccountStatus(code)) => return "api $code",
+                .Err(.Invalid(_)) | .Err(.Precision) => return "invalid",
+                .Err(.PerpsRejected(.AutoCancelDailyLimit)) => return "daily limit",
+                .Err(.PerpsRejected(.Other)) => return "rejected",
+                .Err(e) => fail e,
+            }
         }
     }
 }
 
 pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
-    let body = std.sys.Fs.read_text("fixtures/session_rest.json")?
-    let doc = discover.replay.parse(body)?
+    let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/session_rest.json")?)?
     let rows = doc.root()
     let it = rows.elems()
     let lines = ""
     while it.next(rows) is .Some(row) {
         let op = discover.replay.read(row, "operation")?
         let p = discover.replay.need(row.get("params"))?
-        let expires: Option<u64> = if p.get("expiresAt").is_some() { .Some(1700000030000) } else { .None }
         let item = Fixture {
-            op: op.clone(), expiry: expires, hash: discover.replay.read(row, "hash")?,
+            op: op.clone(), expiry: discover.perps_replay.number(p, "expiresAt")?, hash: discover.replay.read(row, "hash")?,
             method: discover.replay.read(row, "method")?, path: discover.replay.read(row, "path")?,
-            wire: discover.replay.read(row, "wire")?, response: discover.replay.raw(row, "response")?,
+            wire: if row.get("wire").is_some() { discover.replay.read(row, "wire")? } else { "" },
+            response: if row.get("response").is_some() { discover.replay.raw(row, "response")? } else { "" },
         }
-        let result = run_case(item, false)?
-        if result != discover.replay.read(row, "expected")? { fail .Schema("receipt $op") }
-        if !((try run_case(item, true)) is .Err(.Schema(_))) { fail .Schema("accepted malformed receipt $op") }
+        let result = run_case(item, p, "")?
+        if result != discover.replay.read(row, "expected")? { fail .Schema("receipt $op $result") }
+        let failures = discover.replay.need(row.get("failures"))?
+        let faults = failures.elems()
+        while faults.next(failures) is .Some(value) {
+            let fault = discover.replay.need(value.as_str())?
+            let seen = run_case(item, p, fault)?
+            if seen != fault { fail .Schema("expected $op $fault") }
+            result.push(" | $seen")
+        }
         lines.push("$op ${item.hash} $result\n")
     }
     lines

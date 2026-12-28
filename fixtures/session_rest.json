@@ -13,20 +13,35 @@
       "status": "ok"
     },
     "expected": "ok",
-    "hash": "0x09e63645cd0c644695a201052b24e56b098593c307c0e00954bc62df2b472714"
+    "hash": "0x09e63645cd0c644695a201052b24e56b098593c307c0e00954bc62df2b472714",
+    "failures": [
+      "schema",
+      "api 422"
+    ]
   },
   {
     "operation": "executeDeleteCommand",
     "key": "perps-session/executeDeleteCommand",
     "method": "DELETE",
     "path": "/v1/trade/orders/all",
-    "params": {},
+    "params": {
+      "path": "/v1/trade/orders/all",
+      "responseSchema": "status",
+      "op": [
+        "cancelAll",
+        []
+      ]
+    },
     "wire": "{\"type\":\"cancelAll\",\"args\":{}}",
     "response": {
       "status": "ok"
     },
     "expected": "ok",
-    "hash": "0xea04f4dac482b76aa8accb5285793a12c220d2246c587ca61984d20a52e5bcf5"
+    "hash": "0xea04f4dac482b76aa8accb5285793a12c220d2246c587ca61984d20a52e5bcf5",
+    "failures": [
+      "schema",
+      "api 422"
+    ]
   },
   {
     "operation": "armAutoCancel",
@@ -43,7 +58,12 @@
       "deadline": 1700000005000
     },
     "expected": "ok",
-    "hash": "0xe53315155366f9e1d1764dffbcf000617e9ba4c8a09f605ecdcac49105722919"
+    "hash": "0xe53315155366f9e1d1764dffbcf000617e9ba4c8a09f605ecdcac49105722919",
+    "failures": [
+      "schema",
+      "api 422",
+      "daily limit"
+    ]
   },
   {
     "operation": "disarmAutoCancel",
@@ -57,7 +77,11 @@
       "deadline": 0
     },
     "expected": "ok",
-    "hash": "0x569d0f5365d9bb75e7f2218717986828ea553b937a4c901528c70fa173fa539e"
+    "hash": "0x569d0f5365d9bb75e7f2218717986828ea553b937a4c901528c70fa173fa539e",
+    "failures": [
+      "schema",
+      "api 422"
+    ]
   },
   {
     "operation": "createChase",
@@ -77,7 +101,12 @@
       "ts": 123
     },
     "expected": "89 123",
-    "hash": "0x0451180378393dd3ba241fa5082b99392ea23767600694f6c251f0c66f4c9236"
+    "hash": "0x0451180378393dd3ba241fa5082b99392ea23767600694f6c251f0c66f4c9236",
+    "failures": [
+      "schema",
+      "api 422",
+      "rejected"
+    ]
   },
   {
     "operation": "cancelChase",
@@ -92,7 +121,12 @@
       "status": "ok"
     },
     "expected": "ok",
-    "hash": "0xcc299b5f3e6793279cf1063d5a755df5f570b5c7eb6b91ba943703ddfd0aaf13"
+    "hash": "0xcc299b5f3e6793279cf1063d5a755df5f570b5c7eb6b91ba943703ddfd0aaf13",
+    "failures": [
+      "schema",
+      "api 422",
+      "rejected"
+    ]
   },
   {
     "operation": "createTwap",
@@ -113,7 +147,12 @@
       "ts": 123
     },
     "expected": "37 123",
-    "hash": "0x49e3e2491507004acfe0b4ebb7226899958be54e7f7a063e3e18680cfec1d658"
+    "hash": "0x49e3e2491507004acfe0b4ebb7226899958be54e7f7a063e3e18680cfec1d658",
+    "failures": [
+      "schema",
+      "api 422",
+      "rejected"
+    ]
   },
   {
     "operation": "pauseTwap",
@@ -128,7 +167,12 @@
       "status": "ok"
     },
     "expected": "ok",
-    "hash": "0xb5e3f812b29da7b7dde6e401b2f5c7cc69dce84dc6527acd0ade189bf3128c28"
+    "hash": "0xb5e3f812b29da7b7dde6e401b2f5c7cc69dce84dc6527acd0ade189bf3128c28",
+    "failures": [
+      "schema",
+      "api 422",
+      "rejected"
+    ]
   },
   {
     "operation": "resumeTwap",
@@ -143,7 +187,12 @@
       "status": "ok"
     },
     "expected": "ok",
-    "hash": "0xef9fce49ef39348face1232dc2a8af46d6a6f4ebb522fcb66cab44be60ec79d8"
+    "hash": "0xef9fce49ef39348face1232dc2a8af46d6a6f4ebb522fcb66cab44be60ec79d8",
+    "failures": [
+      "schema",
+      "api 422",
+      "rejected"
+    ]
   },
   {
     "operation": "cancelTwap",
@@ -159,6 +208,536 @@
       "status": "ok"
     },
     "expected": "ok",
-    "hash": "0x0c8f2dc1b126cadc8b09d4e1cf9aea000971f72db3dce5e1c74921a5d6187595"
+    "hash": "0x0c8f2dc1b126cadc8b09d4e1cf9aea000971f72db3dce5e1c74921a5d6187595",
+    "failures": [
+      "schema",
+      "api 422",
+      "rejected"
+    ]
+  },
+  {
+    "operation": "executeDeleteCommand",
+    "key": "perps-session/executeDeleteCommand",
+    "method": "DELETE",
+    "path": "/v1/trade/orders/all",
+    "params": {
+      "expiresAt": 1700000030000,
+      "path": "/v1/trade/orders/all",
+      "responseSchema": "status",
+      "op": [
+        "cancelAll",
+        []
+      ]
+    },
+    "wire": "{\"type\":\"cancelAll\",\"args\":{}}",
+    "response": {
+      "status": "ok"
+    },
+    "expected": "ok",
+    "hash": "0xea04f4dac482b76aa8accb5285793a12c220d2246c587ca61984d20a52e5bcf5",
+    "failures": [
+      "schema",
+      "api 422"
+    ]
+  },
+  {
+    "operation": "disarmAutoCancel",
+    "key": "perps-session/disarmAutoCancel",
+    "method": "PATCH",
+    "path": "/v1/trade/auto-cancel",
+    "params": {
+      "expiresAt": 1700000030000
+    },
+    "wire": "{\"type\":\"autoCancel\",\"args\":{\"time\":0}}",
+    "response": {
+      "status": "ok",
+      "deadline": 0
+    },
+    "expected": "ok",
+    "hash": "0x569d0f5365d9bb75e7f2218717986828ea553b937a4c901528c70fa173fa539e",
+    "failures": [
+      "schema",
+      "api 422"
+    ]
+  },
+  {
+    "operation": "cancelChase",
+    "key": "perps-session/cancelChase",
+    "method": "DELETE",
+    "path": "/v1/trade/chases",
+    "params": {
+      "chaseId": 89,
+      "expiresAt": 1700000030000
+    },
+    "wire": "{\"type\":\"cancelChase\",\"args\":{\"chid\":89}}",
+    "response": {
+      "status": "ok"
+    },
+    "expected": "ok",
+    "hash": "0xcc299b5f3e6793279cf1063d5a755df5f570b5c7eb6b91ba943703ddfd0aaf13",
+    "failures": [
+      "schema",
+      "api 422",
+      "rejected"
+    ]
+  },
+  {
+    "operation": "pauseTwap",
+    "key": "perps-session/pauseTwap",
+    "method": "PATCH",
+    "path": "/v1/trade/twaps",
+    "params": {
+      "twapId": 37,
+      "expiresAt": 1700000030000
+    },
+    "wire": "{\"type\":\"controlTwap\",\"args\":{\"twid\":37,\"act\":\"pause\"}}",
+    "response": {
+      "status": "ok"
+    },
+    "expected": "ok",
+    "hash": "0xb5e3f812b29da7b7dde6e401b2f5c7cc69dce84dc6527acd0ade189bf3128c28",
+    "failures": [
+      "schema",
+      "api 422",
+      "rejected"
+    ]
+  },
+  {
+    "operation": "resumeTwap",
+    "key": "perps-session/resumeTwap",
+    "method": "PATCH",
+    "path": "/v1/trade/twaps",
+    "params": {
+      "twapId": 37,
+      "expiresAt": 1700000030000
+    },
+    "wire": "{\"type\":\"controlTwap\",\"args\":{\"twid\":37,\"act\":\"resume\"}}",
+    "response": {
+      "status": "ok"
+    },
+    "expected": "ok",
+    "hash": "0xef9fce49ef39348face1232dc2a8af46d6a6f4ebb522fcb66cab44be60ec79d8",
+    "failures": [
+      "schema",
+      "api 422",
+      "rejected"
+    ]
+  },
+  {
+    "operation": "executeDeleteCommand",
+    "key": "perps-session/executeDeleteCommand",
+    "method": "DELETE",
+    "path": "/v1/trade/orders/all",
+    "params": {
+      "path": "/v1/trade/orders/all",
+      "responseSchema": "status",
+      "op": [
+        "cancelAll",
+        [
+          7
+        ]
+      ],
+      "expiresAt": 1700000030000
+    },
+    "wire": "{\"type\":\"cancelAll\",\"args\":{\"iid\":7}}",
+    "response": {
+      "status": "ok"
+    },
+    "expected": "ok",
+    "failures": [
+      "schema",
+      "api 422"
+    ],
+    "hash": "0x09e63645cd0c644695a201052b24e56b098593c307c0e00954bc62df2b472714"
+  },
+  {
+    "operation": "cancelAllOrders",
+    "key": "perps-session/cancelAllOrders",
+    "method": "DELETE",
+    "path": "/v1/trade/orders/all",
+    "params": {},
+    "wire": "{\"type\":\"cancelAll\",\"args\":{}}",
+    "response": {
+      "status": "ok"
+    },
+    "expected": "ok",
+    "failures": [
+      "schema",
+      "api 422"
+    ],
+    "hash": "0xea04f4dac482b76aa8accb5285793a12c220d2246c587ca61984d20a52e5bcf5"
+  },
+  {
+    "operation": "createChase",
+    "key": "perps-session/createChase",
+    "method": "POST",
+    "path": "/v1/trade/chases",
+    "params": {
+      "instrumentId": 7,
+      "side": "BUY",
+      "quantity": "1.2500000",
+      "expiresAt": 1700000030000,
+      "limitPrice": "123.4500",
+      "maxDistance": "0.001",
+      "postOnly": false,
+      "reduceOnly": true,
+      "clientOrderId": "00abcdef00abcdef00abcdef00abcdef"
+    },
+    "wire": "{\"type\":\"createChase\",\"args\":{\"iid\":7,\"buy\":true,\"qty\":\"1.25\",\"lim\":\"123.45\",\"max_dist\":\"0.001\",\"po\":false,\"ro\":true,\"c\":\"00abcdef00abcdef00abcdef00abcdef\"}}",
+    "response": {
+      "status": "ok",
+      "chid": 89,
+      "ts": 123
+    },
+    "expected": "89 123",
+    "failures": [
+      "schema",
+      "api 422",
+      "rejected"
+    ],
+    "hash": "0x8d6cb7d3571b085664dff5c3b5e621c809a5f00c1d55bbf8690a3ffd526d5bee"
+  },
+  {
+    "operation": "createChase",
+    "key": "perps-session/createChase",
+    "method": "POST",
+    "path": "/v1/trade/chases",
+    "params": {
+      "instrumentId": 7,
+      "side": "SELL",
+      "quantity": "0.02500",
+      "expiresAt": 1700000030000,
+      "maxDistanceBps": 1000,
+      "limitPrice": "0",
+      "clientOrderId": "00abcdef00abcdef00abcdef00abcdef"
+    },
+    "wire": "{\"type\":\"createChase\",\"args\":{\"iid\":7,\"buy\":false,\"qty\":\"0.025\",\"lim\":\"0\",\"max_dist_bps\":1000,\"po\":true,\"ro\":false,\"c\":\"00abcdef00abcdef00abcdef00abcdef\"}}",
+    "response": {
+      "status": "ok",
+      "chid": 89,
+      "ts": 123
+    },
+    "expected": "89 123",
+    "failures": [
+      "schema",
+      "api 422",
+      "rejected"
+    ],
+    "hash": "0x5c86b63e8095c84f5fd5927a3274e6d516a5b09405d32449da231e9d64497b8a"
+  },
+  {
+    "operation": "createChase",
+    "key": "perps-session/createChase",
+    "method": "POST",
+    "path": "/v1/trade/chases",
+    "params": {
+      "instrumentId": 7,
+      "side": "BUY",
+      "quantity": "1.0",
+      "expiresAt": 1700000030000,
+      "maxDistanceBps": 1,
+      "maxDistance": "0"
+    },
+    "wire": "{\"type\":\"createChase\",\"args\":{\"iid\":7,\"buy\":true,\"qty\":\"1\",\"max_dist\":\"0\",\"max_dist_bps\":1,\"po\":true,\"ro\":false}}",
+    "response": {
+      "status": "ok",
+      "chid": 89,
+      "ts": 123
+    },
+    "expected": "89 123",
+    "failures": [
+      "schema",
+      "api 422",
+      "rejected"
+    ],
+    "hash": "0x261e0b8c51baba3d2b1f5879c3a132167056c1645ab2b5d1c03442c2f643f5de"
+  },
+  {
+    "operation": "createTwap",
+    "key": "perps-session/createTwap",
+    "method": "POST",
+    "path": "/v1/trade/twaps",
+    "params": {
+      "instrumentId": 7,
+      "side": "SELL",
+      "quantity": "12.3e1",
+      "durationMs": 300000,
+      "expiresAt": 1700000030000,
+      "intervalMs": 30000,
+      "randomize": true,
+      "slippageBps": 250,
+      "minPrice": "10.5",
+      "maxPrice": "21.20",
+      "reduceOnly": true,
+      "clientOrderId": "00abcdef00abcdef00abcdef00abcdef"
+    },
+    "wire": "{\"type\":\"createTwap\",\"args\":{\"iid\":7,\"buy\":false,\"qty\":\"123\",\"dur\":300000,\"ivl\":30000,\"rnd\":true,\"slip_bps\":250,\"min_px\":\"10.5\",\"max_px\":\"21.2\",\"ro\":true,\"c\":\"00abcdef00abcdef00abcdef00abcdef\"}}",
+    "response": {
+      "status": "ok",
+      "twid": 37,
+      "ts": 123
+    },
+    "expected": "37 123",
+    "failures": [
+      "schema",
+      "api 422",
+      "rejected"
+    ],
+    "hash": "0xcc47f99d7b88bbd53d44e9630e92e398c1cbda9e70edba3661ad7f3edcb0a8fc"
+  },
+  {
+    "operation": "createTwap",
+    "key": "perps-session/createTwap",
+    "method": "POST",
+    "path": "/v1/trade/twaps",
+    "params": {
+      "instrumentId": 7,
+      "side": "BUY",
+      "quantity": "0.0000000000000000000000000001",
+      "durationMs": 300000,
+      "expiresAt": 1700000030000,
+      "intervalMs": 0,
+      "randomize": false,
+      "slippageBps": 10000,
+      "minPrice": "0",
+      "maxPrice": "0"
+    },
+    "wire": "{\"type\":\"createTwap\",\"args\":{\"iid\":7,\"buy\":true,\"qty\":\"0.0000000000000000000000000001\",\"dur\":300000,\"ivl\":0,\"rnd\":false,\"slip_bps\":10000,\"min_px\":\"0\",\"max_px\":\"0\",\"ro\":false}}",
+    "response": {
+      "status": "ok",
+      "twid": 37,
+      "ts": 123
+    },
+    "expected": "37 123",
+    "failures": [
+      "schema",
+      "api 422",
+      "rejected"
+    ],
+    "hash": "0x0532f1bccbb1605c54a5378dc8c04810f063b5087775b0cd6e226f9ac04267f7"
+  },
+  {
+    "operation": "createChase",
+    "key": "perps-session/createChase",
+    "method": "POST",
+    "path": "/v1/trade/chases",
+    "params": {
+      "instrumentId": 7,
+      "side": "BUY",
+      "quantity": "1.0",
+      "expiresAt": 1700000030000,
+      "maxDistance": "1",
+      "maxDistanceBps": 20
+    },
+    "expected": "invalid",
+    "hash": "-",
+    "failures": []
+  },
+  {
+    "operation": "createChase",
+    "key": "perps-session/createChase",
+    "method": "POST",
+    "path": "/v1/trade/chases",
+    "params": {
+      "instrumentId": 7,
+      "side": "BUY",
+      "quantity": "0",
+      "expiresAt": 1700000030000
+    },
+    "expected": "invalid",
+    "hash": "-",
+    "failures": []
+  },
+  {
+    "operation": "createChase",
+    "key": "perps-session/createChase",
+    "method": "POST",
+    "path": "/v1/trade/chases",
+    "params": {
+      "instrumentId": 7,
+      "side": "BUY",
+      "quantity": "1.0",
+      "expiresAt": 1700000030000,
+      "maxDistanceBps": 1001
+    },
+    "expected": "invalid",
+    "hash": "-",
+    "failures": []
+  },
+  {
+    "operation": "createChase",
+    "key": "perps-session/createChase",
+    "method": "POST",
+    "path": "/v1/trade/chases",
+    "params": {
+      "instrumentId": 7,
+      "side": "BUY",
+      "quantity": "79228162514264337593543950336",
+      "expiresAt": 1700000030000
+    },
+    "expected": "invalid",
+    "hash": "-",
+    "failures": []
+  },
+  {
+    "operation": "createChase",
+    "key": "perps-session/createChase",
+    "method": "POST",
+    "path": "/v1/trade/chases",
+    "params": {
+      "instrumentId": 7,
+      "side": "BUY",
+      "quantity": "1e-29",
+      "expiresAt": 1700000030000
+    },
+    "expected": "invalid",
+    "hash": "-",
+    "failures": []
+  },
+  {
+    "operation": "createTwap",
+    "key": "perps-session/createTwap",
+    "method": "POST",
+    "path": "/v1/trade/twaps",
+    "params": {
+      "instrumentId": 7,
+      "side": "SELL",
+      "quantity": "30",
+      "durationMs": 300000,
+      "expiresAt": 1700000030000,
+      "intervalMs": 31000
+    },
+    "expected": "invalid",
+    "hash": "-",
+    "failures": []
+  },
+  {
+    "operation": "createTwap",
+    "key": "perps-session/createTwap",
+    "method": "POST",
+    "path": "/v1/trade/twaps",
+    "params": {
+      "instrumentId": 7,
+      "side": "SELL",
+      "quantity": "30",
+      "durationMs": 299999,
+      "expiresAt": 1700000030000
+    },
+    "expected": "invalid",
+    "hash": "-",
+    "failures": []
+  },
+  {
+    "operation": "createTwap",
+    "key": "perps-session/createTwap",
+    "method": "POST",
+    "path": "/v1/trade/twaps",
+    "params": {
+      "instrumentId": 7,
+      "side": "SELL",
+      "quantity": "30",
+      "durationMs": 300000,
+      "expiresAt": 1700000030000,
+      "slippageBps": 10001
+    },
+    "expected": "invalid",
+    "hash": "-",
+    "failures": []
+  },
+  {
+    "operation": "createTwap",
+    "key": "perps-session/createTwap",
+    "method": "POST",
+    "path": "/v1/trade/twaps",
+    "params": {
+      "instrumentId": 7,
+      "side": "SELL",
+      "quantity": "30",
+      "durationMs": 300000,
+      "expiresAt": 1700000030000,
+      "minPrice": "4.0",
+      "maxPrice": "4"
+    },
+    "expected": "invalid",
+    "hash": "-",
+    "failures": []
+  },
+  {
+    "operation": "createTwap",
+    "key": "perps-session/createTwap",
+    "method": "POST",
+    "path": "/v1/trade/twaps",
+    "params": {
+      "instrumentId": 7,
+      "side": "SELL",
+      "quantity": "0",
+      "durationMs": 300000,
+      "expiresAt": 1700000030000
+    },
+    "expected": "invalid",
+    "hash": "-",
+    "failures": []
+  },
+  {
+    "operation": "cancelChase",
+    "key": "perps-session/cancelChase",
+    "method": "DELETE",
+    "path": "/v1/trade/chases",
+    "params": {
+      "chaseId": 0
+    },
+    "expected": "invalid",
+    "hash": "-",
+    "failures": []
+  },
+  {
+    "operation": "pauseTwap",
+    "key": "perps-session/pauseTwap",
+    "method": "PATCH",
+    "path": "/v1/trade/twaps",
+    "params": {
+      "twapId": 0
+    },
+    "expected": "invalid",
+    "hash": "-",
+    "failures": []
+  },
+  {
+    "operation": "resumeTwap",
+    "key": "perps-session/resumeTwap",
+    "method": "PATCH",
+    "path": "/v1/trade/twaps",
+    "params": {
+      "twapId": 0
+    },
+    "expected": "invalid",
+    "hash": "-",
+    "failures": []
+  },
+  {
+    "operation": "cancelTwap",
+    "key": "perps-session/cancelTwap",
+    "method": "DELETE",
+    "path": "/v1/trade/twaps",
+    "params": {
+      "twapId": 0,
+      "expiresAt": 1700000030000
+    },
+    "expected": "invalid",
+    "hash": "-",
+    "failures": []
+  },
+  {
+    "operation": "armAutoCancel",
+    "key": "perps-session/armAutoCancel",
+    "method": "PATCH",
+    "path": "/v1/trade/auto-cancel",
+    "params": {
+      "cancelAt": 1700000004999,
+      "expiresAt": 1700000030000
+    },
+    "expected": "invalid",
+    "hash": "-",
+    "failures": []
   }
 ]
