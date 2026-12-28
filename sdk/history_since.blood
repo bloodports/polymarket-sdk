@@ -25,7 +25,9 @@ priv fn complete_history(q: PriceHistoryPage, prefix: str, minimum: u64) -> str 
 pub fn history_since(id: AssetId, start_s: u64, page: PriceHistoryPage = PriceHistoryPage {}) -> Page<Point> needs { Http, std.sys.Clock } fails { Error } {
     history_time(start_s)?
     let now = seconds_now()?
-    if now > start_s && now - start_s > 1296000 { fail .Invalid("history range") }
+    if start_s > now || now - start_s > 1296000 { fail .Invalid("history range") }
     let path = complete_history(page, "/v2/prices-history?token_id=${id.text()}&start=$start_s", 60)?
-    parse_history(fetch(.Data, path)?)?
+    let result = parse_history(fetch(.Data, path)?)?
+    if result.next.is_some() && result.next == page.cursor { fail .Pagination("stuck cursor") }
+    result
 }

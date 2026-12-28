@@ -16,6 +16,7 @@ test "open ended history uses a clock without synthesizing an end parameter" {
         std.sys.Clock.TestControl.advance(std.time.seconds(2000000))
         let page = history_since(id, 704000, bucket_seconds: .Some(60), limit: 2, cursor: .Some("a+b"))?
         assert page.items[0].price.text() == "0.4230"
+        assert (try history_since(id, 2000001)) is .Err(.Invalid(_))
         assert (try history_since(id, 703999)) is .Err(.Invalid(_))
         assert (try history_since(id, 704000, bucket_seconds: .Some(59))) is .Err(.Invalid(_))
     }
@@ -34,4 +35,20 @@ test "history requires positive seconds through the last second of year 9999" {
             assert (try history_since(id, seconds)) is .Err(.Invalid(_))
         }
     }
+}
+
+test "history walks retain all preset buckets and the selected cursor" {
+    let id = AssetId.parse("7")?
+    let q = History { window: .Recent(.All), bucket_seconds: .Some(600), limit: 1 }
+    let pages = q.pages(id)?
+    let path = "/v2/prices-history?token_id=7&interval=all&bucket_seconds=600&limit=1"
+    provide { DataReply(path.clone(), "next/+") } {
+        assert pages.next()?.is_some()
+    }
+    provide { DataReply("$path&cursor=next%2F%2B", "") } {
+        assert pages.next()?.is_some()
+        assert pages.next()?.is_none()
+    }
+    q.bucket_seconds = .Some(599)
+    assert (try q.pages(id)) is .Err(.Invalid(_))
 }

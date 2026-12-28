@@ -1,11 +1,12 @@
 namespace polymarket
 
+/// Max and All are the two documented spellings of a market's full life.
 @derive(Copy, Eq)
-pub enum Interval { Hour, SixHours, Day, Week, Month, Max }
+pub enum Interval { Hour, SixHours, Day, Week, Month, Max, All }
 priv fn interval_name(i: Interval) -> str {
     match i {
         .Hour => "1h", .SixHours => "6h", .Day => "1d",
-        .Week => "1w", .Month => "1m", .Max => "max",
+        .Week => "1w", .Month => "1m", .Max => "max", .All => "all",
     }
 }
 
@@ -30,19 +31,17 @@ priv fn data_cursor(n: std.json.DocNode) -> Option<str> fails { Error } {
     if more && v.as_str() is .Some(s) && !s.is_empty() { return .Some(s) }
     fail .Pagination("has_more and next_cursor disagree")
 }
+priv fn history_point(row: std.json.DocNode) -> Point fails { Error } {
+    Point {
+        timestamp_s: integer(row, "timestamp")?,
+        price: price(required(row, "price")?)?,
+        resolution_seconds: integer(row, "resolution_seconds")?,
+    }
+}
 pub fn parse_history(body: str) -> Page<Point> fails { Error } {
     let doc = document(body)?
     let n = doc.root()
-    let rows = field(n, "data")?
-    let it = array(rows)?
-    let items: Vec<Point> = []
-    while it.next(rows) is .Some(row) {
-        items.push(Point {
-            timestamp_s: integer(row, "timestamp")?,
-            price: price(required(row, "price")?)?,
-            resolution_seconds: integer(row, "resolution_seconds")?,
-        })
-    }
+    let items = collect(field(n, "data")?, { row => try history_point(row) })?
     Page { items, next: data_cursor(n)? }
 }
 
@@ -58,7 +57,7 @@ pub fn history_path(id: AssetId, q: History) -> str fails { Error } {
     match q.window {
         .Recent(i) => {
             path.push("&interval=${interval_name(i)}")
-            if i is .Max | .Month { minimum = 600 }
+            if i is .Max | .All | .Month { minimum = 600 }
             if i is .Week { minimum = 300 }
         },
         .Range { start_s, end_s } => {
@@ -70,8 +69,20 @@ pub fn history_path(id: AssetId, q: History) -> str fails { Error } {
     }
     complete_history(PriceHistoryPage { bucket_seconds: q.bucket_seconds, limit: q.limit, cursor: q.cursor.clone() }, path, minimum)?
 }
+/// Pin both ends of a range to avoid crossing the rolling fifteen-day cap.
+pub struct HistoryPages { priv pager: DataPager }
+pub fn History.pages(q: History, id: AssetId) -> HistoryPages fails { Error } {
+    let query = q.clone()
+    query.cursor = .None
+    let path = history_path(id, query)?
+    HistoryPages { pager: start_pages(move path, q.cursor)? }
+}
+pub fn HistoryPages.next(mut pages: HistoryPages) -> Option<Page<Point>> needs { Http } fails { Error } {
+    next_data_page(mut pages.pager, { row => try history_point(row) })?
+}
 pub fn list_history(id: AssetId, q: History) -> Page<Point> needs { Http } fails { Error } {
-    parse_history(fetch(.Data, history_path(id, q)?)?)?
+    let pages = q.pages(id)?
+    first_data_page(move pages.next()?)?
 }
 pub fn price_at(id: AssetId, timestamp_s: u64) -> Option<Point> needs { Http } fails { Error } {
     history_time(timestamp_s)?

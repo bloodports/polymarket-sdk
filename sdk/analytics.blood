@@ -35,10 +35,13 @@ priv fn data_pager(path: str, q: Paging) -> DataPager fails { Error } {
     let url = path.clone()
     url.push(if path.contains("?") { "&" } else { "?" })
     url.push("limit=${q.limit}")
-    check_cursor(q.cursor)?
+    start_pages(move url, q.cursor)?
+}
+priv fn start_pages(move path: str, cursor: Option<str>) -> DataPager fails { Error } {
+    check_cursor(cursor)?
     let walk = Walk.new()
-    if q.cursor.is_some() { let _ = walk.advance(q.cursor)? }
-    DataPager { path: url, cursor: q.cursor.clone(), walk }
+    if cursor.is_some() { let _ = walk.advance(cursor)? }
+    DataPager { path, cursor: cursor.clone(), walk }
 }
 priv fn next_data_page<T>(mut pager: DataPager, parse: std.json.DocNode -> Result<T, Error>) -> Option<Page<T>> needs { Http } fails { Error } {
     if pager.walk.done { return .None }
