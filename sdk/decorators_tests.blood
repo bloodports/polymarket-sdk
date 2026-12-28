@@ -1,0 +1,20 @@
+namespace polymarket
+
+priv fn access_actions(move ctx: Client) -> Extensions<str, bool> {
+    let env = ctx.extend({ c => c.environment().name })
+    env.extend({ c => c.is_secure() }).actions
+}
+test "named extensions rebind to the correct access context at authentication boundaries" {
+    let keys = example_keys("dGVzdC1zZWNyZXQ=")
+    provide { BloodHmac(demo_wallet()?, .Some(keys)), Keys, KeyCommands, AttestStub, std.sys.Clock.Test } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        let base = Client.new(Environment.preproduction()?).decorated(access_actions)
+        assert !base.actions.added
+        let secure = base.authenticate()?
+        assert secure.actions.previous == "preproduction" && secure.actions.added
+        assert !base.actions.added
+        let public = secure.end_authentication()?
+        assert !public.actions.added && public.actions.previous == "preproduction"
+        assert public.client.is_public() && AccountContext.current().is_none()
+    }
+}

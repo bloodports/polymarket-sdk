@@ -1,0 +1,23 @@
+namespace polymarket
+
+/// A capture-free action factory can be retained across authentication
+/// boundaries. Client.extend also accepts borrowed closures for local use.
+/// Keep state in explicit services, never in a cached set of credentials.
+pub struct DecoratedClient<A> {
+    pub client: Client, pub actions: A,
+    priv factory: fn(move Client) -> A,
+}
+pub fn Client.decorated<A>(c: Client, factory: fn(move Client) -> A) -> DecoratedClient<A> {
+    DecoratedClient { client: c.clone(), actions: factory(c.clone()), factory }
+}
+pub fn DecoratedClient.authenticate<A>(d: DecoratedClient<A>, nonce: u64 = 0) -> DecoratedClient<A> needs { AccountContext, CredentialStore, WalletSigner, KeyExchange, AccountSigner, AccountHttp, std.sys.Clock } fails { Error } {
+    let auth = d.client.authenticate(nonce)?
+    let factory = d.factory
+    let actions = factory(auth.client.clone())
+    DecoratedClient { client: auth.client, actions, factory }
+}
+pub fn DecoratedClient.end_authentication<A>(move d: DecoratedClient<A>) -> DecoratedClient<A> needs { AccountContext, CredentialStore, AccountSigner, AccountCommands, std.sys.Clock } fails { Error } {
+    let DecoratedClient { client, factory, .. } = move d
+    let public = client.end_authentication()?
+    DecoratedClient { client: public.clone(), actions: factory(move public), factory }
+}
