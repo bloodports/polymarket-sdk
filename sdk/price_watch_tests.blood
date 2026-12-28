@@ -52,3 +52,35 @@ test "price demand changes wait for earlier acks, coalesce and leave provider sc
         assert d.poll()?.is_some()
     }
 }
+
+test "a subscription waits for all price replies and fails on a refused filter" {
+    let handles = feed_client()?.subscribe([.Sports, .Prices(crypto_watch(["btcusd", "ethusd"]))])?
+    defer handles.close()
+    provide { std.sys.Clock.Test } {
+        assert !handles.driver(0)?.awaiting_acceptance()
+        for reject in [false, true] {
+            let driver = handles.driver(1)?
+            assert driver.awaiting_acceptance()
+            let _ = driver.initial()?
+            let _ = driver.receive_checked(r#"{"op":"authed","rid":"1"}"#)?
+            assert driver.awaiting_acceptance()
+            std.sys.Clock.TestControl.advance(std.time.millis(110))
+            assert driver.poll()?.is_some()
+            let ok = r#"{"op":"subscribed","rid":"2","channel":"price.crypto"}"#
+            let first = driver.receive_checked(ok)?
+            assert first.events[0] is .PriceSubscribed(p) && p.symbol == "btcusd"
+            assert driver.awaiting_acceptance()
+            if reject {
+                let no = r#"{"op":"error","rid":"2","channel":"price.crypto","code":"bad_filter"}"#
+                let err = try driver.receive_checked(no)
+                assert err is .Err(.RealtimeRejected(reason)) && reason.code == "bad_filter"
+            } else {
+                let second = driver.receive_checked(ok)?
+                assert second.events[0] is .PriceSubscribed(p) && p.symbol == "ethusd"
+                assert !driver.awaiting_acceptance()
+                driver.replace_prices([crypto_watch(["zecusd"])])?
+                assert driver.awaiting_acceptance()
+            }
+        }
+    }
+}

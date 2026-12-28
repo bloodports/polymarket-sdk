@@ -143,3 +143,24 @@ pub fn FeedDriver.receive(mut d: FeedDriver, raw: str) -> FeedStep needs { std.s
         _ => ?,
     }
 }
+
+/// Polybolt acknowledges the authentication exchange, then the individual
+/// filters. A non-price channel has no equivalent acceptance handshake.
+pub fn FeedDriver.awaiting_acceptance(d: FeedDriver) -> bool {
+    let .Prices(group, _) = d.feed.route else { return false }
+    if !d.prices.authorized || d.prices.pending.is_some() { return true }
+    for key in group.keys {
+        if !has_price_key(d.prices.active, key) && !has_price_key(d.prices.rejected, key) { return true }
+    }
+    false
+}
+/// Use for an all-or-nothing watchlist. A refused filter fails the whole
+/// subscription attempt. receive() instead reports the individual refusal
+/// as an event so a controller can keep other subscriptions alive.
+pub fn FeedDriver.receive_checked(mut d: FeedDriver, raw: str) -> FeedStep needs { std.sys.Clock } fails { Error } {
+    let step = d.receive(raw)?
+    for event in step.events {
+        if event is .PriceRejected(item) { fail .RealtimeRejected(item.reason.clone()) }
+    }
+    step
+}

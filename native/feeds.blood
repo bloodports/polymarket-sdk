@@ -32,10 +32,10 @@ priv fn send_frame(mut socket: http.WsConn, frame: Option<std.Redacted<str>>) ne
 }
 priv fn drive_feed(feed: polymarket.Feed, url: str, stop: std.tasks.CancelSource, config: http.WsDialConfig) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, polymarket.RealtimeObserver, std.tasks.Tasks } fails { polymarket.Error } {
     provide { polymarket.RealtimeControl.Static } {
-        drive_controlled(feed, url, stop, config)?
+        drive_controlled(feed, url, stop, config, true)?
     }
 }
-priv fn drive_controlled(feed: polymarket.Feed, url: str, stop: std.tasks.CancelSource, config: http.WsDialConfig) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, polymarket.RealtimeObserver, polymarket.RealtimeControl, std.tasks.Tasks } fails { polymarket.Error } {
+priv fn drive_controlled(feed: polymarket.Feed, url: str, stop: std.tasks.CancelSource, config: http.WsDialConfig, require_all: bool = false) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, polymarket.RealtimeObserver, polymarket.RealtimeControl, std.tasks.Tasks } fails { polymarket.Error } {
     scope {
         if stop.is_cancelled() || std.tasks.scope_token().is_cancelled() { fail .Cancelled }
         let socket = connect_socket(url, feed.headers(), config) catch { _ => fail .Transport("WebSocket handshake failed") }
@@ -65,7 +65,7 @@ priv fn drive_controlled(feed: polymarket.Feed, url: str, stop: std.tasks.Cancel
             }
             match frame {
                 .Some(.Message(.Text(text))) => {
-                    let step = driver.receive(text)?
+                    let step = if require_all { driver.receive_checked(text)? } else { driver.receive(text)? }
                     if step.dropped > 0 { polymarket.RealtimeControl.dropped(feed.channel(), step.dropped) }
                     send_frame(mut socket, step.send)?
                     for event in step.events {
