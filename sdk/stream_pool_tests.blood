@@ -101,3 +101,86 @@ test "reader task cancellation leaves its watch open for another reader" {
         assert watch.next()? is .Some(.Dropped { count: 3, .. })
     }
 }
+
+priv fn release_test_readers(move readers: Vec<StreamWatch>) {
+    for reader in move readers { reader.close() }
+}
+
+test "retired watch IDs cannot receive or end a replacement reader" (seed: u64) {
+    let pool = Client.production()?.stream_pool()?
+    defer pool.close()
+    let readers = Vec.new_linear<StreamWatch>()
+    defer release_test_readers(move readers)
+    let count = 3 + seed % 6
+    for _ in 0..count { readers.push_linear(pool.subscribe([.Sports], 1)?) }
+    for step in 0..12 {
+        let slot = ((seed % count) + step * 7 + step / 3) % count
+        let stale = readers[slot].id
+        if step % 3 == 0 { readers[slot].cancel() }
+        else if step % 3 == 1 {
+            push_count(pool, readers[slot], 1)
+            push_count(pool, readers[slot], 2)
+            assert (try readers[slot].ready()) is .Err(.StreamOverflow(1))
+        }
+        let removed = try readers.swap_remove(slot)
+        match move removed {
+            .Ok(reader) => reader.close(),
+            .Err(_) => fail Error.Schema("expected a reader"),
+        }
+        assert pool.active_subscriptions() == count - 1
+        readers.push_linear(pool.subscribe([.Sports], 1)?)
+        assert readers[count - 1].id > stale
+        std.sync.Shared.with_mutex<StreamState, ()>(pool.state, |mut s: StreamState| {
+            send_watch(mut s, stale, .Dropped { channel: .Sports, count: 0 })
+            fail_watch(mut s, stale, .Timeout("late refusal"))
+        })
+        assert pool.active_subscriptions() == count && pool.connections() == 1
+        for reader in readers { push_count(pool, reader, reader.id) }
+        for reader in readers {
+            assert reader.poll()? is .Some(.Dropped { count: n, .. }) && n == reader.id
+            assert reader.poll()?.is_none() && !reader.closed()
+        }
+    }
+}
+
+test "an ended reader keeps its overflow when an earlier reader closes" {
+    let pool = Client.production()?.stream_pool()?
+    defer pool.close()
+    let first = pool.subscribe([.Sports], 1)?
+    let slow = pool.subscribe([.Sports], 1) catch {
+        err => {
+            first.close()
+            fail err
+        },
+    }
+    defer slow.close()
+    push_count(pool, slow, 1)
+    push_count(pool, slow, 2)
+    first.close()
+    pool.close_subscriptions()
+    let fresh = pool.subscribe([.Sports], 1)?
+    defer fresh.close()
+    push_count(pool, slow, 3)
+    slow.cancel()
+    assert (try slow.ready()) is .Err(.StreamOverflow(1))
+    assert (try slow.next()) is .Err(.StreamOverflow(1))
+    assert pool.active_subscriptions() == 1 && fresh.poll()?.is_none()
+    push_count(pool, fresh, 4)
+    assert fresh.poll()? is .Some(.Dropped { count: 4, .. })
+}
+
+test "a spent pool revision refuses registration and retires other readers without wrapping" {
+    let pool = Client.production()?.stream_pool()?
+    defer pool.close()
+    let first = pool.subscribe([.Sports])?
+    defer first.close()
+    let other = pool.subscribe([.Sports])?
+    defer other.close()
+    std.sync.Shared.with_mutex<StreamState, ()>(pool.state, |mut s: StreamState| { s.revision = std.u64.MAX })
+    assert registration_failure(try pool.subscribe([.Sports])) is .Invalid("pool revision exhausted")
+    first.cancel()
+    assert first.closed() && other.closed() && pool.active_subscriptions() == 0
+    assert first.next()?.is_none()
+    assert (try other.ready()) is .Err(.Invalid("pool revision exhausted"))
+    assert registration_failure(try pool.subscribe([.Sports])) is .Cancelled
+}
