@@ -245,6 +245,14 @@
     "perps-session/cancelChase": {
       "request": "@PerpsSession.cancel_chase"
     },
+    "perps-session/cancelOrder": {
+      "request": "@PerpsSession.cancel_order",
+      "result": "OrderAck"
+    },
+    "perps-session/cancelOrders": {
+      "request": "@PerpsSession.cancel_orders",
+      "result": "OrderAck"
+    },
     "perps-session/cancelTwap": {
       "request": "@PerpsSession.cancel_twap"
     },
@@ -694,6 +702,20 @@
     "@PerpsSession.cancel_chase": {
       "chaseId": "id",
       "expiresAt": "expires_at_ms"
+    },
+    "@PerpsSession.cancel_order": {
+      "clientOrderId": "key.Client",
+      "expiresAt": "options.expires_at_ms",
+      "orderId": "key.Exchange",
+      "retry": "options",
+      "signal": "options.signal"
+    },
+    "@PerpsSession.cancel_orders": {
+      "clientOrderIds": "keys.Client",
+      "expiresAt": "options.expires_at_ms",
+      "orderIds": "keys.Exchange",
+      "retry": "options",
+      "signal": "options.signal"
     },
     "@PerpsSession.cancel_twap": {
       "expiresAt": "expires_at_ms",
@@ -1639,6 +1661,10 @@
       "imageUrlSource": "source",
       "relID": "relation_id",
       "relname": "relation"
+    },
+    "OrderAck": {
+      "clientOrderId": "client_id",
+      "status": "@OrderAck.status:result"
     },
     "OrderFilter": {
       "market": "condition_id",

@@ -66,7 +66,7 @@ def render(typ, var, queue):
 def program():
     # Build projections from declared public fields only, independently of
     # the path aliases being checked. No source modifications in the SDK.
-    queue = [*perps_fields.PUBLIC, *perps_fields.PRIVATE, 'PerpsEventInfo', *SAMPLES, *account_fields.TYPES, *data_fields.SAMPLES, *data_fields.EXTRA, 'Comment', 'ComboMarket',
+    queue = [*perps_fields.PUBLIC, *perps_fields.PRIVATE, 'PerpsEventInfo', 'OrderAck', *SAMPLES, *account_fields.TYPES, *data_fields.SAMPLES, *data_fields.EXTRA, 'Comment', 'ComboMarket',
              'BuilderTrade', 'ComboPosition', 'ComboActivity']
     functions = {}
     while queue:
@@ -126,6 +126,7 @@ pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
         session_samples()?
         event_samples()?
         risk_samples()?
+        cancellation_samples()?
     }
 }
 '''
@@ -334,6 +335,9 @@ def compare_data(samples, paths, suite="data-fields"):
     languages = list(samples)
     operations = {r["operation"] for r in samples["blood"]}
     rows = [r for r in paths if r["slot"] == "result" and r["operation"].split("/")[1] in operations]
+    if suite in ("session-fields", "event-fields", "risk-fields", "perps-cancel-fields"):
+        # cancelOrder, cancelOrders and placeOrder also exist on the CLOB client.
+        rows = [r for r in rows if r["operation"].startswith("perps-session/")]
     pending = {(r["operation"].split("/")[1], r["source"]) for r in rows}
     pending = {(op, name) for op, name in pending
                if not any(other == op and longer.startswith(name + ".") for other, longer in pending)}
@@ -359,6 +363,8 @@ def compare_data(samples, paths, suite="data-fields"):
             dest = row["blood"].split(".")[1:]
             model = group[0]["value"]
             typ = row["type"]
+            if suite == "perps-cancel-fields" and field == "status":
+                dest = ["status"]
             if suite == "risk-fields":
                 # Single success and the two batch result variants project to the same fields.
                 dest = ["status"] if field == "status" else dest[-1:]
@@ -503,7 +509,8 @@ def main():
             for lang, cmd in commands.items()
         }
         for fixture, suite in (("perps_info", "perps-fields"), ("session_reads", "session-fields"),
-                               ("session_events", "event-fields"), ("session_risk", "risk-fields")):
+                               ("session_events", "event-fields"), ("session_risk", "risk-fields"),
+                               ("session_cancel", "perps-cancel-fields")):
             fixture_rows = json.loads((work / f"fixtures/{fixture}.json").read_text())
             operations = {row["operation"] for row in fixture_rows}
             section = {"blood": [r for r in samples["blood"] if r["operation"] in operations]}

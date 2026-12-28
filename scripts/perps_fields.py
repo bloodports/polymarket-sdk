@@ -154,4 +154,23 @@ priv fn risk_samples() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoErr
         }
     }
 }
+
+priv fn encode_ack(v: polymarket.OrderAck) -> str {
+    let model = encode_OrderAck(v)
+    "{\"status\":${std.json.encode(v.status())},${model[1..model.len()]}"
+}
+priv fn cancellation_samples() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/session_cancel.json")?)?
+    let rows = doc.root()
+    let it = rows.elems()
+    while it.next(rows) is .Some(row) {
+        if row.get("compareFields").is_none() { continue }
+        let op = discover.replay.read(row, "operation")?
+        let hashes: Vec<str> = []
+        let report = discover.session_cancel.sample(row, mut hashes)?
+        for v in report.results {
+            std.sys.Stdio.write_out("{\"operation\":\"$op\",\"value\":${encode_ack(v)}}\n")?
+        }
+    }
+}
 '''
