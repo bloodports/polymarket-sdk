@@ -48,6 +48,8 @@ The method count excludes model-only exports, generated accessors, internal help
 
 See [client lifetimes and environments](clients.md) for header scopes, optional wallet preparation, decorated clients, the distinction between local cleanup and revocation, and the offline replay commands.
 
+For mixed market, sports, perpetual, user and price subscriptions see [WebSocket subscriptions](streams.md). It covers filters, acceptance, reconnects, dropped data and the indexed callback interface.
+
 ## HTTP controls
 
 For TypeScript-style per-call options, scope `RetryingReads(ReadPolicy { ... })` around a call or page. Provide `DataTransport(env)` in the native adapter, `ReadDelay.Scoped` and an implementation of `RateUpdates` such as `RateUpdates.Ignore`. The basic `Public` and `Batches` adapters perform one attempt. Python has no equivalent per-call retry option on the public client. The [read policy fixtures](../fixtures/read_policy.json) compare the TypeScript client directly.

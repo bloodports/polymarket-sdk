@@ -600,10 +600,51 @@ def client_review():
     return reviews
 
 
+def subscription_review():
+    """Require each public topic, price acceptance, overlapping consumers and client-wide close."""
+    types = set()
+    topics = set()
+    deliveries = set()
+    closed = set()
+    failures = set()
+    for row in read_cases("mixed_feeds"):
+        output = row["expected"]
+        if output in ("invalid", "rejected"):
+            failures.add(output)
+            continue
+        if not output.split()[0].isdigit() or " acks" not in output:
+            fail("Missing subscription manager results")
+        if row["operation"] == "closeSubscriptions":
+            closed.add((row["secure"], int(output.split()[0])))
+        for spec in row["subscriptions"]:
+            types.update(spec)
+            topics.add(spec["topic"])
+            if "incoming" in row and " delivered " in output and int(output.split()[-1]) >= 2:
+                deliveries.add(spec["topic"])
+            if spec.get("onSubscribed") and not output.partition(" acks ")[2]:
+                fail("Price callback never ran")
+    required = {"market", "user", "sports", "perps.trades", "perps.book", "perps.bbo", "perps.statistics",
+                "perps.tickers", "perps.candles", "prices.crypto", "prices.crypto.twap", "prices.equity",
+                "prices.equity.twap"}
+    if topics != required or failures != {"invalid", "rejected"}:
+        fail(f"Missing subscription types or rejection checks {required - topics}")
+    if not {"market", "user", "sports", "perps.tickers", "prices.equity"} <= deliveries:
+        fail("Missing overlapping subscription delivery")
+    if not {(True, 6), (False, 3)} <= closed:
+        fail("Missing multi-socket close checks")
+    for suite in ("clob_stream", "user_stream", "price_stream", "price_socket", "sports_stream", "perps_stream"):
+        if not all(r.get("expected") for r in read_cases(suite)):
+            fail(f"Missing expected events in {suite}")
+    return {
+        "subscriptions/subscribe": review_slots("subscriptions/subscribe", {"subscriptions": types}, failures),
+        "base/closeSubscriptions": review_slots("base/closeSubscriptions", {}, {"closed twice", "rejected"}),
+    }
+
+
 def check_reviews():
     reviews = {**discovery_review(), **market_review(), **portfolio_review(), **rewards_review(),
                **account_review(), **cancellation_review(), **settlement_review(), **posting_review(),
-               **trading_review(), **client_review()}
+               **trading_review(), **client_review(), **subscription_review()}
     with (ROOT / "docs/methods.csv").open() as source:
         for row in csv.DictReader(source):
             name = row["group"] + "/" + (row["typescript"] or row["python"])

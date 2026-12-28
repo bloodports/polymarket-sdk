@@ -269,6 +269,9 @@
       "request": "@earnings_for_day",
       "result": "DailyEarning"
     },
+    "subscriptions/subscribe": {
+      "subscriptions": "Topic"
+    },
     "trading/cancelAll": {
       "result": "Cancellation"
     },
@@ -1279,6 +1282,21 @@
     "TokenSelector": {
       "assetIds": "Assets",
       "conditionIds": "Conditions"
+    },
+    "Topic": {
+      "assetIds": "@Subscription.new:ids",
+      "customFeatureEnabled": "@Subscription.new:custom",
+      "instrumentId": "Perps.Trades",
+      "interval": "Perps.Candles",
+      "markets": "@UserSubscription.new:markets",
+      "onSubscribed": "@service:TopicObserver",
+      "provider": "Prices.provider",
+      "providerApiKey": "Prices.provider_api_key",
+      "symbol": "Prices.query.Equity.symbol",
+      "symbols": "Prices.query.Crypto",
+      "tokenIds": "@Subscription.new:ids",
+      "topic": "~",
+      "types": "Prices.query.Equity.events"
     },
     "TotalEarning": {
       "assetAddress": "value.asset",
