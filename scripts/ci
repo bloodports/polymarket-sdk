@@ -35,6 +35,9 @@ if [[ $# == 3 ]]; then
     scripts/compare "$2" "$3"
     scripts/parity --require-complete
 else
+    blood --frozen build --dev discover.order_grid.main -o build/order-grid
+    build/order-grid > build/blood-order-grid.txt
+    python3 -B scripts/grid_report.py
     scripts/response-fields
 fi
 if [[ "$input_digest" != "$(scripts/evidence --fingerprint)" ]]; then

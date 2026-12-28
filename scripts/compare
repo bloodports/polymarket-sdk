@@ -14,6 +14,14 @@ mkdir -p build
 rm -f build/comparisons.json
 input_digest=$(scripts/evidence --fingerprint)
 (cd "$ts" && node_modules/.bin/tsup packages/client/src/{index,node,actions/index}.ts --format esm --out-dir .compare/standalone --no-dts)
+blood --frozen build --dev discover.order_grid.main -o build/order-grid
+build/order-grid > build/blood-order-grid.txt
+python3 -B scripts/grid_report.py
+(cd "$ts" && node_modules/.bin/tsup packages/client/src/actions/orders/{market,amounts,context}.ts --format esm --out-dir .compare/order-grid --no-dts)
+node scripts/order_grid.mjs "$ts" > build/ts-order-grid.txt
+"$py/.venv/bin/python" -B scripts/order_grid.py > build/py-order-grid.txt
+diff -u build/ts-order-grid.txt build/py-order-grid.txt
+diff -u build/ts-order-grid.txt build/blood-order-grid.txt
 node scripts/wire_values.mjs "$ts"
 "$py/.venv/bin/python" -B scripts/wire_values.py
 node scripts/condition_ids.mjs "$ts"

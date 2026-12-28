@@ -1,0 +1,49 @@
+namespace discover.order_grid
+
+// Emit plain integers in millionths. Both reference programs construct
+// their inputs independently. No code in this example can sign or send.
+priv fn decimal(n: u64) -> polymarket.Decimal fails { polymarket.Error } {
+    polymarket.Units.parse("$n")?.decimal()?
+}
+priv fn pair(a: polymarket.OrderAmounts) -> str {
+    "${a.offered.text()} ${a.requested.text()}"
+}
+priv fn amounts(tick: polymarket.Tick, p: u64, units: u64) -> str fails { polymarket.Error } {
+    let price = polymarket.Price.parse(decimal(p)?.text())?
+    let size = decimal(units)?
+    let a = polymarket.limit_amounts(tick, .Buy, price, size)?
+    let b = polymarket.limit_amounts(tick, .Sell, price, size)?
+    let buy = polymarket.market_amounts(tick, .Buy, price, size, false)?
+    let sell = polymarket.market_amounts(tick, .Sell, price, size, false)?
+    let safe: u64 = match try polymarket.market_amounts(tick, .Buy, price, size, true) {
+        .Ok(v) => {
+            if v != buy { fail .Schema("protection changed the order") }
+            1
+        },
+        .Err(.Invalid("max price cannot be preserved")) => 0,
+        .Err(err) => fail err.clone(),
+    }
+    "${tick.micros()} $p $units ${pair(a)} ${pair(b)} ${pair(buy)} ${pair(sell)} $safe\n"
+}
+
+pub fn main() fails { std.sys.IoError, polymarket.Error } {
+    provide { std.sys.Host } {
+        for tick in [polymarket.Tick.Tenth, .Cent, .HalfCent, .QuarterCent, .Milli, .BasisPoint] {
+            let step = tick.micros()
+            let output = ""
+            for i in 1..(1000000 / step) {
+                let p = i * step
+                output.push(amounts(tick, p, 19999)?)
+                let units = (1 + (i * 7919) % 100000) * 10000 + (i * 47) % 10000
+                output.push(amounts(tick, p, units)?)
+            }
+            std.sys.Stdio.write_out(output)?
+        }
+    }
+}
+
+test "order grid distinguishes the lowest tick from a coarse protected buy" {
+    assert amounts(.Tenth, 100000, 19999)? == "100000 100000 19999 1000 10000 10000 1000 10000 100000 10000 1000 1\n"
+    assert amounts(.Tenth, 900000, 19999)?.ends_with(" 0\n")
+    assert amounts(.BasisPoint, 100, 19999)?.ends_with(" 1\n")
+}
