@@ -226,3 +226,69 @@ test "shared market dispatch agrees with independent topic routing after overlap
         assert peer.closed() && peer.poll()?.is_none()
     }
 }
+
+// Recreate the plan from surviving logical topics, independently of the
+// pool's incremental changes. Wire order matters, subset order does not.
+priv fn check_market_route(client: Client, live: SharedFeed, readers: Vec<StreamWatch>, specs: Vec<Vec<Topic>>) needs { std.sys.Clock } fails { Error } {
+    let active: Vec<Topic> = []
+    for i in 0..readers.len() {
+        if readers[i].closed() { continue }
+        assert readers[i].ready()?
+        for topic in specs[i] { active.push(topic.clone()) }
+    }
+    let reference = client.subscribe(active)?
+    defer reference.close()
+    let plan = reference.driver(0)?.feed()
+    let .Market(all, custom) = plan.route else { fail .Schema("expected market feed") }
+    let .Market(current, restricted) = live.driver.feed.route else { fail .Schema("lost market feed") }
+    assert current.initial() == all.initial()
+    assert restricted.is_none() == custom.is_none()
+    if custom is .Some(expected) {
+        let .Some(actual) = restricted else { fail .Schema("missing custom filter") }
+        assert actual.custom && actual.ids.len() == expected.ids.len()
+        for id in expected.ids.items_view() { assert actual.ids.contains_str(id) }
+    }
+}
+
+test "shared market additions and retirements match a fresh subscription plan" (seed: u64) {
+    provide { std.sys.Clock.Test } {
+        let client = Client.production()?
+        let pool = client.stream_pool()?
+        defer pool.close()
+        let specs: Vec<Vec<Topic>> = [[market_interest("1", false)?]]
+        let readers = Vec.new_linear<StreamWatch>()
+        defer release_test_readers(move readers)
+        readers.push_linear(pool.subscribe(specs[0], 2)?)
+        let live = open_shared_feed(pool, 1)?
+        defer release_shared_feed(move live)
+        let _ = live.initial()?
+        live.written()
+        for step in 0..12 {
+            let key = 1 + (seed % 5 + step * 3) % 5
+            let topics: Vec<Topic> = [market_interest("$key", step % 3 == 0)?]
+            if step % 2 == 0 { topics.push(market_interest("2", step % 4 == 0)?) }
+            readers.push_linear(pool.subscribe(topics, 2)?)
+            specs.push(move topics)
+            if step % 3 == 2 { readers[step / 3].cancel() }
+            if step == 5 {
+                let bad: Vec<Topic> = [market_interest("9")?, .User(UserSubscription.new())]
+                assert registration_failure(try pool.subscribe(bad, 2)) is .Invalid(_)
+            }
+            assert pool.connections() == 1 && !readers[step + 1].ready()?
+            assert live.poll()?.is_some()
+            live.written()
+            check_market_route(client, live, readers, specs)?
+            for raw in [BEST_ONE, BEST_TWO] {
+                assert live.receive(raw)?.is_none()
+                let event = RealtimeEvent.Market(parse_frame(raw)?[0].clone())
+                for i in 0..readers.len() {
+                    if readers[i].closed() { continue }
+                    let single = client.subscribe(specs[i])?
+                    defer single.close()
+                    let expected = single.driver(0)?.feed().recipients(event)
+                    assert_market_topics(readers[i], expected)?
+                }
+            }
+        }
+    }
+}
