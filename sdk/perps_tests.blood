@@ -51,3 +51,26 @@ test "ticker joins statistics by instrument and detects an empty result" {
         assert (try perps_ticker(2)) is .Err(.Schema(_))
     }
 }
+
+test "perps market data distinguishes monetary strings from counters and tuple lengths" {
+    for bad in [r#"[1,"2"]"#, r#"["1",2]"#, r#"["1","2","3"]"#] {
+        assert (try perps_level(document(bad)?.root())) is .Err(.Schema(_))
+    }
+    let rates = document(r#"{"taker_fee_rate":"0.02","maker_fee_rate":-0.01}"#)?
+    assert (try perps_rates(rates.root())) is .Err(.Schema(_))
+    let bad_time = document(r#"{"timestamp":"0","funding_rate":"-0.01"}"#)?
+    assert (try funding_rate(bad_time.root())) is .Err(.Schema(_))
+    let bad_close = document(r#"[1,"1","2","0",1,"1",9]"#)?
+    assert (try candle(bad_close.root())) is .Err(.Schema(_))
+    for value in ["long", "short", "future"] { assert perps_side(value).wire() == value }
+}
+
+test "perps instrument override requires a nullable end and numeric start" {
+    for bad in [
+        r#"{"fee_override":{"start_time":1,"tiers":[]}}"#,
+        r#"{"fee_override":{"start_time":"1","end_time":null,"tiers":[]}}"#,
+        r#"{"fee_override":{"start_time":1,"end_time":"2","tiers":[]}}"#,
+    ] { assert (try override_fee(document(bad)?.root())) is .Err(.Schema(_)) }
+    let open = document(r#"{"fee_override":{"start_time":1,"end_time":null,"tiers":[]}}"#)?
+    assert override_fee(open.root())? is .Some(o) && o.end_ms.is_none()
+}

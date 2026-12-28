@@ -24,6 +24,10 @@ priv fn optional(n: std.json.DocNode, key: str) -> Option<str> fails { Error } {
 }
 /// For textual schema fields that must never coerce a JSON number into
 /// an identifier, status or other string.
+priv fn wire_string(n: std.json.DocNode, key: str) -> str fails { Error } {
+    let .Some(s) = field(n, key)?.as_str() else { fail .Schema(key.clone()) }
+    s
+}
 priv fn optional_string(n: std.json.DocNode, key: str) -> Option<str> fails { Error } {
     let .Some(v) = n.get(key) else { return .None }
     if v.is_null() { return .None }
@@ -102,4 +106,9 @@ priv fn wire_optional_uint(n: std.json.DocNode, key: str) -> Option<u64> fails {
 priv fn wire_optional_flag(n: std.json.DocNode, key: str) -> Option<bool> fails { Error } {
     if n.get(key).is_none() { return .None }
     .Some(boolean(n, key)?)
+}
+
+priv fn wire_nullable_uint(n: std.json.DocNode, key: str) -> Option<u64> fails { Error } {
+    if field(n, key)?.is_null() { return .None }
+    .Some(wire_uint(n, key)?)
 }

@@ -25,21 +25,21 @@ pub struct Instrument {
     pub multiplier: Option<FundingMultiplier>, pub logo_light: Option<str>, pub logo_dark: Option<str>,
 }
 priv fn positive(n: std.json.DocNode, key: str) -> u64 fails { Error } {
-    let v = integer(n, key)?
+    let v = wire_uint(n, key)?
     if v == 0 { fail .Schema(key.clone()) }
     v
 }
 priv fn risk_tier(n: std.json.DocNode) -> RiskTier fails { Error } {
-    RiskTier { lower_bound: amount(required(n, "lower_bound")?)?, max_leverage: positive(n, "max_leverage")? }
+    RiskTier { lower_bound: amount(nonempty_string(n, "lower_bound")?)?, max_leverage: positive(n, "max_leverage")? }
 }
 priv fn perps_rates(n: std.json.DocNode) -> PerpsRates fails { Error } {
-    PerpsRates { taker: signed(required(n, "taker_fee_rate")?)?, maker: signed(required(n, "maker_fee_rate")?)? }
+    PerpsRates { taker: signed(nonempty_string(n, "taker_fee_rate")?)?, maker: signed(nonempty_string(n, "maker_fee_rate")?)? }
 }
 priv fn override_fee(n: std.json.DocNode) -> Option<FeeOverride> fails { Error } {
     let override_rates: Option<FeeOverride> = .None
     if n.get("fee_override") is .Some(row) && !row.is_null() {
         override_rates = .Some(FeeOverride {
-            start_ms: integer(row, "start_time")?, end_ms: optional_uint(row, "end_time")?,
+            start_ms: wire_uint(row, "start_time")?, end_ms: wire_nullable_uint(row, "end_time")?,
             tiers: collect(field(row, "tiers")?, { r => try perps_rates(r) })?,
         })
     }
@@ -49,35 +49,41 @@ priv fn instrument(n: std.json.DocNode) -> Instrument fails { Error } {
     let settlement: Option<PerpsSettlement> = .None
     if n.get("settlement") is .Some(row) && !row.is_null() {
         settlement = .Some(PerpsSettlement {
-            sequence: integer(row, "sequence")?, timestamp_ms: integer(row, "timestamp")?,
-            price: amount(required(row, "price")?)?, insurance_debit: signed(required(row, "insurance_debit")?)?,
+            sequence: wire_uint(row, "sequence")?, timestamp_ms: wire_uint(row, "timestamp")?,
+            price: amount(nonempty_string(row, "price")?)?, insurance_debit: signed(nonempty_string(row, "insurance_debit")?)?,
         })
     }
     let override_rates = override_fee(n)?
     let multiplier: Option<FundingMultiplier> = .None
     if n.get("funding_multiplier") is .Some(row) && !row.is_null() {
         multiplier = .Some(FundingMultiplier {
-            start_ms: integer(row, "start_time")?, end_ms: optional_uint(row, "end_time")?,
-            multiplier: signed(required(row, "multiplier")?)?,
+            start_ms: wire_uint(row, "start_time")?, end_ms: wire_nullable_uint(row, "end_time")?,
+            multiplier: signed(nonempty_string(row, "multiplier")?)?,
         })
     }
     let light: Option<str> = .None
     let dark: Option<str> = .None
     if n.get("logo") is .Some(row) && !row.is_null() {
-        light = .Some(required(row, "light")?)
-        dark = .Some(required(row, "dark")?)
+        light = .Some(wire_string(row, "light")?)
+        dark = .Some(wire_string(row, "dark")?)
     }
+    let funding_interval = nonempty_string(n, "funding_interval")?
+    if !funding_interval.ends_with("h") || funding_interval.starts_with("0") || !digits(funding_interval[0..funding_interval.len() - 1]) {
+        fail .Schema("funding_interval")
+    }
+    let live_ms = wire_nullable_uint(n, "ui_live_time")?
+    if live_ms is .Some(ms) && ms > 253402300799000 { fail .Schema("ui_live_time") }
     Instrument {
-        id: integer(n, "instrument_id")?, instrument_type: required(n, "instrument_type")?,
-        category: required(n, "category")?, symbol: required(n, "symbol")?, display_symbol: optional(n, "display_symbol")?,
-        close_only: flag(n, "close_only")? ?? false, post_only: flag(n, "post_only")? ?? false,
-        isolated_only: boolean(n, "isolated_only")?, base: required(n, "base_asset")?, quote: required(n, "quote_asset")?,
-        funding_interval: required(n, "funding_interval")?, quantity_decimals: integer(n, "quantity_decimals")?,
-        price_decimals: integer(n, "price_decimals")?, price_bounds: amount(required(n, "price_bounds")?)?,
-        liquidation_fee: amount(required(n, "liquidation_fee")?)?, max_order_count: positive(n, "max_order_count")?,
-        min_notional: amount(required(n, "min_notional")?)?, max_market_notional: amount(required(n, "max_market_notional")?)?,
-        max_limit_notional: amount(required(n, "max_limit_notional")?)?, max_leverage: positive(n, "max_leverage")?,
-        risk_tiers: collect(field(n, "risk_tiers")?, { r => try risk_tier(r) })?, live_ms: optional_uint(n, "ui_live_time")?,
+        id: wire_uint(n, "instrument_id")?, instrument_type: nonempty_string(n, "instrument_type")?,
+        category: nonempty_string(n, "category")?, symbol: nonempty_string(n, "symbol")?, display_symbol: optional_string(n, "display_symbol")?,
+        close_only: wire_optional_flag(n, "close_only")? ?? false, post_only: wire_optional_flag(n, "post_only")? ?? false,
+        isolated_only: boolean(n, "isolated_only")?, base: nonempty_string(n, "base_asset")?, quote: nonempty_string(n, "quote_asset")?,
+        funding_interval, quantity_decimals: wire_uint(n, "quantity_decimals")?,
+        price_decimals: wire_uint(n, "price_decimals")?, price_bounds: amount(nonempty_string(n, "price_bounds")?)?,
+        liquidation_fee: amount(nonempty_string(n, "liquidation_fee")?)?, max_order_count: positive(n, "max_order_count")?,
+        min_notional: amount(nonempty_string(n, "min_notional")?)?, max_market_notional: amount(nonempty_string(n, "max_market_notional")?)?,
+        max_limit_notional: amount(nonempty_string(n, "max_limit_notional")?)?, max_leverage: positive(n, "max_leverage")?,
+        risk_tiers: collect(field(n, "risk_tiers")?, { r => try risk_tier(r) })?, live_ms,
         settlement, override_rates, multiplier, logo_light: light, logo_dark: dark,
     }
 }
@@ -100,11 +106,11 @@ pub fn perps_instruments(id: Option<u64> = .None, category: Option<str> = .None)
 pub struct PerpsFeeTier { pub min_volume_30d: Decimal, pub rates: PerpsRates, pub window_hours: Option<u64> }
 pub struct PerpsFees { pub instrument_type: str, pub category: str, pub rates: PerpsRates, pub tiers: Vec<PerpsFeeTier> }
 priv fn perps_fee_tier(n: std.json.DocNode) -> PerpsFeeTier fails { Error } {
-    PerpsFeeTier { min_volume_30d: amount(required(n, "min_volume_30d")?)?, rates: perps_rates(n)?, window_hours: optional_uint(n, "volume_window_hours")? }
+    PerpsFeeTier { min_volume_30d: amount(nonempty_string(n, "min_volume_30d")?)?, rates: perps_rates(n)?, window_hours: wire_optional_uint(n, "volume_window_hours")? }
 }
 priv fn perps_fee(n: std.json.DocNode) -> PerpsFees fails { Error } {
     PerpsFees {
-        instrument_type: required(n, "instrument_type")?, category: required(n, "category")?,
+        instrument_type: nonempty_string(n, "instrument_type")?, category: nonempty_string(n, "category")?,
         rates: perps_rates(n)?, tiers: collect(field(n, "tiers")?, { r => try perps_fee_tier(r) })?,
     }
 }
@@ -120,11 +126,11 @@ pub struct PerpsTicker {
 }
 priv fn ticker(n: std.json.DocNode) -> PerpsTicker fails { Error } {
     PerpsTicker {
-        instrument_id: integer(n, "instrument_id")?, symbol: required(n, "symbol")?,
-        index_price: amount(required(n, "index_price")?)?, mark_price: amount(required(n, "mark_price")?)?,
-        last_price: amount(required(n, "last_price")?)?, mid_price: amount(required(n, "mid_price")?)?,
-        open_interest: amount(required(n, "open_interest")?)?, funding_rate: signed(required(n, "funding_rate")?)?,
-        next_funding_ms: integer(n, "next_funding")?, timestamp_ms: optional_uint(n, "timestamp")?,
+        instrument_id: wire_uint(n, "instrument_id")?, symbol: nonempty_string(n, "symbol")?,
+        index_price: amount(nonempty_string(n, "index_price")?)?, mark_price: amount(nonempty_string(n, "mark_price")?)?,
+        last_price: amount(nonempty_string(n, "last_price")?)?, mid_price: amount(nonempty_string(n, "mid_price")?)?,
+        open_interest: amount(nonempty_string(n, "open_interest")?)?, funding_rate: signed(nonempty_string(n, "funding_rate")?)?,
+        next_funding_ms: wire_uint(n, "next_funding")?, timestamp_ms: wire_optional_uint(n, "timestamp")?,
         open_price: .None, volume_24h: .None,
     }
 }
@@ -140,9 +146,15 @@ pub fn perps_tickers(id: Option<u64> = .None) -> Vec<PerpsTicker> needs { Http, 
     let n = doc.root()
     let it = array(n)?
     while it.next(n) is .Some(row) {
-        let key = integer(row, "instrument_id")?
-        let volume = amount(required(row, "volume")?)?
-        let open = amount(required(row, "open_price")?)?
+        let key = wire_uint(row, "instrument_id")?
+        let volume = amount(nonempty_string(row, "volume")?)?
+        let open = amount(nonempty_string(row, "open_price")?)?
+        // The statistics schema includes candles even though the joined
+        // ticker only exposes volume and open price. Reject a torn response.
+        if row.get("symbol").is_some() { let _ = nonempty_string(row, "symbol")? }
+        let candles = field(row, "klines")?
+        let entries = array(candles)?
+        while entries.next(candles) is .Some(k) { let _ = candle(k)? }
         for i in 0..result.len() {
             if result[i].instrument_id == key {
                 result[i].open_price = .Some(open.clone())
@@ -165,18 +177,20 @@ pub struct PerpsBook {
 }
 priv fn perps_level(n: std.json.DocNode) -> PerpsLevel fails { Error } {
     if !n.is_array() || n.len() != 2 { fail .Schema("perps book level") }
-    PerpsLevel { price: amount(scalar(at(n, 0)?)?)?, quantity: amount(scalar(at(n, 1)?)?)? }
+    PerpsLevel { price: tuple_amount(n, 0)?, quantity: tuple_amount(n, 1)? }
 }
 pub type PerpsDepth = u64 where self == 10 || self == 100 || self == 500 || self == 1000
-pub fn perps_book(id: u64, depth: PerpsDepth = 100) -> PerpsBook needs { Http } fails { Error } {
+// A typed default keeps the refinement when called across namespaces.
+priv fn default_depth() -> PerpsDepth { PerpsDepth(100) }
+pub fn perps_book(id: u64, depth: PerpsDepth = default_depth()) -> PerpsBook needs { Http } fails { Error } {
     let path = "/v1/info/book?instrument_id=$id"
     let d: u64 = depth
     path.push("&depth=$d")
     let doc = document(fetch(.Perps, path)?)?
     let n = doc.root()
-    if integer(n, "instrument_id")? != id { fail .Schema("perps instrument mismatch") }
+    if wire_uint(n, "instrument_id")? != id { fail .Schema("perps instrument mismatch") }
     PerpsBook {
-        instrument_id: id, sequence: integer(n, "sequence")?, timestamp_ms: integer(n, "timestamp")?,
+        instrument_id: id, sequence: wire_uint(n, "sequence")?, timestamp_ms: wire_uint(n, "timestamp")?,
         bids: collect(field(n, "bids")?, { r => try perps_level(r) })?,
         asks: collect(field(n, "asks")?, { r => try perps_level(r) })?,
     }
@@ -189,8 +203,8 @@ pub struct InstrumentFees {
 }
 priv fn effective_fees(n: std.json.DocNode) -> InstrumentFees fails { Error } {
     InstrumentFees {
-        instrument_id: integer(n, "instrument_id")?, rates: perps_rates(n)?,
-        window_hours: integer(n, "volume_window_hours")?,
+        instrument_id: wire_uint(n, "instrument_id")?, rates: perps_rates(n)?,
+        window_hours: wire_uint(n, "volume_window_hours")?,
         tiers: collect(field(n, "tiers")?, { r => try perps_fee_tier(r) })?, override_rates: override_fee(n)?,
     }
 }

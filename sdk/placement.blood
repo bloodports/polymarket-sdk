@@ -31,10 +31,6 @@ priv fn rejection_code(status: str, msg: str) -> RejectionCode {
         },
     }
 }
-priv fn wire_string(n: std.json.DocNode, key: str) -> str fails { Error } {
-    let .Some(s) = field(n, key)?.as_str() else { fail .Schema(key.clone()) }
-    s
-}
 priv fn string_list(n: std.json.DocNode) -> Vec<str> fails { Error } {
     let it = array(n)?
     let out: Vec<str> = []

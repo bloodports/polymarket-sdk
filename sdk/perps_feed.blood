@@ -58,35 +58,35 @@ pub enum PerpsData {
 }
 pub struct PerpsMarketEvent { pub info: PerpsEventInfo, pub data: PerpsData }
 priv fn feed_instrument(n: std.json.DocNode, expected: Option<u64>) -> u64 fails { Error } {
-    let id = integer(n, "iid")?
+    let id = wire_uint(n, "iid")?
     if expected is .Some(iid) && iid != id { fail .Schema("unexpected perps instrument") }
     id
 }
 priv fn feed_trade(n: std.json.DocNode, id: u64) -> PerpsTrade fails { Error } {
     PerpsTrade {
-        id: integer(n, "tid")?, instrument_id: feed_instrument(n, .Some(id))?, side: perps_side(required(n, "side")?),
-        settlement: flag(n, "settlement")? ?? false, price: amount(required(n, "p")?)?, quantity: amount(required(n, "qty")?)?,
-        timestamp_ms: integer(n, "ts")?, hash: perps_tx_hash(n, "hash")?,
+        id: wire_uint(n, "tid")?, instrument_id: feed_instrument(n, .Some(id))?, side: perps_side(nonempty_string(n, "side")?),
+        settlement: wire_optional_flag(n, "settlement")? ?? false, price: amount(nonempty_string(n, "p")?)?, quantity: amount(nonempty_string(n, "qty")?)?,
+        timestamp_ms: wire_uint(n, "ts")?, hash: perps_tx_hash(n, "hash")?,
     }
 }
 priv fn perps_market_data(topic: PerpsTopic, n: std.json.DocNode, info: PerpsEventInfo) -> PerpsData fails { Error } {
     match topic {
         .Trades(id) => .Trades(collect(n, { row => try feed_trade(row, id) })?),
         .BestBidAsk(id) => .BestBidAsk(PerpsQuote {
-            instrument_id: feed_instrument(n, .Some(id))?, bid: amount(required(n, "bp")?)?, bid_size: amount(required(n, "bq")?)?,
-            ask: amount(required(n, "ap")?)?, ask_size: amount(required(n, "aq")?)?,
+            instrument_id: feed_instrument(n, .Some(id))?, bid: amount(nonempty_string(n, "bp")?)?, bid_size: amount(nonempty_string(n, "bq")?)?,
+            ask: amount(nonempty_string(n, "ap")?)?, ask_size: amount(nonempty_string(n, "aq")?)?,
         }),
         .Book(id) => .Book(PerpsBook {
             instrument_id: id, sequence: info.sequence, timestamp_ms: info.timestamp_ms,
             bids: collect(field(n, "b")?, { v => try perps_level(v) })?, asks: collect(field(n, "a")?, { v => try perps_level(v) })?,
         }),
         .Tickers(id) => .Ticker(PerpsTickerUpdate {
-            instrument_id: feed_instrument(n, id)?, index: amount(required(n, "idx")?)?, mark: amount(required(n, "mark")?)?,
-            last: amount(required(n, "last")?)?, midpoint: amount(required(n, "mid")?)?, open_interest: amount(required(n, "oi")?)?,
-            funding_rate: signed(required(n, "fr")?)?, next_funding_ms: integer(n, "nxf")?,
+            instrument_id: feed_instrument(n, id)?, index: amount(nonempty_string(n, "idx")?)?, mark: amount(nonempty_string(n, "mark")?)?,
+            last: amount(nonempty_string(n, "last")?)?, midpoint: amount(nonempty_string(n, "mid")?)?, open_interest: amount(nonempty_string(n, "oi")?)?,
+            funding_rate: signed(nonempty_string(n, "fr")?)?, next_funding_ms: wire_uint(n, "nxf")?,
         }),
         .Statistics(id) => .Statistics(PerpsStatisticsUpdate {
-            instrument_id: feed_instrument(n, id)?, volume: amount(required(n, "vol")?)?, open: amount(required(n, "open")?)?,
+            instrument_id: feed_instrument(n, id)?, volume: amount(nonempty_string(n, "vol")?)?, open: amount(nonempty_string(n, "open")?)?,
             candles: collect(field(n, "klines")?, { row => try candle(row) })?,
         }),
         .Candles(id, interval) => .Candles { instrument_id: id, interval, candles: collect(n, { row => try candle(row) })? },
@@ -102,7 +102,7 @@ priv fn live_perps_topic(topic: PerpsTopic, ch: str, root: std.json.DocNode) -> 
     let suffix = ch[prefix.len()..ch.len()]
     if suffix != "all" && !digits(suffix) { return false }
     match topic {
-        .Tickers(.Some(id)) | .Statistics(.Some(id)) => integer(field(root, "data")?, "iid")? == id,
+        .Tickers(.Some(id)) | .Statistics(.Some(id)) => wire_uint(field(root, "data")?, "iid")? == id,
         _ => true,
     }
 }

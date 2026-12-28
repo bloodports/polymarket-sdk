@@ -148,11 +148,11 @@ pub struct PerpsBuilder {
 pub fn perps_builder(address: Address) -> PerpsBuilder needs { Http } fails { Error } {
     let doc = document(fetch(.Perps, "/v1/info/builder?address=${address.text()}")?)?
     let n = doc.root()
-    let key = required(n, "address")?
+    let key = nonempty_string(n, "address")?
     if std.text.lower(key) != std.text.lower(address.text()) { fail .Schema("builder address mismatch") }
     PerpsBuilder {
         address: address.clone(), registered: boolean(n, "registered")?, enabled: boolean(n, "enabled")?,
-        admission_enabled: boolean(n, "admission_enabled")?, max_fee_rate: amount(required(n, "max_fee_rate")?)?,
+        admission_enabled: boolean(n, "admission_enabled")?, max_fee_rate: amount(nonempty_string(n, "max_fee_rate")?)?,
     }
 }
 pub fn perps_registered(address: Address) -> bool needs { Http } fails { Error } {

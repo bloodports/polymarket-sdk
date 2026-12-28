@@ -39,12 +39,16 @@ priv fn tuple_uint(n: std.json.DocNode, index: u64) -> u64 fails { Error } {
     let .Some(v) = at(n, index)?.as_u64() else { fail .Schema("unsigned tuple value") }
     v
 }
+priv fn tuple_amount(n: std.json.DocNode, index: u64) -> Decimal fails { Error } {
+    let .Some(s) = at(n, index)?.as_str() else { fail .Schema("decimal string in tuple") }
+    amount(s)?
+}
 priv fn candle(n: std.json.DocNode) -> Candle fails { Error } {
     if !n.is_array() || n.len() != 7 { fail .Schema("candle") }
     Candle {
-        timestamp_ms: tuple_uint(n, 0)?, open: amount(scalar(at(n, 1)?)?)?,
-        high: amount(scalar(at(n, 2)?)?)?, low: amount(scalar(at(n, 3)?)?)?,
-        close: amount(scalar(at(n, 4)?)?)?, volume: amount(scalar(at(n, 5)?)?)?, trades: tuple_uint(n, 6)?,
+        timestamp_ms: tuple_uint(n, 0)?, open: tuple_amount(n, 1)?,
+        high: tuple_amount(n, 2)?, low: tuple_amount(n, 3)?,
+        close: tuple_amount(n, 4)?, volume: tuple_amount(n, 5)?, trades: tuple_uint(n, 6)?,
     }
 }
 pub fn perps_candles(cursor: CandleCursor) -> HistoryPage<Candle, CandleCursor> needs { Http } fails { Error } {
@@ -66,7 +70,7 @@ pub fn perps_candles(cursor: CandleCursor) -> HistoryPage<Candle, CandleCursor> 
 
 pub struct FundingRate { pub timestamp_ms: u64, pub rate: SignedAmount }
 priv fn funding_rate(n: std.json.DocNode) -> FundingRate fails { Error } {
-    FundingRate { timestamp_ms: integer(n, "timestamp")?, rate: signed(required(n, "funding_rate")?)? }
+    FundingRate { timestamp_ms: wire_uint(n, "timestamp")?, rate: signed(nonempty_string(n, "funding_rate")?)? }
 }
 pub fn perps_funding(window: PerpsRange) -> HistoryPage<FundingRate, PerpsRange> needs { Http } fails { Error } {
     let doc = document(fetch(.Perps, "/v1/info/funding?${range_query(window)?}")?)?
@@ -87,6 +91,9 @@ pub fn perps_funding(window: PerpsRange) -> HistoryPage<FundingRate, PerpsRange>
 
 @derive(Eq, Show)
 pub enum PerpsSide { Long, Short, Unknown(str) }
+pub fn PerpsSide.wire(side: PerpsSide) -> str {
+    match side { .Long => "long", .Short => "short", .Unknown(name) => name.clone() }
+}
 priv fn perps_side(s: str) -> PerpsSide {
     match s { "long" => .Long, "short" => .Short, _ => .Unknown(s.clone()) }
 }
@@ -96,10 +103,10 @@ pub struct PerpsTrade {
 }
 priv fn perps_trade(n: std.json.DocNode) -> PerpsTrade fails { Error } {
     PerpsTrade {
-        id: integer(n, "trade_id")?, instrument_id: integer(n, "instrument_id")?,
-        side: perps_side(required(n, "side")?), settlement: flag(n, "settlement")? ?? false,
-        price: amount(required(n, "price")?)?, quantity: amount(required(n, "quantity")?)?,
-        timestamp_ms: integer(n, "timestamp")?, hash: perps_tx_hash(n, "hash")?,
+        id: wire_uint(n, "trade_id")?, instrument_id: wire_uint(n, "instrument_id")?,
+        side: perps_side(nonempty_string(n, "side")?), settlement: wire_optional_flag(n, "settlement")? ?? false,
+        price: amount(nonempty_string(n, "price")?)?, quantity: amount(nonempty_string(n, "quantity")?)?,
+        timestamp_ms: wire_uint(n, "timestamp")?, hash: perps_tx_hash(n, "hash")?,
     }
 }
 
