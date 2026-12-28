@@ -139,8 +139,12 @@ pub fn StreamPool.close(move pool: StreamPool) {
 }
 
 pub fn StreamWatch.closed(w: StreamWatch) -> bool { std.sync.Channel.is_closed<StreamMessage>(w.inbox) }
-priv fn watch_status(w: StreamWatch) -> bool fails { Error } {
-    if std.tasks.scope_cancelled() { fail .Cancelled }
+// A successful dequeue commits the read. A concurrent task cancellation
+// cannot put the message back. Return it to the caller while the watch is
+// still live, and report cancellation on the next read. An ended watch
+// still discards all messages and exposes the terminal reason.
+priv fn watch_status(w: StreamWatch, received: bool = false) -> bool fails { Error } {
+    if !received && std.tasks.scope_cancelled() { fail .Cancelled }
     if !w.closed() { return true }
     let id = w.id
     let fault = std.sync.Shared.with_mutex<StreamState, Option<Error>>(w.state, |mut s: StreamState| -> Option<Error> {
@@ -155,7 +159,7 @@ priv fn watch_status(w: StreamWatch) -> bool fails { Error } {
 pub fn StreamWatch.next(w: StreamWatch) -> Option<StreamMessage> fails { Error } {
     if !watch_status(w)? { return .None }
     let result = try std.sync.Channel.recv<StreamMessage>(w.inbox)
-    if !watch_status(w)? { return .None }
+    if !watch_status(w, result.is_ok())? { return .None }
     if result.is_err() { fail .Cancelled }
     result.ok()
 }
@@ -164,7 +168,7 @@ pub fn StreamWatch.poll(w: StreamWatch, timeout_ms: u64 = 0) -> Option<StreamMes
     if timeout_ms > std.u64.MAX / 1000000 { fail .Invalid("stream timeout overflow") }
     if !watch_status(w)? { return .None }
     let result = std.sync.Channel.recv_timeout<StreamMessage>(w.inbox, timeout_ms * 1000000)
-    if !watch_status(w)? { return .None }
+    if !watch_status(w, result.is_ok())? { return .None }
     if result is .Err(.Closed) { fail .Cancelled }
     result.ok()
 }

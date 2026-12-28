@@ -1,0 +1,65 @@
+namespace polymarket
+
+test "a cancelled scope cannot consume queued events or begin a readiness check" {
+    provide { std.tasks.PoolTasks, std.sys.Clock.Live } {
+        let pool = Client.production()?.stream_pool()?
+        defer pool.close()
+        let w = pool.subscribe([.Sports])?
+        defer w.close()
+        push_count(pool, w, 1)
+        scope {
+            std.tasks.scope_token().cancel()
+            assert (try w.poll()) is .Err(.Cancelled)
+            assert (try w.poll(10)) is .Err(.Cancelled)
+            assert (try w.next()) is .Err(.Cancelled)
+            assert (try w.ready()) is .Err(.Cancelled)
+            assert (try w.wait_ready(0)) is .Err(.Cancelled)
+        }
+        assert w.next()? is .Some(.Dropped { count: 1, .. })
+        assert !w.closed() && w.poll()?.is_none()
+    }
+}
+
+test "cancellation after dequeue preserves committed reads only on a live watch" {
+    provide { std.tasks.PoolTasks } {
+        let pool = Client.production()?.stream_pool()?
+        defer pool.close()
+        let w = pool.subscribe([.Sports], 1)?
+        defer w.close()
+        push_count(pool, w, 1)
+        scope {
+            // Place the cancellation precisely between recv and the check
+            // that decides whether the watch can expose its result.
+            let result = try std.sync.Channel.recv<StreamMessage>(w.inbox)
+            std.tasks.scope_token().cancel()
+            assert result is .Ok(.Dropped { count: 1, .. })
+            assert watch_status(w, result.is_ok())?
+            assert (try watch_status(w)) is .Err(.Cancelled)
+            push_count(pool, w, 2)
+            push_count(pool, w, 3)
+            assert (try watch_status(w, true)) is .Err(.StreamOverflow(1))
+        }
+        assert w.closed() && (try w.poll()) is .Err(.StreamOverflow(1))
+    }
+}
+
+test "a cancelled transport scope cannot poll or dispatch a shared feed" {
+    provide { std.tasks.PoolTasks, std.sys.Clock.Live } {
+        let pool = Client.production()?.stream_pool()?
+        defer pool.close()
+        let w = pool.subscribe([market_interest("1")?])?
+        defer w.close()
+        let conn = open_shared_feed(pool, 1)?
+        defer release_shared_feed(move conn)
+        let _ = conn.initial()?
+        conn.written()
+        scope {
+            std.tasks.scope_token().cancel()
+            assert (try conn.poll()) is .Err(.Cancelled)
+            assert (try conn.receive(BEST_ONE)) is .Err(.Cancelled)
+        }
+        assert w.ready()? && w.poll()?.is_none()
+        let _ = conn.receive(BEST_ONE)?
+        assert w.next()? is .Some(.Event { topic: 0, .. })
+    }
+}
