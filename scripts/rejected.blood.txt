@@ -54,3 +54,6 @@ pub fn missing_typed_signer(order: polymarket.UnsignedOrder) needs { polymarket.
 pub fn read_only_predictions(s: polymarket.Predictions) needs { polymarket.PredictionReads, polymarket.ReadDelay, polymarket.RateUpdates } fails { polymarket.Error } {
     let _ = s.patch("fixture")?
 }
+
+pub fn duplicate_perps(s: polymarket.PerpsSession) -> polymarket.PerpsSession { s.clone() }
+pub fn duplicate_rfq(s: polymarket.RfqSession) -> polymarket.RfqSession { s.clone() }

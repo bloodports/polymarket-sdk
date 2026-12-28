@@ -28,7 +28,8 @@ and `QuoteAcceptances` layers take builder credentials. Use
 ## Maker
 
 Open one authenticated socket with `open_rfq_session`. Arrange `close()` on
-every exit. A mutable session serializes commands. Read business events via
+every exit. The session owns its connection and cannot be cloned. Move it
+to the task that drives it. A mutable session serializes commands. Read business events via
 `next(timeout_ms)` and inspect the request, its deadline and requested units.
 `QuoteRequest.terms(offer)` computes the asset, direction, size, price and amounts
 without signing. A collateral quote buys and an inventory quote sells. The

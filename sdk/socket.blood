@@ -22,6 +22,27 @@ pub service SessionSocket {
     fn close(id: u64)
 }
 
+// Atomic is an affine cell in Blood. This prevents duplicating the live
+// socket ID along with a session's private buffer and request counters.
+// The mutable receiver serializes access, so relaxed loads suffice.
+// Track connection state separately because zero is a valid provider ID.
+priv struct SessionLink { token: std.sync.Atomic<u64>, connected: bool = false }
+priv fn session_link() -> SessionLink {
+    SessionLink { token: std.sync.Atomic.new<u64>(0) }
+}
+priv fn open_session_link(mut link: SessionLink, kind: Channel) -> u64 needs { SessionSocket } fails { Error } {
+    if link.connected { return link.token.load(.Relaxed) }
+    let id = SessionSocket.open(kind)?
+    link.token.store(id, .Relaxed)
+    link.connected = true
+    id
+}
+priv fn close_session_link(mut link: SessionLink) needs { SessionSocket } {
+    if !link.connected { return }
+    link.connected = false
+    SessionSocket.close(link.token.swap(0, .Relaxed))
+}
+
 priv fn remaining_ms(start: u64, timeout_ms: u64) -> u64 needs { std.sys.Clock } {
     let now = std.sys.Clock.now()
     if now < start { return 0 }

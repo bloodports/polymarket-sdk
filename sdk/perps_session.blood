@@ -29,7 +29,7 @@ pub struct PerpsSessionOptions {
 pub struct PerpsSession {
     priv chain_id: u64, priv auth: PerpsCredentials, priv options: PerpsSessionOptions,
     priv builder: Option<PerpsBuilderTerms> = .None,
-    priv socket: Option<u64> = .None, priv ended: bool = false,
+    priv socket: SessionLink, priv ended: bool = false,
     priv pod: Option<str> = .None,
     priv builder_request: Option<u64> = .None, priv builder_sent: u64 = 0,
     priv counter: u64 = 0, priv ping: u64 = 0, priv received: u64 = 0,
@@ -45,7 +45,7 @@ pub fn PerpsSession.new(chain_id: u64, credentials: PerpsCredentials, options: P
         },
         _ => .None,
     }
-    PerpsSession { chain_id, auth: credentials.clone(), options: options.clone(), builder }
+    PerpsSession { chain_id, auth: credentials.clone(), options: options.clone(), builder, socket: session_link() }
 }
 /// Optional gateway correlation metadata. It changes independently of the
 /// account identity and must never be used to address a subsequent connection.
@@ -58,8 +58,7 @@ pub fn PerpsSession.malformed_messages(s: PerpsSession) -> u64 { s.malformed }
 pub fn PerpsSession.dropped_events(s: PerpsSession) -> u64 { s.dropped }
 pub fn PerpsSession.closed(s: PerpsSession) -> bool { s.ended }
 priv fn disconnect_perps(mut s: PerpsSession) needs { SessionSocket } {
-    if s.socket is .Some(id) { SessionSocket.close(id) }
-    s.socket = .None
+    close_session_link(mut s.socket)
     s.pod = .None
     s.builder_request = .None
     s.sequences = []
@@ -75,8 +74,8 @@ priv fn ensure_perps(s: PerpsSession) fails { Error } {
 }
 priv fn perps_id(s: PerpsSession) -> u64 fails { Error } {
     ensure_perps(s)?
-    let .Some(id) = s.socket else { fail .Transport("perps socket disconnected") }
-    id
+    if !s.socket.connected { fail .Transport("perps socket disconnected") }
+    s.socket.token.load(.Relaxed)
 }
 priv fn next_request(mut s: PerpsSession) -> u64 fails { Error } {
     if s.counter >= 9007199254740991 { fail .Transport("perps request id exhausted") }
@@ -219,9 +218,8 @@ priv fn perps_ok(body: str) fails { Error } {
 
 priv fn open_private_socket(mut s: PerpsSession, resync: bool) needs { SessionSocket, std.sys.Clock } fails { Error } {
     ensure_perps(s)?
-    if s.socket.is_some() { return }
-    let id = SessionSocket.open(.Perps)?
-    s.socket = .Some(id)
+    if s.socket.connected { return }
+    let id = open_session_link(mut s.socket, .Perps)?
     errdefer disconnect_perps(mut s)
     s.ping = std.sys.Clock.now()
     s.received = s.ping
@@ -256,7 +254,7 @@ priv fn open_private_socket(mut s: PerpsSession, resync: bool) needs { SessionSo
 }
 pub fn PerpsSession.connect(mut s: PerpsSession) needs { SessionSocket, PerpsReads, std.sys.Clock } fails { Error } {
     ensure_perps(s)?
-    if s.socket.is_some() { return }
+    if s.socket.connected { return }
     if s.options.builder is .Resolve(addr) {
         if s.builder.is_none() { s.builder = resolve_builder(s, addr)? }
     }
@@ -288,7 +286,7 @@ pub fn PerpsSession.next(mut s: PerpsSession, timeout_ms: u64 = 30000) -> Option
     scope {
         loop {
             if std.tasks.scope_token().is_cancelled() { fail .Cancelled }
-            if s.socket.is_none() && s.queue.is_empty() {
+            if !s.socket.connected && s.queue.is_empty() {
                 if attempt >= s.options.reconnect_attempts { fail .Transport("perps reconnect limit") }
                 let delay = reconnect_ms(attempt)?
                 std.tasks.sleep(std.time.millis(delay.to_i64())) catch { _ => fail .Cancelled }

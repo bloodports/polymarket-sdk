@@ -1,0 +1,43 @@
+namespace polymarket
+
+// Zero is a valid handle supplied by the host. A later connection receives
+// a different handle and must never close the earlier handle again.
+priv layer NumberedLinks: SessionSocket, SocketStats {
+    let count: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    let ends: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn closes() -> u64 { ends.load(.SeqCst) }
+    fn sends() -> u64 { count.load(.SeqCst) }
+    fn open(channel: Channel) -> u64 fails { Error } {
+        if channel != .Quoter { fail .Transport("unexpected socket") }
+        count.load(.SeqCst)
+    }
+    fn send(id: u64, payload: std.Redacted<str>) fails { Error } {
+        if id != count.fetch_add(1, .SeqCst) || payload.eq_str("") { fail .Signing }
+    }
+    fn receive(id: u64, timeout_ms: u64) -> Option<str> fails { Error } {
+        if id + 1 != count.load(.SeqCst) { fail .Transport("stale handle") }
+        .Some(r#"{"type":"auth","success":true}"#)
+    }
+    fn close(id: u64) {
+        if ends.fetch_add(1, .SeqCst) != id { ends.store(1000, .SeqCst) }
+    }
+}
+
+test "moving a session transfers its one socket including provider ID zero" {
+    provide { NumberedLinks, std.sys.Clock.Test } {
+        let session = open_rfq_session(demo_wallet()?, rfq_creds())?
+        let owner = move session
+        defer owner.close()
+        assert !owner.closed() && quoter_id(owner)? == 0
+        assert open_session_link(mut owner.socket, .Quoter)? == 0
+        owner.connect(rfq_creds())?
+        assert SocketStats.sends() == 1
+        owner.close()
+        owner.close()
+        assert owner.closed() && SocketStats.closes() == 1
+        owner.connect(rfq_creds())?
+        assert quoter_id(owner)? == 1
+        owner.close()
+        assert SocketStats.closes() == 2 && SocketStats.sends() == 2
+    }
+}

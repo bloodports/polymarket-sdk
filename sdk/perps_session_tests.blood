@@ -88,17 +88,24 @@ test "perps session bounds its queue and authenticates a fresh socket after EOF"
         assert s.next()? is .Some(.Update(_, .Balance(_)))
     }
 }
+priv fn test_perps_handshake() needs { SessionSocket, PerpsReads, std.sys.Clock } fails { Error } {
+    let s = connect_perps(137, synthetic_perps()?)?
+    s.close()
+}
+priv fn zero_capacity_session() fails { Error } {
+    let _ = PerpsSession.new(137, synthetic_perps()?, capacity: 0)?
+}
 test "perps session rejects malformed or refused authentication and cleans up" {
     for msg in [r#"{"id":1,"data":{"status":"err","error":"redact me"}}"#, "timeout", r#"{"id":1,"data":{"status":"future"}}"#] {
         provide { PerpsScript([msg.clone()], [AUTH_SENT.clone()]), PerpsAccountStub, std.sys.Clock.Test } {
-            let opened = try connect_perps(137, synthetic_perps()?)
+            let opened = try test_perps_handshake()
             if msg == "timeout" { assert opened is .Err(.Timeout(_)) }
             else if msg.contains("future") { assert opened is .Err(.Schema(_)) }
             else { assert opened is .Err(.PerpsRejected(.Other)) }
             assert SocketStats.closes() == 1
         }
     }
-    assert (try PerpsSession.new(137, synthetic_perps()?, capacity: 0)) is .Err(.Invalid(_))
+    assert (try zero_capacity_session()) is .Err(.Invalid(_))
 }
 
 test "perps command wait skips malformed events without dropping the acknowledgement" {

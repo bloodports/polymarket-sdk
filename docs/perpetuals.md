@@ -159,7 +159,9 @@ these methods with synthetic signatures, including unsuccessful responses.
 
 1. Use `connect_perps` to authenticate and subscribe with a saved proxy, or
    use `open_perps_session` to handle the owner and proxy workflow as well.
-   Use `defer session.close()` as soon as the session opens.
+   Use `defer session.close()` as soon as the session opens. The compiler
+   prevents cloning the session. Move it to one owner or pass a mutable
+   borrow to a function in the same scope.
 2. Drive the socket with `next(timeout_ms)` in a scoped task. Each command
    and read takes exclusive access to the session. A pending command also
    drives reads. Keep polling between commands so the SDK can send the

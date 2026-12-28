@@ -4,23 +4,22 @@ namespace polymarket
 /// serializes commands. Unsolicited events are preserved during acknowledgement
 /// waits. After loss the caller must explicitly open a new session.
 pub struct RfqSession {
-    priv wallet: Wallet, priv socket: Option<u64> = .None, priv queue: Vec<RfqEvent> = [],
+    priv wallet: Wallet, priv socket: SessionLink, priv queue: Vec<RfqEvent> = [],
     priv capacity: u64,
 }
 pub fn RfqSession.new(w: Wallet, capacity: u64 = 1024) -> RfqSession fails { Error } {
     rfq_owner(w)?
     if capacity == 0 { fail .Invalid("RFQ event capacity") }
-    RfqSession { wallet: w.clone(), capacity }
+    RfqSession { wallet: w.clone(), capacity, socket: session_link() }
 }
-pub fn RfqSession.closed(s: RfqSession) -> bool { s.socket.is_none() }
+pub fn RfqSession.closed(s: RfqSession) -> bool { !s.socket.connected }
 pub fn RfqSession.close(mut s: RfqSession) needs { SessionSocket } {
-    if s.socket is .Some(id) { SessionSocket.close(id) }
-    s.socket = .None
+    close_session_link(mut s.socket)
     s.queue = []
 }
 priv fn quoter_id(s: RfqSession) -> u64 fails { Error } {
-    let .Some(id) = s.socket else { fail .Transport("RFQ session closed") }
-    id
+    if !s.socket.connected { fail .Transport("RFQ session closed") }
+    s.socket.token.load(.Relaxed)
 }
 priv fn next_quoter(id: u64, start: u64, timeout_ms: u64) -> Option<RfqEvent> needs { SessionSocket, std.sys.Clock } fails { Error } {
     loop {
@@ -52,8 +51,7 @@ pub fn RfqSession.connect(mut s: RfqSession, credentials: Credentials) needs { S
     }
     if !s.closed() { return }
     let body = quoter_auth(s.wallet, credentials)?
-    let id = SessionSocket.open(.Quoter)?
-    s.socket = .Some(id)
+    let id = open_session_link(mut s.socket, .Quoter)?
     errdefer s.close()
     let started = std.sys.Clock.now()
     SessionSocket.send(id, body)?
