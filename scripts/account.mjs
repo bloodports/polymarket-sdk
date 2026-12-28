@@ -79,7 +79,8 @@ for (const row of JSON.parse(readFileSync("fixtures/account.json"))) {
   if (op === "fetchOrder") {
     await assert.rejects(() => invoke(null), error => error.status === 404)
   }
-  console.log(op, fields, signature)
+  if (process.argv.includes("--fields")) console.log(JSON.stringify({ operation: op, value }))
+  else console.log(op, fields, signature)
 }
 const unreachable = { account, secureClob: {} }
 for (const [action, params] of [

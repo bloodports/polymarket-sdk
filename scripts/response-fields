@@ -13,6 +13,7 @@ import sys
 import tempfile
 
 sys.dont_write_bytecode = True
+import account_fields
 import data_fields
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -25,6 +26,8 @@ MODELS = TOOLS["declarations"]()
 def render(typ, var, queue):
     if typ in ("bool", "str", "u64", "i64"):
         return f"std.json.encode({var})"
+    if typ == "std.time.Date":
+        return f"std.json.encode(std.time.format_date({var}))"
     if typ == "std.time.Timestamp":
         return f"std.json.encode(std.time.format_rfc3339({var}))"
     if typ in ("TradeSide", "ActivityDetails", "WinningPosition"):
@@ -49,7 +52,7 @@ def render(typ, var, queue):
 def program():
     # Build projections from declared public fields only, independently of
     # the path aliases being checked. No source modifications in the SDK.
-    queue = [*SAMPLES, *data_fields.SAMPLES, *data_fields.EXTRA, 'Comment', 'ComboMarket',
+    queue = [*SAMPLES, *account_fields.TYPES, *data_fields.SAMPLES, *data_fields.EXTRA, 'Comment', 'ComboMarket',
              'BuilderTrade', 'ComboPosition', 'ComboActivity']
     functions = {}
     while queue:
@@ -63,7 +66,7 @@ def program():
         lines.extend(['    "{${std.text.join(pairs, ",")}}"', "}"])
         functions[name] = "\n".join(lines)
     arms = "\n".join(f"        .{n}(x) => encode_{n}(x)," for n in SAMPLES)
-    return "namespace discover.inspect\n" + "\n".join(functions.values()) + data_fields.program() + """
+    return "namespace discover.inspect\n" + "\n".join(functions.values()) + data_fields.program() + account_fields.program() + """
 priv fn value(item: discover.gamma.Sample) -> str {
     match item {
 """ + arms + r'''
@@ -103,6 +106,8 @@ pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
         }
         community()?
         data_samples()?
+        reward_samples()?
+        account_samples()?
     }
 }
 '''
@@ -365,13 +370,14 @@ def compare_data(samples, paths, suite="data-fields"):
     if len(languages) > 1:
         for lang, values in lines.items():
             (ROOT / "build" / f"{lang}-{suite}.txt").write_text("\n".join(values) + "\n")
-    print(f"{total} distinct result leaves populated in {len(samples['blood'])} Data responses")
+    print(f"{total} distinct result leaves populated in {len(samples['blood'])} responses ({suite})")
 
 
 def prepare(work):
     # Exercise complete versions of repeated nested models without checking
     # in copies of the same sample in each list and parent response.
     data_fields.populate_data(work)
+    account_fields.populate(work)
     examples = json.loads((work / "fixtures/gamma.json").read_text())
     p = examples["payloads"]
     p["event"]["markets"] = p["markets"]["markets"] = [p["market"]]
@@ -441,6 +447,18 @@ def main():
                 data[lang] = load_records(subprocess.check_output(cmd, cwd=work, text=True))
                 cmd[1] = ROOT / f"scripts/wire.{'mjs' if lang == 'ts' else 'py'}"
                 data[lang].extend(load_records(subprocess.check_output(cmd, cwd=work, text=True)))
+        ops = account_fields.OPERATIONS | {"listCurrentRewards", "listMarketRewards", "listRewardMarkets", "fetchCurrentRebates"}
+        rewards = {"blood": [r for r in samples["blood"] if r["operation"] in ops]}
+        samples["blood"] = [r for r in samples["blood"] if r["operation"] not in ops]
+        if args.upstreams:
+            for lang, cmd in {
+                "ts": ["node", ROOT / "scripts/depth.mjs", ts, "--fields"],
+                "py": [py / ".venv/bin/python", "-B", ROOT / "scripts/depth.py", "--fields"],
+            }.items():
+                rewards[lang] = load_records(subprocess.check_output(cmd, cwd=work, text=True))
+                cmd[1] = ROOT / f"scripts/account.{'mjs' if lang == 'ts' else 'py'}"
+                rewards[lang].extend(load_records(subprocess.check_output(cmd, cwd=work, text=True)))
+        compare_data(rewards, paths, "reward-fields")
         compare_data(portfolio, paths, "portfolio-fields")
         compare_data(data, paths)
         compare(samples, paths)

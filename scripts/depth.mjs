@@ -33,10 +33,14 @@ for (const {operation, params, response, target, expected} of entries) {
     if (page) assert.ok(result.hasMore && result.nextCursor === "Yg==")
     return page ? result.items[0] : result
   }
-  const fields = project[operation](await invoke(response)).join(" ")
+  const value = await invoke(response)
+  const fields = project[operation](value).join(" ")
   assert.equal(fields, expected)
   await assert.rejects(() => invoke(false), e => e.name === "ZodError")
-  console.log(operation, fields)
+  if (process.argv.includes("--fields")) {
+    if (Array.isArray(value) && !value.length) continue
+    console.log(JSON.stringify({ operation, value: Array.isArray(value) ? value[0] : value }))
+  } else console.log(operation, fields)
 }
 for (const {side, quantity, orderType, expected, defaultOrderType, variant} of estimates) {
   let count = 0
@@ -59,5 +63,5 @@ for (const {side, quantity, orderType, expected, defaultOrderType, variant} of e
   assert.equal(count, expected === "invalid" ? 0 : 1)
   // TypeScript converts the input to a binary float. Keep this disagreement visible.
   assert.equal(result, variant === "precision" ? "0.1" : expected)
-  console.log("estimateMarketPrice", side, quantity, orderType, result)
+  if (!process.argv.includes("--fields")) console.log("estimateMarketPrice", side, quantity, orderType, result)
 }

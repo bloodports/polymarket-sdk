@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 import re
+import sys
 from types import SimpleNamespace
 from urllib.parse import parse_qsl, urlsplit
 
@@ -132,7 +133,12 @@ for case in json.loads(Path("fixtures/account.json").read_text()):
             pass
         else:
             raise AssertionError(f"{op} accepted malformed data")
-    print(op, fields, signature)
+    if "--fields" in sys.argv:
+        if not hasattr(result, "model_dump"):
+            continue
+        print(json.dumps({"operation": op, "value": result.model_dump(mode="json")}))
+    else:
+        print(op, fields, signature)
 
 try:
     parsers["fetchOrder"](None)

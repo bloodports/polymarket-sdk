@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import re
+import sys
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
@@ -55,7 +56,13 @@ for row in data["entries"]:
         pass
     else:
         raise AssertionError(f"{op} accepted malformed data")
-    print(op, fields)
+    if "--fields" in sys.argv:
+        if not result:
+            continue
+        item = result if op.startswith("list") else result[0]
+        print(json.dumps({"operation": op, "value": item.model_dump(mode="json")}))
+    else:
+        print(op, fields)
 
 
 class Book:
@@ -86,4 +93,5 @@ for row in data["estimates"]:
         result = "invalid"
     assert result == row["expected"], (row, result)
     assert stub.count == (0 if result == "invalid" else 1)
-    print("estimateMarketPrice", side, qty, row["orderType"], result)
+    if "--fields" not in sys.argv:
+        print("estimateMarketPrice", side, qty, row["orderType"], result)
