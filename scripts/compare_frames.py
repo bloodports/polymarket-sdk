@@ -1,0 +1,59 @@
+"""Read the actual native IPC stream with the pinned Python SDK's optional readers."""
+from pathlib import Path
+import json
+import subprocess
+import warnings
+
+import pandas as pd
+import polars as pl
+from polars.testing import assert_frame_equal
+import pyarrow as pa
+from polymarket.frames import to_arrow, to_pandas, to_polars
+from polymarket.models import OrderBook
+from polymarket.pagination import Page
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def cases():
+    raw = json.loads((ROOT / "fixtures/book.json").read_text())
+    book = OrderBook.model_validate(raw)
+    second = OrderBook.model_validate({
+        **raw, "timestamp": None, "hash": None, "bids": [],
+        "asks": [{"price": "0.0050", "size": "9007199254740993.000010"}],
+    })
+    yield "book", book
+    yield "books", [book, second]
+    yield "unattributed", [second]
+    yield "limited", Page(items=(book, second), has_more=False, limit_reached=True)
+    yield "empty", []
+
+
+def check(mode, models):
+    raw = subprocess.check_output([ROOT / "build/frames", mode], cwd=ROOT)
+    actual = pa.ipc.open_stream(raw).read_all()
+    expected = to_arrow(models)
+    if not actual.schema.equals(expected.schema, check_metadata=True):
+        raise AssertionError(f"{mode} schema\n{actual.schema}\nexpected\n{expected.schema}")
+    if not actual.equals(expected):
+        raise AssertionError(f"{mode} differs\n{actual}\nexpected\n{expected}")
+    df = actual.to_pandas(types_mapper=pd.ArrowDtype)
+    for name in ("polymarket_limit_reached", "polymarket_truncated"):
+        if (actual.schema.metadata or {}).get(name.encode()) == b"true":
+            df.attrs[name] = True
+    reference = to_pandas(models)
+    pd.testing.assert_frame_equal(df, reference, check_exact=True)
+    if df.attrs != reference.attrs:
+        raise AssertionError(f"{mode} pandas metadata")
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        assert_frame_equal(pl.from_arrow(actual), to_polars(models), check_exact=True)
+    warns = any("pagination depth" in str(w.message) for w in caught)
+    if warns != bool(df.attrs.get("polymarket_limit_reached")):
+        raise AssertionError(f"{mode} Polars limit warning")
+    print(f"{mode} {actual.num_rows} rows × {actual.num_columns} columns")
+
+
+if __name__ == "__main__":
+    for mode, models in cases():
+        check(mode, models)

@@ -29,7 +29,7 @@ test "decimal columns fail closed above the combined Decimal128 precision" {
     assert (try decimal_column([.Some(too_large)])) is .Err(Error.DecimalPrecision)
     assert (try decimal_column([.Some(extra)])) is .Err(Error.DecimalPrecision)
     assert decimal_column([.None, .None])?.null_count() == 2
-    assert decimal_column([])?.data_type() == .Null
+    assert decimal_column([])?.data_type() == .Utf8
     let zero = polymarket.SignedAmount.parse("0000")?
     assert decimal_column([.Some(zero)])?.data_type() == arrow.DataType.Decimal128 { precision: 1, scale: 0 }
 }

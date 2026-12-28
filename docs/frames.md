@@ -4,10 +4,43 @@
 
 Use the same pinned revision as the core SDK with package path `frames` and name `polymarket_frames`. Add a direct dependency on the first-party `arrow` package when calling its IPC, array or compute functions.
 
+## Export order books
+
+| Input | Call | Output |
+| --- | --- | --- |
+| One snapshot | `polymarket_frames.book(snapshot)` | `side`, `level`, `price`, `size` |
+| Several snapshots | `polymarket_frames.books(snapshots)` | `market`, `token_id`, `timestamp`, `hash`, then the four level columns |
+
+Bids precede asks. Each side preserves the venue’s order, starting at level zero. For CLOB HTTP books the touch is at the **last** level on each side. The multi-book projection retains identity even for a one-element list. Empty books add no rows. If no rows are emitted the result has zero columns.
+
+The [fixture example](../examples/discover/frames.blood) writes an Arrow IPC stream to standard output. It does not open a network connection. Its input is a recorded public response and a synthetic second snapshot with a missing timestamp and a size exceeding the exact integer range of binary64.
+
+```bash
+mkdir -p build
+blood --frozen build --dev discover.frames.main -o build/frames
+build/frames books > build/books.arrow
+```
+
+For downstream Python consumers, install PyArrow with optional pandas or Polars. Use Arrow-backed dtypes to retain exact amounts. Inspect schema metadata before converting to Polars, which drops the pagination flags.
+
+```python
+import pyarrow as pa
+import pandas as pd
+import polars as pl
+
+with pa.ipc.open_stream("build/books.arrow") as reader:
+    table = reader.read_all()
+print(table.schema.metadata)
+data = table.to_pandas(types_mapper=pd.ArrowDtype)
+levels = pl.from_arrow(table)
+```
+
+`scripts/ci --upstreams ../ts-sdk ../py-sdk` reads these streams with all three libraries and compares the values, column order, data types, nulls and pagination markers with the pinned Python SDK. Python is only needed for the differential checks and the optional reader example.
+
 ## Custom projections
 
 `Table.new()` creates an empty projection. Use `table.add(name, array)` in column order. Each name must be unique and each array must match the first column's length. `table.finish()` consumes the builder and returns a validated `arrow.RecordBatch`. Use `table.finish(true)` if an explicit pagination depth cap stopped collection. This sets both `polymarket_truncated` and `polymarket_limit_reached` to `true`. A continuation cursor alone does not set either flag.
 
-`decimal_column` takes a slice of optional `polymarket.SignedAmount` values. It selects the largest integer width and the largest fractional scale across the inputs, then aligns every coefficient to that scale. An all-null column has type Null. Integers and fixed-point values stay exact. The result can lose the *individual* spelling of trailing zeros when several scales share a column. Preserve the source text separately for byte-level replay.
+`decimal_column` takes a slice of optional `polymarket.SignedAmount` values. It selects the largest integer width and the largest fractional scale across the inputs, then aligns every coefficient to that scale. When every value is missing the Python adapter infers nullable UTF-8, even for amounts and timestamps. Blood follows that convention. Integers and fixed-point values stay exact. The result can lose the *individual* spelling of trailing zeros when several scales share a column. Preserve the source text separately for byte-level replay.
 
 The pinned Blood Arrow package supports Decimal128 up to 38 digits. `Error.DecimalPrecision` means the column would need more. A host that needs Decimal256 can store the original decimal strings in a UTF-8 column and convert explicitly in a compatible reader. `Error.Arrow` retains underlying Arrow failures such as a column length mismatch.

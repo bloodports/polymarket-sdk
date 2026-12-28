@@ -1,0 +1,86 @@
+namespace polymarket_frames
+
+priv fn text_column(values: [Option<str>]) -> arrow.Array fails { Error } {
+    arrow.Array.from_str_options(values) catch { e => fail .Arrow(e) }
+}
+priv fn epoch(value: u64, factor: u64) -> i64 fails { Error } {
+    if value > std.i64.MAX.to_u64() / factor { fail .TimeRange }
+    (value * factor).to_i64()
+}
+priv fn utc_column(values: [Option<i64>]) -> arrow.Array fails { Error } {
+    let present = false
+    let timestamps = arrow.Int64Builder.with_capacity(values.len())
+    for v in values {
+        if v.is_some() { present = true }
+        timestamps.append_option(v)
+    }
+    if !present { return missing_column(values.len()) }
+    let dt = arrow.DataType.Timestamp { unit: .Microsecond, timezone: .Some("UTC") }
+    timestamps.finish_as(move dt) catch { e => fail .Arrow(e) }
+}
+priv fn ordinal(value: u64) -> i64 fails { Error } {
+    if value > std.i64.MAX.to_u64() { fail .IntegerRange }
+    value.to_i64()
+}
+
+priv struct Depth {
+    priv markets: Vec<Option<str>> = [],
+    priv tokens: Vec<Option<str>> = [],
+    priv timestamps: Vec<Option<i64>> = [],
+    priv hashes: Vec<Option<str>> = [],
+    priv sides: Vec<Option<str>> = [],
+    priv indices: Vec<i64> = [],
+    priv prices: Decimals = Decimals {},
+    priv sizes: Decimals = Decimals {},
+}
+priv fn Depth.add(mut d: Depth, b: polymarket.Book, identify: bool, side: str, levels: [polymarket.Level]) fails { Error } {
+    for i in 0..levels.len() {
+        if identify {
+            d.markets.push(.Some(b.market.text()))
+            d.tokens.push(.Some(b.asset_id.text()))
+            if b.timestamp_ms is .Some(ms) { d.timestamps.push(.Some(epoch(ms, 1000)?)) }
+            else { d.timestamps.push(.None) }
+            d.hashes.push(b.hash.clone())
+        }
+        d.sides.push(.Some(side.clone()))
+        d.indices.push(ordinal(i)?)
+        append_decimal(mut d.prices, levels[i].price.text())?
+        append_decimal(mut d.sizes, levels[i].size.text())?
+    }
+}
+priv fn Depth.finish(move d: Depth, limit_reached: bool) -> arrow.RecordBatch fails { Error } {
+    let t = Table.new()
+    if !d.markets.is_empty() {
+        t.add("market", text_column(d.markets)?)?
+        t.add("token_id", text_column(d.tokens)?)?
+        t.add("timestamp", utc_column(d.timestamps)?)?
+        t.add("hash", text_column(d.hashes)?)?
+    }
+    if !d.sides.is_empty() {
+        t.add("side", text_column(d.sides)?)?
+        t.add("level", arrow.Array.from_i64s(d.indices))?
+        t.add("price", finish_decimals(move d.prices)?)?
+        t.add("size", finish_decimals(move d.sizes)?)?
+    }
+    t.finish(limit_reached)?
+}
+
+/// One row per level in wire order, bids before asks. Each side starts at zero.
+/// As in the Python SDK, an empty book yields an empty schema.
+pub fn book(value: polymarket.Book) -> arrow.RecordBatch fails { Error } {
+    let d = Depth {}
+    d.add(value, false, "bid", value.bids)?
+    d.add(value, false, "ask", value.asks)?
+    d.finish(false)?
+}
+
+/// Retain market, token_id, UTC timestamp and optional hash on every level.
+/// Set limit_reached only if the caller stopped at an explicit collection cap.
+pub fn books(values: [polymarket.Book], limit_reached: bool = false) -> arrow.RecordBatch fails { Error } {
+    let d = Depth {}
+    for value in values {
+        d.add(value, true, "bid", value.bids)?
+        d.add(value, true, "ask", value.asks)?
+    }
+    d.finish(limit_reached)?
+}

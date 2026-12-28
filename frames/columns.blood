@@ -63,9 +63,16 @@ priv fn coefficient(text: str, scale: u64) -> uint.U256 fails { Error } {
     let n = uint.U256.parse_dec(digits) catch { _ => fail .DecimalPrecision }
     if negative { uint.U256.ZERO.wrapping_sub(n) } else { n }
 }
+// The Python frame adapter gives every entirely missing column a nullable
+// UTF-8 schema, even when present rows would imply a timestamp or decimal.
+priv fn missing_column(count: u64) -> arrow.Array {
+    let col = arrow.StringBuilder.new()
+    for _ in 0..count { col.append_null() }
+    col.finish()
+}
 priv fn finish_decimals(move col: Decimals) -> arrow.Array fails { Error } {
     let n = col.cells.len()
-    if !col.present { return .Null(arrow.NullArray.new(n)) }
+    if !col.present { return missing_column(n) }
     let data_type = arrow.DataType.Decimal128 {
         precision: (col.integer_digits + col.scale).to_u8(), scale: col.scale.to_i8(),
     }
@@ -87,7 +94,7 @@ priv fn finish_decimals(move col: Decimals) -> arrow.Array fails { Error } {
 }
 
 /// Build a nullable Decimal128 column without passing through a binary float.
-/// The scale is the maximum input scale. All-null inputs have Arrow type Null.
+/// The scale is the maximum input scale. Entirely missing columns are nullable UTF-8.
 pub fn decimal_column(values: [Option<polymarket.SignedAmount>]) -> arrow.Array fails { Error } {
     let col = Decimals {}
     for value in values {
