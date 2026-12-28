@@ -48,7 +48,7 @@ priv fn run_case(row: std.json.DocNode, op: str) -> str fails { polymarket.Error
     let conf = http.ClientStubConfig.empty()
     let p = discover.replay.need(row.get("params"))?
     provide {
-        discover.execution.Inspect, polymarket.BloodKeccak, discover.chain_replay.Polygon(calls),
+        discover.execution.Inspect(.None), polymarket.BloodKeccak, discover.chain_replay.Polygon(calls),
         polymarket.RpcReads, http.Client.Stub(move conf), polymarket_native.Public,
     } {
         let requests = discover.chain_replay.routes(row)?

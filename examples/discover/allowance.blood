@@ -49,7 +49,7 @@ priv fn run_case(context: std.json.DocNode, row: std.json.DocNode, op: str) -> s
     let conf = http.ClientStubConfig.empty()
     provide {
         std.tasks.Tasks.Deterministic, http.Client.Stub(move conf), polymarket_native.Public,
-        discover.trading.Fixture, discover.execution.Inspect, Account(p),
+        discover.trading.Fixture, discover.execution.Inspect(.None), Account(p),
         polymarket.BloodHmac(w.clone(), .Some(keys)), polymarket.BloodKeccak, polymarket.AllowanceRecovery.Approve,
     } {
         discover.trading.install(row.get("context") ?? context, row, "")?

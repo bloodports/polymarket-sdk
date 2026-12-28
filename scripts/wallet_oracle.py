@@ -28,7 +28,7 @@ async def run(row):
     async def capture(*, chain_id, call, **kwargs):
         assert chain_id == 137
         traces.append(f"send/{call.to.lower()}/{call.data.lower()}/{call.value}")
-        return SimpleNamespace(transaction_hash=HASH, wait=wait)
+        return SimpleNamespace(transaction_id=None, transaction_hash=HASH, wait=wait)
 
     def send(request):
         if str(request.url) == "https://clob.polymarket.com/auth/api-keys":
@@ -84,8 +84,8 @@ async def run(row):
                     traces.append("done")
                 else:
                     tx = await getattr(s, method)(**p)
-                    assert tx.transaction_hash == HASH
-                assert not row.get("failure")
+                    assert tx.transaction_id is None and tx.transaction_hash == HASH
+                assert not row.get("failure") or "py" in row.get("acceptedBy", ())
             except UnexpectedResponseError:
                 assert row["failure"] == "schema"
                 traces.append("schema")

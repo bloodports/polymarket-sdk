@@ -1,20 +1,24 @@
 namespace discover.wallet_calls
 
 priv fn act(c: polymarket.Contracts, w: polymarket.Wallet, op: str, p: std.json.DocNode) -> str needs { polymarket.WalletExecution, polymarket.EthereumHash } fails { polymarket.Error } {
+    let metadata = discover.execution.metadata(p)?
     let h = match op {
         "transferErc20" => polymarket.transfer_erc20(c, w, polymarket.Transfer {
+            metadata: metadata.clone(),
             token: discover.execution.address(p, "tokenAddress")?, recipient: discover.execution.address(p, "recipientAddress")?,
             amount: discover.execution.units(p, "amount")?,
         })?,
         "approveErc20" => polymarket.approve_erc20(c, w, polymarket.Approve {
+            metadata: metadata.clone(),
             token: discover.execution.address(p, "tokenAddress")?, spender: discover.execution.address(p, "spenderAddress")?,
             amount: discover.execution.units(p, "amount")?,
         })?,
         "approveErc1155ForAll" => polymarket.approve_erc1155_for_all(c, w, polymarket.ApproveAll {
+            metadata: metadata.clone(),
             token: discover.execution.address(p, "tokenAddress")?, operator: discover.execution.address(p, "operatorAddress")?,
             approved: p.get("approved").is_none() || discover.replay.raw(p, "approved")? == "true",
         })?,
-        "depositToPerps" => polymarket.deposit_to_perps(c, w, discover.execution.units(p, "amount")?)?,
+        "depositToPerps" => polymarket.deposit_to_perps(c, w, discover.execution.units(p, "amount")?, metadata)?,
         _ => fail .Schema("fixture operation"),
     }
     discover.execution.check_handle(h)?
@@ -22,7 +26,8 @@ priv fn act(c: polymarket.Contracts, w: polymarket.Wallet, op: str, p: std.json.
 }
 priv fn run_case(row: std.json.DocNode, op: str) -> str fails { polymarket.Error } {
     let p = discover.replay.need(row.get("params"))?
-    provide { discover.execution.Inspect, polymarket.BloodKeccak } {
+    let label = discover.execution.metadata(p)?
+    provide { discover.execution.Inspect(label), polymarket.BloodKeccak } {
         let c = polymarket.Contracts.polygon()?
         let w = discover.execution.account()?
         let summary = match try act(c, w, op, p) {

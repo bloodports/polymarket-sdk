@@ -11,6 +11,7 @@ pub fn describe(kind: str, call: polymarket.Call) -> str {
     "$kind/${std.text.lower(call.to.text())}/${std.text.lower(call.data)}/${call.value.text()}"
 }
 pub fn check_handle(h: polymarket.TransactionHandle) fails { polymarket.Error } {
+    if h.relayer_id().is_some() { fail .Schema("unexpected EOA relayer ID") }
     if h.chain_id != 137 || h.hash != .Some(HASH) { fail .Schema("transaction handle") }
 }
 pub shareable service Trace {
@@ -24,7 +25,11 @@ priv fn record(state: view std.sync.Mutex<Vec<str>>, item: str) {
 priv fn cleanup(move state: std.sync.Mutex<Vec<str>>) {
     let _ = std.sync.Mutex.into_inner<Vec<str>>(move state)
 }
-pub layer Inspect: polymarket.WalletExecution, Trace {
+pub fn metadata(p: std.json.DocNode) -> Option<str> fails { polymarket.Error } {
+    if p.get("metadata").is_none() { return .None }
+    .Some(discover.replay.read(p, "metadata")?)
+}
+pub layer Inspect(expected: Option<str>): polymarket.WalletExecution, Trace {
     let state: std.sync.Mutex<Vec<str>> = std.sync.Mutex.new<Vec<str>>([])
     let fail_wait: std.sync.Atomic<bool> = std.sync.Atomic.new<bool>(false)
     defer cleanup(move state)
@@ -35,6 +40,9 @@ pub layer Inspect: polymarket.WalletExecution, Trace {
     }
     fn submit(request: polymarket.Transaction) -> polymarket.TransactionHandle fails { polymarket.Error } {
         if request.chain_id != 137 || request.wallet.kind != .Eoa || request.calls.len() != 1 { fail .Schema("EOA call shape") }
+        if expected is .Some(label) {
+            if request.metadata != label { fail .Schema("wallet metadata") }
+        }
         record(state, describe("send", request.calls[0]))
         polymarket.TransactionHandle { id: .Direct(HASH.clone()), chain_id: request.chain_id, hash: .Some(HASH.clone()) }
     }

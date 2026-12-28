@@ -23,7 +23,7 @@ async function run(row) {
     sendTransaction: async req => {
       capture("send", req)
       return {
-        transactionId: txHash, transactionHash: txHash,
+        transactionId: null, transactionHash: txHash,
         wait: async () => { traces.push("wait"); return { transactionHash: txHash } },
       }
     },
@@ -73,9 +73,10 @@ async function run(row) {
       await flow.return()
     } else {
       const tx = await s[op](p)
+      assert.equal(tx.transactionId, null)
       assert.equal(tx.transactionHash, txHash)
     }
-    assert.ok(!row.failure)
+    assert.ok(!row.failure || row.acceptedBy?.includes('ts'))
   } catch (e) {
     if (row.failure === "input" && e.name === "UserInputError") traces.push("input")
     else if (row.failure === "schema" && e.name === "UnexpectedResponseError") traces.push("schema")

@@ -10,7 +10,7 @@ priv fn act(c: polymarket.Contracts, w: polymarket.Wallet, op: str, p: std.json.
 }
 priv fn run_case(row: std.json.DocNode, op: str) -> str fails { polymarket.Error } {
     let p = discover.replay.need(row.get("params"))?
-    provide { discover.execution.Inspect } {
+    provide { discover.execution.Inspect(.None) } {
         let c = polymarket.Contracts.polygon()?
         let w = discover.execution.account()?
         let summary = match try act(c, w, op, p) {
