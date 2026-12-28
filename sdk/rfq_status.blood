@@ -4,6 +4,14 @@ pub enum RfqState {
     AwaitingRequester, AwaitingMaker, Executing, Matched, Mined, Retrying,
     Filled, Confirmed, Failed, Expired, Canceled, Unknown(str),
 }
+pub fn RfqState.wire(state: RfqState) -> str {
+    match state {
+        .AwaitingRequester => "AWAITING_REQUESTER_ACCEPTANCE", .AwaitingMaker => "AWAITING_MAKER_CONFIRMATION",
+        .Executing => "EXECUTING", .Matched => "MATCHED", .Mined => "MINED", .Retrying => "RETRYING",
+        .Filled => "FILLED", .Confirmed => "CONFIRMED", .Failed => "FAILED", .Expired => "EXPIRED",
+        .Canceled => "CANCELED", .Unknown(name) => name.clone(),
+    }
+}
 pub struct RfqProblem { pub code: str, pub message: str }
 pub struct RfqStatus {
     pub id: str, pub state: RfqState, pub taker_order_hash: Option<str>,
@@ -11,6 +19,12 @@ pub struct RfqStatus {
 }
 @derive(Copy, Eq, Show)
 pub enum AcceptFailure { WindowExpired, MakerDeclined, ExecutionFailed }
+pub fn AcceptFailure.wire(reason: AcceptFailure) -> str {
+    match reason {
+        .WindowExpired => "ACCEPTANCE_WINDOW_EXPIRED", .MakerDeclined => "MAKER_DECLINED",
+        .ExecutionFailed => "EXECUTION_FAILED",
+    }
+}
 pub enum Acceptance {
     Executing { id: str, taker_order_hash: Option<str> },
     Failed { id: str, reason: AcceptFailure, error: Option<RfqProblem> },
@@ -35,12 +49,13 @@ pub fn RfqStatus.decode(body: str, expected: str) -> RfqStatus fails { Error } {
         "CANCELED" => .Canceled, "FAILED" => .Failed, "" => fail .Schema("RFQ status"), s => .Unknown(s.clone()),
     }
     let error: Option<RfqProblem> = match n.get("error") { .Some(e) => .Some(parse_problem(e)?), .None => .None }
-    let hash = optional(n, "tx_hash")?
+    let hash = optional_string(n, "tx_hash")?
     if hash is .Some(h) { if !valid_hex(h) || h.len() != 66 { fail .Schema("RFQ hash") } }
-    RfqStatus { id, state, transaction_hash: hash, taker_order_hash: optional(n, "taker_order_hash")?, error }
+    RfqStatus { id, state, transaction_hash: hash, taker_order_hash: optional_string(n, "taker_order_hash")?, error }
 }
 pub fn fetch_rfq_status(w: Wallet, id: str) -> RfqStatus needs { RfqStatusReader } fails { Error } {
     rfq_owner(w)?
+    if std.tasks.scope_cancelled() { fail .Cancelled }
     let r = RfqStatusReader.get(rfq_path(id)?)?
     RfqStatus.decode(rfq_body(move r)?, id)?
 }
@@ -61,7 +76,8 @@ priv fn acceptance_reason(s: RfqStatus) -> AcceptFailure {
 @derive(Copy)
 priv struct PollBudget { started: u64, waited: u64 = 0, timeout: u64, interval: u64 }
 priv fn poll_budget(timeout: u64, interval: u64) -> PollBudget needs { std.sys.Clock } fails { Error } {
-    if timeout == 0 || interval == 0 || timeout > 86400000 || interval > 86400000 { fail .Invalid("poll budget") }
+    // std.time.millis converts the requested delay to signed nanoseconds.
+    if timeout == 0 || interval == 0 || std.num.min(timeout, interval) > 9223372036854 { fail .Invalid("poll budget") }
     PollBudget { started: std.sys.Clock.now(), timeout, interval }
 }
 priv fn poll_pause(mut b: PollBudget, id: str) needs { std.sys.Clock, std.tasks.Tasks } fails { Error } {

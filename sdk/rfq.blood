@@ -54,6 +54,18 @@ priv fn request_terms(q: ComboRequest) -> RequestTerms fails { Error } {
         .Sell(shares) => RequestTerms { legs, size: rfq_units(shares)?, unit: "shares", side: .Sell },
     }
 }
+/// Parse requester input at the RFQ boundary. The gateway defines legs
+/// as numeric strings, so normalize leading zeros before checking duplicates.
+/// YES is the only supported outcome. Buy and Sell specify direction.
+pub fn ComboRequest.from_legs(legs: Vec<str>, intent: ComboIntent, side: BinaryOutcome = .Yes) -> ComboRequest fails { Error } {
+    if side != .Yes { fail .Invalid("RFQ requires YES") }
+    if legs.len() < 2 || legs.len() > 50 { fail .Invalid("RFQ leg count") }
+    let ids: Vec<AssetId> = []
+    for value in legs { ids.push(AssetId.parse(Units.parse(value)?.text())?) }
+    let request = ComboRequest { legs: ids, intent: intent.clone() }
+    let _ = request_terms(request)?
+    request
+}
 pub fn ComboRequest.payload(q: ComboRequest, w: Wallet) -> str fails { Error } {
     rfq_owner(w)?
     let t = request_terms(q)?
@@ -128,13 +140,14 @@ pub fn ComboRequest.decode(q: ComboRequest, body: str) -> QuoteResult fails { Er
     let quote_id = wire_string(v, "quote_id")?
     if quote_id.is_empty() { fail .Schema("quote_id") }
     .Ready(ComboQuote {
-        rfq_id: id, quote_id, builder, expires_at_ms: integer(n, "expires_at")?,
+        rfq_id: id, quote_id, builder, expires_at_ms: wire_uint(n, "expires_at")?,
         direction: t.side, position_id: p, blended_price: wire_e6(v, "blended_price_e6")?,
         maker_amount: wire_e6(v, "maker_amount_e6")?, taker_amount: wire_e6(v, "taker_amount_e6")?,
         total_required: wire_e6(v, "total_required_e6")?, net_receive: if t.side == .Sell { net } else { .None },
     })
 }
 pub fn request_combo_quote(w: Wallet, q: ComboRequest) -> QuoteResult needs { RfqRequester } fails { Error } {
+    if std.tasks.scope_cancelled() { fail .Cancelled }
     let body = q.payload(w)?
     let response = RfqRequester.request(RFQ_PATH, body, 30000)?
     q.decode(rfq_body(move response)?)?

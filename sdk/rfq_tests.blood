@@ -130,3 +130,26 @@ test "RFQ status retains evolving states and refuses missing transaction hashes"
         }
     }
 }
+test "RFQ fixtures distinguish outcome side from trade direction and normalize leg aliases" (seed: u64) {
+    let v = seed % 1000000000
+    let size = ComboIntent.Buy(amount("1.234567")?)
+    let q = ComboRequest.from_legs(["000${v + 1}", "$v"], size)?
+    assert q.payload(demo_wallet()?)?.contains("[\"$v\",\"${v + 1}\"]")
+    assert (try ComboRequest.from_legs(["00$v", "$v"], size)) is .Err(.Invalid(_))
+    assert (try ComboRequest.from_legs(["1", "2"], size, .No)) is .Err(.Invalid(_))
+    assert (try ComboRequest.from_legs(["1"], size)) is .Err(.Invalid(_))
+}
+test "RFQ lifecycle labels preserve known and future values with textual hashes" {
+    for name in [
+        "AWAITING_REQUESTER_ACCEPTANCE", "AWAITING_MAKER_CONFIRMATION", "EXECUTING", "MATCHED",
+        "MINED", "RETRYING", "FILLED", "CONFIRMED", "FAILED", "CANCELED", "EXPIRED", "PENDING_V2",
+    ] {
+        let body = "{\"rfq_id\":\"r\",\"status\":\"$name\"}"
+        assert RfqStatus.decode(body, "r")?.state.wire() == name
+    }
+    let raw = r#"{"rfq_id":"r","status":"EXECUTING","taker_order_hash":42}"#
+    assert (try RfqStatus.decode(raw, "r")) is .Err(.Schema(_))
+    assert AcceptFailure.MakerDeclined.wire() == "MAKER_DECLINED"
+    assert AcceptFailure.WindowExpired.wire() == "ACCEPTANCE_WINDOW_EXPIRED"
+    assert AcceptFailure.ExecutionFailed.wire() == "EXECUTION_FAILED"
+}
