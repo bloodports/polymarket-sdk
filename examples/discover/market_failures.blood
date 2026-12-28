@@ -42,6 +42,10 @@ priv fn request(op: str, data: std.json.DocNode, wire: std.json.DocNode) -> Requ
 priv fn call(op: str, api: polymarket.Api) -> str needs { polymarket.Http, polymarket.BatchHttp } fails { polymarket.Error } {
     if api == .Data {
         let _ = discover.data.call(op)?
+    } else if op == "fetchOrderBooks" {
+        let _ = polymarket.fetch_books([polymarket.AssetId.parse("7")?])?
+    } else if op == "fetchLastTradePrices" {
+        let _ = polymarket.fetch_last_trades([polymarket.AssetId.parse("7")?])?
     } else if op == "estimateMarketPrice" {
         let id = polymarket.AssetId.parse("7")?
         let _ = polymarket.estimate_market_price(id, .Buy(polymarket.Decimal.parse("1")?))?
@@ -57,6 +61,7 @@ priv fn run_case(row: std.json.DocNode, op: str, target: Request) -> str fails {
         return call(op, target.api) catch {
             polymarket.Error.Api { status, .. } => "api $status",
             polymarket.Error.Schema(_) => "schema",
+            polymarket.Error.InsufficientLiquidity => "illiquid",
             e => fail e,
         }
     }

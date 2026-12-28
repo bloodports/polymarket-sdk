@@ -8,8 +8,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import httpx
 from polymarket.clients.async_public import AsyncPublicClient
-from polymarket.errors import RequestRejectedError, UnexpectedResponseError
-
+from polymarket.errors import InsufficientLiquidityError, RequestRejectedError, UnexpectedResponseError
 from polymarket.models.clob import PriceRequest
 
 CASES = json.loads(Path("fixtures/data.json").read_text())
@@ -78,6 +77,8 @@ async def run(client, row):
             action = getattr(client, name)(**args)
             await (action.first_page() if case.get("paging") else action)
         return "accepted"
+    except InsufficientLiquidityError:
+        return "illiquid"
     except UnexpectedResponseError:
         return "schema"
     except RequestRejectedError as err:

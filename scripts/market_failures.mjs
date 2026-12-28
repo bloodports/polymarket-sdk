@@ -46,6 +46,8 @@ async function run({ operation: op, body, status = 200 }) {
   } catch (e) {
     if (e.name === "RequestRejectedError") return "api " + e.status
     if (e.name === "UnexpectedResponseError") return "schema"
+    if (e.name === "InsufficientLiquidityError") return "illiquid"
+    if (e.name === "InvariantError") return "invariant"
     throw e
   } finally {
     await client.closeSubscriptions()

@@ -84,6 +84,9 @@ Each comparison checks selected behavior. A row may exercise a binding, a public
 | Boundary | Observed behavior and decision |
 | --- | --- |
 | Marginal buy at `0.300000000000000001` | On the [depth fixture](../fixtures/depth.json), the first level covers exactly `0.3`. TypeScript accepts that level at `0.1` after binary rounding. Python and Blood reach the next level at `0.2`. Blood uses checked integer coefficients and fails on unrepresentable scales. |
+| REST order books | [Cases 59–77](../fixtures/market_failures.json) check arrays, timestamps, identifiers, tick rules and decimal strings. The supported tick set follows TypeScript. Python accepts `0.02`. Blood supports Python's legacy `token_id` alias. In cases 66, 67, 76, 85, 90 and 99 it rejects conflicting or unrequested identities to avoid attaching a quote to the wrong instrument. |
+| CLOB monetary data | TypeScript tags arbitrary decimal strings. Blood rejects invalid prices (70, 82, 86, 101), negative size (77), and values outside the prediction price range (88, 92). Python accepts the latter three numeric values. Case 108 reports an out-of-tick-range estimate as a schema error in Blood and Python and an invariant violation in TypeScript. |
+| New CLOB sides | Both pinned clients reject unfamiliar side names in cases 81, 84 and 98. Blood keeps these strings in `TradeSide.Unknown` and `Prices.other` for inspection. No unknown side maps to a buy or sell. |
 | Invalid perpetuals BBO | The TypeScript binding retains the string `invalid`. Python and Blood reject the malformed price. |
 | Legacy CLOB book hash | Python keeps a nonempty invalid hash. TypeScript and Blood ignore it. Only a valid epoch and sequence establish continuity. |
 | User feed prices | TypeScript accepts a malformed maker or trade price as text. Python and Blood discard the affected event and count it as dropped. Valid siblings still reach the caller. |
