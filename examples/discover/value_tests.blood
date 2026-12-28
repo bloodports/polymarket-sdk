@@ -1,0 +1,38 @@
+namespace discover.values
+
+// Use the very same values the two built reference clients inspect.
+// Require at least one match and fail on fallback even when it round-trips.
+priv fn strings(group: str, check: str -> bool) -> u64 needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let source = discover.replay.parse(std.sys.Fs.read_text("fixtures/values.json")?)?
+    let family = discover.replay.need(source.root().get(group))?
+    let count: u64 = 0
+    let fields = family.fields()
+    while fields.next(family) is .Some(member) {
+        let wire = discover.replay.need(member.value.as_str())?
+        if !check(wire) { fail .Schema("$group.$wire") }
+        count += 1
+    }
+    count
+}
+
+test "all gateway codes round trip without interpreting passthrough data" {
+    provide { std.sys.Host } {
+        assert strings("GatewayKnownErrorCode", { raw =>
+            let .Some(value) = polymarket.GatewayCode.parse(raw) else { return false }
+            value.wire() == raw
+        })? == 48
+    }
+    let p = polymarket.ApiProblem { status: 503, kind: .Gateway, code: .Some("submission_outcome_unknown") }
+    assert p.gateway_code() == .Some(.SubmissionOutcomeUnknown)
+    assert polymarket.GatewayCode.SubmissionOutcomeUnknown.outcome_unknown()
+    assert polymarket.GatewayCode.CancelOutcomeUnknown.outcome_unknown()
+    assert polymarket.GatewayCode.RfqOutcomeUnknown.outcome_unknown()
+    assert !polymarket.GatewayCode.InvalidRequestBody.outcome_unknown()
+    p.kind = .Passthrough
+    assert p.gateway_code().is_none()
+    p.kind = .Gateway
+    p.code = .Some("future_gateway")
+    assert p.gateway_code().is_none() && p.code == .Some("future_gateway")
+    p.code = .None
+    assert p.gateway_code().is_none()
+}

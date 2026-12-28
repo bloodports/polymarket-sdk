@@ -1,0 +1,100 @@
+namespace polymarket
+
+/// Known gateway responses. Keep unrecognized public codes on ApiProblem.code.
+@derive(Copy, Eq, Show)
+pub enum GatewayCode {
+    InvalidCursor, InvalidQueryParam, InvalidPathParam, InvalidRequestBody, InsufficientLiquidity,
+    InvalidApiKey, InvalidCredentials, LoginRejected, InvalidOrderTokenId, InvalidOrderPrice,
+    InvalidBuilderCode, InvalidOrderExpiration, InvalidOrderAmount, InvalidOrderIdentity, OrderTooSmall,
+    InvalidClobCredentials, PayloadTooLarge, InvalidBuilderCredentials, UpstreamUnavailable, RateLimited,
+    SubmissionOutcomeUnknown, CancelOutcomeUnknown, RfqOutcomeUnknown, BuilderAttributionUnsupported,
+    RestrictedRegionCloseOnly, NotFound, EventArchived, MarketNotFound, DepositWalletNotFound,
+    InvalidTransaction, TransactionNotAllowed, DuplicateInFlightNonce, InternalError, InvalidAccessToken,
+    ExpiredAccessToken, ApiKeyMismatch, IdentityProviderUnavailable, IdentityProviderProtocolError,
+    InvalidSigner, InvalidSignature, MalformedRefreshToken, ChallengeNotFound, ChallengeExpired,
+    InvalidAttestation, InvalidRefreshToken, ChallengeConsumed, InvalidWallet, WalletNotAuthorized,
+}
+pub fn GatewayCode.parse(raw: str) -> Option<GatewayCode> {
+    match raw {
+        "invalid_cursor" => .Some(.InvalidCursor), "invalid_query_param" => .Some(.InvalidQueryParam),
+        "invalid_path_param" => .Some(.InvalidPathParam), "invalid_request_body" => .Some(.InvalidRequestBody),
+        "insufficient_liquidity" => .Some(.InsufficientLiquidity), "invalid_api_key" => .Some(.InvalidApiKey),
+        "invalid_credentials" => .Some(.InvalidCredentials), "login_rejected" => .Some(.LoginRejected),
+        "invalid_order_token_id" => .Some(.InvalidOrderTokenId),
+        "invalid_order_price" => .Some(.InvalidOrderPrice),
+        "invalid_builder_code" => .Some(.InvalidBuilderCode),
+        "invalid_order_expiration" => .Some(.InvalidOrderExpiration),
+        "invalid_order_amount" => .Some(.InvalidOrderAmount),
+        "invalid_order_identity" => .Some(.InvalidOrderIdentity), "order_too_small" => .Some(.OrderTooSmall),
+        "invalid_clob_credentials" => .Some(.InvalidClobCredentials),
+        "payload_too_large" => .Some(.PayloadTooLarge),
+        "invalid_builder_credentials" => .Some(.InvalidBuilderCredentials),
+        "upstream_unavailable" => .Some(.UpstreamUnavailable), "rate_limited" => .Some(.RateLimited),
+        "submission_outcome_unknown" => .Some(.SubmissionOutcomeUnknown),
+        "cancel_outcome_unknown" => .Some(.CancelOutcomeUnknown),
+        "rfq_outcome_unknown" => .Some(.RfqOutcomeUnknown),
+        "builder_attribution_unsupported" => .Some(.BuilderAttributionUnsupported),
+        "restricted_region_close_only" => .Some(.RestrictedRegionCloseOnly), "not_found" => .Some(.NotFound),
+        "event_archived" => .Some(.EventArchived), "market_not_found" => .Some(.MarketNotFound),
+        "deposit_wallet_not_found" => .Some(.DepositWalletNotFound),
+        "invalid_transaction" => .Some(.InvalidTransaction),
+        "transaction_not_allowed" => .Some(.TransactionNotAllowed),
+        "duplicate_in_flight_nonce" => .Some(.DuplicateInFlightNonce),
+        "internal_error" => .Some(.InternalError), "invalid_access_token" => .Some(.InvalidAccessToken),
+        "expired_access_token" => .Some(.ExpiredAccessToken), "api_key_mismatch" => .Some(.ApiKeyMismatch),
+        "identity_provider_unavailable" => .Some(.IdentityProviderUnavailable),
+        "identity_provider_protocol_error" => .Some(.IdentityProviderProtocolError),
+        "invalid_signer" => .Some(.InvalidSigner), "invalid_signature" => .Some(.InvalidSignature),
+        "malformed_refresh_token" => .Some(.MalformedRefreshToken),
+        "challenge_not_found" => .Some(.ChallengeNotFound), "challenge_expired" => .Some(.ChallengeExpired),
+        "invalid_attestation" => .Some(.InvalidAttestation),
+        "invalid_refresh_token" => .Some(.InvalidRefreshToken),
+        "challenge_consumed" => .Some(.ChallengeConsumed), "invalid_wallet" => .Some(.InvalidWallet),
+        "wallet_not_authorized" => .Some(.WalletNotAuthorized),
+        _ => .None,
+    }
+}
+pub fn GatewayCode.wire(value: GatewayCode) -> str {
+    match value {
+        .InvalidCursor => "invalid_cursor", .InvalidQueryParam => "invalid_query_param",
+        .InvalidPathParam => "invalid_path_param", .InvalidRequestBody => "invalid_request_body",
+        .InsufficientLiquidity => "insufficient_liquidity", .InvalidApiKey => "invalid_api_key",
+        .InvalidCredentials => "invalid_credentials", .LoginRejected => "login_rejected",
+        .InvalidOrderTokenId => "invalid_order_token_id", .InvalidOrderPrice => "invalid_order_price",
+        .InvalidBuilderCode => "invalid_builder_code", .InvalidOrderExpiration => "invalid_order_expiration",
+        .InvalidOrderAmount => "invalid_order_amount", .InvalidOrderIdentity => "invalid_order_identity",
+        .OrderTooSmall => "order_too_small", .InvalidClobCredentials => "invalid_clob_credentials",
+        .PayloadTooLarge => "payload_too_large", .InvalidBuilderCredentials => "invalid_builder_credentials",
+        .UpstreamUnavailable => "upstream_unavailable", .RateLimited => "rate_limited",
+        .SubmissionOutcomeUnknown => "submission_outcome_unknown",
+        .CancelOutcomeUnknown => "cancel_outcome_unknown", .RfqOutcomeUnknown => "rfq_outcome_unknown",
+        .BuilderAttributionUnsupported => "builder_attribution_unsupported",
+        .RestrictedRegionCloseOnly => "restricted_region_close_only", .NotFound => "not_found",
+        .EventArchived => "event_archived", .MarketNotFound => "market_not_found",
+        .DepositWalletNotFound => "deposit_wallet_not_found", .InvalidTransaction => "invalid_transaction",
+        .TransactionNotAllowed => "transaction_not_allowed",
+        .DuplicateInFlightNonce => "duplicate_in_flight_nonce", .InternalError => "internal_error",
+        .InvalidAccessToken => "invalid_access_token", .ExpiredAccessToken => "expired_access_token",
+        .ApiKeyMismatch => "api_key_mismatch", .IdentityProviderUnavailable => "identity_provider_unavailable",
+        .IdentityProviderProtocolError => "identity_provider_protocol_error",
+        .InvalidSigner => "invalid_signer", .InvalidSignature => "invalid_signature",
+        .MalformedRefreshToken => "malformed_refresh_token", .ChallengeNotFound => "challenge_not_found",
+        .ChallengeExpired => "challenge_expired", .InvalidAttestation => "invalid_attestation",
+        .InvalidRefreshToken => "invalid_refresh_token", .ChallengeConsumed => "challenge_consumed",
+        .InvalidWallet => "invalid_wallet", .WalletNotAuthorized => "wallet_not_authorized",
+    }
+}
+
+/// An explicit unknown outcome requires reconciliation before resubmission.
+/// Other errors, including timeouts, can also leave the final state uncertain.
+pub fn GatewayCode.outcome_unknown(code: GatewayCode) -> bool {
+    code == .SubmissionOutcomeUnknown || code == .CancelOutcomeUnknown || code == .RfqOutcomeUnknown
+}
+
+/// Only the gateway envelope carries a gateway code. A passthrough service
+/// can use the same spelling for a different condition.
+pub fn ApiProblem.gateway_code(problem: ApiProblem) -> Option<GatewayCode> {
+    if problem.kind != .Gateway { return .None }
+    let .Some(s) = problem.code else { return .None }
+    GatewayCode.parse(s)
+}
