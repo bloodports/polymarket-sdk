@@ -1,0 +1,43 @@
+namespace discover
+
+// Compiled a second time from a clean Git consumer by scripts/check-consumer.
+priv layer FundingTape: polymarket.Http {
+    fn get(api: polymarket.Api, path: str) -> polymarket.Response fails { polymarket.Error } {
+        if api != .Perps { fail .Transport("unexpected service") }
+        let body = match path {
+            "/v1/info/funding?instrument_id=7&start_timestamp=10&end_timestamp=100" =>
+                r#"{"data":[{"timestamp":90,"funding_rate":"-0.000100"}],"more":true}"#,
+            "/v1/info/funding?instrument_id=7&start_timestamp=10&end_timestamp=89" =>
+                r#"{"data":[{"timestamp":20,"funding_rate":"0.000040"}],"more":false}"#,
+            _ => fail .Transport("unexpected history request"),
+        }
+        polymarket.Response { status: 200, body }
+    }
+}
+
+pub fn funding_window(instrument_id: u64, start_ms: u64, end_ms: u64, limit: u64) -> polymarket.Collected<polymarket.FundingRate> needs { polymarket.Http } fails { polymarket.Error } {
+    let range = polymarket.PerpsRange { instrument_id, start_ms, end_ms }
+    range.funding_pages().collect(.Some(limit))?
+}
+
+test "consumer retains exact rates through the bounded public funding walk" {
+    provide { FundingTape } {
+        let partial = funding_window(7, 10, 100, 1)?
+        assert partial.end == .ItemLimit && partial.items[0].rate.text() == "-0.000100"
+        let complete = funding_window(7, 10, 100, 2)?
+        assert complete.end == .Complete && complete.items[1].rate.text() == "0.000040"
+        assert funding_window(42, 0, 100, 0)?.end == .NotRequested
+    }
+}
+test "consumer exercises metadata fee constraints without a wallet, clock or connection" {
+    let market = polymarket.OrderMetadata {
+        tick: .Cent, neg_risk: false, rate: polymarket.Decimal.parse("0.05")?,
+        exponent: polymarket.Decimal.parse("0.5")?,
+    }
+    let price = polymarket.Price.parse("0.20")?
+    let amount = polymarket.Decimal.parse("50")?
+    let builder = polymarket.Decimal.parse("0.01")?
+    let cap = polymarket.Decimal.parse("11.099999999999999999")?
+    let result = market.buy_amounts(price, amount, cap, builder)?
+    assert result.offered.text() == "9990000" && result.requested.text() == "49950000"
+}
