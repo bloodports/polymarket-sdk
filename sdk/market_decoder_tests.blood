@@ -28,3 +28,26 @@ test "market decoder reuse keeps owned output and clears invalid frames" {
     }
     assert batch.events[0].update is .Unknown { name, .. } && name == "other"
 }
+
+test "market decoder preserves escaped fields and rejects ambiguous asset aliases" (seed: u64) {
+    let decoder = MarketDecoder.new()
+    let seq = seed % 9007199254740992
+    let row = "\"epoch\":\"g\",\"seq\":\"$seq\",\"extra\":[{},false],\"token_id\":\"3\""
+    let fields = r#""asset\u005fid":"3","s\u0069de":"sELL","price":1.5250e-1,"size":"42","best_bid":null,"best_ask":"0.19""#
+    for body in ["{$row,$fields}", "{$fields,$row}"] {
+        let wire = "{\"event_type\":\"price_change\",\"market\":\"m\",\"price_changes\":[$body]}"
+        let batch = decoder.decode(wire)?
+        assert batch.dropped == 0 && batch.events.len() == 1
+        if batch.events[0].update is .Changes(cs) {
+            assert cs.len() == 1 && cs[0].asset_id.text() == "3" && cs[0].side == .Sell
+            assert cs[0].price.text() == "0.15250" && cs[0].size.text() == "42"
+            assert cs[0].sequence == .Some(Sequence { epoch: "g", value: seq })
+            assert cs[0].best_bid.is_none() && cs[0].best_ask is .Some(p) && p.text() == "0.19"
+        } else { assert false }
+    }
+    for conflict in ["\"token_id\":\"4\",$fields", "$fields,\"token_id\":\"4\""] {
+        let wire = "{\"event_type\":\"price_change\",\"market\":\"m\",\"price_changes\":[{$conflict}]}"
+        let batch = decoder.decode(wire)?
+        assert batch.events.is_empty() && batch.dropped == 1
+    }
+}
