@@ -63,17 +63,26 @@ priv layer Simulated(w: polymarket.Wallet, steps: Vec<Step>, batches: Vec<str>):
     }
 }
 
-priv fn act(c: polymarket.Contracts, w: polymarket.Wallet, p: std.json.DocNode) -> str needs { polymarket.WalletExecution, polymarket.EthereumHash } fails { polymarket.Error } {
+priv fn act(c: polymarket.Contracts, w: polymarket.Wallet, p: std.json.DocNode, prepare: bool) -> str needs {
+    polymarket.WalletExecution, polymarket.EthereumHash, polymarket.PersonalSigner, polymarket.TypedSigner,
+    polymarket.RelayReads, polymarket.RelayCommands, polymarket.GasEstimator, std.sys.Clock, std.tasks.Tasks,
+} fails { polymarket.Error } {
     let input = polymarket.Transfer {
         token: discover.execution.address(p, "tokenAddress")?, recipient: discover.execution.address(p, "recipientAddress")?,
         amount: discover.execution.units(p, "amount")?, metadata: .Some(discover.replay.read(p, "metadata")?),
     }
-    let h = polymarket.transfer_erc20(c, w, input)?
+    let h = if prepare {
+        let tx = input.prepare(c, w)?
+        let exec = tx.prepare_gasless(c)?
+        if exec.plan_hash().is_some() || exec.review().calls.len() != 1 { fail .Signing }
+        exec.execute(polymarket.RelayPolicy { poll_ms: 1 })?
+    } else { polymarket.transfer_erc20(c, w, input)? }
     let .Relayed(id) = h.id else { fail .Signing }
     "$id ${h.wait()?.hash}"
 }
-priv fn run_case(row: std.json.DocNode, op: str) -> str needs { std.sys.Clock, std.tasks.Tasks } fails { polymarket.Error } {
-    if op != "transferErc20" { fail .Invalid("relay action") }
+pub fn run_case(row: std.json.DocNode, op: str) -> str needs { std.sys.Clock, std.tasks.Tasks } fails { polymarket.Error } {
+    let prepare = op == "prepareGaslessTransaction"
+    if !prepare && op != "transferErc20" { fail .Invalid("relay action") }
     let batches: Vec<str> = []
     if row.get("batches") is .Some(list) {
         let it = list.elems()
@@ -89,7 +98,7 @@ priv fn run_case(row: std.json.DocNode, op: str) -> str needs { std.sys.Clock, s
             polymarket.Relayed(move conf, polymarket.RelayPolicy { poll_ms: 1 }),
         } {
             let p = discover.replay.need(row.get("params"))?
-            let result = match try act(c, w, p) {
+            let result = match try act(c, w, p, prepare) {
                 .Ok(v) => v.clone(), .Err(.AccountStatus(400)) => "rejected", .Err(.Schema(_)) => "schema",
                 .Err(.TransactionFailed(_)) => "failed", .Err(e) => fail e.clone(),
             }

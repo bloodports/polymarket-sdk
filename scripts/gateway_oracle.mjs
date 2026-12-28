@@ -66,7 +66,7 @@ async function act(s, row) {
   }
 }
 
-async function run(row) {
+export async function run(row, action = act, clientFactory = createSecureClient) {
   const steps = row.steps.slice(), signatures = []
   const signer = {
     getAddress: async () => address,
@@ -115,8 +115,8 @@ async function run(row) {
   }
   let result, s
   try {
-    s = await createSecureClient({ fetch, signer, wallet: row.defaultWallet ? undefined : row.wallet, credentials: creds, apiKey })
-    result = await act(s, row)
+    s = await clientFactory({ fetch, signer, wallet: row.defaultWallet ? undefined : row.wallet, credentials: creds, apiKey })
+    result = await action(s, row, signer)
     assert.ok(!row.failure)
   } catch (e) {
     const category = { RequestRejectedError: "rejected", UserInputError: "input", UnexpectedResponseError: "schema", TransactionFailedError: "failed" }[e.name]

@@ -50,19 +50,40 @@ priv fn read_plan(p: std.json.DocNode, w: polymarket.Wallet) -> polymarket.PlanR
     let spend = polymarket.Decimal.parse(discover.replay.read(p, "maxSpend")?)?
     polymarket.plan_directional_split(w, spend, id)?
 }
-priv fn act(op: str, p: std.json.DocNode, w: polymarket.Wallet) -> str needs {
+// The direct preparation action accepts a decoded, previously stored plan.
+// Its wallet, chain and calls must be checked even without the planning client.
+priv fn stored(row: std.json.DocNode, p: std.json.DocNode) -> polymarket.PlanReport fails { polymarket.Error } {
+    let list = discover.replay.need(row.get("steps"))?
+    let first = discover.replay.need(list.at(0))?
+    let data = discover.replay.raw(first, "response")?
+    let scope: polymarket.PlanScope = if p.get("maxSpend").is_some() { .DirectionalSplit }
+        else if p.get("scope").is_some() { .Directional } else { .Combo }
+    polymarket.PlanReport.decode(data, scope)?
+}
+
+priv fn act(op: str, row: std.json.DocNode, p: std.json.DocNode, w: polymarket.Wallet) -> str needs {
     polymarket.PlanReader, polymarket.RelayReads, polymarket.RelayCommands, polymarket.PersonalSigner, polymarket.GasEstimator,
     polymarket.TypedSigner, polymarket.EthereumHash, std.sys.Clock, std.tasks.Tasks,
 } fails { polymarket.Error } {
-    let report = read_plan(p, w)?
+    let standalone = op == "prepareCollateralReturnExecution"
+    let report = if standalone { stored(row, p)? } else { read_plan(p, w)? }
     if op == "planCollateralReturn" || op == "planDirectionalSplit" { return project(report) }
-    if op != "executePlan" && op != "executeCollateralReturnPlan" { fail .Schema("plan operation") }
-    let h = polymarket.execute_plan(polymarket.Contracts.polygon()?, w, report.plan)?
+    let c = polymarket.Contracts.polygon()?
+    let h = if standalone {
+        let pending = polymarket.prepare_plan_execution(c, w, report.plan)?
+        if pending.plan_hash() != .Some(report.plan.hash.clone()) || pending.plan_scope() != .Some(report.plan.scope) {
+            fail .Signing
+        }
+        pending.execute()?
+    } else {
+        if op != "executePlan" && op != "executeCollateralReturnPlan" { fail .Schema("plan operation") }
+        polymarket.execute_plan(c, w, report.plan)?
+    }
     let .Relayed(id) = h.id else { fail .Signing }
     "$id ${discover.replay.need(h.hash)?}"
 }
 
-priv fn run_case(row: std.json.DocNode, op: str) -> str needs { std.sys.Clock } fails { polymarket.Error } {
+pub fn run_case(row: std.json.DocNode, op: str) -> str needs { std.sys.Clock } fails { polymarket.Error } {
     let typed = discover.gateway_replay.typed(row)?
     let conf = http.ClientStubConfig.empty()
     provide { polymarket.BloodKeccak } {
@@ -72,12 +93,13 @@ priv fn run_case(row: std.json.DocNode, op: str) -> str needs { std.sys.Clock } 
             polymarket.RelayerKey(w.signer, std.Redacted.new("relay-key")), polymarket_native.RelayQueries,
             discover.gateway_replay.Fixed(typed), std.tasks.Tasks.Deterministic,
         } {
-            discover.gateway_replay.install(row)?
+            let standalone = op == "prepareCollateralReturnExecution"
+            discover.gateway_replay.install(row, standalone)?
             let p = discover.replay.need(row.get("params"))?
-            let result = match try act(op, p, w) {
+            let result = match try act(op, row, p, w) {
                 .Ok(v) => v.clone(), .Err(.Invalid(_)) | .Err(.Precision) => "input", .Err(.Schema(_)) => "schema", .Err(e) => fail e.clone(),
             }
-            discover.gateway_replay.check(row)?
+            discover.gateway_replay.check(row, standalone)?
             return "${discover.gateway_replay.digest(w, typed)?} $result"
         }
     }

@@ -11,20 +11,22 @@ pub fn credentials() -> polymarket.Credentials {
     }
 }
 
-pub fn install(row: std.json.DocNode) needs { http.ClientStubCtrl } fails { polymarket.Error } {
+pub fn install(row: std.json.DocNode, stored_plan: bool = false) needs { http.ClientStubCtrl } fails { polymarket.Error } {
     let list = discover.replay.need(row.get("steps"))?
     let it = list.elems()
+    if stored_plan { let _ = discover.replay.need(it.next(list))? }
     while it.next(list) is .Some(step) {
         let method: http.Method = if step.get("wire").is_some() { .Post } else { .Get }
         let url = discover.replay.read(step, "url")?
         http.ClientStubCtrl.on(method, .Url(url), 200, discover.replay.raw(step, "response")?)
     }
 }
-pub fn check(row: std.json.DocNode) needs { http.ClientStubCtrl } fails { polymarket.Error } {
+pub fn check(row: std.json.DocNode, stored_plan: bool = false) needs { http.ClientStubCtrl } fails { polymarket.Error } {
     let sent = http.ClientStubCtrl.requests()
     if http.ClientStubCtrl.open_body_count() != 0 { fail .Transport("unreleased gateway response") }
     let list = discover.replay.need(row.get("steps"))?
     let it = list.elems()
+    if stored_plan { let _ = discover.replay.need(it.next(list))? }
     for req in sent {
         let step = discover.replay.need(it.next(list))?
         let url = discover.replay.read(step, "url")?

@@ -1,0 +1,42 @@
+namespace discover.relay_preparation
+
+pub fn cases() -> str needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let transfers = discover.replay.parse(std.sys.Fs.read_text("fixtures/wallet_relay.json")?)?
+    let plans = discover.replay.parse(std.sys.Fs.read_text("fixtures/wallet_plans.json")?)?
+    let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/relay_preparation.json")?)?
+    let rows = doc.root()
+    let it = rows.elems()
+    let lines = ""
+    while it.next(rows) is .Some(entry) {
+        let op = discover.replay.read(entry, "operation")?
+        let source = discover.replay.read(entry, "source")?
+        let n = discover.replay.number(entry, "row")?
+        if n == 0 { fail .Schema("invalid relay index") }
+        let transfer = op == "prepareGaslessTransaction"
+        if transfer && source != "wallet_relay" { fail .Schema("relay fixture") }
+        if !transfer && (source != "wallet_plans" || op != "prepareCollateralReturnExecution") { fail .Schema("plan fixture") }
+        let list = if transfer { transfers.root() } else { plans.root() }
+        let row = discover.replay.need(list.at(n - 1))?
+        let result = if transfer { discover.wallet_relay.run_case(row, op)? } else { discover.wallet_plans.run_case(row, op)? }
+        let expected = if entry.get("expected").is_some() { discover.replay.read(entry, "expected")? } else { discover.replay.read(row, "expected")? }
+        if result != expected { fail .Schema("prepared $op $n $result") }
+        lines.push("$op $n $result\n")
+    }
+    lines
+}
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } {
+        provide { std.sys.Clock.Test, std.tasks.Tasks.Deterministic } {
+            std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+            std.sys.Stdio.write_out(cases()?)?
+        }
+    }
+}
+test "pending relay transactions and stored collateral plans replay low level workflows" {
+    provide { std.sys.Host } {
+        provide { std.sys.Clock.Test, std.tasks.Tasks.Deterministic } {
+            std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+            assert !cases()?.is_empty()
+        }
+    }
+}
