@@ -87,6 +87,7 @@ async function run(row) {
     let reason
     if (e.name === "InsufficientLiquidityError") reason = "depth"
     else if (e.name === "UserInputError") reason = "input"
+    else if (e instanceof TypeError && e.message.startsWith("Expected a 32-byte hex string,")) reason = "input"
     else if (e.name === "TransactionFailedError") reason = "failed"
     else if (e.name === "UnexpectedResponseError") reason = "schema"
     else if (e.name === "RequestRejectedError") {
