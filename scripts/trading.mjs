@@ -6,8 +6,10 @@ import { resolve } from "node:path"
 
 const root = process.argv[2]
 const load = name => import(resolve(root, ".compare/trading", name + ".js"))
-const { createPublicClient } = await load("clients")
-const { authenticateWith } = await load("workflow")
+const direct = process.argv[3] === "--standalone"
+const { createPublicClient } = await load(direct ? "../standalone/index" : "clients")
+const actions = direct ? await load("../standalone/actions/index") : null
+const { authenticateWith, completeWith } = await load("workflow")
 const { fetchBuilderFeeRates } = await load("actions/clob")
 const require = createRequire(resolve(root, "packages/client/package.json"))
 const TypedData = require("ox/TypedData")
@@ -22,7 +24,7 @@ function project(value) {
   return JSON.stringify(Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])))
 }
 
-async function run(row) {
+async function run(row, action) {
   const reads = [], writes = [], signatures = []
   const op = row.operation
   const fixtures = row.context ?? context
@@ -68,7 +70,12 @@ async function run(row) {
       const rates = await fetchBuilderFeeRates(s, input)
       return [rates.maker, rates.taker].join(" ")
     }
-    if (op === "postOrder" || op === "postOrders") {
+    if (action) {
+      const flow = await actions[action](s, input)
+      assert.equal(writes.length, 0)
+      assert.equal(signatures.length, 0)
+      v = await completeWith(signer)(flow)
+    } else if (op === "postOrder" || op === "postOrders") {
       const signed = await s.createLimitOrder(input)
       v = op === "postOrder" ? await s.postOrder(signed) : await s.postOrders([signed, signed])
     } else if (op === "waitForOrderFillSettlement") {
@@ -101,6 +108,18 @@ async function run(row) {
     assert.equal(writes.length, row.response ? 1 : 0, op)
   }
 }
-for (const row of JSON.parse(readFileSync("fixtures/trading.json"))) {
-  console.log(row.operation, await run(row))
+const rows = JSON.parse(readFileSync("fixtures/trading.json"))
+if (direct) {
+  const oracle = readFileSync("fixtures/trading-ts.txt", "utf8").trimEnd().split("\n")
+  for (const item of JSON.parse(readFileSync("fixtures/order_preparation.json"))) {
+    const row = rows[item.row - 1]
+    const posting = item.operation.endsWith("Posting")
+    const expected = item.operation.replace(/^prepare/, posting ? "place" : "create").replace(/Posting$/, "")
+    assert.equal(row.operation, expected)
+    const result = await run(row, item.operation)
+    assert.equal(expected + " " + result, oracle[item.row - 1])
+    console.log(item.operation, item.row, result)
+  }
+} else {
+  for (const row of rows) console.log(row.operation, await run(row))
 }

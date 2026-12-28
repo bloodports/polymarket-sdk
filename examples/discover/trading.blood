@@ -72,6 +72,17 @@ pub fn act(op: str, p: std.json.DocNode, w: polymarket.Wallet) -> str needs { po
             let fees = polymarket.builder_rates(discover.replay.need(builder(p)?)?)?
             "${fees.maker.normalized()} ${fees.taker.normalized()}"
         },
+        "prepareLimitOrder" | "prepareLimitOrderPosting" | "prepareMarketOrder" | "prepareMarketOrderPosting" => {
+            let draft = if op.starts_with("prepareLimit") {
+                cache.prepare_limit(c, w, limit(p)?)?
+            } else {
+                cache.prepare_market(c, w, market(p)?)?
+            }
+            let digest = draft.signing_digest()?
+            let order = draft.sign()?
+            if digest != order.signing_digest()? { fail .Signing }
+            if op.ends_with("Posting") { placed(polymarket.post_order(order)?) } else { signed(order)? }
+        },
         "createLimitOrder" => signed(cache.create_limit_order(c, w, limit(p)?)?)?,
         "createMarketOrder" => signed(cache.create_market_order(c, w, market(p)?)?)?,
         "postOrder" => placed(polymarket.post_order(cache.create_limit_order(c, w, limit(p)?)?)?),
@@ -157,7 +168,7 @@ priv fn reason(e: polymarket.Error) -> str fails { polymarket.Error } {
     "$code $kind $delay"
 }
 
-priv fn run_case(context: std.json.DocNode, row: std.json.DocNode, op: str) -> str fails { polymarket.Error } {
+pub fn run_case(context: std.json.DocNode, row: std.json.DocNode, op: str) -> str fails { polymarket.Error } {
     let signer = polymarket.Address.parse(ADDRESS)?
     let w = polymarket.Wallet { signer: signer.clone(), funder: signer.clone(), kind: .Eoa }
     let creds = polymarket.Credentials {

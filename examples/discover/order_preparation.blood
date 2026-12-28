@@ -1,0 +1,33 @@
+namespace discover.order_preparation
+
+pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let context = discover.replay.parse(std.sys.Fs.read_text("fixtures/trading_context.json")?)?
+    let orders = discover.replay.parse(std.sys.Fs.read_text("fixtures/trading.json")?)?
+    let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/order_preparation.json")?)?
+    let rows = doc.root()
+    let it = rows.elems()
+    let lines = ""
+    while it.next(rows) is .Some(entry) {
+        let op = discover.replay.read(entry, "operation")?
+        let n = discover.replay.number(entry, "row")?
+        if n == 0 { fail .Schema("order preparation index") }
+        let row = discover.replay.need(orders.root().at(n - 1))?
+        let source = match op {
+            "prepareLimitOrder" => "createLimitOrder", "prepareMarketOrder" => "createMarketOrder",
+            "prepareLimitOrderPosting" => "placeLimitOrder", "prepareMarketOrderPosting" => "placeMarketOrder",
+            _ => fail .Schema("order preparation action"),
+        }
+        if discover.replay.read(row, "operation")? != source { fail .Schema("order preparation source") }
+        let result = discover.trading.run_case(context.root(), row, op)?
+        if result != discover.replay.read(row, "expected")? { fail .Schema("order preparation $op $n") }
+        lines.push("$op $n $result\n")
+    }
+    lines
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } { std.sys.Stdio.write_out(cases()?)? }
+}
+test "limit and market workflows preserve signed records and explicit posting results" {
+    provide { std.sys.Host } { assert !cases()?.is_empty() }
+}
