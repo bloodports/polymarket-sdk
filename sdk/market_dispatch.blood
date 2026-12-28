@@ -1,0 +1,74 @@
+namespace polymarket
+
+// Keep registration order within each token. Subscription.ids is a set,
+// so a topic naming one token twice still occupies exactly one position.
+priv fn market_index(owners: Vec<Audience>) -> Map<str, Vec<WatchTarget>> {
+    let targets = Map.new<str, Vec<WatchTarget>>()
+    for owner in owners {
+        for listener in owner.listeners {
+            let .Market(sub) = listener.interest else { continue }
+            for id in sub.ids.items_view() {
+                let slot = targets.ensure_str(id, [])
+                targets.push_at(slot, WatchTarget { id: owner.watch, index: listener.index })
+            }
+        }
+    }
+    targets
+}
+
+priv fn retain_targets(mut out: WatchTargets, list: Vec<WatchTarget>) {
+    let tail = list.len() - 1
+    if tail > 0 { out.previous = list.slice(0, tail) }
+    out.last = .Some(list[tail])
+}
+
+priv fn before_target(a: WatchTarget, b: WatchTarget) -> bool {
+    a.id < b.id || (a.id == b.id && a.index < b.index)
+}
+
+// Every list is already ordered by increasing watch ID and then by the
+// original topic index. A topic watching both outcomes appears in both
+// lists. Deliver it once, retaining other matching topics on that watch.
+priv fn merge_targets(mut out: WatchTargets, first: Vec<WatchTarget>, second: Vec<WatchTarget>) {
+    let j: u64 = 0
+    for target in first {
+        while j < second.len() && before_target(second[j], target) {
+            add_target(mut out, second[j])
+            j += 1
+        }
+        if j < second.len() && second[j] == target { j += 1 }
+        add_target(mut out, target)
+    }
+    for i in j..second.len() { add_target(mut out, second[i]) }
+}
+
+priv fn asset_targets(route: WatchRoute, id: AssetId, mut out: WatchTargets) {
+    if route.by_asset.get_view_str(id.value) is .Some(list) { retain_targets(mut out, list) }
+}
+
+// Each change can carry a new revision. Route the original event, without
+// projecting, deduplicating or reordering any price rows. Custom events and
+// frames with more than two distinct tokens use Subscription.matches.
+priv fn indexed_market(route: WatchRoute, item: MarketEvent, mut out: WatchTargets) -> bool {
+    if route.by_asset.is_empty() { return false }
+    match item.update {
+        .Snapshot { asset_id, .. } | .Trade { asset_id, .. } | .Tick { asset_id, .. } =>
+            asset_targets(route, asset_id, mut out),
+        .Changes(changes) => {
+            if changes.is_empty() { return true }
+            let other: u64 = 0
+            for i in 1..changes.len() {
+                if changes[i].asset_id == changes[0].asset_id { continue }
+                if other == 0 { other = i }
+                else if changes[i].asset_id != changes[other].asset_id { return false }
+            }
+            if other != 0 && route.by_asset.get_view_str(changes[other].asset_id.value) is .Some(second) {
+                if route.by_asset.get_view_str(changes[0].asset_id.value) is .Some(first) {
+                    merge_targets(mut out, first, second)
+                } else { retain_targets(mut out, second) }
+            } else { asset_targets(route, changes[0].asset_id, mut out) }
+        },
+        _ => return false,
+    }
+    true
+}

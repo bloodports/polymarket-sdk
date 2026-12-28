@@ -49,8 +49,28 @@ priv fn announce(mut state: StreamState, socket: u64, message: StreamMessage, pr
     for id in watches { send_watch(mut state, id, message.clone()) }
 }
 
-@derive(Copy)
+@derive(Copy, Eq)
 priv struct WatchTarget { id: u64, index: u64 }
+priv struct WatchTargets { previous: Vec<WatchTarget> = [], last: Option<WatchTarget> = .None }
+priv fn add_target(mut out: WatchTargets, target: WatchTarget) {
+    if out.last is .Some(value) { out.previous.push(value) }
+    out.last = .Some(target)
+}
+
+priv fn event_targets(route: WatchRoute, event: RealtimeEvent, max_watch: u64) -> WatchTargets {
+    let targets = WatchTargets {}
+    if event is .Market(item) && indexed_market(route, item, mut targets) { return targets }
+    for owner in route.owners {
+        if max_watch != 0 && owner.watch > max_watch { continue }
+        for listener in owner.listeners {
+            if accepts_event(listener.interest, event) {
+                add_target(mut targets, WatchTarget { id: owner.watch, index: listener.index })
+            }
+        }
+    }
+    targets
+}
+
 // Return a discarded refusal's key so the driver still honors the
 // unsubscribe ordered by the departed listener.
 priv fn route_event(mut state: StreamState, socket: u64, through: u64, move event: RealtimeEvent) -> Option<PriceKey> {
@@ -76,25 +96,15 @@ priv fn route_event(mut state: StreamState, socket: u64, through: u64, move even
     // Routing can close a full queue and remove its owner. Resolve targets
     // before delivery. A single recipient needs neither a heap list nor
     // a copy of the event. Give the last listener the original payload.
-    let previous: Vec<WatchTarget> = []
-    let last: Option<WatchTarget> = .None
-    for owner in state.list.routes[index].owners {
-        if max_watch != 0 && owner.watch > max_watch { continue }
-        for listener in owner.listeners {
-            if accepts_event(listener.interest, event) {
-                if last is .Some(target) { previous.push(target) }
-                last = .Some(WatchTarget { id: owner.watch, index: listener.index })
-            }
-        }
-    }
-    for target in previous {
+    let targets = event_targets(state.list.routes[index], event, max_watch)
+    for target in targets.previous {
         if event is .PriceRejected(item) {
             fail_watch(mut state, target.id, .RealtimeRejected(item.reason.clone()))
         } else {
             send_watch(mut state, target.id, .Event { topic: target.index, event: event.clone() })
         }
     }
-    if last is .Some(target) {
+    if targets.last is .Some(target) {
         if event is .PriceRejected(item) {
             fail_watch(mut state, target.id, .RealtimeRejected(item.reason.clone()))
         } else {

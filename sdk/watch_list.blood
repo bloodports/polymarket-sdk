@@ -10,6 +10,7 @@ priv struct Audience { watch: u64, listeners: Vec<Listener> }
 priv struct PriceRegistration { key: PriceKey, since: u64 }
 priv struct WatchRoute {
     id: u64, feed: Feed, owners: Vec<Audience> = [],
+    by_asset: Map<str, Vec<WatchTarget>> = Map.new<str, Vec<WatchTarget>>(),
     registrations: Vec<PriceRegistration> = [],
     pressure: PriceCapacity = PriceCapacity {},
 }
@@ -135,6 +136,9 @@ priv fn WatchList.install(mut list: WatchList, client: Client, move entries: Vec
         for entry in entries {
             let listeners = index_interests(routes[i].feed, entry.topics)?
             if !listeners.is_empty() { owners.push(Audience { watch: entry.id, listeners }) }
+        }
+        if routes[i].feed.channel() == .Market && (owners.len() > 1 || (!owners.is_empty() && owners[0].listeners.len() > 1)) {
+            routes[i].by_asset = market_index(owners)
         }
         routes[i].owners = move owners
     }
