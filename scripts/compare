@@ -556,4 +556,9 @@ node scripts/relay_inspection.mjs "$ts" > build/ts-relay_inspection.txt
 blood --frozen run discover.relay_inspection.main > build/blood-relay_inspection.txt
 diff -u build/ts-relay_inspection.txt build/py-relay_inspection.txt
 diff -u build/ts-relay_inspection.txt build/blood-relay_inspection.txt
+node scripts/balance_refresh.mjs "$ts" > build/ts-balance_refresh.txt
+"$py/.venv/bin/python" -B scripts/balance_refresh.py > build/py-balance_refresh.txt
+blood --frozen run discover.balance_refresh.main > build/blood-balance_refresh.txt
+diff -u build/ts-balance_refresh.txt build/py-balance_refresh.txt
+diff -u build/ts-balance_refresh.txt build/blood-balance_refresh.txt
 scripts/evidence --record

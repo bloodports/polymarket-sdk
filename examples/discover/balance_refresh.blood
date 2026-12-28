@@ -1,0 +1,64 @@
+namespace discover.balance_refresh
+
+priv const HOST: str = "https://clob.polymarket.com"
+priv fn replay(row: std.json.DocNode) -> str fails { polymarket.Error } {
+    let conf = http.ClientStubConfig.empty()
+    let op = discover.replay.read(row, "operation")?
+    let update = op == "updateBalanceAllowance"
+    if !update && op != "fetchBalanceAllowance" { fail .Invalid("balance operation") }
+    let p = discover.replay.need(row.get("params"))?
+    let q = discover.account_limits.query(p)?
+    let w = provide { polymarket.BloodKeccak } { discover.gateway_replay.wallet(row)? }
+    let kind = discover.replay.number(row, "kind")?
+    if w.kind.signature_type() != kind { fail .Signing }
+    let suffix = "?asset_type=${discover.replay.read(p, "assetType")?}"
+    if q.asset_id is .Some(id) { suffix.push("&token_id=${id.text()}") }
+    suffix.push("&signature_type=$kind")
+    let refresh = discover.replay.number(row, "refresh")?
+    let read = discover.replay.number(row, "read")?
+    let body = discover.replay.raw(row, "body")?
+    let keys = discover.clob_replay.credentials()
+    provide {
+        std.sys.Clock.Test, http.Client.Stub(move conf), polymarket_native.SignedReads,
+        polymarket.BloodHmac(w, .Some(keys)),
+    } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        if update { http.ClientStubCtrl.on(.Get, .Url("$HOST/balance-allowance/update$suffix"), refresh.to_u16(), "") }
+        if refresh == 200 { http.ClientStubCtrl.on(.Get, .Url("$HOST/balance-allowance$suffix"), read.to_u16(), body) }
+        let result = if update { try q.refresh(w.kind) } else { try q.fetch(w.kind) }
+        let out = match result {
+            .Ok(b) => discover.account_limits.projected(b),
+            .Err(.Schema(_)) => "schema",
+            .Err(.AccountStatus(code)) => "rejected:$code",
+            .Err(e) => fail e.clone(),
+        }
+        let calls = http.ClientStubCtrl.requests()
+        let count: u64 = if update && refresh == 200 { 2 } else { 1 }
+        if calls.len() != count || http.ClientStubCtrl.open_body_count() != 0 { fail .Transport("balance request count") }
+        let line = op.clone()
+        for req in calls {
+            let path = discover.requests.canonical(req.url[HOST.len()..req.url.len()].clone())
+            let h = req.headers
+            if h.get("POLY_TIMESTAMP") != .Some("1700000000") || h.get("POLY_ADDRESS") != .Some(w.signer.text()) ||
+                h.get("POLY_API_KEY") != .Some("fixture") || h.contains("RELAYER_API_KEY") { fail .Signing }
+            line.push(" $path#${discover.replay.need(h.get("POLY_SIGNATURE"))?}")
+        }
+        if out != discover.replay.read(row, "out")? { fail .Schema("balance refresh outcome") }
+        return "$line $out"
+    }
+}
+
+pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/balance_refresh.json")?)?
+    let rows = doc.root()
+    let it = rows.elems()
+    let lines = ""
+    while it.next(rows) is .Some(row) { lines.push("${replay(row)?}\n") }
+    lines
+}
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } { std.sys.Stdio.write_out(cases()?)? }
+}
+test "signed balance refresh and read preserve complete queries and stop on rejection" {
+    provide { std.sys.Host } { assert !cases()?.is_empty() }
+}

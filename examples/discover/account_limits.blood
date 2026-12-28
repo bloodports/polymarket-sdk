@@ -7,6 +7,10 @@ priv fn invoke(row: std.json.DocNode, signed: bool, kind: polymarket.WalletKind)
         let rates = polymarket.builder_rates(code)?
         return "${rates.maker.normalized()} ${rates.taker.normalized()}"
     }
+    projected(query(p)?.fetch(kind)?)
+}
+
+pub fn query(p: std.json.DocNode) -> polymarket.BalanceQuery fails { polymarket.Error } {
     let asset_type: polymarket.BalanceKind = match discover.replay.read(p, "assetType")? {
         "COLLATERAL" => .Collateral,
         "CONDITIONAL" => .Conditional,
@@ -20,7 +24,9 @@ priv fn invoke(row: std.json.DocNode, signed: bool, kind: polymarket.WalletKind)
             asset_id = .Some(polymarket.AssetId.parse(discover.replay.read(p, name)?)?)
         }
     }
-    let funds = polymarket.BalanceQuery { asset_type, asset_id }.fetch(kind)?
+    polymarket.BalanceQuery { asset_type, asset_id }
+}
+pub fn projected(funds: polymarket.Balance) -> str {
     let fields = funds.units.clone()
     for allowance in funds.allowances {
         fields.push(" ${allowance.spender.text()}=${allowance.units}")
