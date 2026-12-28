@@ -1,0 +1,44 @@
+namespace polymarket
+
+priv fn volume_snapshot() -> MarketEvent fails { Error } {
+    feed_event(r#""event_type":"book","asset_id":"1","epoch":"a","seq":7,"tick_size":"0.01","neg_risk":false,"min_order_size":"1.00","last_trade_price":"0.420","hash":"1234567890123456789012345678901234567890","bids":[{"price":"0.2","size":"40"},{"price":"0.30","size":"8"}],"asks":[{"price":"0.7","size":"10"}]"#, 100)?
+}
+
+test "a local book exports current metadata without extending depth freshness" {
+    let b = local_book()?
+    assert b.info().is_none() && b.materialize()?.is_none()
+    let _ = b.apply(volume_snapshot()?)?
+    let .Some(initial) = b.materialize()? else { fail Error.Schema("snapshot metadata missing") }
+    assert initial.market == b.market() && initial.asset_id == b.asset_id()
+    assert initial.hash.is_some() && !initial.neg_risk && initial.min_order_size.text() == "1.00"
+    assert initial.tick_size.text() == "0.01" && initial.last_trade is .Some(price) && price.text() == "0.420"
+    let _ = b.apply(delta(8, "0.4", "1.001", "BUY")?)?
+    assert b.info() is .Some(updated) && updated.hash.is_none()
+    let _ = b.apply(feed_event(r#""event_type":"tick_size_change","asset_id":"1","old_tick_size":"0.01","new_tick_size":"0.005""#, 150)?)?
+    let _ = b.apply(feed_event(r#""event_type":"tick_size_change","asset_id":"1","new_tick_size":"0.001""#, 149)?)?
+    let _ = b.apply(feed_event(r#""event_type":"last_trade_price","asset_id":"1","price":"0.6100","side":"BUY""#, 164)?)?
+    let _ = b.apply(feed_event(r#""event_type":"last_trade_price","asset_id":"1","price":"0.5000","side":"SELL""#, 163)?)?
+    let _ = b.apply(feed_event(r#""event_type":"last_trade_price","asset_id":"2","price":"0.2","side":"SELL""#, 170)?)?
+    let .Some(next) = b.materialize()? else { fail Error.Schema("lost metadata") }
+    assert next.timestamp_ms == .Some(108) && !b.fresh(164, 40)
+    assert next.tick_size.text() == "0.005" && next.last_trade is .Some(latest) && latest.text() == "0.6100"
+    assert next.bids.len() == 3 && next.bids[2].size.text() == "1.001"
+    assert initial.bids.len() == 2 && initial.hash.is_some()
+    assert next.estimate(.Sell(Decimal.parse("1.002")?))?.text() == "0.30"
+    let _ = b.apply(delta(10, "0.4", "0", "BUY")?)?
+    assert b.info().is_none() && b.materialize()?.is_none()
+}
+
+test "materialized books require a complete supported rule set from the same feed" {
+    let b = local_book()?
+    let _ = b.apply(snapshot()?)?
+    assert b.materialize()?.is_none()
+    let _ = b.apply(feed_event(r#""event_type":"book","asset_id":"1","epoch":"a","seq":8,"min_order_size":"1","bids":[],"asks":[]"#, 120)?)?
+    assert b.materialize()?.is_none()
+    let _ = b.apply(feed_event(r#""event_type":"book","asset_id":"1","epoch":"a","seq":9,"min_order_size":"1","tick_size":"0.01","bids":[],"asks":[]"#, 130)?)?
+    assert b.materialize()?.is_none()
+    let _ = b.apply(feed_event(r#""event_type":"book","asset_id":"1","epoch":"a","seq":10,"min_order_size":"1","tick_size":"0.03","neg_risk":true,"bids":[],"asks":[]"#, 140)?)?
+    assert (try b.materialize()) is .Err(.Schema("tick_size"))
+    b.reset()
+    assert b.info().is_none() && b.materialize()?.is_none()
+}

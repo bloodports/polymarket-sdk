@@ -58,6 +58,10 @@ If a watch closes, overflows or fails, reset the book yourself. The queue is no 
 
 Check `book.fresh(now_ms, maximum_age_ms)` before relying on depth. It requires a sequenced book and a timestamp no later than the supplied clock. Read `book.level_count(.Buy)` for standing bids and `book.level_count(.Sell)` for asks. `book.level(.Sell, 0)` returns the best ask. Rank increases away from the touch, and an unavailable rank returns `.None`. This rank order differs from the HTTP book's wire order.
 
+Use `book.info()` for snapshot metadata. Tick and last-trade changes update it without refreshing the depth timestamp. A new snapshot replaces metadata and an invalidation clears it. The optional hash is only the latest wire identifier and is cleared by an update without a corresponding hash.
+
+`book.materialize()?` returns an independent `Book` in HTTP wire order if the stream supplied a minimum size, a supported tick and the negative-risk flag. Missing fields yield `.None` and an unsupported tick produces a schema error. The exported value can be used with `Book.estimate` or the [Arrow projections](frames.md). Keep the live sequence and freshness checks separate.
+
 ### Choose a reconnect budget
 
 `pool.run(5)` allows five retries over the lifetime of each physical route. For a service that stays up across separate outages, use `pool.run(5, false, .PerOutage)`. In that mode each successful connection resets the retry budget. A connection counts after its initial write succeeds. Polybolt must also finish accepting a price filter. Authentication alone cannot renew the budget.

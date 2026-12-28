@@ -13,6 +13,11 @@ pub struct LiveBook {
     priv bids: Vec<RankedLevel> = [],
     priv asks: Vec<RankedLevel> = [],
     priv updated: Option<u64> = .None,
+    priv details: SnapshotInfo = empty_book_info(),
+    priv tick_time: Option<u64> = .None, priv trade_time: Option<u64> = .None,
+}
+priv fn empty_book_info() -> SnapshotInfo {
+    SnapshotInfo { hash: .None, minimum: .None, tick: .None, neg_risk: .None, last_trade: .None }
 }
 pub fn LiveBook.new(market: ConditionId, id: AssetId) -> LiveBook {
     LiveBook { market: market.clone(), id: id.clone() }
@@ -27,6 +32,9 @@ priv fn invalidate(mut b: LiveBook, state: BookState) {
     b.bids.clear()
     b.asks.clear()
     b.updated = .None
+    b.details = empty_book_info()
+    b.trade_time = .None
+    b.tick_time = .None
     b.cursor = .None
     b.state = state
 }
@@ -86,8 +94,41 @@ priv fn apply_change(mut b: LiveBook, c: Change, time: Option<u64>) fails { Erro
         .Unknown(_) => fail .Schema("unknown book side"),
     }
     b.updated = time
+    b.details.hash = c.hash.clone()
     b.cursor = c.sequence.clone()
     if b.cursor.is_some() { b.state = .Tracking }
+}
+
+priv fn LiveBook.has_depth(b: LiveBook) -> bool { b.state is .Tracking | .Unsequenced }
+priv fn current_message(last: Option<u64>, incoming: Option<u64>) -> bool {
+    if last is .Some(a) && incoming is .Some(b) { return b >= a }
+    true
+}
+/// Latest metadata from this snapshot and subsequent updates. It never
+/// extends the age of the last depth update.
+pub fn LiveBook.info(b: LiveBook) -> Option<SnapshotInfo> {
+    if b.has_depth() { .Some(b.details.clone()) } else { .None }
+}
+priv fn copy_levels(rows: Vec<RankedLevel>) -> Vec<Level> {
+    let levels: Vec<Level> = []
+    levels.reserve(rows.len())
+    for item in rows { levels.push(item.level.clone()) }
+    levels
+}
+/// Materialize a CLOB book only when all mandatory HTTP metadata is known.
+/// Preserve the venue's worst-first order. No default tick or risk mode.
+pub fn LiveBook.materialize(b: LiveBook) -> Option<Book> fails { Error } {
+    if !b.has_depth() { return .None }
+    let .Some(minimum) = b.details.minimum else { return .None }
+    let .Some(tick) = b.details.tick else { return .None }
+    let .Some(neg_risk) = b.details.neg_risk else { return .None }
+    let _ = Tick.from_price(tick) catch { _ => fail .Schema("tick_size") }
+    .Some(Book {
+        market: b.market.clone(), asset_id: b.id.clone(), timestamp_ms: b.updated,
+        bids: copy_levels(b.bids), asks: copy_levels(b.asks),
+        min_order_size: minimum.clone(), tick_size: tick.clone(), neg_risk,
+        hash: b.details.hash.clone(), last_trade: b.details.last_trade.clone(),
+    })
 }
 
 /// Apply absolute sizes. Gaps invalidate the entire book until a new snapshot.
@@ -96,7 +137,7 @@ pub fn LiveBook.apply(mut b: LiveBook, event: MarketEvent) -> BookState fails { 
     if event.market != .Some(b.market.text()) || b.state == .Resolved { return b.state }
     errdefer invalidate(mut b, .Gap)
     match event.update {
-        .Snapshot { asset_id, bids, asks, sequence, .. } if asset_id == b.id => {
+        .Snapshot { asset_id, bids, asks, sequence, info } if asset_id == b.id => {
             // Duplicate or late snapshots from the current stream cannot
             // roll back a newer delta or refresh its age. reset() clears
             // the cursor explicitly when the transport reconnects.
@@ -106,12 +147,29 @@ pub fn LiveBook.apply(mut b: LiveBook, event: MarketEvent) -> BookState fails { 
             }
             b.bids = ranked(bids, true)?
             b.asks = ranked(asks, false)?
+            b.details = info.clone()
+            b.trade_time = event.timestamp_ms
+            b.tick_time = event.timestamp_ms
             b.cursor = sequence.clone()
             b.updated = event.timestamp_ms
             b.state = if sequence.is_some() { .Tracking } else { .Unsequenced }
         },
         .Changes(changes) => {
             for c in changes { apply_change(mut b, c, event.timestamp_ms)? }
+        },
+        .Tick { asset_id, current, .. } if asset_id == b.id && b.has_depth() => {
+            if current_message(b.tick_time, event.timestamp_ms) {
+                b.details.tick = .Some(current.clone())
+                b.details.hash = .None
+                if event.timestamp_ms.is_some() { b.tick_time = event.timestamp_ms }
+            }
+        },
+        .Trade { asset_id, price, .. } if asset_id == b.id && b.has_depth() => {
+            if current_message(b.trade_time, event.timestamp_ms) {
+                b.details.last_trade = .Some(price.clone())
+                b.details.hash = .None
+                if event.timestamp_ms.is_some() { b.trade_time = event.timestamp_ms }
+            }
         },
         .Resolved { .. } => invalidate(mut b, .Resolved),
         _ => (),
