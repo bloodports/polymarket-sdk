@@ -18,6 +18,7 @@ scripts/lookup --symbol TagQuery --source
 scripts/lookup --values PRICE_E6_NOT_POSITIVE --exact --json
 scripts/lookup --symbol Error --package polymarket_frames --json
 scripts/fields data/fetchOrderBook --json
+scripts/fields --python OrderBook --json
 scripts/parameters get_order_book --json
 scripts/lookup --ts-type ./actions/MarketEvent --one --json
 scripts/lookup --python-export RfqStatusResult --one --json
@@ -35,6 +36,7 @@ scripts/differences market_failures:66 --json
 - `needs` lists only direct providers. Inspect the provider layers too. `AccountCommands`, `RelayCommands` and wallet execution are distinct capabilities. A signed GET may have side effects. Keep private workflows offline during development.
 - For [TypeScript migrations](docs/typescript.md), resolve the import with `--ts-type`. Use `./MarketEvent` for the event summary and `./actions/MarketEvent` for the WebSocket update. Inspect `exports` for per-path annotations and `form` for host boundaries. Follow `blood[].name` into `--symbol` and each linked operation into `--context`.
 - For [Python migrations](docs/python.md), look up a package-level type, exception or helper with `--python-export`. Match the `form` and note before relying on a similar spelling. For method arguments use `scripts/parameters METHOD --json`. A parameter can select a different function, a typed service, or a variant within a query. Check time units on the target. An empty parameter map is valid for a method with no explicit input.
+- For a Python model, run the returned `fields_argv` if present. Inspect every target, including variants and service requirements. Fields on nested types and runtime behavior require separate checks.
 - Use `scripts/fields GROUP/METHOD` for operations with a nonzero `field_count`. Look up `SUITE:ROW` in `scripts/differences` to see why a reference behaves differently. Fixture links represent test coverage. Only `scripts/evidence --require-current` checks for a completed run against this checkout.
 - To trace a failing fixture, look up `SUITE:ROW` or `SUITE:ROW:REFERENCE`. A row can cover several actions. The `replays` array groups **one-based** row numbers by suite. Each entry supplies a `fixture`, a `standalone_argv` for one run and a shorter `argv` for the [prebuilt runner](CONTRIBUTING.md#replay-a-fixture). Run the whole suite before selecting the output row. `reference_cursors` is an optional additional argument produced during an upstream check.
 - To rerun a single contract, pass its exact test name as one argument to `blood --frozen test -k`. Check the picked and failed counts. When using JSON output in a subprocess, pass an argument vector without a shell.

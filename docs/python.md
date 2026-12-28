@@ -6,6 +6,7 @@ Start with the call you already use. The [operation lookup](../scripts/lookup) t
 scripts/lookup get_order_book --context
 scripts/parameters get_order_book --json
 scripts/lookup --python-export OrderBook --one --json
+scripts/fields --python OrderBook --json
 scripts/lookup --symbol polymarket.Book --source --one
 ```
 
@@ -24,6 +25,32 @@ The [pinned Python package](parity.md) declares 355 names in `__all__`. `scripts
 | `provider` | Supply the host capability in a scope. Never pass a private key through a model field. |
 | `alias` | Migrate the deprecated spelling to the current Blood operation. |
 | `constant`, `package` | Construct the production environment or inspect the SDK manifest. The compiler and library versions are independent. |
+
+## Trace a Python field
+
+```bash
+scripts/fields --python OrderBook condition_id
+scripts/fields --python SignedOrder timestamp
+scripts/fields --python ComboQuoteResult rfq_id --json
+scripts/fields --python PerpsCredentials private_key
+```
+
+The [model inventory](python-models.json) covers **1,659 fields and properties on 209 records** exported from the Python package root. The upstream check reads the Pydantic models, dataclasses, typed dictionaries and production configuration in the pinned environment. It includes public properties such as the deprecated `OrderBook.token_id`. Union aliases and other root names still have [migration records](python-exports.csv). For nested fields in an action, also check `scripts/fields GROUP/METHOD`.
+
+An agent can take `fields_argv` from `scripts/lookup --python-export NAME --one --json` and run the argument vector directly in the checkout. A null value means that name has no record in this inventory. Each result names the original `source` and one or more `targets`. Read all targets before choosing a variant.
+
+| Target form | How to use it |
+| --- | --- |
+| `field` | Read a public member or match an enum variant. For `ComboQuoteResult.rfq_id`, match `QuoteResult.Ready` or `QuoteResult.Unavailable` first. |
+| `call` | A path starting with `@` names an input or a return value. For example, `@SignedOrder.record.result.timestamp_ms` means `order.record().timestamp_ms`. Check the signature for required effects. |
+| `service` | Supply a provider, such as a proxy keyring and typed signer. The SDK keeps private keys outside its record types. |
+| `constant` | The type or page contract fixes the value. Accepted chase and TWAP receipts always mean `ok`. Builder earnings pages have no total count or pagination depth cap. |
+
+`Page.total_count` is optional. For market earnings Blood preserves a supplied nonnegative integer through the maximum unsigned 64-bit value. TypeScript drops it. Python permits a signed integer of arbitrary size. Use `page.has_more()` to decide whether to continue, even on an empty page. Search results and offset-limited comments expose their own `has_more` and `limit_reached` flags.
+
+For perpetuals builder earnings, follow only `page.next`. Python exposes the original cursor even on a final page. Blood retains it separately in `page.reported_cursor` and follows TypeScript's continuation rule. An explicit JSON null cursor is invalid under the TypeScript schema. A missing cursor is valid for a final page.
+
+The field check verifies names and public paths. It cannot establish runtime conversions, nullability or all legal inputs. Consult the [comparison results](parity.md#reading-the-comparison-results) and test the public call with representative data.
 
 ## Check for misleading names
 

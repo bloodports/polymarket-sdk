@@ -64,6 +64,8 @@ The [migration guide](typescript.md) explains how to resolve 1,519 public type a
 
 ## Check Python arguments
 
+See [the Python migration guide](python.md#trace-a-python-field) for 1,659 model fields and properties across 209 records. Run `scripts/fields --python --upstream ../py-sdk` to inspect the installed Python package at the pinned revision and verify each target. This inventory complements the argument checks.
+
 See the [Python migration guide](python.md) and [root export index](python-exports.csv) for the 355 public names, including exceptions, re-exports and the four condition ID converters.
 
 `scripts/parameters get_order_book --json` returns the input names used by each Python method form, including positional and keyword-only parameters. `?` marks a parameter with a default. `/` and `*` retain their Python meanings. The [snapshot](python-parameters.json) records names and calling conventions. It excludes argument values, default expressions and annotations. Multiple overloads can collapse into a single form. It covers **596 named inputs across 191 operations** and the two public constructor inputs. A repeated parameter on several client surfaces counts once per operation.
