@@ -1,0 +1,124 @@
+suite,reference,rows,category,decision
+account_limits,py,40,request,Reject a leading-zero asset ID before querying a balance.
+account_limits,py,41,schema,Require nonnegative balance units.
+account_limits,py,42,schema,Require a complete EVM address for each allowance spender.
+account_queries,ts,9 21 37 66,request,"Reject empty order, trade and notification identifiers before signing."
+account_queries,both,11 39,identity,Reject a record with conflicting asset_id and token_id values.
+account_queries,both,19,identity,Require the returned order ID to equal the requested one.
+account_queries,ts,13 41,compatibility,Accept a legacy token_id when the current asset field is absent.
+account_queries,ts,22,compatibility,Preserve an absent order expiry.
+account_queries,both,42,compatibility,Keep a new trade status as unknown so it cannot be confused with settlement.
+account_queries,py,57 58,compatibility,Skip unknown notification kinds while retaining recognized siblings.
+account_queries,py,60,schema,Require a numeric notification ID on the wire.
+account_queries,both,67,request,Reject commas in a single notification ID because the endpoint uses a comma-separated list.
+activity,py,30,schema,Require the merge metadata on a CLOB merge activity.
+activity,ts,33,precision,Reject a nonnumeric USDC amount.
+activity,both,34,compatibility,Preserve a new trade side in TradeSide.Unknown.
+allowance,py,2 14,lifecycle,"After an optional refresh returns 404, skip the follow-up balance read and retry the same signed order once."
+cancellations,ts,9 21,request,Reject an empty ID even inside a cancellation batch.
+cancellations,py,10,schema,Require the map of rejected cancellations in the reply.
+client_auth,ts,37,schema,Require a valid builder key timestamp.
+client_auth,py,40 41,lifecycle,Clear local credentials and still report a 401 or 404 during revocation.
+clob_stream,py,2,schema,Ignore an invalid legacy book hash. Continuity requires a valid epoch and sequence.
+data_queries,py,4,request,Reject a trade window with end before start.
+data_queries,ts,54,request,Treat the omitted end as now and reject a history start in the future.
+data_queries,py,55,request,"With as_of and no requested page size, leave the limit to the server."
+data_queries,ts,59,compatibility,"Accept both all and max for the full price history, as documented."
+depth,ts,20,precision,"Compare exact decimal amounts. The first level fills 0.3, which is short of 0.300000000000000001."
+gamma_failures,both,40 43 67 104,compatibility,"Preserve new market or event versions, resolution statuses and instrument kinds."
+gamma_failures,ts,54 137,compatibility,Accept numeric as well as string prices without conversion through binary floating point.
+gamma_failures,both,55,precision,Enforce the unit interval for outcome prices.
+gamma_failures,py,60 99,schema,Require boolean active flags.
+gamma_failures,py,63,schema,Require an integer taker delay.
+gamma_failures,ts,66,precision,Reject an invalid decimal volume.
+gamma_failures,ts,68,compatibility,Construct an instrument only when both kind and index are present.
+gamma_failures,py,69,schema,Require a full question hash.
+gamma_failures,py,70,compatibility,Treat a JSON-encoded null price array as absent.
+gamma_failures,py,76 84 118,schema,Accept an omitted keyset cursor but reject an explicit null cursor.
+gamma_failures,py,79,schema,Reject a market object with no identifier.
+gamma_failures,ts,91 92,compatibility,Skip a categorical market in a binary list before decoding its trading fields.
+gamma_failures,ts,121,compatibility,Retain unfamiliar comment reactions.
+gamma_failures,py,123,schema,Require a string parent comment ID.
+gamma_failures,py,134,schema,Require the combo pending indicator.
+gamma_queries,py,3,request,Require at least one identifier group for a market query across all states.
+gamma_queries,ts,4 5,compatibility,Accept on-chain event and request IDs as qualifying market identifiers.
+gamma_queries,ts,6,request,Use Gamma numeric sort fields volumeNum and liquidityNum. The unsuffixed fields sort as text.
+gamma_queries,ts,7,compatibility,Forward the market maker address filter supported by Python.
+gamma_queries,ts,24 26,request,Reject unsupported filters for slug lookups instead of silently ignoring them.
+gamma_queries,py,34,request,Forward clarification state and visibility filters.
+gamma_queries,py,37,request,Trim surrounding whitespace in the search term.
+gamma_queries,py,38,request,Reject a blank event status.
+market_failures,py,64,schema,Restrict book tick size to grids supported by the exchange.
+market_failures,both,66 76 85 90 99,identity,Reject market data for an unrequested instrument.
+market_failures,both,67,identity,Reject a book with contradictory asset and token identifiers.
+market_failures,ts,70 82 86 101,precision,"Reject malformed decimals in books, trade prices, midpoints or spreads."
+market_failures,ts,73,compatibility,Accept a book identified by legacy token_id alone.
+market_failures,both,77,precision,Reject a negative order book size.
+market_failures,both,81 84 98,compatibility,Keep new trade and price side labels without assigning buy or sell semantics.
+market_failures,both,88 92,precision,Reject midpoint and quote prices outside the unit interval.
+market_failures,ts,108,schema,Report an estimate outside the tradable tick range as a schema error.
+mixed_feeds,ts,34,request,Reject an empty list of subscriptions before opening a socket.
+order_preparation,ts,80 81,precision,Refuse to sign a precomputed order with zero base units after size rounding. These replay trading rows 90 and 91.
+order_records,py,3,compatibility,Retain hexadecimal position IDs through typed data construction and posting.
+order_records,py,14,representation,Use the unified insufficient_balance_or_allowance rejection code.
+order_records,py,19,schema,Require a boolean placement success flag.
+order_records,ts,20,precision,Reject a malformed placement amount.
+order_records,py,21,schema,Validate transaction hashes before returning them.
+order_records,py,24 35,request,Restrict portable order salts to the interoperable safe integer range.
+order_records,both,30 31,identity,Require exactly one placement result per submitted order.
+owner_keys,py,26,request,Reject an empty proxy secret before looking up the registry.
+perps_failures,py,23,schema,Reject a zero funding interval.
+perps_failures,py,26,schema,Require positive leverage for each risk tier.
+perps_failures,py,27 28 34 37 40 55,schema,"Require the specified decimal strings on fee tiers, books, tickers, candles, funding and position sizes."
+perps_failures,both,30,identity,Require the instrument ID on the book to match the request.
+perps_failures,py,31,schema,Require an integer book sequence.
+perps_failures,both,32,schema,Reject a negative millisecond timestamp.
+perps_failures,py,36,schema,Require a nonempty ticker symbol.
+perps_failures,py,41,schema,Validate the trade hash.
+perps_failures,both,42,identity,Reject a builder status for a different address.
+perps_failures,py,43,schema,Require an actual boolean registration flag.
+perps_failures,py,51,schema,Require a numeric chart marker position.
+perps_failures,both,58,request,Reject inverted funding windows locally before a server can return 422.
+portfolio_queries,ts,26,request,Reject a combination position watermark beyond the final second of year 9999.
+price_socket,ts,12 13,lifecycle,Associate an unlabelled rejection with the first pending symbol on its channel and keep unrelated filters alive.
+price_stream,ts,35 36,precision,Discard nonfinite approximate values and malformed full-accuracy decimals.
+price_stream,both,39,compatibility,Preserve an unfamiliar equity market status in EquityStatus.Other.
+reward_queries,ts,8,request,Reject an empty order ID for scoring.
+reward_queries,ts,13,request,Reject an empty batch before signing the scoring request.
+reward_queries,both,14,identity,Reject a score for a different order.
+reward_queries,py,19,schema,Require a valid condition ID as a reward percentage key.
+reward_queries,py,24,compatibility,Support the total-earnings cursor exposed by TypeScript.
+reward_queries,ts,26,request,Validate earnings dates against the calendar before making a request.
+rfq_requests,both,46,representation,Preserve the expiry message from the gateway without adding transport details.
+rfq_requests,both,59,compatibility,Preserve a new RFQ state as unknown without treating it as a fill.
+rfq_ws,py,28,request,Reject a quote size that exceeds the safe integer limit by one base unit.
+session_cancel,ts,7 8 33,identity,Check order and client IDs and their order within a cancellation batch.
+session_cancel,py,25 36,lifecycle,Return the latest per-item replies when cancellation prevents another retry.
+session_keys,py,21,compatibility,"If fenced is absent, wait for the signer to leave the active registry."
+session_lifecycle,ts,4 7,lifecycle,Require a positive authentication or subscription acknowledgement before marking a session ready.
+session_lifecycle,ts,13,compatibility,Deliver each private update in a top-level array in wire order.
+session_orders,both,18 19 20 29,identity,"Validate echoed order, client and instrument identifiers on placement."
+session_orders,both,21 22 31 44,identity,Require the correct number of results including every requested exit. Missing acknowledgements are schema failures.
+session_orders,ts,32,identity,An empty reply cannot acknowledge a nonempty placement batch.
+session_risk,both,14,identity,Verify the instrument even on a single leverage update.
+session_risk,py,15,schema,Require a boolean cross margin flag.
+session_risk,py,16,schema,Require positive leverage on successful updates.
+session_risk,ts,28,schema,Apply the unsigned 32-bit leverage bound to batch receipts.
+session_risk,py,30,compatibility,Retain a rejected item without a reason using the generic perps rejection message.
+settlement,py,10,representation,Return confirmed hashes in order of observation.
+settlement,py,14,request,Reject a zero settlement timeout.
+settlement,py,15 16 19,schema,Require a complete transaction hash for every confirmed fill.
+settlement,both,20,compatibility,Keep a new trade state pending until a recognized terminal status arrives.
+sports_stream,ts,9,compatibility,"When finishedTimestamp is empty, fall back to finished_timestamp."
+sports_stream,ts,10,schema,Drop a message with an unparseable finish time.
+sports_stream,py,21 22,schema,Require a boolean live flag and numeric game ID.
+sports_stream,both,26 27 28,compatibility,The sports AsyncAPI requires only a slug. Emit a partial update without inventing full game fields.
+streams,ts,11,precision,Reject a nonnumeric perpetuals best bid.
+trading,both,90 91,precision,Refuse to sign when 0.009 shares round down to zero maker and taker amounts.
+user_stream,ts,22 26,precision,Discard malformed trade or maker prices and count the event as dropped.
+user_stream,ts,27,representation,Normalize ten-digit Unix seconds to the documented millisecond unit.
+user_stream,ts,28,compatibility,Preserve a new order status without treating it as terminal.
+user_stream,ts,29,compatibility,Accept a legacy token_id on a user trade.
+wallet_calls,py,15 19 23 25,request,Apply the 500 UTF-16 code unit metadata bound to direct wallet calls as well.
+wallet_plans,py,27 28,schema,Require complete router addresses and source transaction hashes.
+wallet_plans,both,34 37,identity,Reject a mismatched wallet while reading the returned plan. A stored plan is checked again on execution.

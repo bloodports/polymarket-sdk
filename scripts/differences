@@ -1,0 +1,81 @@
+#!/usr/bin/env python3
+"""Find the policy behind a cross-SDK difference, even before running the oracles."""
+import argparse
+from collections import Counter
+import csv
+import json
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+TABLE = ROOT / "docs/differences.csv"
+CATEGORIES = ("request", "schema", "identity", "compatibility", "precision", "lifecycle", "representation")
+
+
+def load(path=TABLE):
+    index = {}
+    with path.open(newline="") as stream:
+        reader = csv.DictReader(stream)
+        if reader.fieldnames != ["suite", "reference", "rows", "category", "decision"]:
+            raise SystemExit(f"Wrong column names in {path}")
+        for line, item in enumerate(reader, 2):
+            label = f"{path}:{line}"
+            if None in item or not all(item.values()):
+                raise SystemExit(f"{label} missing or extra field")
+            suite, ref, rows, category, decision = item.values()
+            if category not in CATEGORIES or ref not in ("ts", "py", "both"):
+                raise SystemExit(f"{label} invalid category or reference")
+            numbers = rows.split()
+            if not numbers or not all(s.isascii() and s.isdigit() and int(s) > 0 and not s.startswith("0") for s in numbers):
+                raise SystemExit(f"{label} expected positive row numbers")
+            for number in numbers:
+                for lang in (("ts", "py") if ref == "both" else (ref,)):
+                    key = f"{suite}:{number}:{lang}"
+                    if key in index:
+                        raise SystemExit(f"{label} duplicate difference {key}")
+                    index[key] = {"suite": suite, "row": int(number), "reference": lang,
+                                  "category": category, "decision": decision}
+    return index
+
+
+def verify(index, comparisons):
+    actual = {f'{suite}:{item["row"]}:{item["language"]}'
+              for suite, meta in comparisons.items() for item in meta["differences"]}
+    missing, obsolete = actual - index.keys(), index.keys() - actual
+    if missing or obsolete:
+        raise SystemExit(f"Review docs/differences.csv. Unexplained {sorted(missing)}, obsolete {sorted(obsolete)}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("fixture", metavar="SUITE[:ROW]", nargs="?", help="e.g. trading:90")
+    parser.add_argument("--reference", choices=("ts", "py"))
+    parser.add_argument("--category", choices=CATEGORIES)
+    parser.add_argument("--json", action="store_true", help="emit one record per reference and fixture row")
+    args = parser.parse_args()
+    matches = []
+    for key, entry in load().items():
+        if args.fixture and args.fixture not in (entry["suite"], key.rsplit(":", 1)[0]):
+            continue
+        if args.reference and args.reference != entry["reference"]:
+            continue
+        if args.category and args.category != entry["category"]:
+            continue
+        matches.append(entry)
+    matches.sort(key=lambda r: (r["suite"], r["row"], r["reference"]))
+    if args.json:
+        print(json.dumps(matches, indent=2))
+    elif not matches:
+        parser.error("no documented difference for this selection")
+    elif args.fixture or args.category:
+        for entry in matches:
+            print("{suite}:{row} {reference} [{category}] {decision}".format(**entry))
+    else:
+        cases = {(e["suite"], e["row"]) for e in matches}
+        print(f"{len(matches)} reference differences across {len(cases)} fixture rows")
+        counts = Counter(e["category"] for e in matches)
+        for category, count in sorted(counts.items()):
+            print(f"{category:16} {count:4}")
+
+
+if __name__ == "__main__":
+    main()

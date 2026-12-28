@@ -122,6 +122,18 @@ The `gamma_failures` cases send null bodies and HTTP 422 through all 22 discover
 
 ## Reading the comparison results
 
+[The difference table](differences.csv) records a decision for each differing output, by suite, one-based row and reference. `both` means both references differ from Blood. Their outputs can differ from one another. Each language contributes one difference, even if a single fixture triggers both.
+
+```bash
+scripts/differences
+scripts/differences trading:90
+scripts/differences --category identity --reference ts --json
+```
+
+The lookup is offline. To check for drift, run `scripts/ci --upstreams ../ts-sdk ../py-sdk`. This checks the actual comparison output against the table and refuses unexplained differences, obsolete decisions and duplicate row references. The `decisions` object in `build/comparisons.json` uses keys such as `trading:90:ts`. A named difference records a compatibility decision. It does not turn a differing output into an agreement.
+
+### Verify the results
+
 Run `scripts/ci --upstreams ../ts-sdk ../py-sdk` after the setup in [CONTRIBUTING.md](../CONTRIBUTING.md). The optional gate checks pinned revisions, executes both official clients or their bindings on the same fixtures, compares the Blood output and writes `build/comparisons.json`. The report links operation names to fixture rows and fingerprints the inputs and results. `scripts/evidence --require-current` rejects stale results. Use `scripts/parity --require-complete` to check that every operation has passed its scoped offline review. The inventory excludes external providers. Any differences listed below still apply.
 
 Each comparison checks selected behavior. A row may exercise a binding, a public method, a wire payload or a protocol driver. Some controls exist in only one SDK. For example, Python exposes the unread count on the notifications page and TypeScript also has a dedicated method. Counts of fixtures, methods and instrumented functions measure different things.

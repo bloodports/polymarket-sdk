@@ -7,10 +7,12 @@ from decimal import Decimal
 from hashlib import sha256
 import json
 from pathlib import Path
+import runpy
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "build" / "comparisons.json"
+DIFFERENCES = runpy.run_path(str(ROOT / "scripts/differences"))
 # Additional low-level TS actions exposed as client methods only in Python.
 ALIASES = {
     "fetchBalanceAllowance": "python/get_balance_allowance",
@@ -54,6 +56,7 @@ def fingerprint():
                 continue
             if folder == "docs" and path.name not in (
                 "methods.csv", "field-map.json", "typescript-fields.json", "standalone.csv", "typescript-exports.json",
+                "differences.csv",
             ):
                 continue
             digest.update(str(path.relative_to(ROOT)).encode() + b"\0")
@@ -1467,7 +1470,21 @@ def results(suite):
     }, lines
 
 
-def record(reviews, actions, predictions):
+def checked_decisions():
+    decisions = DIFFERENCES["load"]()
+    sizes = {}
+    for key, entry in decisions.items():
+        suite = entry["suite"]
+        if suite not in (*SUITES, *AUXILIARY) or entry["reference"] not in LANGUAGES_BY_SUITE.get(suite, LANGUAGES):
+            fail(f"unknown comparison {key}")
+        if suite not in sizes:
+            sizes[suite] = len(read_cases(suite))
+        if entry["row"] > sizes[suite]:
+            fail(f"no such fixture {key}")
+    return decisions
+
+
+def record(reviews, actions, predictions, decisions):
     report = {"input_sha256": fingerprint(), "comparisons": {}, "operations": defaultdict(list)}
     cases = defaultdict(list)
     for suite, i, name, key in direct_cases():
@@ -1485,6 +1502,8 @@ def record(reviews, actions, predictions):
             report["operations"][key].append(f"{suite}:{i}")
     check_inventory(report["operations"])
     report["models"] = {name: results(name)[0] for name in MODEL_SUITES}
+    DIFFERENCES["verify"](decisions, report["comparisons"])
+    report["decisions"] = decisions
     report["actions"] = actions
     report["predictions"] = predictions
     report["reviews"] = reviews
@@ -1501,16 +1520,20 @@ def main():
     args = parser.parse_args()
     reviews = check_reviews()
     actions, predictions = action_cases(), prediction_cases()
+    decisions = checked_decisions()
     standalone = [r["cases"] for r in actions.values() if r["via"] == "standalone"]
     print(f'{len(actions)} action exports | {len(standalone)} standalone actions across {sum(map(len, standalone))} cases | {len(predictions)} predictions methods')
     if args.record:
         check_model_evidence()
-        report = record(reviews, actions, predictions)
+        report = record(reviews, actions, predictions, decisions)
     elif args.require_current:
         if not OUT.exists():
             fail("Missing comparisons. Run scripts/ci --upstreams TS PYTHON.")
         report = json.loads(OUT.read_text())
         check_inventory(report["operations"])
+        DIFFERENCES["verify"](decisions, report["comparisons"])
+        if report.get("decisions") != decisions:
+            fail("Difference notes changed. Run scripts/ci --upstreams TS PYTHON.")
         if report.get("actions") != actions or report.get("predictions") != predictions:
             fail("Action evidence changed. Run scripts/ci --upstreams TS PYTHON.")
         if report.get("reviews") != reviews or report["input_sha256"] != fingerprint():
