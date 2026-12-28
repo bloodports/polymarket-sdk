@@ -20,7 +20,7 @@ priv layer ComboResponses: Http {
         let extra = if path == "/v2/activity/combos?user=$owner&condition_id=$combo&limit=100" {
             r#""id":"row","type":"REDEEM","amount_usdc":null,"payout_usdc":"1.0","timestamp":100,"block_number":101,"transaction_hash":"0x000000000000000000000000000000000000000000000000000000000000000a""#
         } else if path == "/v2/positions/combos?user=$owner&condition_id=$combo&status=OPEN%2CPARTIAL&sort_by=UPDATED&sort_direction=DESC&updated_after=40&updated_before=60&limit=100" {
-            r#""outcome_index":1,"outcome_label":"No","current_size":"1.000","entry_avg_price_usdc":0.5,"entry_cost_usdc":"0.5","gross_entry_cost_usdc":0.51,"entry_fees_usdc":0.01,"realized_payout_usdc":0,"status":"OPEN","redeemable":false,"first_entry_at":"2026-10-10T00:00:00Z","legs_total":1,"legs_resolved":0,"legs_pending":1,"updated_at":"2026-10-10T00:00:00Z""#
+            r#""outcome_index":1,"outcome_label":"No","current_size":"1.000","entry_avg_price_usdc":0.5,"entry_cost_usdc":"0.5","gross_entry_cost_usdc":0.51,"entry_fees_usdc":0.01,"realized_payout_usdc":0,"status":"OPEN","redeemable":false,"first_entry_at":"2026-10-10T00:00:00Z","legs_total":1,"legs_resolved":0,"legs_pending":1,"first_entry_at_micros":null,"updated_at":"2026-10-10T00:00:00.123456Z","updated_at_micros":1791590400123456"#
         } else { fail .Transport("unexpected combo filters") }
         Response { status: 200, body: "{\"data\":[{$common,$extra}],\"pagination\":{\"has_more\":false,\"next_cursor\":null}}" }
     }
@@ -41,11 +41,14 @@ test "combo portfolio keeps normalized keys, filters and partial leg metadata" {
         let id = ComboId.parse("0x03001122334455667788990011223344556677889900112233445566778899")?
         let user = ComboUser { user: Address.parse("0x0000000000000000000000000000000000000001")?, conditions: [id.clone()] }
         let row = combo_activity(user)?.items[0]
+        assert row.action() is .Redeem(.Some(value)) && value.text() == "1.0"
         assert row.holding.condition_id == id
         assert row.payout is .Some(p) && p.text() == "1.0"
         assert row.amount.is_none()
         let page = combo_positions(user, statuses: [.Open, .Partial], sort: .Some(.Updated), direction: .Some(.Descending), updated_after_s: .Some(40), updated_before_s: .Some(60))?
         assert page.items[0].size.text() == "1.000"
+        assert page.items[0].updated_at_us == .Some(1791590400123456)
+        assert page.items[0].first_entry_at_us.is_none()
         let l = page.items[0].holding.legs[0]
         assert l.market is .Some(m) && m.line is .Some(line) && line.text() == "-1.25"
         assert (try combo_positions(user, statuses: [.Open, .Redeemable])) is .Err(.Invalid(_))
@@ -90,4 +93,21 @@ test "combo caps count distinct conditions after trimming the outcome byte" (see
     q.conditions.push(ComboId.parse("${base}30")?)
     assert (try q.activity_pages()) is .Err(.Invalid(_))
     assert (try q.position_pages()) is .Err(.Invalid(_))
+}
+test "combo state filters round trip and new activity kinds remain inspectable" {
+    let statuses: Vec<ComboStatus> = [.Open, .Redeemable, .Partial, .ResolvedPartial, .Won, .Lost]
+    for status in statuses { assert ComboStatus.parse(status.wire()) == .Some(status) }
+    assert ComboStatus.parse("PENDING_V2").is_none()
+    let owner = Address.parse("0x0000000000000000000000000000000000000001")?
+    let id = ComboId.parse("0x03001122334455667788990011223344556677889900112233445566778899")?
+    provide { ComboResponses } {
+        let page = combo_activity(user: owner, conditions: [id])?
+        let row = page.items[0].clone()
+        row.kind = "UNKNOWN"
+        assert row.action() is .Unknown("UNKNOWN")
+        row.kind = "WRAP"
+        assert row.action() is .Wrap
+        row.kind = "COMPRESS"
+        assert row.action() is .Compress
+    }
 }

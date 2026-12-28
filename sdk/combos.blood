@@ -110,7 +110,7 @@ priv fn leg(n: std.json.DocNode) -> ComboLeg fails { Error } {
     ComboLeg {
         index: integer(n, "leg_index")?, position_id: asset(required(n, "leg_position_id")?)?,
         condition_id: condition(required(n, "leg_condition_id")?)?, outcome_index: integer(n, "leg_outcome_index")?,
-        label: optional(n, "leg_outcome_label")?, status: required(n, "leg_status")?,
+        label: optional(n, "leg_outcome_label")?, status: nonempty_string(n, "leg_status")?,
         resolved_at: optional(n, "leg_resolved_at")?, current_price: maybe_price(n, "leg_current_price")?, market,
     }
 }
@@ -128,11 +128,25 @@ pub struct ComboActivity {
     pub id: str, pub kind: str, pub holding: ComboHolding, pub amount: Option<Decimal>, pub payout: Option<Decimal>,
     pub timestamp_s: u64, pub transaction_hash: str, pub block: u64,
 }
+/// Only redemption events carry a payout. The kind field retains the wire name.
+pub enum ComboAction {
+    Split, Merge, Convert, Compress, Wrap, Unwrap, Redeem(Option<Decimal>), Unknown(str),
+}
+pub fn ComboActivity.action(a: ComboActivity) -> ComboAction {
+    match a.kind {
+        "SPLIT" => .Split, "MERGE" => .Merge, "CONVERT" => .Convert,
+        "COMPRESS" => .Compress, "WRAP" => .Wrap, "UNWRAP" => .Unwrap,
+        "REDEEM" => .Redeem(a.payout.clone()),
+        _ => .Unknown(a.kind.clone()),
+    }
+}
 priv fn combo_activity_node(n: std.json.DocNode) -> ComboActivity fails { Error } {
+    let kind = nonempty_string(n, "type")?
+    let payout: Option<Decimal> = if kind == "REDEEM" { optional_amount(n, "payout_usdc")? } else { .None }
     ComboActivity {
-        id: required(n, "id")?, kind: required(n, "type")?, holding: holding(n)?,
-        amount: optional_amount(n, "amount_usdc")?, payout: optional_amount(n, "payout_usdc")?,
-        timestamp_s: integer(n, "timestamp")?, transaction_hash: required(n, "transaction_hash")?,
+        id: nonempty_string(n, "id")?, kind, holding: holding(n)?,
+        amount: optional_amount(n, "amount_usdc")?, payout,
+        timestamp_s: integer(n, "timestamp")?, transaction_hash: data_hash(n, "transaction_hash")?,
         block: integer(n, "block_number")?,
     }
 }
@@ -141,6 +155,8 @@ pub struct ComboPosition {
     pub cost: Decimal, pub gross_cost: Decimal, pub fees: Decimal, pub realized_payout: Decimal,
     pub status: str, pub redeemable: bool, pub first_entry_at: str, pub resolved_at: Option<str>,
     pub legs_total: u64, pub legs_pending: u64, pub legs_resolved: u64, pub updated_at: str,
+    /// Exact Data v2 clocks when present. Request watermarks use seconds.
+    pub first_entry_at_us: Option<u64> = .None, pub updated_at_us: Option<u64> = .None,
 }
 priv fn combo_position(n: std.json.DocNode) -> ComboPosition fails { Error } {
     ComboPosition {
@@ -148,9 +164,10 @@ priv fn combo_position(n: std.json.DocNode) -> ComboPosition fails { Error } {
         size: amount(required(n, "current_size")?)?, average_price: amount(required(n, "entry_avg_price_usdc")?)?,
         cost: amount(required(n, "entry_cost_usdc")?)?, gross_cost: amount(required(n, "gross_entry_cost_usdc")?)?,
         fees: amount(required(n, "entry_fees_usdc")?)?, realized_payout: amount(required(n, "realized_payout_usdc")?)?,
-        status: required(n, "status")?, redeemable: boolean(n, "redeemable")?, first_entry_at: required(n, "first_entry_at")?,
+        status: nonempty_string(n, "status")?, redeemable: boolean(n, "redeemable")?, first_entry_at: nonempty_string(n, "first_entry_at")?,
         resolved_at: optional(n, "resolved_at")?, legs_total: integer(n, "legs_total")?,
-        legs_pending: integer(n, "legs_pending")?, legs_resolved: integer(n, "legs_resolved")?, updated_at: required(n, "updated_at")?,
+        legs_pending: integer(n, "legs_pending")?, legs_resolved: integer(n, "legs_resolved")?, updated_at: nonempty_string(n, "updated_at")?,
+        first_entry_at_us: optional_uint(n, "first_entry_at_micros")?, updated_at_us: optional_uint(n, "updated_at_micros")?,
     }
 }
 
@@ -186,6 +203,15 @@ pub fn ComboUser.activity_pages(user: ComboUser) -> ComboActivityPages fails { E
 
 @derive(Copy, Eq)
 pub enum ComboStatus { Open, Redeemable, Partial, ResolvedPartial, Won, Lost }
+/// Narrow a response status for use in filters. Keep unknown strings on the model.
+pub fn ComboStatus.parse(raw: str) -> Option<ComboStatus> {
+    match raw {
+        "OPEN" => .Some(.Open), "REDEEMABLE" => .Some(.Redeemable),
+        "PARTIAL" => .Some(.Partial), "RESOLVED_PARTIAL" => .Some(.ResolvedPartial),
+        "RESOLVED_WIN" => .Some(.Won), "RESOLVED_LOSS" => .Some(.Lost),
+        _ => .None,
+    }
+}
 pub fn ComboStatus.wire(s: ComboStatus) -> str {
     match s {
         .Open => "OPEN", .Redeemable => "REDEEMABLE", .Partial => "PARTIAL", .ResolvedPartial => "RESOLVED_PARTIAL",
