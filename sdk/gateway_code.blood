@@ -98,3 +98,28 @@ pub fn ApiProblem.gateway_code(problem: ApiProblem) -> Option<GatewayCode> {
     let .Some(s) = problem.code else { return .None }
     GatewayCode.parse(s)
 }
+
+/// Recognized public gateway errors and explicit unknown write outcomes.
+/// Signed command errors never expose the gateway message or request body.
+pub fn Error.gateway_code(e: Error) -> Option<GatewayCode> {
+    match e {
+        .Api { problem, .. } => problem.gateway_code(),
+        .CommandUncertain { code, .. } => .Some(code),
+        _ => .None,
+    }
+}
+
+// Inspect each occurrence. A duplicate field must not hide an uncertain
+// outcome behind a second code or a message mentioning an allowance.
+priv fn uncertain_command(n: std.json.DocNode, status: u64) -> Option<Error> {
+    if !n.is_object() { return .None }
+    let it = n.fields()
+    while it.next(n) is .Some(kv) {
+        if kv.key_eq("code") && kv.value.as_str() is .Some(raw) {
+            if GatewayCode.parse(raw) is .Some(code) && code.outcome_unknown() {
+                return .Some(.CommandUncertain { status, code })
+            }
+        }
+    }
+    .None
+}

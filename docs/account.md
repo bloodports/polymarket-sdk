@@ -119,6 +119,12 @@ The [trading fixtures](../fixtures/trading.json) adapt the pinned TypeScript SDK
 
 A protected buy checks the final rounded amounts against the next executable price. Sizing stays in fixed point. Blood rejects an order when either amount rounds to zero. Use `MarketIntent.Buy` with an explicit price and spend cap when both limits matter. A partial fill can use the last available level when depth is insufficient. A full fill returns `InsufficientLiquidity` instead.
 
+### When a command's result is unknown
+
+Match `Error.CommandUncertain { status, code }` on CLOB submission, cancellation and RFQ requests. The gateway may have processed the write. Reconcile against open orders, trade history or RFQ status before deciding what to do. The SDK keeps only the HTTP status and one of the three known outcome codes. An explicit unknown outcome takes priority over an allowance message or retry delay and never triggers approval or automatic replay.
+
+`error.gateway_code()` also recognizes known public gateway errors. Check `code.outcome_unknown()` to identify this specific signal. A timeout, disconnect or malformed acknowledgement can also leave a write in doubt without such a code.
+
 ### Allowance policy
 
 Prefer `AllowanceRecovery.Never`. The opt-in `AllowanceRecovery.Approve` layer can grant an **unlimited ERC-20 allowance or ERC-1155 operator approval**. It needs a separately supplied wallet execution capability. A qualifying 400 error, insufficient allowance for the exact exchange, confirmed approval and balance refresh permit one retry using the same signed order. A missing refresh endpoint is tolerated. Other refresh failures stop the retry.

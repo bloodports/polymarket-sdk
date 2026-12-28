@@ -47,6 +47,7 @@ priv fn trading_status(status: u64, body: str, retry_after_s: Option<u64> = .Non
     if retry_after_s is .Some(header) { delay = try Decimal.parse("$header") }
     if (try document(body)) is .Ok(doc) {
         let n = doc.root()
+        if uncertain_command(n, status) is .Some(e) { return e.clone() }
         if status == 503 {
             if (try wire_string(n, "code")) is .Ok("post_only_mode") {
                 restriction = .Some(.PostOnly)

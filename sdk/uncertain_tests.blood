@@ -1,0 +1,41 @@
+namespace polymarket
+
+priv layer UncertainWrites: AccountHttp, AccountCommands, RetryStats {
+    let count: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    let n: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn attempts() -> u64 { count.load(.SeqCst) }
+    fn reads() -> u64 { n.load(.SeqCst) }
+    fn get(target: str, timestamp_s: u64, auth: Authorization) -> Response fails { Error } {
+        let _ = n.fetch_add(1, .SeqCst)
+        fail .Transport("unexpected account lookup")
+    }
+    fn send(request: AuthorizedRequest) -> Response fails { Error } {
+        let _ = count.fetch_add(1, .SeqCst)
+        if request.method == .Delete {
+            return Response { status: 504, retry_after_s: .Some(1), body: r#"{"code":"cancel_outcome_unknown"}"# }
+        }
+        Response { status: 400, body: r#"{"code":"submission_outcome_unknown","message":"allowance is not enough","code":"invalid_order_amount"}"# }
+    }
+}
+
+test "uncertain command blocks allowance recovery and preserves cancellation ambiguity" {
+    provide { OrderFixture, BloodKeccak, LocalStore, OrderSignerStub, FixtureSigner, UncertainWrites, TxStub, AllowanceRecovery.Approve, std.sys.Random.Fixed, std.sys.Clock.Test } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        enable_fixture()?
+        let cache = OrderCache.new()
+        let posted = try cache.place_limit_order(Contracts.polygon()?, demo_wallet()?, sample_limit()?)
+        assert posted is .Err(.CommandUncertain { status: 400, code: .SubmissionOutcomeUnknown })
+        assert RetryStats.attempts() == 1 && RetryStats.reads() == 0
+        assert WalletStats.submitted() == 0
+        let .Err(e) = try cancel_order("one") else { fail Error.Schema("expected cancel ambiguity") }
+        assert e.gateway_code() == .Some(.CancelOutcomeUnknown)
+        assert e.retry_after().is_none() && RetryStats.attempts() == 2
+    }
+    let response = Response { status: 503, body: r#"{"code":"upstream_unavailable","message":"unavailable"}"# }
+    let .Err(e) = try check_status(response) else { fail Error.Schema("expected rejection") }
+    assert e.gateway_code() == .Some(.UpstreamUnavailable)
+    assert Error.Timeout("read").gateway_code().is_none()
+    assert trading_status(503, "[]") == .AccountStatus(503)
+    let nested = Response { status: 503, body: r#"{"error":{"code":"rfq_outcome_unknown"}}"# }
+    assert (try rfq_body(nested)) is .Err(.CommandUncertain { code: .RfqOutcomeUnknown, .. })
+}

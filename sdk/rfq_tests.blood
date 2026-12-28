@@ -79,6 +79,7 @@ priv layer LastLook(mode: u64): RfqStatusReader, RfqAcceptance, TypedSigner, Rel
         if wire_string(o, "salt")?.is_empty() || integer(o, "side")? != 0 || wire_string(o, "signature")? != EVM_FIXTURE { fail .Signing }
         let attempt = posts.fetch_add(1, .SeqCst)
         if mode == 1 { return Response { status: 400, body: r#"{"code":"EXPIRED_RFQ","message":"expired"}"# } }
+        if mode == 6 { return Response { status: 502, body: r#"{"code":"rfq_outcome_unknown","message":"private"}"# } }
         if attempt == 0 && mode == 5 { fail .Timeout("HTTP") }
         if attempt == 0 && mode == 0 { fail .Transport("interrupted") }
         if attempt == 0 && mode == 2 { return Response { status: 200, body: "{" } }
@@ -106,6 +107,11 @@ test "RFQ acceptance retries one identical request and polls maker outcome separ
             assert RelayCount.requests() == 2
             let .Filled { hash, .. } = wait_for_combo_fill(w, q.rfq_id)? else { fail Error.Schema("fill") }
             assert hash == BUILDER_A
+        }
+        provide { LastLook(6) } {
+            let r = try accept_combo_quote(c, w, q)
+            assert r is .Err(.CommandUncertain { status: 502, code: .RfqOutcomeUnknown })
+            assert RelayCount.requests() == 1
         }
         provide { LastLook(1) } {
             let result = accept_combo_quote(c, w, q)?

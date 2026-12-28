@@ -98,14 +98,17 @@ priv fn rfq_rejection(n: std.json.DocNode, status: u64) -> Error {
 }
 priv fn rfq_body(move r: Response) -> str fails { Error } {
     if r.status >= 200 && r.status < 300 { return r.body }
-    if r.status == 429 || r.status >= 500 { fail .AccountStatus(r.status) }
+    let transient = r.status == 429 || r.status >= 500
     if (try document(r.body)) is .Ok(doc) {
         let n = doc.root()
+        if uncertain_command(n, r.status) is .Some(err) { fail err.clone() }
         if n.get("error") is .Some(e) {
-            if e.get("code").is_some() { fail rfq_rejection(e, r.status) }
+            if uncertain_command(e, r.status) is .Some(err) { fail err.clone() }
+            if !transient && e.get("code").is_some() { fail rfq_rejection(e, r.status) }
         }
-        fail rfq_rejection(n, r.status)
+        if !transient { fail rfq_rejection(n, r.status) }
     }
+    if transient { fail .AccountStatus(r.status) }
     fail .RfqRejected { status: r.status, code: "REQUEST_FAILED" }
 }
 priv fn quote_failure(n: std.json.DocNode, rfq_id: str) -> QuoteResult fails { Error } {
