@@ -1,0 +1,213 @@
+#!/usr/bin/env python3
+"""Compare nested public model values from the same offline action replays."""
+import argparse
+from decimal import Decimal
+import json
+from pathlib import Path
+import runpy
+import shutil
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+TOOLS = runpy.run_path(str(ROOT / "scripts/fields"))
+SAMPLES = ("Market", "Event", "Tag", "RelatedTag", "Series", "Team", "Sport",
+           "Profile", "Clarification", "Results")
+MODELS = TOOLS["declarations"]()
+
+
+def render(typ, var, queue):
+    if typ in ("bool", "str", "u64", "i64"):
+        return f"std.json.encode({var})"
+    if typ == "Tick":
+        return f"std.json.encode({var}.micros())"
+    if typ in ("Price", "Decimal", "SignedAmount", "ConditionId", "Address", "AssetId"):
+        return f"std.json.encode({var}.text())"
+    if typ.startswith("Option<"):
+        inner = render(typ[7:-1], "item", queue)
+        return 'match ' + var + ' { .Some(item) => ' + inner + ', .None => "null" }'
+    if typ.startswith("Vec<"):
+        inner = render(typ[4:-1], "row", queue)
+        return ('{\n        let rows: Vec<str> = []\n        for row in ' + var +
+                ' { rows.push(' + inner + ') }\n        "[${std.text.join(rows, ",")}]"\n    }')
+    if not MODELS.get(typ):
+        raise SystemExit("Missing serializer for " + typ)
+    queue.append(typ)
+    return f"encode_{typ}({var})"
+
+
+def program():
+    # Build projections from declared public fields only, independently of
+    # the path aliases being checked. No source modifications in the SDK.
+    queue = list(SAMPLES)
+    functions = {}
+    while queue:
+        name = queue.pop()
+        if name in functions:
+            continue
+        lines = [f"priv fn encode_{name}(v: polymarket.{name}) -> str {{", "    let pairs: Vec<str> = []"]
+        for field, typ in MODELS[name].items():
+            lines.append("    let item_" + field + " = " + render(typ, "v." + field, queue))
+            lines.append('    pairs.push("\\"' + field + '\\":${item_' + field + '}")')
+        lines.extend(['    "{${std.text.join(pairs, ",")}}"', "}"])
+        functions[name] = "\n".join(lines)
+    arms = "\n".join(f"        .{n}(x) => encode_{n}(x)," for n in SAMPLES)
+    return "namespace discover.inspect\n" + "\n".join(functions.values()) + """
+priv fn value(item: discover.gamma.Sample) -> str {
+    match item {
+""" + arms + r'''
+        .Types(v) => std.json.encode(v),
+    }
+}
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } {
+        let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/gamma.json")?)?
+        let rows = discover.replay.need(doc.root().get("cases"))?
+        let data = discover.replay.need(doc.root().get("payloads"))?
+        let it = rows.elems()
+        while it.next(rows) is .Some(row) {
+            let op = discover.replay.read(row, "operation")?
+            let target = discover.replay.read(row, "target")?
+            let body = discover.replay.raw(data, discover.replay.read(row, "payload")?)?
+            let item = discover.gamma.sample(op, target, body)?
+            std.sys.Stdio.write_out("{\"operation\":\"$op\",\"value\":${value(item)}}\n")?
+        }
+    }
+}
+'''
+
+
+def load_records(text):
+    return [json.loads(line, parse_float=Decimal, parse_int=Decimal) for line in text.splitlines()]
+
+
+def read(value, fields):
+    if not fields or value is None:
+        return value
+    if isinstance(value, list):
+        return [read(item, fields) for item in value]
+    key = fields[0]
+    if not isinstance(value, dict):
+        raise SystemExit(f"Cannot read {fields} on {value!r}")
+    return read(value.get(key), fields[1:])
+
+
+def nested(value, fn):
+    if value is None:
+        return None
+    if isinstance(value, list):
+        return [nested(item, fn) for item in value]
+    return fn(value)
+
+
+def canonical(value, typ, source, who):
+    kind = TOOLS["element"](typ)
+    if kind in ("Decimal", "Price", "SignedAmount", "Tick"):
+        divisor = Decimal(1_000_000) if kind == "Tick" and who == "blood" else Decimal(1)
+        return nested(value, lambda item: Decimal(item) if divisor == 1 else Decimal(item) / divisor)
+    if source.split(".")[-1] == "metadata" and who == "blood":
+        return nested(value, lambda raw: json.loads(raw, parse_float=Decimal, parse_int=Decimal))
+    if source.split(".")[-1] == "id" and kind == "str":
+        return nested(value, str)
+    return value
+
+
+def python_key(field):
+    if field.startswith("volume") and field[6:7].isdigit():
+        return "volume_" + field[6:]
+    return TOOLS["snake"](field)
+
+
+def empty(x):
+    return x is None or (isinstance(x, list) and all(empty(v) for v in x))
+
+
+def number(value):
+    # Compare numbers by exact value. Python renders some JSON integer
+    # inputs as 3.0, and fixed-point wire strings can retain trailing zeros.
+    if not isinstance(value, Decimal) or not value.is_finite():
+        raise ValueError(f"Unexpected comparison value {value!r}")
+    literal = format(value, "f")
+    if "." in literal:
+        literal = literal.rstrip("0").rstrip(".")
+    return literal
+
+
+def compare(samples, paths):
+    languages = list(samples)
+    if len(set(map(len, samples.values()))) != 1 or not samples["blood"]:
+        raise SystemExit("Unequal or missing model responses")
+    checked = {lang: [] for lang in languages}
+    for group in zip(*samples.values()):
+        op = group[0]["operation"]
+        if any(record["operation"] != op for record in group):
+            raise SystemExit("Operation mismatch")
+        items = [r for r in paths if r["operation"] == "discovery/" + op and r["slot"] == "result"]
+        if not items:
+            raise SystemExit("No mapped values for " + op)
+        for row in items:
+            source, typ = row["source"], row["type"]
+            if any(p["source"].startswith(source + ".") for p in items):
+                continue
+            fields = source.split(".")
+            dest = row["blood"].split(".")[1:]
+            if row["blood"].startswith("@sports_market_types"):
+                dest = []
+            routes = dict(ts=fields, py=[python_key(f) for f in fields], blood=dest)
+            for lang, item in zip(languages, group):
+                raw = read(item["value"], routes[lang])
+                data = canonical(raw, typ, source, lang)
+                if empty(data):
+                    raise SystemExit(f"{lang} has no populated value for {op} {source}")
+                value = json.dumps(data, sort_keys=True, default=number, separators=(",", ":"))
+                checked[lang].append(f"{op} {source} {value}")
+    for lang in languages:
+        for i, line in enumerate(checked[lang]):
+            if line != checked["blood"][i]:
+                raise SystemExit(f"{lang}: {line}\nBlood: {checked['blood'][i]}")
+    if len(languages) > 1:
+        for lang, lines in checked.items():
+            (ROOT / "build" / f"{lang}-gamma-fields.txt").write_text("\n".join(lines) + "\n")
+    print(f"{len(checked['blood'])} populated Gamma results across {len(samples['blood'])} responses ({', '.join(languages)})")
+
+
+def prepare(work):
+    # Exercise complete versions of repeated nested models without checking
+    # in copies of the same sample in each list and parent response.
+    examples = json.loads((work / "fixtures/gamma.json").read_text())
+    p = examples["payloads"]
+    p["event"]["markets"] = p["markets"]["markets"] = [p["market"]]
+    p["series"]["events"] = p["search"]["events"] = p["events"]["events"] = [p["event"]]
+    p["series"]["tags"] = p["tags"] = [p["tag"]]
+    p["seriesList"] = [p["series"]]
+    (work / "fixtures/gamma.json").write_text(json.dumps(examples))
+    (work / "examples/discover/inspect.blood").write_text(program())
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--upstreams", type=Path, nargs=2, metavar=("TS", "PY"),
+                        help="also use the built adapters verified by scripts/compare")
+    args = parser.parse_args()
+    paths = json.loads(subprocess.check_output([ROOT / "scripts/fields", "--json"], text=True))
+    with tempfile.TemporaryDirectory(prefix="models-", dir=ROOT.parent) as tmp:
+        work = Path(tmp)
+        for folder in ("sdk", "native", "examples", "fixtures"):
+            shutil.copytree(ROOT / folder, work / folder)
+        for name in ("package.lock", "workspace.blood"):
+            shutil.copy2(ROOT / name, work / name)
+        prepare(work)
+        commands = {"blood": ["blood", "--frozen", "run", "discover.inspect.main"]}
+        if args.upstreams:
+            ts, py = (path.absolute() for path in args.upstreams)
+            commands["ts"] = ["node", ROOT / "scripts/gamma.mjs", ts, "--fields"]
+            commands["py"] = [py / ".venv/bin/python", "-B", ROOT / "scripts/gamma.py", "--fields"]
+        samples = {
+            lang: load_records(subprocess.check_output(cmd, cwd=work, text=True))
+            for lang, cmd in commands.items()
+        }
+        compare(samples, paths)
+
+
+if __name__ == "__main__":
+    main()
