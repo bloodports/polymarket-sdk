@@ -1,0 +1,80 @@
+namespace polymarket_frames
+
+priv fn builder_terms_cell(value: Option<polymarket.PerpsBuilderTerms>) -> Cell fails { Error } {
+    let .Some(v) = value else { return .Missing }
+    let r = Row.new()
+    r.add("address", .Text(v.address.text()))?
+    r.add("fee_rate", .Quantity(v.fee_rate.clone()))?
+    .Struct(r)
+}
+
+priv fn liquidation_cell(value: Option<polymarket.LiquidationDetails>) -> Cell fails { Error } {
+    let .Some(v) = value else { return .Missing }
+    let r = Row.new()
+    r.add("liquidated_user", text_cell(v.liquidated_user))?
+    r.add("mark", .Signed(v.mark.clone()))?
+    r.add("method", .Text(v.method.clone()))?
+    .Struct(r)
+}
+
+priv fn fill_row(v: polymarket.PerpsFill) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("trade_id", .Integer(ordinal(v.trade_id)?))?
+    r.add("order_id", .Integer(ordinal(v.order_id)?))?
+    r.add("instrument_id", .Integer(ordinal(v.instrument_id)?))?
+    r.add("side", .Text(v.side.wire()))?
+    r.add("price", .Quantity(v.price.clone()))?
+    r.add("quantity", .Quantity(v.quantity.clone()))?
+    r.add("taker", .Flag(v.taker))?
+    r.add("fee", .Signed(v.fee.clone()))?
+    r.add("builder_fee", .Signed(v.builder_fee.clone()))?
+    r.add("total_fee", .Signed(v.total_fee.clone()))?
+    r.add("builder", builder_terms_cell(v.builder)?)?
+    r.add("fee_asset", .Text(v.fee_asset.clone()))?
+    r.add("previous_size", .Signed(v.previous_size.clone()))?
+    r.add("previous_entry_price", .Quantity(v.previous_entry_price.clone()))?
+    r.add("pnl", .Signed(v.pnl.clone()))?
+    r.add("settlement", .Flag(v.settlement))?
+    r.add("liquidation", .Flag(v.liquidation))?
+    r.add("adl", .Flag(v.adl))?
+    r.add("liquidation_details", liquidation_cell(v.details)?)?
+    r.add("timestamp", .EpochMillis(v.timestamp_ms))?
+    r.add("hash", text_cell(v.hash))?
+    r.add("client_order_id", text_cell(v.client_id))?
+    r
+}
+
+priv fn earning_row(v: polymarket.BuilderEarning) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("earning_id", .Text(v.id.clone()))?
+    r.add("trade_id", .Integer(ordinal(v.trade_id)?))?
+    r.add("order_id", .Integer(ordinal(v.order_id)?))?
+    r.add("instrument_id", .Integer(ordinal(v.instrument_id)?))?
+    r.add("trader", .Text(v.trader.text()))?
+    r.add("side", .Text(v.side.wire()))?
+    r.add("liquidity_role", .Text(v.role.clone()))?
+    r.add("price", .Quantity(v.price.clone()))?
+    r.add("quantity", .Quantity(v.quantity.clone()))?
+    let client: Cell = if v.client_id is .Some(id) { .Text(id.text()) } else { .Missing }
+    r.add("client_order_id", move client)?
+    r.add("timestamp", .EpochMillis(v.timestamp_ms))?
+    r.add("sequence", .Integer(ordinal(v.sequence)?))?
+    r.add("notional", .Quantity(v.notional.clone()))?
+    r.add("fee_asset", .Text(v.fee_asset.clone()))?
+    r.add("fee", .Signed(v.fee.clone()))?
+    r.add("builder_fee", .Signed(v.builder_fee.clone()))?
+    r.add("total_fee", .Signed(v.total_fee.clone()))?
+    r.add("fee_rate", .Quantity(v.fee_rate.clone()))?
+    r
+}
+
+impl FrameModel for polymarket.PerpsFill {
+    fn arrow_batch(rows: [polymarket.PerpsFill], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
+        try project_rows(rows, end, { item => try fill_row(item) })
+    }
+}
+impl FrameModel for polymarket.BuilderEarning {
+    fn arrow_batch(rows: [polymarket.BuilderEarning], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
+        try project_rows(rows, end, { item => try earning_row(item) })
+    }
+}

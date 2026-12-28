@@ -8,6 +8,8 @@ pub fn project(mode: str) -> arrow.RecordBatch needs { std.sys.Fs } fails { std.
         "ledger-equity" => polymarket_frames.performance(discover.session_pages.sample("listEquityHistory")?.history, .Equity)?,
         "ledger-deposits" => polymarket_frames.to_arrow<polymarket.PerpsDeposit>(discover.session_pages.sample("listDeposits")?.deposits)?,
         "ledger-withdrawals" => polymarket_frames.to_arrow<polymarket.PerpsWithdrawal>(discover.session_pages.sample("listWithdrawals")?.withdrawals)?,
+        "ledger-fills" => polymarket_frames.to_arrow<polymarket.PerpsFill>(discover.session_pages.sample("listFills")?.fills)?,
+        "ledger-earnings" => polymarket_frames.to_arrow<polymarket.BuilderEarning>(discover.session_pages.sample("listBuilderEarnings")?.earnings)?,
         _ => fail polymarket.Error.Invalid("ledger table"),
     }
 }
@@ -42,5 +44,29 @@ test "transfer ledger frames preserve raw base units and fail closed beyond Deci
         assert single.num_columns() == 10 && single.column_by_name("confirmations").is_some()
         live.amount = polymarket.Units.maximum()
         assert (try polymarket_frames.to_arrow<polymarket.PerpsDeposit>([live])) is .Err(.DecimalPrecision)
+    }
+}
+
+test "fills and earnings frames keep nested liquidation and signed fee information" {
+    provide { std.sys.Host } {
+        let fills = project("ledger-fills")?
+        let earnings = project("ledger-earnings")?
+        assert fills.num_rows() == 2 && fills.num_columns() == 22
+        assert earnings.num_rows() == 2 && earnings.num_columns() == 18
+        assert fills.column_by_name("builder") is .Some(.Struct(_))
+        assert fills.column_by_name("liquidation_details") is .Some(.Struct(_))
+        let items = discover.session_pages.sample("listFills")?.fills
+        for i in 0..items.len() {
+            items[i].builder = .None
+            items[i].details = .None
+        }
+        let plain = polymarket_frames.to_arrow<polymarket.PerpsFill>(items)?
+        assert plain.column_by_name("builder") is .Some(.Binary(_))
+        assert plain.column_by_name("liquidation_details") is .Some(.Binary(_))
+        let rows = discover.session_pages.sample("listBuilderEarnings")?.earnings
+        rows[0].client_id = .None
+        let absent = polymarket_frames.to_arrow<polymarket.BuilderEarning>(rows)?
+        let .Some(.Binary(ids)) = absent.column_by_name("client_order_id") else { fail arrow.Error.TypeMismatch }
+        assert ids.get_str(0)?.is_none()
     }
 }

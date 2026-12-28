@@ -100,6 +100,7 @@ def cases():
     for label, method in (
         ("payments", "listFundingPayments"), ("transfers", "listInternalTransfers"),
         ("deposits", "listDeposits"), ("withdrawals", "listWithdrawals"),
+        ("fills", "listFills"), ("earnings", "listBuilderEarnings"),
         ("pnl", "listPnlHistory"), ("equity", "listEquityHistory"),
     ):
         yield f"ledger-{label}", asyncio.run(session_pages.run(ledger[method], as_models=True))
