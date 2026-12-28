@@ -1,0 +1,84 @@
+namespace polymarket
+
+priv service PageRequests { fn count() -> u64 }
+priv layer PriceArchive(last: str): Http, PageRequests {
+    let calls: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn count() -> u64 { calls.load(.SeqCst) }
+    fn get(api: Api, path: str) -> Response fails { Error } {
+        if api != .Data { fail .Transport("unexpected service") }
+        let _ = calls.fetch_add(1, .SeqCst)
+        let prefix = "/v2/prices-history?token_id=7&interval=1h&limit=2"
+        if path == prefix {
+            return Response { status: 200, body: r#"{"data":[{"timestamp":5,"price":0.165,"resolution_seconds":0},{"timestamp":6,"price":0.2,"resolution_seconds":0}],"pagination":{"has_more":true,"next_cursor":"a+="}}"# }
+        }
+        if path != "$prefix&cursor=a%2B%3D" { fail .Transport(path.clone()) }
+        if last == "timeout" { fail .Timeout("collection probe") }
+        let body = match last {
+            "empty" => r#"{"data":[],"pagination":{"has_more":false,"next_cursor":null}}"#,
+            "cycle" => r#"{"data":[],"pagination":{"has_more":true,"next_cursor":"a+="}}"#,
+            "more" => r#"{"data":[{"timestamp":7,"price":"0.0150","resolution_seconds":0}],"pagination":{"has_more":false,"next_cursor":null}}"#,
+            _ => fail .Transport("unexpected advance"),
+        }
+        Response { status: 200, body }
+    }
+}
+
+test "data collection leaves cursors reusable and distinguishes the lookahead outcome" {
+    let q = History { window: .Recent(.Hour), limit: 2 }
+    let pages = q.pages(AssetId.parse("7")?)?
+    provide { PriceArchive("more") } {
+        let skip = pages.collect(.Some(0))?
+        assert skip.end == .NotRequested && skip.items.is_empty() && PageRequests.count() == 0
+        let first = pages.collect(.Some(1))?
+        assert first.end == .ItemLimit && first.items.len() == 1 && PageRequests.count() == 1
+        let two = pages.collect(.Some(2))?
+        assert two.end == .ItemLimit && two.items.len() == 2 && PageRequests.count() == 3
+        assert two.items[0].timestamp_s == 5 && two.items[1].timestamp_s == 6
+        let all = pages.collect(.None)?
+        assert all.end == .Complete && all.items.len() == 3 && PageRequests.count() == 5
+        assert all.items[2].price.text() == "0.0150"
+    }
+    provide { PriceArchive("empty") } {
+        let exact = pages.collect(.Some(2))?
+        assert exact.items.len() == 2 && exact.end == .Complete
+        assert PageRequests.count() == 2
+    }
+    provide { PriceArchive("timeout") } {
+        assert (try pages.collect(.Some(2))) is .Err(.Timeout(_))
+        assert PageRequests.count() == 2
+    }
+    provide { PriceArchive("cycle") } {
+        assert (try pages.collect(.None)) is .Err(.Pagination(_))
+    }
+    provide { PriceArchive("more") } {
+        assert pages.next()?.is_some()
+        let tail = pages.collect(.None)?
+        assert tail.items.len() == 1 && tail.items[0].timestamp_s == 7
+        assert pages.next()?.is_some() && pages.next()?.is_none()
+        let none = pages.collect(.None)?
+        assert none.end == .Complete && none.items.is_empty()
+        assert PageRequests.count() == 3
+    }
+}
+
+test "data collection skips HTTP for every zero limit" {
+    let user = Address.parse("0x1111111111111111111111111111111111111111")?
+    let id = ConditionId.parse("0x1111111111111111111111111111111111111111111111111111111111111111")?
+    let board = Board {}
+    let combo = ComboUser { user: user.clone() }
+    let trades = TradeQuery {}
+    let activity = ActivityQuery { user: user.clone() }
+    let positions = PositionQuery { user: .Some(user) }
+    let holders = HolderQuery { conditions: [id] }
+    provide { DataReply("never", "bad") } {
+        assert trades.pages()?.collect(.Some(0))?.end == .NotRequested
+        assert activity.pages()?.collect(.Some(0))?.end == .NotRequested
+        assert positions.pages()?.collect(.Some(0))?.end == .NotRequested
+        assert holders.pages()?.collect(.Some(0))?.end == .NotRequested
+        assert board.trader_pages()?.collect(.Some(0))?.end == .NotRequested
+        assert board.winner_pages()?.collect(.Some(0))?.end == .NotRequested
+        assert builder_pages(.None)?.collect(.Some(0))?.end == .NotRequested
+        assert combo.activity_pages()?.collect(.Some(0))?.end == .NotRequested
+        assert combo.position_pages()?.collect(.Some(0))?.end == .NotRequested
+    }
+}

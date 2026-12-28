@@ -1,0 +1,57 @@
+namespace polymarket
+
+// Copy the cursor state. Bounded collection may read one page ahead and must
+// not consume the next item from a caller's existing traversal.
+priv fn collect_data<T: std.Clone>(source: DataPager, limit: Option<u64>, parse: std.json.DocNode -> Result<T, Error>) -> Collected<T> needs { Http } fails { Error } {
+    let c = Collector.new<T>(limit)
+    let pager = source.clone()
+    while c.pending() {
+        let .Some(page) = next_data_page(mut pager, parse)? else {
+            c.append([], .Final)?
+            break
+        }
+        c.push(page)?
+    }
+    c.finish()?
+}
+
+/// Collect the remaining rows from a copy of the cursor. Zero skips HTTP entirely.
+pub fn TradePages.collect(pages: TradePages, limit: Option<u64>) -> Collected<Trade> needs { Http } fails { Error } {
+    collect_data(pages.pager, limit, { row => try trade(row) })?
+}
+/// Collect the remaining rows from a copy of the cursor. Zero skips HTTP entirely.
+pub fn ActivityPages.collect(pages: ActivityPages, limit: Option<u64>) -> Collected<Activity> needs { Http } fails { Error } {
+    collect_data(pages.pager, limit, { row => try activity(row) })?
+}
+/// Collect the remaining rows from a copy of the cursor. Zero skips HTTP entirely.
+pub fn PositionPages.collect(pages: PositionPages, limit: Option<u64>) -> Collected<Position> needs { Http } fails { Error } {
+    collect_data(pages.pager, limit, { row => try position(row) })?
+}
+/// Collect the remaining rows from a copy of the cursor. Zero skips HTTP entirely.
+pub fn HistoryPages.collect(pages: HistoryPages, limit: Option<u64>) -> Collected<Point> needs { Http } fails { Error } {
+    collect_data(pages.pager, limit, { row => try history_point(row) })?
+}
+/// Collect the remaining rows from a copy of the cursor. Zero skips HTTP entirely.
+pub fn HolderPages.collect(pages: HolderPages, limit: Option<u64>) -> Collected<Holders> needs { Http } fails { Error } {
+    collect_data(pages.pager, limit, { row => try holders(row) })?
+}
+/// Collect the remaining rows from a copy of the cursor. Zero skips HTTP entirely.
+pub fn TraderPages.collect(pages: TraderPages, limit: Option<u64>) -> Collected<Trader> needs { Http } fails { Error } {
+    collect_data(pages.pager, limit, { row => try trader(row) })?
+}
+/// Collect the remaining rows from a copy of the cursor. Zero skips HTTP entirely.
+pub fn WinnerPages.collect(pages: WinnerPages, limit: Option<u64>) -> Collected<Winner> needs { Http } fails { Error } {
+    collect_data(pages.pager, limit, { row => try winner(row) })?
+}
+/// Collect the remaining rows from a copy of the cursor. Zero skips HTTP entirely.
+pub fn BuilderPages.collect(pages: BuilderPages, limit: Option<u64>) -> Collected<Builder> needs { Http } fails { Error } {
+    collect_data(pages.pager, limit, { row => try ranked_builder(row) })?
+}
+/// Collect the remaining rows from a copy of the cursor. Zero skips HTTP entirely.
+pub fn ComboActivityPages.collect(pages: ComboActivityPages, limit: Option<u64>) -> Collected<ComboActivity> needs { Http } fails { Error } {
+    collect_data(pages.pager, limit, { row => try combo_activity_node(row) })?
+}
+/// Collect the remaining rows from a copy of the cursor. Zero skips HTTP entirely.
+pub fn ComboPositionPages.collect(pages: ComboPositionPages, limit: Option<u64>) -> Collected<ComboPosition> needs { Http } fails { Error } {
+    collect_data(pages.pager, limit, { row => try combo_position(row) })?
+}

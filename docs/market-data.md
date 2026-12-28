@@ -2,6 +2,29 @@
 
 This review covers 29 public operations in the pinned clients. The checks run offline with synthetic or recorded public responses. They exercise **113 input paths** and **303 distinct populated result paths**. Scalar and dictionary returns, such as a single midpoint or a map of quotes, have separate value assertions. See [compatibility decisions](parity.md#reading-the-comparison-results) for discrepancies and [methods.csv](methods.csv) for the corresponding Python and Blood names.
 
+## Collect a bounded sample
+
+Call `.collect(.Some(n))` on a Data API paginator to collect at most `n` items from its current cursor. Choose `.None` explicitly to materialize every remaining item. This is available for trades, activity, positions, price history, holders, trader rankings, winners, builder rankings, combo activity and combo positions.
+
+```blood
+pub fn sample(token: polymarket.AssetId) -> polymarket.Collected<polymarket.Point> needs { polymarket.Http } fails { polymarket.Error } {
+    let q = polymarket.History { window: .Recent(.Day), limit: 100 }
+    let pages = q.pages(token)?
+    pages.collect(.Some(200))?
+}
+```
+
+Here the page size is 100 and the item cap is 200. Collection uses a copy of the cursor. An interrupted or malformed response fails the operation and leaves the original traversal available for retry. Calling it again can see different market data.
+
+| `result.end` | What happened |
+| --- | --- |
+| `.NotRequested` | An explicit zero limit skipped the fetch. |
+| `.Complete` | No more items were reported. |
+| `.ItemLimit` | The SDK saw an item beyond the chosen limit. |
+| `.DepthLimit` | The venue prevented a deeper check. Completeness is unknown. |
+
+Use `result.end.truncated()` for the last two cases. At an exact page boundary the SDK follows a continuation to distinguish an empty page from a further item. This can require another request. For manual control over every request, iterate `pages.next()?` and process each page individually. For other sources use `Collector.new<T>(limit)`, `pending()`, `push(page)` or `append(items, boundary)`, then `finish()?` once complete. An unfinished collector cannot produce a complete result.
+
 ## Read the evidence
 
 Numbers refer to one-based rows in each fixture. The sample column uses **D** for [Data v2](../fixtures/data.json), **W** for [CLOB](../fixtures/wire.json) and **E** for [depth estimates](../fixtures/depth.json) under `estimates`. The requests column links to [filter and cursor cases](../fixtures/data_queries.json). The responses column covers [the full public clients](../fixtures/market_failures.json) with schema errors, HTTP 422, and additional success and boundary cases for CLOB. A dash means the sample and response cases cover the inputs directly.
