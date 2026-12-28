@@ -1,0 +1,48 @@
+namespace polymarket
+
+test "a rejected price removal is reconnectable without reviving the deleted filter" {
+    provide { std.sys.Clock.Test, std.sys.Random.Fixed } {
+        for reply in [
+            r#"{"op":"error","rid":"3","channel":"price.crypto","code":"bad_filter"}"#,
+            r#"{"op":"error","rid":"3","code":"rate_limited"}"#,
+        ] {
+            let pool = feed_client()?.stream_pool()?
+            defer pool.close()
+            let gone = pool.subscribe([one_symbol("btcusd")])?
+            defer gone.close()
+            let keep = pool.subscribe([one_symbol("ethusd")])?
+            defer keep.close()
+            {
+                let stream = open_shared_feed(pool, 1)?
+                defer release_shared_feed(move stream)
+                start_prices(mut stream)?
+                let _ = stream.receive(CRYPTO_ACK)?
+                let _ = stream.receive(CRYPTO_ACK)?
+                assert gone.ready()? && keep.ready()?
+                assert keep.poll()? is .Some(.Event { event: .PriceSubscribed(_), .. })
+                gone.cancel()
+                std.sys.Clock.TestControl.advance(std.time.millis(110))
+                let .Some(remove) = stream.poll()? else { fail Error.Schema("missing unsubscribe") }
+                assert remove.len() == 1 && remove[0].expose().contains("unsubscribe")
+                assert remove[0].expose().contains("btcusd") && !remove[0].expose().contains("ethusd")
+                stream.written()
+                let stale = r#"{"op":"error","rid":"2","code":"bad_filter"}"#
+                assert stream.receive(stale)?.is_none() && keep.ready()?
+                let .Err(error) = try stream.receive(reply) else { fail Error.Schema("unhandled refusal") }
+                assert error is .Transport(_) && stream.channel().retry_delay_ms(error, 0)?.is_some()
+            }
+            assert !keep.ready()? && !keep.closed() && gone.closed()
+            let fresh = open_shared_feed(pool, 1)?
+            defer release_shared_feed(move fresh)
+            let _ = fresh.initial()?
+            fresh.written()
+            let _ = fresh.receive(r#"{"op":"authed","rid":"1"}"#)?
+            std.sys.Clock.TestControl.advance(std.time.millis(110))
+            let .Some(add) = fresh.poll()? else { fail Error.Schema("missing replay") }
+            assert add.len() == 1 && !add[0].expose().contains("btcusd") && add[0].expose().contains("ethusd")
+            fresh.written()
+            let _ = fresh.receive(CRYPTO_ACK)?
+            assert keep.ready()? && pool.active_subscriptions() == 1
+        }
+    }
+}

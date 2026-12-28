@@ -70,6 +70,7 @@ priv fn next_price_frame(mut state: PriceState, wanted: PriceGroup) -> Option<st
 priv fn process_price(mut sequences: Vec<ChannelSequence>, mut state: PriceState, group: PriceGroup, raw: str) -> FeedStep fails { Error } {
     state.reported_loss = false
     if state.pending is .Some(before) {
+        let removing = before.operation == "unsubscribed"
         let p = before.clone()
         if p.accept(raw)? is .Some(ack) {
             state.pending = if p.complete() { .None } else { .Some(p) }
@@ -87,6 +88,9 @@ priv fn process_price(mut sequences: Vec<ChannelSequence>, mut state: PriceState
                     return FeedStep { events: [.PriceRejected(item.clone())], finished: state.rejected.len() == group.len() }
                 },
                 .Rejected(reason) => {
+                    // A refused removal leaves the peer's filter set uncertain.
+                    // Retry by opening a clean connection for surviving readers.
+                    if removing { fail .Transport("price removal not acknowledged") }
                     if reason.code == "auth_unavailable" { fail .Transport("price service unavailable") }
                     fail .RealtimeRejected(reason.clone())
                 },
