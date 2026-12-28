@@ -79,7 +79,7 @@ priv fn activity_row(v: polymarket.Activity, extra: UnknownFields) -> Row fails 
             row.add("type", .Text(v.kind.clone()))?
             if v.details is .Tip(side) {
                 let name: Cell = match side {
-                    .Some(.Incoming) => .Text("IN"), .Some(.Outgoing) => .Text("OUT"), .None => .Missing,
+                    .Some(d) => .Text(d.wire()), .None => .Missing,
                 }
                 row.add("side", move name)?
             }

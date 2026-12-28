@@ -584,3 +584,21 @@ test "all official CLOB notification codes select the right model" {
         }
     }
 }
+
+test "leaderboard, tip and combo tags preserve source identity" {
+    provide { std.sys.Host } {
+        labels<polymarket.TipDirection>("TipSide", [.Incoming, .Outgoing], { t => t.wire() })?
+        labels<polymarket.ComboAction>("ComboActivityType",
+            [.Split, .Merge, .Convert, .Compress, .Wrap, .Unwrap, .Redeem(.None)], { x => x.wire() })?
+        let id = polymarket.AssetId.parse("7")?
+        let market = polymarket.ConditionId.parse("0x3333333333333333333333333333333333333333333333333333333333333333")?
+        let combo = polymarket.ComboId.parse("0x03000000000000000000000000000000000000000000000000000000000000")?
+        labels<polymarket.WinningPosition>("BiggestWinnerKind", [
+            .Market { condition_id: market, asset_id: id.clone(), event_id: "1", slug: "first" },
+            .Combo { condition_id: combo, position_id: id },
+        ], { x => x.kind() })?
+    }
+    let unknown = polymarket.WinningPosition.Unknown { kind: "group", raw_json: "{}" }
+    assert unknown.kind() == "group"
+    assert polymarket.ComboAction.Unknown("FUTURE").wire() == "FUTURE"
+}

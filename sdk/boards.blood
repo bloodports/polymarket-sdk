@@ -90,6 +90,13 @@ pub enum WinningPosition {
     Combo { condition_id: ComboId, position_id: AssetId },
     Unknown { kind: str, raw_json: str },
 }
+pub fn WinningPosition.kind(p: WinningPosition) -> str {
+    match p {
+        .Market { .. } => "market",
+        .Combo { .. } => "combo",
+        .Unknown { kind, .. } => kind.clone(),
+    }
+}
 priv fn winning_position(n: std.json.DocNode) -> WinningPosition fails { Error } {
     let kind = required(n, "kind")?
     match kind {

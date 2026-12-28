@@ -2,6 +2,9 @@ namespace polymarket
 
 @derive(Copy, Eq)
 pub enum TipDirection { Incoming, Outgoing }
+pub fn TipDirection.wire(d: TipDirection) -> str {
+    match d { .Incoming => "IN", .Outgoing => "OUT" }
+}
 
 /// Details that are only meaningful for one kind of activity. The original
 /// data row is retained for kinds introduced after the SDK release.

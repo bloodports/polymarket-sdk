@@ -44,21 +44,19 @@ priv fn winner_row(v: polymarket.Winner) -> Row fails { Error } {
     r.add("user_name", text_cell(v.user_name))?
     r.add("profile_image", text_cell(v.profile_image))?
     r.add("event_title", .Text(v.event_title.clone()))?
+    r.add("kind", .Text(v.position.kind()))?
     match v.position {
         .Market { condition_id, asset_id, event_id, slug } => {
-            r.add("kind", .Text("market"))?
             r.add("condition_id", .Text(condition_id.text()))?
             r.add("asset_id", .Text(asset_id.text()))?
             r.add("event_id", .Text(event_id.clone()))?
             r.add("event_slug", .Text(slug.clone()))?
         },
         .Combo { condition_id, position_id } => {
-            r.add("kind", .Text("combo"))?
             r.add("condition_id", .Text(condition_id.text()))?
             r.add("position_id", .Text(position_id.text()))?
         },
-        .Unknown { kind, raw_json } => {
-            r.add("kind", .Text(kind.clone()))?
+        .Unknown { raw_json, .. } => {
             r.add("raw_json", .Text(raw_json.clone()))?
         },
     }

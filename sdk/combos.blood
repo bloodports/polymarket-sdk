@@ -135,6 +135,12 @@ pub struct ComboActivity {
 pub enum ComboAction {
     Split, Merge, Convert, Compress, Wrap, Unwrap, Redeem(Option<Decimal>), Unknown(str),
 }
+pub fn ComboAction.wire(a: ComboAction) -> str {
+    match a {
+        .Split => "SPLIT", .Merge => "MERGE", .Convert => "CONVERT", .Compress => "COMPRESS",
+        .Wrap => "WRAP", .Unwrap => "UNWRAP", .Redeem(_) => "REDEEM", .Unknown(name) => name.clone(),
+    }
+}
 pub fn ComboActivity.action(a: ComboActivity) -> ComboAction {
     match a.kind {
         "SPLIT" => .Split, "MERGE" => .Merge, "CONVERT" => .Convert,
