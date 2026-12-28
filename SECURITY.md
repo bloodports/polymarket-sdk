@@ -4,7 +4,7 @@ This project is pre-alpha. Blood's TLS and cryptography implementations are unau
 
 ## Reporting a vulnerability
 
-Use [GitHub private vulnerability reporting](https://github.com/tholu/polymarket-blood-sdk/security/advisories/new) if available. Otherwise, contact the repository owner privately through an existing trusted channel. If neither route is available, request a private contact without disclosing details.
+Use [GitHub private vulnerability reporting](https://github.com/bloodports/polymarket-sdk/security/advisories/new) if available. Otherwise, contact the repository owner privately through an existing trusted channel. If neither route is available, request a private contact without disclosing details.
 
 Include the affected commit, Blood version, platform, impact and a minimal offline reproduction with fabricated inputs. Never attach credentials, signed orders, wallet backups, traffic captures or logs containing authentication headers. Give maintainers time to reproduce the issue and coordinate a fix before disclosure.
 

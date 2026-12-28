@@ -5,7 +5,7 @@
 Use the same pinned revision as the core SDK with package path `frames` and name `polymarket_frames`. Add a direct dependency on the first-party `arrow` package when calling its IPC, array or compute functions. In the [README manifest](../README.md#add-the-package) add these entries to `deps` and replace `CORE_REVISION` with the core package's 40-character commit.
 
 ```blood
-Dep { name: "polymarket_frames", source: .Git { url: "https://github.com/tholu/polymarket-blood-sdk.git", rev: "CORE_REVISION", path: "frames" }, caps: [.Clock, .Random, .Scheduler] }
+Dep { name: "polymarket_frames", source: .Git { url: "https://github.com/bloodports/polymarket-sdk.git", rev: "CORE_REVISION", path: "frames" }, caps: [.Clock, .Random, .Scheduler] }
 Dep { name: "arrow", source: .Blood, caps: [] }
 ```
 

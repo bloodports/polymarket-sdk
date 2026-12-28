@@ -49,7 +49,7 @@ The following local baselines use the [pinned revisions](parity.md) and their ow
 | TypeScript unified SDK | 1,473 | 1,415 / 2,232 (63.39%) | V8 statements 5,701 / 7,906 (72.10%), branches 2,158 / 3,531 (61.11%), lines 5,557 / 7,689 (72.27%) |
 | Python unified SDK | 3,531 | 1,945 / 2,350 (82.77%, proxy) | coverage.py statements 18,293 / 20,553 (89.00%) |
 | Rust CLOB v2 | 570 | 764 / 918 (83.22%, approximate) | LLVM lines 5,519 / 6,557 (84.17%) |
-| Blood at [faa02e3](https://github.com/tholu/polymarket-blood-sdk/commit/faa02e3) | 466 | 1,492 / 1,492 (100%) | Block statements 8,586 / 9,015 (95.24%), written arms 2,782 / 3,420 (81.35%) |
+| Blood at [faa02e3](https://github.com/bloodports/polymarket-sdk/commit/faa02e3) | 466 | 1,492 / 1,492 (100%) | Block statements 8,586 / 9,015 (95.24%), written arms 2,782 / 3,420 (81.35%) |
 
 The TypeScript run used the `types`, `bindings` and `client` Vitest projects and coverage-v8 4.1.2. It included `packages/*/src/**/*.ts` and excluded `**/*.test*.ts` and `**/*.d.ts`. Python used 3.11.18 with `pytest -m 'not integration and not metered' tests/unit --cov=polymarket --cov-report=json`. Its function proxy counts named functions with a nonempty statement set and at least one covered statement. Rust used rustc 1.88.0 with `-C instrument-coverage` and `cargo test --locked --offline --all-features --lib --tests`. LLVM reported three functions with mismatched profile data in the merged report restricted to `src/`. The Rust SDK is an architecture and interoperability reference for the CLOB subset.
 
