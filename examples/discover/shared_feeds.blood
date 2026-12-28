@@ -38,7 +38,7 @@ priv fn wire(mut socket: polymarket.SharedFeed, move payload: str) -> str needs 
             let channel = discover.replay.read(item, "channel")?
             let provider = discover.replay.read(filter, "provider")?
             let rid = discover.replay.read(n, "rid")?
-            let _ = socket.receive("{\"op\":\"subscribed\",\"rid\":\"$rid\",\"channel\":\"$channel\",\"provider\":\"$provider\"}")?
+            let _ = socket.receive("{\"op\":\"${action}d\",\"rid\":\"$rid\",\"channel\":\"$channel\",\"provider\":\"$provider\"}")?
         }
     }
     keys.sort()
@@ -126,8 +126,32 @@ priv fn replay_snapshot(w: polymarket.StreamWatch) -> str needs { Timeline } fai
     discover.price_stream.project(e)
 }
 
-priv fn consume(pool: polymarket.StreamPool, first: polymarket.StreamWatch, topics: Vec<polymarket.Topic>, late: bool, routing: Option<bool>) -> str needs { Timeline, std.sys.Clock, std.tasks.Tasks } fails { polymarket.Error } {
+priv fn handoff(pool: polymarket.StreamPool, topics: Vec<polymarket.Topic>, overlap: bool) -> str needs { Timeline, std.sys.Clock, std.tasks.Tasks } fails { polymarket.Error } {
+    let source = pool.subscribe(topics)?
+    defer source.close()
+    source.wait_ready(3000)?
+    if !Timeline.deliver(1) { fail .Schema("missing initial price") }
+    let (prices, confirmations) = count(source)?
+    if prices != 1 || confirmations != 1 { fail .Schema("incomplete initial price") }
+    if !overlap { source.cancel() }
+    let target = pool.subscribe(topics)?
+    defer target.close()
+    target.wait_ready(3000)?
+    if overlap { source.cancel() }
+    if !Timeline.deliver(2) { fail .Schema("missing next price") }
+    let result = Timeline.history()
+    let .Some(.Event { event: .PriceSubscribed(_), .. }) = target.poll()? else { fail .Schema("missing price confirmation") }
+    while target.poll()? is .Some(message) {
+        let .Event { event: .Price(e), .. } = message else { fail .Schema("unexpected replacement event") }
+        result.push(" | ")
+        result.push(discover.price_stream.project(e))
+    }
+    result
+}
+
+priv fn consume(pool: polymarket.StreamPool, first: polymarket.StreamWatch, topics: Vec<polymarket.Topic>, late: bool, routing: Option<bool>, overlap: Option<bool>) -> str needs { Timeline, std.sys.Clock, std.tasks.Tasks } fails { polymarket.Error } {
     first.wait_ready(3000)?
+    if overlap is .Some(kept) { return handoff(pool, topics, kept)? }
     if late && !Timeline.deliver(3) { fail .Schema("missing preload") }
     let second = pool.subscribe(topics)?
     defer second.close()
@@ -151,7 +175,7 @@ priv fn consume(pool: polymarket.StreamPool, first: polymarket.StreamWatch, topi
     if extra != 0 || !first.closed() { fail .Schema("stale acknowledgement") }
     "${Timeline.history()} acks ${first_ack + second_ack} delivered $a $b $c"
 }
-pub fn replay(client: polymarket.Client, topics: Vec<polymarket.Topic>, other: Vec<polymarket.Topic>, incoming: str, after: str, preload: Vec<str> = [], routing: Option<bool> = .None) -> str needs { std.sys.Clock, std.tasks.Tasks } fails { polymarket.Error } {
+pub fn replay(client: polymarket.Client, topics: Vec<polymarket.Topic>, other: Vec<polymarket.Topic>, incoming: str, after: str, preload: Vec<str> = [], routing: Option<bool> = .None, overlap: Option<bool> = .None) -> str needs { std.sys.Clock, std.tasks.Tasks } fails { polymarket.Error } {
     let pool = client.stream_pool()?
     defer pool.close()
     let first = pool.subscribe(topics)?
@@ -159,7 +183,7 @@ pub fn replay(client: polymarket.Client, topics: Vec<polymarket.Topic>, other: V
     provide { std.sys.Random.Fixed, Peer(incoming.clone(), after.clone(), preload.clone(), routing.is_some()) } {
         scope {
             let runner = fork { try pool.run(0) }
-            let result = try consume(pool, first, other, !preload.is_empty(), routing)
+            let result = try consume(pool, first, other, !preload.is_empty(), routing, overlap)
             pool.cancel()
             let stopped = std.tasks.Task.join_ok(move runner)
             if stopped is .Err(err) { fail err.clone() }

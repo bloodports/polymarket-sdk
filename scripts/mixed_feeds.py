@@ -45,6 +45,43 @@ def wire_op(f):
     return change + ("auth" if kind == "auth" else ",".join(sorted(keys))) + custom
 
 
+async def price_rejoin(c, row, live, opens, writes):
+    anchor = await c.subscribe([spec(s) for s in row["subscriptions"]])
+    first = await c.subscribe([spec(s) for s in row["second"]])
+    socket, = live
+    second = None
+    try:
+        socket.receive(row["frames"][0])
+        events = aiter(first)
+        assert (await anext(events)).seq == row["frames"][0]["seq"]
+        if not row["overlap"]:
+            await first.close()
+        second = await c.subscribe([spec(s) for s in row["second"]])
+        if row["overlap"]:
+            await first.close()
+        assert len(opens) == len(live) == 1
+        trace = "/".join(writes)
+        socket.receive(row["frames"][1])
+        seen = []
+
+        async def consume():
+            async for event in second:
+                seen.append(event_text(event))
+
+        reader = asyncio.create_task(consume())
+        for _ in range(10):
+            await asyncio.sleep(0)
+        await second.close()
+        await reader
+        assert len(seen) == (2 if row["overlap"] else 1)
+        return f"{len(opens)} shared " + " | ".join([trace, *seen])
+    finally:
+        if second is not None:
+            await second.close()
+        await first.close()
+        await anchor.close()
+
+
 async def price_refusal(c, row, live, opens, writes):
     def group(*symbols):
         return spec({"topic": "prices.crypto", "provider": "pyth", "symbols": list(symbols)})
@@ -235,6 +272,8 @@ async def run(row):
             stack.enter_context(patch("polymarket._internal.streams." + module + ".AsyncWebSocketConnection", Local))
         c = await AsyncSecureClient.create(private_key="offline", wallet=ADDRESS, credentials=CREDS) if row["secure"] else AsyncPublicClient()
         try:
+            if "overlap" in row:
+                return await price_rejoin(c, row, live, opens, writes)
             if "fault" in row:
                 return await price_refusal(c, row, live, opens, writes)
             if "size" in row:
@@ -290,9 +329,10 @@ async def run(row):
 async def main():
     routing = sys.argv[1:] == ["--routing"]
     refusals = sys.argv[1:] == ["--refusals"]
-    replay = refusals or routing or sys.argv[1:] == ["--replays"]
+    rejoins = sys.argv[1:] == ["--rejoins"]
+    replay = rejoins or refusals or routing or sys.argv[1:] == ["--replays"]
     source = json.loads(Path("fixtures/price_stream.json").read_text()) if replay else []
-    suite = ("price_refusals" if refusals else "price_routing" if routing else
+    suite = ("price_rejoins" if rejoins else "price_refusals" if refusals else "price_routing" if routing else
              "price_replays" if replay else "mixed_feeds")
     for row in json.loads(Path(f"fixtures/{suite}.json").read_text()):
         if replay:

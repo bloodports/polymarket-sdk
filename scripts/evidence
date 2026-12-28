@@ -19,7 +19,7 @@ ALIASES = {
 }
 # One output row per case. Low-level ABI, typed-data and stream fixtures
 # support multiple workflows and are counted separately from named actions.
-SUITES = ("wire", "gamma", "discovery_walks", "data", "account", "depth", "community", "clob_stream", "perps_info", "session_reads", "session_rest", "session_ws", "session_consent", "client_auth", "extensions", "perps_overflow", "trading", "rfq_requests", "rfq_ws", "owner_keys", "owner_transfer", "wallet_calls", "wallet_batch", "negative_risk", "wallet_approvals", "wallet_positions", "wallet_merges", "session_keys", "wallet_ready", "wallet_plans", "wallet_relay", "builder_auth", "user_stream", "sports_stream", "price_stream", "price_socket", "perps_stream", "gamma_queries", "gamma_failures", "read_policy", "market_failures", "data_queries", "activity", "portfolio_queries", "reward_queries", "account_queries", "cancellations", "settlement", "order_records", "allowance", "mixed_feeds", "price_replays", "price_routing", "price_refusals", "account_limits", "perps_failures", "session_pages", "session_lifecycle", "session_events", "session_risk", "session_cancel", "session_orders")
+SUITES = ("wire", "gamma", "discovery_walks", "data", "account", "depth", "community", "clob_stream", "perps_info", "session_reads", "session_rest", "session_ws", "session_consent", "client_auth", "extensions", "perps_overflow", "trading", "rfq_requests", "rfq_ws", "owner_keys", "owner_transfer", "wallet_calls", "wallet_batch", "negative_risk", "wallet_approvals", "wallet_positions", "wallet_merges", "session_keys", "wallet_ready", "wallet_plans", "wallet_relay", "builder_auth", "user_stream", "sports_stream", "price_stream", "price_socket", "perps_stream", "gamma_queries", "gamma_failures", "read_policy", "market_failures", "data_queries", "activity", "portfolio_queries", "reward_queries", "account_queries", "cancellations", "settlement", "order_records", "allowance", "mixed_feeds", "price_replays", "price_routing", "price_refusals", "price_rejoins", "account_limits", "perps_failures", "session_pages", "session_lifecycle", "session_events", "session_risk", "session_cancel", "session_orders")
 AUXILIARY = ("", "root_helpers", "order", "abi", "perps", "streams", "predictions", "metadata", "wallet_review", "key_exchange", "relay_inspection", "balance_refresh", "relay_preparation", "order_preparation")
 SUPPLEMENTS = ("metadata", "wallet_review", "key_exchange", "relay_inspection", "balance_refresh", "relay_preparation", "order_preparation",)
 MODEL_SUITES = ("gamma-fields", "gamma-extras", "combo-pending", "data-fields", "portfolio-fields", "reward-fields", "account-fields", "perps-fields", "session-fields", "event-fields", "risk-fields", "perps-cancel-fields", "perps-order-fields")
@@ -782,6 +782,17 @@ def subscription_review():
     if not {(32, 1, False), (32, 1, True), (32, 0, True), (31, 1, True),
             (31, 2, True), (64, 1, False), (64, 0, True)} <= capacities:
         fail("Missing capacity, loss or duplicate-key comparison")
+    handoffs = set()
+    for row in read_cases("price_rejoins"):
+        frames = prices[row["source"] - 1]["frames"]
+        if len(frames) < 2 or not frames[0].get("snapshot") or frames[1].get("snapshot"):
+            fail("Price handoff needs a snapshot followed by an update")
+        if frames[0]["channel"] != row["second"][0]["topic"].replace("prices.", "price."):
+            fail("Price handoff frame did not match the second subscription")
+        handoffs.add((frames[0]["channel"], row["overlap"]))
+    if handoffs != {("price." + topic, overlap) for overlap in (True, False)
+                    for topic in ("crypto", "equity", "crypto.twap", "equity.twap")}:
+        fail("Missing continuous or interrupted price handoff")
     refused = read_cases("price_refusals")
     if {(row["fault"], row["partial"]) for row in refused} != {
             (op, partial) for op in ("subscribe", "unsubscribe") for partial in (True, False)}:

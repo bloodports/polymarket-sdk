@@ -1,0 +1,8 @@
+namespace discover.price_rejoins
+
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host, std.tasks.PoolTasks } { std.sys.Stdio.write_out(discover.mixed_feeds.price_replays("fixtures/price_rejoins.json")?)? }
+}
+test "shared price handoffs preserve history only across continuous demand" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert !discover.mixed_feeds.price_replays("fixtures/price_rejoins.json")?.is_empty() }
+}

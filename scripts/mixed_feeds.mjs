@@ -76,6 +76,37 @@ function wireOp(f) {
   return operation + (f.op === "auth" ? "auth" : [...keys].sort().join(",")) + custom
 }
 
+async function priceRejoin(c, row) {
+  const anchor = await c.subscribe(row.subscriptions)
+  const first = await c.subscribe(row.second)
+  const [socket] = live
+  const send = frame => socket.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(frame) }))
+  let second
+  try {
+    send(row.frames[0])
+    const events = first[Symbol.asyncIterator]()
+    assert.equal((await events.next()).value.seq, row.frames[0].seq)
+    if (!row.overlap) await first.close()
+    second = await c.subscribe(row.second)
+    if (row.overlap) await first.close()
+    assert.equal(live.size, 1)
+    assert.equal(openings, 1)
+    const trace = writes.join("/")
+    send(row.frames[1])
+    const received = []
+    const reader = (async () => { for await (const event of second) received.push(show(event)) })()
+    await new Promise(resolve => setImmediate(resolve))
+    await second.close()
+    await reader
+    assert.equal(received.length, row.overlap ? 2 : 1)
+    return openings + " shared " + [trace, ...received].join(" | ")
+  } finally {
+    if (second) await second.close()
+    await first.close()
+    await anchor.close()
+  }
+}
+
 async function priceRefusal(c, row) {
   const interest = (...symbols) => ({ topic: "prices.crypto", provider: "pyth", symbols })
   const original = await c.subscribe([interest("btcusd")])
@@ -198,6 +229,7 @@ async function run(row) {
   const timeout = setTimeout(() => { throw Error("socket transcript timeout") }, 5000)
   let h
   try {
+    if ("overlap" in row) return await priceRejoin(c, row)
     if (row.fault) return await priceRefusal(c, row)
     if (row.size) return await priceRouting(c, row)
     const specs = row.subscriptions.map(spec => spec.onSubscribed ?
@@ -242,9 +274,10 @@ async function run(row) {
 }
 const routing = process.argv[3] === "--routing"
 const refusals = process.argv[3] === "--refusals"
-const replay = refusals || routing || process.argv[3] === "--replays"
+const rejoins = process.argv[3] === "--rejoins"
+const replay = rejoins || refusals || routing || process.argv[3] === "--replays"
 const source = replay ? JSON.parse(readFileSync("fixtures/price_stream.json")) : []
-const suite = refusals ? "price_refusals" : routing ? "price_routing" : replay ? "price_replays" : "mixed_feeds"
+const suite = rejoins ? "price_rejoins" : refusals ? "price_refusals" : routing ? "price_routing" : replay ? "price_replays" : "mixed_feeds"
 for (const row of JSON.parse(readFileSync("fixtures/" + suite + ".json"))) {
   if (replay) row.frames = source[row.source - 1].frames
   console.log(row.operation, await run(row))

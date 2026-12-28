@@ -49,8 +49,9 @@ priv fn topic(n: std.json.DocNode) -> polymarket.Topic fails { polymarket.Error 
         "prices.crypto.twap" => .CryptoTwap(strings(n, "symbols")?),
         "prices.equity.twap" => .EquityTwap(discover.replay.read(n, "symbol")?),
         "prices.equity" => {
-            let types = strings(n, "types")?
-            let events: polymarket.EquityEvents = if types.contains("subscribe") { .Snapshots } else { .Updates }
+            let types: Vec<str> = if n.get("types").is_some() { strings(n, "types")? } else { [] }
+            let events: polymarket.EquityEvents = if types.is_empty() || types.contains("subscribe") && types.contains("update") { .All }
+            else if types.contains("subscribe") { .Snapshots } else { .Updates }
             .Equity { symbol: discover.replay.read(n, "symbol")?, events }
         },
         _ => fail .Schema("price topic"),
@@ -131,6 +132,11 @@ priv fn replay(row: std.json.DocNode, op: str, preload: Vec<str> = []) -> str ne
         let other: Vec<polymarket.Topic> = []
         let extra = second.elems()
         while extra.next(second) is .Some(n) { other.push(topic(n)?) }
+        if row.get("overlap") is .Some(flag) {
+            if preload.len() < 2 { fail .Schema("missing price events") }
+            let kept = discover.replay.need(flag.as_bool())?
+            return discover.shared_feeds.replay(c, topics, other, preload[0], preload[1], [], .None, .Some(kept))?
+        }
         if !preload.is_empty() { return discover.shared_feeds.replay(c, topics, other, "", "", preload)? }
         return discover.shared_feeds.replay(c, topics, other, discover.replay.raw(row, "incoming")?, discover.replay.raw(row, "after")?)?
     }
@@ -200,8 +206,8 @@ test "mixed subscriptions deliver the requested filters and invalidate drivers o
     provide { std.sys.Host, std.tasks.PoolTasks } { assert !cases()?.is_empty() }
 }
 
-pub fn price_replays() -> str needs { std.sys.Fs, std.tasks.Tasks, std.sys.Clock } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
-    let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/price_replays.json")?)?
+pub fn price_replays(path: str = "fixtures/price_replays.json") -> str needs { std.sys.Fs, std.tasks.Tasks, std.sys.Clock } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let doc = discover.replay.parse(std.sys.Fs.read_text(path)?)?
     let prices = discover.replay.parse(std.sys.Fs.read_text("fixtures/price_stream.json")?)?
     let rows = doc.root()
     let it = rows.elems()
@@ -219,7 +225,8 @@ pub fn price_replays() -> str needs { std.sys.Fs, std.tasks.Tasks, std.sys.Clock
             history.push(frame)
         }
         let value = replay(row, op, history)?
-        if value != discover.replay.read(source, "expected")? { fail polymarket.Error.Schema("price history $index") }
+        let expected = if row.get("overlap").is_some() { discover.replay.read(row, "expected")? } else { discover.replay.read(source, "expected")? }
+        if value != expected { fail polymarket.Error.Schema("price history $index") }
         lines.push("$op $value\n")
     }
     lines
