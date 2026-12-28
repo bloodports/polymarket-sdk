@@ -13,8 +13,7 @@ pub struct LastTrade { pub price: Price, pub side: TradeSide }
 
 priv fn quote(path: str, key: str) -> Price needs { Http } fails { Error } {
     let doc = document(fetch(.Clob, path)?)?
-    let value = if key == "minimum_tick_size" { required(doc.root(), key)? } else { nonempty_string(doc.root(), key)? }
-    price(value)?
+    price(nonempty_string(doc.root(), key)?)?
 }
 pub fn fetch_price(id: AssetId, side: Side) -> Price needs { Http } fails { Error } {
     quote("/price?token_id=${id.text()}&side=${side.wire()}", "price")?
@@ -25,8 +24,14 @@ pub fn fetch_midpoint(id: AssetId) -> Price needs { Http } fails { Error } {
 pub fn fetch_spread(id: AssetId) -> Price needs { Http } fails { Error } {
     quote("/spread?token_id=${id.text()}", "spread")?
 }
+priv fn market_tick(n: std.json.DocNode, key: str) -> Price fails { Error } {
+    let value = price(required(n, key)?)?
+    let _ = Tick.from_price(value) catch { _ => fail .Schema("unsupported market tick") }
+    value
+}
 pub fn fetch_tick_size(id: AssetId) -> Price needs { Http } fails { Error } {
-    quote("/tick-size?token_id=${id.text()}", "minimum_tick_size")?
+    let doc = document(fetch(.Clob, "/tick-size?token_id=${id.text()}")?)?
+    market_tick(doc.root(), "minimum_tick_size")?
 }
 pub fn fetch_neg_risk(id: AssetId) -> bool needs { Http } fails { Error } {
     let doc = document(fetch(.Clob, "/neg-risk?token_id=${id.text()}")?)?
@@ -61,7 +66,7 @@ pub fn fetch_market_info(id: ConditionId) -> MarketInfo needs { Http } fails { E
     let it = array(rows)?
     let tokens: Vec<Token> = []
     while it.next(rows) is .Some(row) {
-        tokens.push(Token { id: asset(required(row, "t")?)?, label: required(row, "o")? })
+        tokens.push(Token { id: asset(wire_string(row, "t")?)?, label: wire_string(row, "o")? })
     }
     let rate = "0"
     let exponent = "0"
@@ -70,8 +75,9 @@ pub fn fetch_market_info(id: ConditionId) -> MarketInfo needs { Http } fails { E
         rate = optional(fee, "r")? ?? "0"
         exponent = optional(fee, "e")? ?? "0"
     }
+    let neg_risk = if n.get("nr").is_some() { boolean(n, "nr")? } else { false }
     MarketInfo {
-        tokens, tick_size: price(required(n, "mts")?)?, neg_risk: flag(n, "nr")? ?? false,
+        tokens, tick_size: market_tick(n, "mts")?, neg_risk,
         fee_rate: amount(rate)?, fee_exponent: amount(exponent)?,
     }
 }

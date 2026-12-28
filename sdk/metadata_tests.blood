@@ -1,0 +1,45 @@
+namespace polymarket
+
+priv layer MetadataResponse(body: str): Http {
+    fn get(api: Api, path: str) -> Response fails { Error } {
+        if api != .Clob || (path != "/tick-size?token_id=7" && path != "/clob-markets/$BUILDER_A") {
+            fail .Transport("unexpected metadata path")
+        }
+        Response { status: 200, body: body.clone() }
+    }
+}
+test "market metadata validates the six supported tick sizes before order preparation" (seed: u64) {
+    let asset = AssetId.parse("7")?
+    let condition = ConditionId.parse(BUILDER_A)?
+    let sizes: Vec<str> = ["0.1", "0.01", "0.005", "0.0025", "0.001", "0.0001"]
+    for raw in sizes {
+        let wire = if seed % 2 == 0 { raw.clone() } else { "\"${raw}00\"" }
+        provide { MetadataResponse("{\"minimum_tick_size\":$wire,\"mts\":$wire,\"t\":[]}") } {
+            let tick = fetch_tick_size(asset)?
+            assert tick == fetch_market_info(condition)?.tick_size
+            assert tick.atoms(6)? == Tick.from_price(tick)?.micros()
+        }
+    }
+    let fraction = 1 + seed % 9
+    let invalid = "0.0000$fraction"
+    provide { MetadataResponse("{\"minimum_tick_size\":$invalid,\"mts\":$invalid,\"t\":[]}") } {
+        assert (try fetch_tick_size(asset)) is .Err(.Schema(_))
+        assert (try fetch_market_info(condition)) is .Err(.Schema(_))
+    }
+}
+test "market info distinguishes omitted negative risk from null and never coerces token metadata" {
+    let id = ConditionId.parse(BUILDER_A)?
+    let malformed: Vec<str> = [
+        r#"{"mts":0.01,"t":[],"nr":null}"#,
+        r#"{"mts":0.01,"t":[{"t":7,"o":"YES"}]}"#,
+        r#"{"mts":0.01,"t":[{"t":"7","o":1}]}"#,
+    ]
+    for body in malformed {
+        provide { MetadataResponse(body) } { assert (try fetch_market_info(id)) is .Err(.Schema(_)) }
+    }
+    provide { MetadataResponse(r#"{"mts":1e-4,"t":[{"t":"7","o":""}],"fd":null}"#) } {
+        let info = fetch_market_info(id)?
+        assert info.tick_size.text() == "0.0001" && !info.neg_risk && info.fee_rate.is_zero()
+        assert info.tokens[0].id.text() == "7" && info.tokens[0].label == ""
+    }
+}
