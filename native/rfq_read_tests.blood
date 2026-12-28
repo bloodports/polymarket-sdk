@@ -1,0 +1,24 @@
+namespace polymarket_native
+
+test "native RFQ policy sends a single owner proof and closes the status response" {
+    let conf = http.ClientStubConfig.empty()
+    let owner = polymarket.Address.parse("0x0000000000000000000000000000000000000001")?
+    let w = polymarket.Wallet { signer: owner.clone(), funder: owner.clone(), kind: .Eoa }
+    let keys = rfq_keys("owner", "dGVzdC1zZWNyZXQ=")
+    let p = polymarket.ReadPolicy { retries: 0, timeout_ms: .Some(77) }
+    provide {
+        std.sys.Clock.Test, std.tasks.Tasks.Deterministic, http.Client.Stub(move conf),
+        polymarket.BloodHmac(w, .Some(keys)), RfqStatusTransport, polymarket.ReadDelay.Scoped,
+        polymarket.RateUpdates.Ignore, polymarket.RetryingRfqStatus(p),
+    } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        let target = "${polymarket.Environment.production()?.combo_builder}$RFQ_ROOT/r%2F1"
+        http.ClientStubCtrl.on(.Get, .Url(target), 200, r#"{"rfq_id":"r/1","status":"MATCHED"}"#)
+        assert polymarket.fetch_rfq_status(w, "r/1")?.state is .Matched
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 1 && sent[0].timeout.total_ms == 77 && sent[0].timeout.headers_ms == 77
+        assert sent[0].headers.get("POLY_API_KEY") == .Some("owner")
+        assert !sent[0].headers.contains("POLY_BUILDER_SIGNATURE")
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+}

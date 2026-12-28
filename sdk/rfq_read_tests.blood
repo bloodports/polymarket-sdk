@@ -1,0 +1,39 @@
+namespace polymarket
+
+priv layer RfqAttempts(mode: str): RfqStatusTransport, AccountReadCounts {
+    let count: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn calls() -> u64 { count.load(.SeqCst) }
+    fn attempt(request: RfqStatusRead, seconds: u64, auth: Authorization, timeout_ms: Option<u64>) -> ReadReply fails { Error } {
+        let i = count.fetch_add(1, .SeqCst)
+        if !auth.signature.eq_str(vector("1700000000GET$RFQ_PATH/r%2F1")) || request.path() != "$RFQ_PATH/r%2F1" ||
+            seconds != 1700000000 || timeout_ms != .Some(50) { fail .Signing }
+        if mode == "timeout" { fail .Timeout("RFQ") }
+        if i == 0 { fail .Transport("lost") }
+        if i == 1 { return ReadReply { response: Response { status: 429, body: "", retry_after_s: .Some(2) } } }
+        let body = r#"{"rfq_id":"r/1","status":"MATCHED"}"#
+        ReadReply { response: Response { status: 200, body } }
+    }
+}
+
+test "RFQ status retries preserve the signed GET and never replay quote or acceptance endpoints" {
+    let p = ReadPolicy { timeout_ms: .Some(50) }
+    let w = demo_wallet()?
+    provide { std.sys.Clock.Test, FixtureSigner } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        provide { RfqAttempts("ok"), ReadSequence("stable"), RetryingRfqStatus(p) } {
+            for tail in ["", "/", "/%2E.", "/id/accept", "/.", "/..", "/a?auth", "/\\other", "/x#fragment"] {
+                assert (try RfqStatusReader.get("$RFQ_PATH$tail")) is .Err(.Invalid(_))
+            }
+            assert fetch_rfq_status(w, "r/1")?.state is .Matched
+            assert AccountReadCounts.calls() == 3 && ReadCounts.waits() == 2300
+        }
+        provide { RfqAttempts("timeout"), ReadSequence("stable"), RetryingRfqStatus(p) } {
+            assert (try fetch_rfq_status(w, "r/1")) is .Err(.Timeout(_))
+            assert AccountReadCounts.calls() == 1 && ReadCounts.waits() == 0
+        }
+        provide { RfqAttempts("ok"), ReadSequence("stop"), RetryingRfqStatus(p) } {
+            assert (try fetch_rfq_status(w, "r/1")) is .Err(.Cancelled)
+            assert AccountReadCounts.calls() == 1
+        }
+    }
+}

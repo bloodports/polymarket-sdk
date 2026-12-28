@@ -1,0 +1,43 @@
+namespace polymarket
+
+/// A single, encoded RFQ status path. A builder request or acceptance
+/// cannot be represented here, even when called outside fetch_rfq_status.
+pub struct RfqStatusRead { priv route: str }
+pub fn RfqStatusRead.parse(target: str) -> RfqStatusRead fails { Error } {
+    if !target.starts_with("$RFQ_PATH/") { fail .Invalid("RFQ status target") }
+    let id = target[(RFQ_PATH.len() + 1)..target.len()]
+    if id.is_empty() || id == "." || id == ".." || std.text.lower(id).contains("%2e") { fail .Invalid("RFQ status id") }
+    for i in 0..id.len() {
+        let c = id.byte(i)
+        if c < 33 || c > 126 || c == 35 || c == 47 || c == 63 || c == 92 { fail .Invalid("RFQ status id") }
+    }
+    RfqStatusRead { route: target.clone() }
+}
+pub fn RfqStatusRead.path(request: RfqStatusRead) -> str { request.route.clone() }
+
+pub service RfqStatusTransport {
+    fn attempt(request: RfqStatusRead, seconds: u64, auth: Authorization, timeout_ms: Option<u64>) -> ReadReply fails { Error }
+}
+/// Sign each poll once. A retry applies to this GET alone, including
+/// when resolving the state of a prior ambiguous acceptance.
+pub layer RetryingRfqStatus(policy: ReadPolicy): RfqStatusReader needs { RfqStatusTransport, AccountSigner, ReadDelay, RateUpdates, std.sys.Clock } {
+    fn get(path: str) -> Response fails { Error } {
+        let state = read_loop(policy)?
+        let request = RfqStatusRead.parse(path)?
+        let now = seconds_now()?
+        let payload = signing_input(now, .Get, path, "")?
+        defer std.text.zeroize(mut payload)
+        let auth = AccountSigner.authorize(now, payload)?
+        loop {
+            if std.tasks.scope_cancelled() { fail .Cancelled }
+            let reply = RfqStatusTransport.attempt(request, now, auth, policy.timeout_ms) catch {
+                Error.Transport(msg) => {
+                    read_transport_failed(mut state, msg)?
+                    continue
+                },
+                e => fail e,
+            }
+            if accept_read(mut state, move reply, false)? is .Some(response) { return response }
+        }
+    }
+}
