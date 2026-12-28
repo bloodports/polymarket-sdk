@@ -622,3 +622,74 @@ pub fn bench_polybolt_replay_1200(mut b: std.perf.Bencher) -> u64 {
     }
     sum
 }
+
+// Public watch-list operations on 77-digit token IDs. The hit is the last
+// key in wire order. Each match iteration includes one hit and one miss.
+priv fn watch_assets(start: u64, count: u64) -> Vec<polymarket.AssetId> fails { polymarket.Error } {
+    let ids = Vec.with_capacity<polymarket.AssetId>(count)
+    for i in start..(start + count) {
+        ids.push(polymarket.AssetId.parse("${10000 + i}${ASSET[5..ASSET.len()]}")?)
+    }
+    ids
+}
+
+priv fn watch_quote(id: polymarket.AssetId) -> polymarket.MarketEvent fails { polymarket.Error } {
+    decode_one("{\"event_type\":\"best_bid_ask\",\"market\":\"$MARKET\",\"asset_id\":\"${id.text()}\",\"best_bid\":\"0.47\"}")?
+}
+
+priv fn timed_filter(mut b: std.perf.Bencher, n: u64) -> u64 {
+    let ids = watch_assets(0, n) catch { e => return failed(e) }
+    let sub = polymarket.Subscription.new(ids, true) catch { e => return failed(e) }
+    let hit = watch_quote(ids[n - 1]) catch { e => return failed(e) }
+    let miss = watch_quote(polymarket.AssetId.parse(ASSET) catch { e => return failed(e) }) catch { e => return failed(e) }
+    let count: u64 = 0
+    while b.step() {
+        if sub.matches(hit) { count += 1 }
+        if sub.matches(miss) { return unexpected() }
+    }
+    count
+}
+
+pub fn bench_clob_filter_2(mut b: std.perf.Bencher) -> u64 { timed_filter(mut b, 2) }
+pub fn bench_clob_filter_16(mut b: std.perf.Bencher) -> u64 { timed_filter(mut b, 16) }
+pub fn bench_clob_filter_64(mut b: std.perf.Bencher) -> u64 { timed_filter(mut b, 64) }
+pub fn bench_clob_filter_512(mut b: std.perf.Bencher) -> u64 { timed_filter(mut b, 512) }
+
+pub fn bench_clob_filter_create_512(mut b: std.perf.Bencher) -> u64 {
+    let ids = watch_assets(0, 512) catch { e => return failed(e) }
+    let hit = watch_quote(ids[511]) catch { e => return failed(e) }
+    let count: u64 = 0
+    while b.step() {
+        let sub = polymarket.Subscription.new(ids, true) catch { e => return failed(e) }
+        if sub.matches(hit) { count += 1 }
+    }
+    count
+}
+
+pub fn bench_clob_filter_rotate_512(mut b: std.perf.Bencher) -> u64 {
+    let left = watch_assets(0, 512) catch { e => return failed(e) }
+    let right = watch_assets(8, 512) catch { e => return failed(e) }
+    let before = polymarket.Subscription.new(left, true) catch { e => return failed(e) }
+    let after = polymarket.Subscription.new(right, true) catch { e => return failed(e) }
+    let bytes: u64 = 0
+    while b.step() {
+        let frames = before.changes(after)
+        if frames.len() != 2 { return unexpected() }
+        bytes += frames[0].len() + frames[1].len()
+    }
+    bytes
+}
+
+test "market filter benchmarks measure one hit, one miss and exactly eight replaced keys" {
+    let miss = watch_quote(polymarket.AssetId.parse(ASSET)?)?
+    for n in [2u64, 16u64, 64u64, 512u64] {
+        let ids = watch_assets(0, n)?
+        let sub = polymarket.Subscription.new(ids, true)?
+        assert sub.matches(watch_quote(ids[n - 1])?) && !sub.matches(miss)
+    }
+    let before = polymarket.Subscription.new(watch_assets(0, 512)?, true)?
+    let after = polymarket.Subscription.new(watch_assets(8, 512)?, true)?
+    let add = polymarket.Subscription.new(watch_assets(512, 8)?, true)?
+    let remove = polymarket.Subscription.new(watch_assets(0, 8)?, true)?
+    assert before.changes(after) == [add.update(true), remove.update(false)]
+}
