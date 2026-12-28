@@ -1,0 +1,79 @@
+#!/usr/bin/env python3
+"""Check repository links and section anchors without accessing the network."""
+from functools import lru_cache
+from pathlib import Path
+import re
+from urllib.parse import unquote, urlsplit
+
+ROOT = Path(__file__).resolve().parents[1]
+LINK = re.compile(r'\]\(([^\s)]+)\)|<(?:a|img)\b[^>]*?\b(?:href|src)="([^"]+)"')
+
+
+@lru_cache(maxsize=None)
+def prose(path):
+    lines = []
+    fence = None
+    for i, line in enumerate(path.read_text().splitlines(), 1):
+        block = re.match(r'^ {0,3}(\x60{3,}|~{3,})', line)
+        if block:
+            if fence is None:
+                fence = block[1]
+            elif block[1].startswith(fence):
+                fence = None
+        elif fence is None:
+            lines.append((i, line))
+    if fence:
+        raise SystemExit(f"{path}: missing closing fence")
+    return lines
+
+
+@lru_cache(maxsize=None)
+def anchors(path):
+    slugs = set()
+    for _, line in prose(path):
+        heading = re.match(r'^#{1,6}\s+(.+)', line)
+        if not heading:
+            continue
+        label = re.sub(r'\[([^\]]+)\]\([^)]+\)', r'\1', heading[1]).strip().lower()
+        base = re.sub(r'[^\w -]', '', label).replace(' ', '-')
+        slug = base
+        n = 0
+        while slug in slugs:
+            n += 1
+            slug = f"{base}-{n}"
+        slugs.add(slug)
+    return slugs
+
+
+def check(path, url):
+    parts = urlsplit(url)
+    if parts.scheme in {"http", "https", "mailto"}:
+        return False
+    if parts.netloc or parts.scheme or parts.path.startswith("/"):
+        raise ValueError(f"expected a relative link or external URL, got {url}")
+    target = (path.parent / unquote(parts.path)).resolve() if parts.path else path
+    if not target.is_relative_to(ROOT) or not target.exists():
+        raise ValueError(f"missing repository target {url}")
+    if parts.fragment and target.suffix == ".md" and unquote(parts.fragment) not in anchors(target):
+        raise ValueError(f"missing section {url}")
+    return True
+
+
+def main():
+    files = sorted([*ROOT.glob("*.md"), *ROOT.glob("llms.txt"), *(ROOT / "docs").rglob("*.md")])
+    count = 0
+    errors = []
+    for path in files:
+        for i, line in prose(path):
+            for match in LINK.finditer(line):
+                try:
+                    count += check(path, match[1] or match[2])
+                except ValueError as exc:
+                    errors.append(f"{path.relative_to(ROOT)}:{i}: {exc}")
+    if errors:
+        raise SystemExit("\n".join(errors))
+    print(f"{count} local links across {len(files)} guides")
+
+
+if __name__ == "__main__":
+    main()
