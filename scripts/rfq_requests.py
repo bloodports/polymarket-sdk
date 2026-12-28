@@ -1,5 +1,6 @@
 """Run request and acceptance actions with separate synthetic builder and L2 keys."""
 import asyncio
+import sys
 from base64 import urlsafe_b64encode
 import hmac
 import json
@@ -10,7 +11,7 @@ from unittest.mock import patch
 import httpx
 from polymarket.auth import BuilderApiKey
 from polymarket.clients.async_secure import AsyncSecureClient
-from polymarket.errors import UnexpectedResponseError, UserInputError
+from polymarket.errors import PolymarketError, RateLimitError, UnexpectedResponseError, UserInputError
 from polymarket.rfq import RfqRequestRejectedError
 from polymarket.models.clob.api_key import ApiKeyCreds
 
@@ -56,7 +57,7 @@ async def dispatch(s, op, p):
     raise AssertionError(op)
 
 
-async def run(row):
+async def run(row, probe=None):
     steps, signatures = row["requests"].copy(), []
 
     def sign(*, full_message):
@@ -70,7 +71,9 @@ async def run(row):
     def send(request):
         if str(request.url) == "https://clob.polymarket.com/auth/api-keys":
             return httpx.Response(200, json={"apiKeys": [CREDS.key]})
-        step = steps.pop(0)
+        if probe:
+            probe["sent"] += 1
+        step = steps.pop(0) if steps or not probe else row["requests"][1]
         assert str(request.url) == ROOT + step["path"]
         assert request.method == ("POST" if "body" in step else "GET")
         message = ("1700000000" + request.method + step["path"]).encode() + request.content
@@ -80,6 +83,14 @@ async def run(row):
             assert request.headers["POLY_BUILDER_SIGNATURE"] == mac(b"builder", message)
         else:
             assert "POLY_BUILDER_API_KEY" not in request.headers
+        if probe:
+            probe["checked"] += 1
+            if step["path"].endswith("/accept"):
+                assert request.content == probe.setdefault("first", request.content)
+                probe["attempts"] += 1
+                assert probe["attempts"] <= 5, "unexpected retry loop"
+                return httpx.Response(probe["status"], content=probe["body"],
+                                      headers={"content-type": "application/json"})
         return httpx.Response(step.get("status", 200), json=step["response"])
 
     init = httpx.AsyncClient.__init__
@@ -96,22 +107,49 @@ async def run(row):
         async with s:
             try:
                 fields = await dispatch(s, row["operation"], row["params"])
-            except UnexpectedResponseError:
-                assert row.get("invalid")
-                fields = ("schema",)
-            except UserInputError:
-                assert row.get("rejection") == "input"
-                fields = ("input",)
-            except RfqRequestRejectedError as err:
-                assert row.get("rejection") == "rejected"
-                fields = ("rejected", err.status, err.code)
+            except PolymarketError as err:
+                if probe:
+                    if not probe["attempts"]:
+                        raise
+                    if isinstance(err, UnexpectedResponseError):
+                        fields = ("schema",)
+                    elif isinstance(err, RateLimitError):
+                        fields = ("rate_limit",)
+                    elif isinstance(err, RfqRequestRejectedError):
+                        fields = ("uncertain" if err.code == "rfq_outcome_unknown" else "rejected",)
+                    else:
+                        raise
+                elif isinstance(err, UnexpectedResponseError):
+                    assert row.get("invalid")
+                    fields = ("schema",)
+                elif isinstance(err, UserInputError):
+                    assert row.get("rejection") == "input"
+                    fields = ("input",)
+                elif isinstance(err, RfqRequestRejectedError):
+                    assert row.get("rejection") == "rejected"
+                    fields = ("rejected", err.status, err.code)
+                else:
+                    raise
+            if probe:
+                assert probe["checked"] == probe["sent"] == probe["attempts"] + 1
+                assert 1 <= probe["attempts"] <= 5
             assert not steps
             assert len(signatures) == int(row["operation"] == "acceptComboQuote")
             return fields
 
 
 async def main():
-    for row in json.loads(Path("fixtures/rfq_requests.json").read_text()):
+    rows = json.loads(Path("fixtures/rfq_requests.json").read_text())
+    if sys.argv[1:] == ["--uncertain"]:
+        example = rows[6]
+        assert example["operation"] == "acceptComboQuote" and len(example["requests"]) == 2
+        for row in json.loads(Path("fixtures/rfq_uncertain.json").read_text()):
+            assert row["operation"] == example["operation"]
+            probe = dict(row, sent=0, checked=0, attempts=0)
+            result = await run(example, probe)
+            print(row["operation"], row["status"], probe["attempts"], result[0])
+        return
+    for row in rows:
         print(row["operation"], *(await run(row)))
 
 

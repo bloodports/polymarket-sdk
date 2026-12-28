@@ -383,7 +383,7 @@ class LookupTests(unittest.TestCase):
         self.assertEqual(queries["standalone_argv"][-1], "discover.gamma_queries.main")
 
     def test_replays_cover_every_linked_comparison_row(self):
-        self.assertEqual(len(LOOKUP["replay_catalog"]()), 76)
+        self.assertEqual(len(LOOKUP["replay_catalog"]()), 77)
         suites = set()
         for row in self.rows:
             covered = set()
@@ -394,7 +394,11 @@ class LookupTests(unittest.TestCase):
                 self.assertEqual(group["output"], f"build/blood-{suite}.txt")
                 covered.update(f"{suite}:{i}" for i in group["rows"])
             self.assertEqual(covered, set(row["cases"]))
-        self.assertEqual(len(suites), 72)
+        self.assertEqual(len(suites), 73)
+        acceptance, = self.find("rfq_uncertain:1:ts")
+        self.assertEqual(acceptance["id"], "rfq/acceptComboQuote")
+        cases, = [g for g in acceptance["replays"] if g["suite"] == "rfq_uncertain"]
+        self.assertEqual(cases["rows"], list(range(1, 36)))
         with self.assertRaises(SystemExit):
             list(LOOKUP["replay_calls"]({}, ["absent:1"]))
 

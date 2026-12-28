@@ -333,6 +333,11 @@ node scripts/rfq_requests.mjs "$ts" > build/ts-rfq_requests.txt
 build/replays rfq_requests > build/blood-rfq_requests.txt
 diff -u fixtures/rfq_requests-ts.txt build/ts-rfq_requests.txt
 diff -u fixtures/rfq_requests-py.txt build/py-rfq_requests.txt
+node scripts/rfq_requests.mjs "$ts" --uncertain > build/ts-rfq_uncertain.txt
+"$py/.venv/bin/python" -B scripts/rfq_requests.py --uncertain > build/py-rfq_uncertain.txt
+build/replays rfq_uncertain > build/blood-rfq_uncertain.txt
+diff -u fixtures/rfq_uncertain-ts.txt build/ts-rfq_uncertain.txt
+diff -u fixtures/rfq_uncertain-py.txt build/py-rfq_uncertain.txt
 
 (cd "$ts" && node_modules/.bin/tsup packages/client/src/{clients,node,workflow}.ts --format esm --out-dir .compare/rfq_ws --no-dts)
 node scripts/rfq_ws.mjs "$ts" > build/ts-rfq_ws.txt

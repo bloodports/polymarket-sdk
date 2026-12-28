@@ -1,0 +1,37 @@
+namespace discover.rfq_uncertain
+
+pub fn cases() -> str needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let flow = discover.replay.parse(std.sys.Fs.read_text("fixtures/rfq_requests.json")?)?
+    let example = discover.replay.need(flow.root().at(6))?
+    let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/rfq_uncertain.json")?)?
+    let rows = doc.root()
+    let it = rows.elems()
+    let lines = ""
+    while it.next(rows) is .Some(row) {
+        let op = discover.replay.read(row, "operation")?
+        let status = discover.replay.number(row, "status")?
+        let raw = discover.replay.read(row, "body")?
+        let result = discover.rfq_requests.uncertain(example, status, raw)?
+        if op != "acceptComboQuote" || result != "$status 1 uncertain" { fail .Schema("RFQ acknowledgement replay") }
+        lines.push("$op $result\n")
+    }
+    lines
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } {
+        provide { std.sys.Clock.Test } {
+            std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+            std.sys.Stdio.write_out(cases()?)?
+        }
+    }
+}
+
+test "RFQ acceptance handles explicitly uncertain responses once through the native adapter" {
+    provide { std.sys.Host } {
+        provide { std.sys.Clock.Test } {
+            std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+            assert cases()?.lines().len() == 35
+        }
+    }
+}

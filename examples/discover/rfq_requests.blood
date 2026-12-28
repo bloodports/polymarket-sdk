@@ -102,7 +102,7 @@ priv fn act(op: str, p: std.json.DocNode, w: polymarket.Wallet) -> str needs { p
     }
 }
 
-priv fn run_case(row: std.json.DocNode, op: str) -> str needs { std.sys.Clock } fails { polymarket.Error } {
+priv fn run_case(row: std.json.DocNode, op: str, probe: Option<polymarket.Response> = .None) -> str needs { std.sys.Clock } fails { polymarket.Error } {
     let signer = polymarket.Address.parse(discover.offline_wallet.ADDRESS)?
     let w = polymarket.Wallet { signer: signer.clone(), funder: signer.clone(), kind: .Eoa }
     let creds = polymarket.Credentials {
@@ -113,6 +113,12 @@ priv fn run_case(row: std.json.DocNode, op: str) -> str needs { std.sys.Clock } 
     }
     let conf = http.ClientStubConfig.empty()
     let steps = parse_steps(row)?
+    if probe is .Some(sample) {
+        if op != "acceptComboQuote" || steps.len() != 2 || !steps[1].path.ends_with("/accept") { fail .Schema("acceptance replay") }
+        if sample.status < 100 || sample.status > 599 { fail .Schema("HTTP status") }
+        steps[1].response = sample.body.clone()
+        steps[1].status = sample.status.to_u16()
+    }
     provide {
         std.tasks.Tasks.Deterministic, discover.offline_wallet.Fixed, http.Client.Stub(move conf),
         Sequence(creds, steps), polymarket.BloodKeccak, polymarket_native.RfqStatus,
@@ -121,6 +127,10 @@ priv fn run_case(row: std.json.DocNode, op: str) -> str needs { std.sys.Clock } 
         let p = discover.replay.need(row.get("params"))?
         let result = act(op, p, w) catch {
             polymarket.Error.Invalid(_) | polymarket.Error.Precision => "input",
+            polymarket.Error.CommandUncertain { status, code: .RfqOutcomeUnknown } => {
+                if probe.is_none() || http.ClientStubCtrl.request_count() < 2 { fail .Schema("unexpected unknown outcome") }
+                "$status ${http.ClientStubCtrl.request_count() - 1} uncertain"
+            },
             polymarket.Error.RfqRejected { status, code } => "rejected $status $code",
             polymarket.Error.Schema(_) => {
                 if row.get("invalid").is_none() { fail .Schema("unexpected RFQ rejection") }
@@ -132,6 +142,13 @@ priv fn run_case(row: std.json.DocNode, op: str) -> str needs { std.sys.Clock } 
         if discover.offline_wallet.Signatures.count() != (if op == "acceptComboQuote" { 1 } else { 0 }) { fail .Signing }
         return result
     }
+}
+
+// Replay the same signed BUY example as the other SDKs. Validate the
+// request count, authorization proofs, body, signature count and status.
+pub fn uncertain(template: std.json.DocNode, status: u64, body: str) -> str needs { std.sys.Clock } fails { polymarket.Error } {
+    let op = discover.replay.read(template, "operation")?
+    run_case(template, op, .Some(polymarket.Response { status, body: body.clone() }))?
 }
 
 pub fn cases() -> str needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, std.Malformed, polymarket.Error } {

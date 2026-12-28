@@ -72,6 +72,10 @@ pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
                 std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
                 discover.rfq_requests.cases()?
             },
+            "rfq_uncertain" => provide { std.sys.Clock.Test } {
+                std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+                discover.rfq_uncertain.cases()?
+            },
             "rfq_ws" => discover.rfq_ws.cases()?,
             "root_helpers" => provide {
                 std.sys.Clock.Test, polymarket.LocalBuilder(discover.root_helpers.test_keys()), polymarket.BuilderGateway,

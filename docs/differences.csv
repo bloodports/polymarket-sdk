@@ -94,6 +94,11 @@ reward_queries,ts,26,request,Validate earnings dates against the calendar before
 rfq_requests,both,46,representation,Preserve the expiry message from the gateway without adding transport details.
 rfq_requests,both,59,compatibility,Preserve a new RFQ state as unknown without treating it as a fill.
 rfq_requests,ts,71 72,compatibility,Preserve the two E6 codes defined by both bindings and returned by the Python requester.
+rfq_uncertain,both,1 2 3 5 6 7 8 9 10 12 13 14,lifecycle,Recognize the unknown RFQ outcome before schema validation can trigger a second acceptance.
+rfq_uncertain,both,4 11 19 33,lifecycle,Reconcile an explicit unknown outcome even when another field suggests a terminal failure or expiry.
+rfq_uncertain,both,16 17 18 20 21 31 32 34 35,lifecycle,Preserve the unknown outcome in error tokens and nested or duplicate gateway errors.
+rfq_uncertain,ts,15 29 30,lifecycle,Preserve the unknown outcome code on the command error as Python does.
+rfq_uncertain,both,22 23 24 25 26 27 28,lifecycle,An explicit unknown outcome takes priority over a rate limit on an acceptance.
 rfq_ws,py,28,request,Reject a quote size that exceeds the safe integer limit by one base unit.
 session_cancel,ts,7 8 33,identity,Check order and client IDs and their order within a cancellation batch.
 session_cancel,py,25 36,lifecycle,Return the latest per-item replies when cancellation prevents another retry.
