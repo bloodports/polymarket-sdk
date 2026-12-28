@@ -1,0 +1,146 @@
+namespace polymarket
+
+/// Select the listing whose request filters and continuation rules apply.
+/// Public CLOB service cursors remain opaque strings on both clients.
+pub enum CursorSource {
+    Markets, Events, Tags, Series, Teams, Clarifications,
+    Search, Comments, OffsetComments, UserComments(Address),
+    Trades, Activity, ComboActivity, Positions, ComboPositions, Holders,
+    PriceHistory, Leaderboard, BiggestWinners, BuilderLeaderboard, ComboMarkets,
+}
+
+pub enum ListingCursor { Key(str), Offset(Offset), Search { page: PageSize, limit: u64 } }
+@derive(Copy, Eq)
+priv enum CursorKind { Raw, Keyset, Offset, Search }
+
+/// Frozen continuation context. This value and encoded tokens can contain
+/// private query text. Treat them like the corresponding read parameters.
+pub struct CursorScope {
+    priv format: CursorFormat, priv service: str, priv path: str,
+    priv kind: CursorKind, priv fingerprint: str,
+}
+
+priv fn cursor_endpoint(source: CursorSource) -> (str, str, CursorKind) {
+    match source {
+        .Markets => ("gamma", "/markets/keyset", .Raw),
+        .Events => ("gamma", "/events/keyset", .Keyset),
+        .Comments => ("gamma", "/comments/keyset", .Keyset),
+        .OffsetComments => ("gamma", "/comments", .Offset),
+        .UserComments(user) => ("gamma", "/comments/user_address/${user.text()}", .Offset),
+        .Tags => ("gamma", "/tags", .Offset),
+        .Series => ("gamma", "/series", .Offset),
+        .Teams => ("gamma", "/teams", .Offset),
+        .Clarifications => ("gamma", "/market-clarifications", .Offset),
+        .Search => ("gamma", "/public-search", .Search),
+        .Trades => ("data", "/v2/trades", .Raw),
+        .Activity => ("data", "/v2/activity", .Raw),
+        .ComboActivity => ("data", "/v2/activity/combos", .Raw),
+        .Positions => ("data", "/v2/positions", .Raw),
+        .ComboPositions => ("data", "/v2/positions/combos", .Raw),
+        .Holders => ("data", "/v2/holders", .Raw),
+        .PriceHistory => ("data", "/v2/prices-history", .Raw),
+        .Leaderboard => ("data", "/v2/leaderboard", .Raw),
+        .BiggestWinners => ("data", "/v2/biggest-winners", .Raw),
+        .BuilderLeaderboard => ("data", "/v2/builders/leaderboard", .Raw),
+        .ComboMarkets => ("rfq", "/v1/rfq/combo-markets", .Raw),
+    }
+}
+
+/// Low-level entry point. Pass the original SDK's normalized filter fields,
+/// excluding page size and position. Prefer a query's cursor_scope when available.
+pub fn CursorSource.bind(source: CursorSource, format: CursorFormat, filters: CursorFilters = CursorFilters {}) -> CursorScope fails { Error } {
+    let (service, path, style) = cursor_endpoint(source)
+    let kind = if format == .Python && style == .Raw { CursorKind.Keyset } else { style }
+    let bound = format == .Python || kind == .Keyset
+    let fingerprint = if bound { filters.fingerprint(format)? } else { "" }
+    CursorScope { format, service, path, kind, fingerprint }
+}
+
+priv fn cursor_position(scope: CursorScope, position: u64, size: u64) -> ListingCursor fails { Error } {
+    let _ = portable_uint(position, scope.format)?
+    let _ = portable_uint(size, scope.format)?
+    if size == 0 { fail .Pagination("zero cursor page size") }
+    if scope.kind == .Search {
+        let .Some(page) = PageSize.check(position) else { fail .Pagination("search page out of range") }
+        return .Search { page, limit: size }
+    }
+    let .Some(limit) = PageSize.check(size) else { fail .Pagination("cursor page size") }
+    if scope.path == "/series" && size > 50 { fail .Pagination("series page size") }
+    if scope.path.starts_with("/comments") && position > 200 { fail .Pagination("comments offset") }
+    if position > std.u64.MAX - size { fail .Pagination("offset overflow") }
+    .Offset(Offset { offset: position, limit })
+}
+
+priv fn python_cursor(s: CursorScope, n: std.json.DocNode) -> ListingCursor fails { Error } {
+    if cursor_uint(n, "v", .Python)? != 1 || wire_string(n, "svc")? != s.service ||
+        wire_string(n, "p")? != s.path || wire_string(n, "f")? != s.fingerprint {
+        fail .Pagination("cursor version, service, path or filters")
+    }
+    if s.kind == .Keyset {
+        cursor_fields(n, ["v", "svc", "p", "f", "k"])?
+        return .Key(nonempty_string(n, "k")?)
+    }
+    let key = if s.kind == .Search { "pg" } else { "o" }
+    cursor_fields(n, ["v", "svc", "p", "f", key.clone(), "s"])?
+    cursor_position(s, cursor_uint(n, key, .Python)?, cursor_uint(n, "s", .Python)?)?
+}
+priv fn typescript_cursor(s: CursorScope, n: std.json.DocNode) -> ListingCursor fails { Error } {
+    if s.kind == .Keyset {
+        cursor_fields(n, ["kind", "fingerprint", "cursor"])?
+        if wire_string(n, "kind")? != "keyset" || wire_string(n, "fingerprint")? != s.fingerprint {
+            fail .Pagination("cursor kind or filters")
+        }
+        return .Key(nonempty_string(n, "cursor")?)
+    }
+    cursor_fields(n, ["offset", "pageSize"])?
+    cursor_position(s, cursor_uint(n, "offset", .TypeScript)?, cursor_uint(n, "pageSize", .TypeScript)?)?
+}
+
+/// Decode strictly. Raw service tokens stay opaque on routes that use them.
+/// Pass legacy unwrapped event and comment keys directly to the query.
+pub fn CursorScope.parse(s: CursorScope, raw: str) -> ListingCursor fails { Error } {
+    if raw.is_empty() { fail .Pagination("empty cursor") }
+    if s.kind == .Raw { return .Key(raw.clone()) }
+    let doc = cursor_document(cursor_text(raw)?)?
+    let result = if s.format == .Python { try python_cursor(s, doc.root()) } else { try typescript_cursor(s, doc.root()) }
+    match result {
+        .Ok(v) => v.clone(),
+        .Err(.Pagination(reason)) => fail .Pagination(reason.clone()),
+        _ => fail .Pagination("invalid cursor fields"),
+    }
+}
+
+priv fn position_json(s: CursorScope, position: u64, size: u64) -> str fails { Error } {
+    let _ = cursor_position(s, position, size)?
+    if s.format == .TypeScript { return "{\"offset\":$position,\"pageSize\":$size}" }
+    let key = if s.kind == .Search { "pg" } else { "o" }
+    let pair = "\"$key\":$position"
+    let path = "\"p\":${std.json.encode(s.path)}"
+    let middle = if s.kind == .Search { "$path,$pair" } else { "$pair,$path" }
+    "{\"f\":\"${s.fingerprint}\",$middle,\"s\":$size,\"svc\":\"${s.service}\",\"v\":1}"
+}
+pub fn CursorScope.encode(s: CursorScope, cursor: ListingCursor) -> str fails { Error } {
+    let json = match cursor {
+        .Key(key) => {
+            if key.is_empty() { fail .Pagination("empty keyset token") }
+            if s.kind == .Raw { return key.clone() }
+            if s.kind != .Keyset { fail .Pagination("expected numbered cursor") }
+            let value = std.json.encode(key)
+            if s.format == .TypeScript {
+                "{\"kind\":\"keyset\",\"fingerprint\":${std.json.encode(s.fingerprint)},\"cursor\":$value}"
+            } else {
+                "{\"f\":\"${s.fingerprint}\",\"k\":$value,\"p\":${std.json.encode(s.path)},\"svc\":\"${s.service}\",\"v\":1}"
+            }
+        },
+        .Offset(q) => {
+            if s.kind != .Offset { fail .Pagination("expected offset listing") }
+            position_json(s, q.offset, q.limit)?
+        },
+        .Search { page, limit } => {
+            if s.kind != .Search { fail .Pagination("expected search") }
+            position_json(s, page, limit)?
+        },
+    }
+    let text = if s.format == .Python { ascii_cursor_json(json) } else { json }
+    std.enc.base64_str(text, .Standard)
+}

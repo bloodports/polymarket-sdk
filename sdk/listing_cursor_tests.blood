@@ -1,0 +1,101 @@
+namespace polymarket
+
+// Vectors emitted by polymarket._internal.pagination at the pinned revision.
+test "listing cursor codecs accept and reproduce official Python envelopes" {
+    let a = CursorFilters.new()
+    a.add("ascending", .Flag(false))
+    let tags = CursorSource.Tags.bind(.Python, a)?
+    let t = "eyJmIjoiNTc0YzlkNWUzYmU5IiwibyI6MTMsInAiOiIvdGFncyIsInMiOjEzLCJzdmMiOiJnYW1tYSIsInYiOjF9"
+    assert tags.encode(.Offset(Offset { offset: 13, limit: 13 }))? == t
+    assert tags.parse(t)? is .Offset(o) && o.offset == 13 && o.limit == 13
+    let b = CursorFilters.new()
+    b.add("closed", .Flag(false))
+    let events = CursorSource.Events.bind(.Python, b)?
+    let e = "eyJmIjoiYWQyZjRkNmY4ZDZkIiwiayI6Ilx1MDNjMCMvPytcdTI2YTEiLCJwIjoiL2V2ZW50cy9rZXlzZXQiLCJzdmMiOiJnYW1tYSIsInYiOjF9"
+    assert events.encode(.Key("π#/?+⚡"))? == e && events.parse(e)? is .Key("π#/?+⚡")
+    let c = CursorFilters.new()
+    c.add("q", .Text("rain?"))
+    let search = CursorSource.Search.bind(.Python, c)?
+    let p = "eyJmIjoiYTVjOTI4N2JkMjQ1IiwicCI6Ii9wdWJsaWMtc2VhcmNoIiwicGciOjIsInMiOjEwLCJzdmMiOiJnYW1tYSIsInYiOjF9"
+    assert search.encode(.Search { page: 2, limit: 10 })? == p
+    assert search.parse(p)? is .Search { page, limit } && page == 2 && limit == 10
+    assert (try CursorSource.Teams.bind(.Python, a)?.parse(t)) is .Err(.Pagination(_))
+    assert (try CursorSource.Events.bind(.Python)?.parse(e)) is .Err(.Pagination(_))
+    assert (try CursorSource.Search.bind(.Python)?.parse(p)) is .Err(.Pagination(_))
+}
+
+test "listing cursor preserves raw TypeScript tokens and binds Python routes" {
+    let sources: Vec<CursorSource> = [
+        .Markets, .ComboMarkets, .Trades, .Activity, .ComboActivity, .Positions, .ComboPositions,
+        .Holders, .PriceHistory, .Leaderboard, .BiggestWinners, .BuilderLeaderboard,
+    ]
+    let last = ""
+    for source in sources {
+        let ts = source.bind(.TypeScript)?
+        let py = source.bind(.Python)?
+        let token = "eyJraW5kIjoiYW55In0="
+        assert ts.encode(.Key(token.clone()))? == token && ts.parse(token)? is .Key(key) && key == token
+        assert (try ts.parse("")) is .Err(.Pagination(_))
+        let encoded = py.encode(.Key(token.clone()))?
+        assert py.parse(encoded)? is .Key(key) && key == token
+        assert (try py.parse(last)) is .Err(.Pagination(_))
+        last = encoded
+    }
+    let base = CursorFilters.new()
+    base.add("closed", .Flag(false))
+    for source in [CursorSource.Events, CursorSource.Comments] {
+        let scope = source.bind(.TypeScript, base)?
+        let raw = scope.encode(.Key("中/?+"))?
+        assert cursor_text(raw)? == r#"{"kind":"keyset","fingerprint":"{\"closed\":false}","cursor":"中/?+"}"#
+        assert scope.parse(raw)? is .Key("中/?+")
+        assert (try source.bind(.TypeScript)?.parse(raw)) is .Err(.Pagination(_))
+        assert (try scope.parse("legacy")) is .Err(.Pagination(_))
+        assert (try scope.encode(.Key(""))) is .Err(.Pagination(_))
+        assert (try scope.encode(.Offset(Offset {}))) is .Err(.Pagination(_))
+    }
+}
+
+test "listing cursor positions retain page size and enforce depth before reads" (seed: u64) {
+    let offset = seed % 201
+    let .Some(size) = PageSize.check(1 + seed % 50) else { fail Error.Pagination("size") }
+    for format in [CursorFormat.Python, CursorFormat.TypeScript] {
+        for source in [CursorSource.Tags, .Teams, .Series, .Clarifications, .OffsetComments, .UserComments(demo_account(1)?)] {
+            let scope = source.bind(format)?
+            let raw = scope.encode(.Offset(Offset { offset, limit: size }))?
+            assert scope.parse(raw)? is .Offset(q) && q.offset == offset && q.limit == size
+        }
+        let search = CursorSource.Search.bind(format)?
+        let raw = search.encode(.Search { page: size, limit: 101 })?
+        assert search.parse(raw)? is .Search { page, limit } && page == size && limit == 101
+        let replies = CursorSource.OffsetComments.bind(format)?
+        assert (try replies.encode(.Offset(Offset { offset: 201 }))) is .Err(.Pagination(_))
+        let series = CursorSource.Series.bind(format)?
+        assert (try series.encode(.Offset(Offset { limit: 51 }))) is .Err(.Pagination(_))
+        assert (try series.encode(.Key("x"))) is .Err(.Pagination(_))
+        assert (try series.encode(.Search { page: 1, limit: 1 })) is .Err(.Pagination(_))
+        assert (try series.encode(.Offset(Offset { offset: std.u64.MAX }))) is .Err(.Pagination(_))
+        assert (try search.encode(.Search { page: 1, limit: 0 })) is .Err(.Pagination(_))
+    }
+}
+
+test "listing cursor validation rejects forged types extra keys and invalid versions" {
+    let s = CursorSource.Search.bind(.TypeScript)?
+    for json in [
+        r#"{"offset":101,"pageSize":10}"#, r#"{"offset":0,"pageSize":10}"#,
+        r#"{"offset":1,"pageSize":0}"#, r#"{"offset":"2","pageSize":1}"#,
+        r#"{"offset":1,"pageSize":10,"unused":true}"#, r#"{"offset":1,"offset":2}"#,
+        r#"{"offset":true,"pageSize":2}"#, r#"{"offset":1,"pageSize":9007199254740992}"#,
+    ] {
+        assert (try s.parse(std.enc.base64_str(json, .Standard))) is .Err(.Pagination(_))
+    }
+    let t = CursorSource.Tags.bind(.TypeScript)?
+    assert (try t.parse(std.enc.base64_str(r#"{"offset":1,"pageSize":101}"#, .Standard))) is .Err(.Pagination(_))
+    let k = CursorSource.Markets.bind(.Python)?
+    for json in [
+        r#"{"v":2,"svc":"gamma","p":"/markets/keyset","f":"44136fa355b3","k":"c"}"#,
+        r#"{"v":1,"svc":"data","p":"/markets/keyset","f":"44136fa355b3","k":"c"}"#,
+        r#"{"v":1,"svc":"gamma","p":"/markets/keyset","f":"44136fa355b3","k":""}"#,
+    ] {
+        assert (try k.parse(std.enc.base64_str(json, .Standard))) is .Err(.Pagination(_))
+    }
+}
