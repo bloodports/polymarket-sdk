@@ -1,0 +1,51 @@
+namespace discover.quote
+
+/// Apply one complete text frame and return the current quote if usable.
+/// Unrelated or duplicate frames may leave the quote unchanged.
+pub fn current_quote(mut book: polymarket.LiveBook, mut decoder: polymarket.MarketDecoder,
+    frame: str, now_ms: u64, max_age_ms: u64) -> Option<polymarket.TopOfBook> fails { polymarket.Error } {
+    let _ = book.ingest(frame, mut decoder)?
+    book.fresh_top(now_ms, max_age_ms)
+}
+
+// Replay a sequenced snapshot, an improving bid, a missed update and a
+// new snapshot. The timestamps, IDs and sizes below are synthetic.
+priv const MARKET: str = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+priv fn replay() -> Vec<str> fails { polymarket.Error } {
+    let book = polymarket.LiveBook.new(polymarket.ConditionId.parse(MARKET)?, polymarket.AssetId.parse("1")?)
+    let decoder = polymarket.MarketDecoder.new()
+    let inputs = [
+        r#""event_type":"book","asset_id":"1","epoch":"a","seq":7,"bids":[{"price":"0.4950","size":"40"}],"asks":[{"price":"0.5000","size":"10"}]"#,
+        r#""event_type":"price_change","price_changes":[{"asset_id":"1","epoch":"a","seq":8,"price":"0.4975","size":"8","side":"BUY"}]"#,
+        r#""event_type":"price_change","price_changes":[{"asset_id":"1","epoch":"a","seq":10,"price":"0.4975","size":"0","side":"BUY"}]"#,
+        r#""event_type":"book","asset_id":"1","epoch":"a","seq":11,"bids":[{"price":"0.4910","size":"2"}],"asks":[{"price":"0.4980","size":"5"}]"#,
+    ]
+    let lines: Vec<str> = []
+    for i in 0..inputs.len() {
+        let ts = 1700000000000 + 100 * i
+        let text = "{\"market\":\"$MARKET\",\"timestamp\":\"$ts\",${inputs[i]}}"
+        if current_quote(mut book, mut decoder, text, ts + 10, 250)? is .Some(q) {
+            let mid = q.midpoint()?.text()
+            let spread = q.spread()?.text()
+            lines.push("${q.bid.price.text()} / ${q.ask.price.text()}  mid $mid  spread $spread")
+        } else {
+            lines.push("${book.state()}  waiting for a fresh book")
+        }
+    }
+    lines
+}
+
+pub fn main() fails { std.sys.IoError, polymarket.Error } {
+    provide { std.sys.Host } {
+        for line in replay()? { std.sys.Stdio.write_out("$line\n")? }
+    }
+}
+
+test "consumer suppresses a quote immediately after a gap and resumes on a new snapshot" {
+    let rows = replay()?
+    assert rows.len() == 4
+    assert rows[0] == "0.4950 / 0.5000  mid 0.4975  spread 0.005"
+    assert rows[1] == "0.4975 / 0.5000  mid 0.49875  spread 0.0025"
+    assert rows[2] == "BookState.Gap  waiting for a fresh book"
+    assert rows[3] == "0.4910 / 0.4980  mid 0.4945  spread 0.007"
+}
