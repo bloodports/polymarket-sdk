@@ -38,6 +38,12 @@ The consumer check also compiles the pooled WebSocket examples and runs them aga
 
 Batch small local commits before pushing. The hosted matrix checks the main branch and pull requests. Please include the compiler version, the commands you ran and any checks you skipped with the reason. Keep the Git history free of local compiler installations, dependency checkouts, captures with private headers and build products.
 
+### Hosted runners
+
+[GitHub Actions](.github/workflows/ci.yml) schedules all three jobs on [Blacksmith](https://docs.blacksmith.sh/blacksmith-runners/overview). Ubuntu 24.04 x86-64 runs `scripts/ci`. Ubuntu 24.04 ARM64 and macOS 15 on Apple Silicon run `scripts/check`. Each job installs the pinned compiler, fetches the locked packages and disables test verdict caching. No Polymarket account or API key is needed. The larger cross-SDK comparison stays local.
+
+Run [actionlint](https://github.com/rhysd/actionlint) from the repository root after editing the workflow. The [runner labels](.github/actionlint.yaml) allow it to check for typos. If a job stays queued, check that the [Blacksmith GitHub App](https://docs.blacksmith.sh/introduction/quickstart) has access to this repository and that the requested runner label is available. Check the platform name before changing a job name, since branch rules can refer to it.
+
 For statement and explicit branch coverage, see [coverage instrumentation and reference runs](docs/coverage.md). To check TypeScript field paths offline, run `scripts/fields discovery/listMarkets signal`.
 
 ## Check a release build or sanitizer
