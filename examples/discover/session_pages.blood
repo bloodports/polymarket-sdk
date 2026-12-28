@@ -156,7 +156,8 @@ pub fn sample(op: str) -> Ledger needs { std.sys.Fs } fails { std.sys.IoError, s
     let rows = source.root()
     let it = rows.elems()
     while it.next(rows) is .Some(row) {
-        if discover.replay.read(row, "operation")? != op { continue }
+        // Extra pagination cases can precede or follow the named Arrow sample.
+        if row.get("frame").is_none() || discover.replay.read(row, "operation")? != op { continue }
         let expected = discover.replay.read(row, "expected")?
         if expected == "pagination" || expected == "invalid" { continue }
         let result = Ledger {}

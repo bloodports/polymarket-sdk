@@ -9,6 +9,7 @@ import subprocess
 import warnings
 
 import community
+from frame_samples import ledger_samples
 import gamma
 import perps_info
 import session_pages
@@ -122,16 +123,11 @@ def cases():
     yield "candles", asyncio.run(perps_info.run(perps["listPerpsCandles"], False))
     yield "funding", asyncio.run(perps_info.run(perps["listPerpsFundingHistory"], False))
     yield "perps-trades", asyncio.run(perps_info.run(perps["listPerpsTrades"], False))
-    ledger = {r["operation"]: r for r in json.loads((ROOT / "fixtures/session_pages.json").read_text())
-              if r["expected"] not in ("pagination", "invalid")}
-    for label, method in (
-        ("payments", "listFundingPayments"), ("transfers", "listInternalTransfers"),
-        ("deposits", "listDeposits"), ("withdrawals", "listWithdrawals"),
-        ("fills", "listFills"), ("earnings", "listBuilderEarnings"),
-        ("notices", "listNotifications"),
-        ("pnl", "listPnlHistory"), ("equity", "listEquityHistory"),
-    ):
-        yield f"ledger-{label}", asyncio.run(session_pages.run(ledger[method], as_models=True))
+    for mode, row in ledger_samples().items():
+        models = asyncio.run(session_pages.run(row, as_models=True))
+        if not isinstance(models, list) or not models:
+            raise AssertionError(f"{mode} returned no reference models")
+        yield mode, models
     events = json.loads((ROOT / "fixtures/session_reads.json").read_text())
     notices = next(row for row in events if row["operation"] == "listNotifications")
     yield "ledger-all-notices", asyncio.run(session_reads.run(notices))

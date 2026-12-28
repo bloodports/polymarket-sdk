@@ -11,10 +11,37 @@ import subprocess
 import tempfile
 import unittest
 
+from frame_samples import ledger_samples
+
 EVIDENCE = runpy.run_path(str(Path(__file__).with_name("evidence")))
 
 
 class EvidenceTests(unittest.TestCase):
+    def test_ledger_projection_is_independent_of_pagination_scenario_order(self):
+        rows = EVIDENCE["read_cases"]("session_pages")
+        chosen = ledger_samples(rows)
+        self.assertEqual(len(chosen), 9)
+        self.assertEqual(chosen, ledger_samples(reversed(rows)))
+        self.assertEqual(chosen["ledger-transfers"]["expected"], "1|2|3")
+        self.assertEqual(chosen["ledger-equity"]["expected"], "0,3600000|7200000")
+        self.assertEqual(chosen["ledger-pnl"]["expected"], "0|14400000")
+
+    def test_ledger_projection_requires_one_populated_case_for_the_right_operation(self):
+        rows = EVIDENCE["read_cases"]("session_pages")
+        item = ledger_samples(rows)["ledger-transfers"]
+        other = [r for r in rows if r is not item]
+        for label, candidates in (
+            ("Missing", other),
+            ("Duplicate", rows + [item]),
+            ("Unexpected", other + [dict(item, operation="listFills")]),
+            ("Unexpected", other + [dict(item, frame="ledger-unknown")]),
+            ("populated", other + [dict(item, expected="-|-")]),
+            ("populated", other + [dict(item, expected="pagination")]),
+            ("populated", other + [dict(item, expected="invalid")]),
+        ):
+            with self.subTest(label=label), self.assertRaisesRegex(ValueError, label):
+                ledger_samples(candidates)
+
     def test_inventory_and_fixture_drift(self):
         with tempfile.TemporaryDirectory() as name:
             root = Path(name)
