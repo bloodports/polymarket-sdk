@@ -462,4 +462,10 @@ node scripts/cancellations.mjs "$ts" > build/ts-cancellations.txt
 blood --frozen run discover.cancellations.main > build/blood-cancellations.txt
 diff -u fixtures/cancellations-ts.txt build/ts-cancellations.txt
 diff -u fixtures/cancellations-py.txt build/py-cancellations.txt
+
+node scripts/settlement.mjs "$ts" > build/ts-settlement.txt
+"$py/.venv/bin/python" -B scripts/settlement.py > build/py-settlement.txt
+blood --frozen run discover.settlement.main > build/blood-settlement.txt
+diff -u fixtures/settlement-ts.txt build/ts-settlement.txt
+diff -u fixtures/settlement-py.txt build/py-settlement.txt
 scripts/evidence --record

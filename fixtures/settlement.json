@@ -1,0 +1,708 @@
+[
+  {
+    "operation": "waitForOrderFillSettlement",
+    "scenario": "empty",
+    "order": {
+      "ok": true,
+      "orderId": "snapshot",
+      "status": "live",
+      "makingAmount": "1",
+      "takingAmount": "2",
+      "tradeIds": [],
+      "transactionsHashes": []
+    },
+    "params": {},
+    "pages": [],
+    "expected": "ok"
+  },
+  {
+    "operation": "waitForOrderFillSettlement",
+    "scenario": "fallback",
+    "order": {
+      "ok": true,
+      "orderId": "snapshot",
+      "status": "live",
+      "makingAmount": "1",
+      "takingAmount": "2",
+      "tradeIds": [],
+      "transactionsHashes": [
+        "0x1111111111111111111111111111111111111111111111111111111111111111",
+        "0x2222222222222222222222222222222222222222222222222222222222222222",
+        "0x1111111111111111111111111111111111111111111111111111111111111111"
+      ]
+    },
+    "params": {
+      "timeoutMs": 1000
+    },
+    "pages": [],
+    "expected": "ok 0x1111111111111111111111111111111111111111111111111111111111111111 0x2222222222222222222222222222222222222222222222222222222222222222 0x1111111111111111111111111111111111111111111111111111111111111111"
+  },
+  {
+    "operation": "waitForOrderFillSettlement",
+    "scenario": "duplicates",
+    "order": {
+      "ok": true,
+      "orderId": "snapshot",
+      "status": "matched",
+      "makingAmount": "1",
+      "takingAmount": "2",
+      "tradeIds": [
+        "a",
+        "a"
+      ],
+      "transactionsHashes": [
+        "0x2222222222222222222222222222222222222222222222222222222222222222"
+      ]
+    },
+    "params": {
+      "timeoutMs": 1000
+    },
+    "pages": [
+      {
+        "id": "a",
+        "items": [
+          {
+            "id": "a",
+            "status": "CONFIRMED",
+            "transaction_hash": "0x1111111111111111111111111111111111111111111111111111111111111111"
+          }
+        ]
+      }
+    ],
+    "expected": "ok 0x1111111111111111111111111111111111111111111111111111111111111111"
+  },
+  {
+    "operation": "waitForOrderFillSettlement",
+    "scenario": "wait for confirmation",
+    "order": {
+      "ok": true,
+      "orderId": "snapshot",
+      "status": "matched",
+      "makingAmount": "1",
+      "takingAmount": "2",
+      "tradeIds": [
+        "a"
+      ],
+      "transactionsHashes": []
+    },
+    "params": {
+      "timeoutMs": 1000
+    },
+    "pages": [
+      {
+        "id": "a",
+        "items": [
+          {
+            "id": "a",
+            "status": "MINED",
+            "transaction_hash": "0x2222222222222222222222222222222222222222222222222222222222222222"
+          }
+        ]
+      },
+      {
+        "id": "a",
+        "items": [
+          {
+            "id": "a",
+            "status": "CONFIRMED",
+            "transaction_hash": "0x1111111111111111111111111111111111111111111111111111111111111111"
+          }
+        ]
+      }
+    ],
+    "expected": "ok 0x1111111111111111111111111111111111111111111111111111111111111111"
+  },
+  {
+    "operation": "waitForOrderFillSettlement",
+    "scenario": "retry and discard stale hash",
+    "order": {
+      "ok": true,
+      "orderId": "snapshot",
+      "status": "matched",
+      "makingAmount": "1",
+      "takingAmount": "2",
+      "tradeIds": [
+        "a"
+      ],
+      "transactionsHashes": []
+    },
+    "params": {
+      "timeoutMs": 1000
+    },
+    "pages": [
+      {
+        "id": "a",
+        "items": [
+          {
+            "id": "a",
+            "status": "TRADE_STATUS_RETRYING",
+            "transaction_hash": "0x2222222222222222222222222222222222222222222222222222222222222222"
+          }
+        ]
+      },
+      {
+        "id": "a",
+        "items": [
+          {
+            "id": "a",
+            "status": "TRADE_STATUS_CONFIRMED",
+            "transaction_hash": "0x1111111111111111111111111111111111111111111111111111111111111111"
+          }
+        ]
+      }
+    ],
+    "expected": "ok 0x1111111111111111111111111111111111111111111111111111111111111111"
+  },
+  {
+    "operation": "waitForOrderFillSettlement",
+    "scenario": "all failed",
+    "order": {
+      "ok": true,
+      "orderId": "snapshot",
+      "status": "matched",
+      "makingAmount": "1",
+      "takingAmount": "2",
+      "tradeIds": [
+        "a",
+        "b"
+      ],
+      "transactionsHashes": []
+    },
+    "params": {
+      "timeoutMs": 1000
+    },
+    "pages": [
+      {
+        "id": "a",
+        "items": [
+          {
+            "id": "a",
+            "status": "FAILED",
+            "transaction_hash": "0x1111111111111111111111111111111111111111111111111111111111111111"
+          }
+        ]
+      },
+      {
+        "id": "b",
+        "items": [
+          {
+            "id": "b",
+            "status": "FAILED",
+            "transaction_hash": "0x2222222222222222222222222222222222222222222222222222222222222222"
+          }
+        ]
+      }
+    ],
+    "expected": "failed"
+  },
+  {
+    "operation": "waitForOrderFillSettlement",
+    "scenario": "partial",
+    "order": {
+      "ok": true,
+      "orderId": "snapshot",
+      "status": "matched",
+      "makingAmount": "1",
+      "takingAmount": "2",
+      "tradeIds": [
+        "a",
+        "b"
+      ],
+      "transactionsHashes": []
+    },
+    "params": {
+      "timeoutMs": 1000
+    },
+    "pages": [
+      {
+        "id": "a",
+        "items": [
+          {
+            "id": "a",
+            "status": "FAILED",
+            "transaction_hash": "0x1111111111111111111111111111111111111111111111111111111111111111"
+          }
+        ]
+      },
+      {
+        "id": "b",
+        "items": [
+          {
+            "id": "b",
+            "status": "CONFIRMED",
+            "transaction_hash": "0x1111111111111111111111111111111111111111111111111111111111111111"
+          }
+        ]
+      }
+    ],
+    "expected": "ok 0x1111111111111111111111111111111111111111111111111111111111111111"
+  },
+  {
+    "operation": "waitForOrderFillSettlement",
+    "scenario": "shared hash",
+    "order": {
+      "ok": true,
+      "orderId": "snapshot",
+      "status": "matched",
+      "makingAmount": "1",
+      "takingAmount": "2",
+      "tradeIds": [
+        "a",
+        "b"
+      ],
+      "transactionsHashes": []
+    },
+    "params": {
+      "timeoutMs": 1000
+    },
+    "pages": [
+      {
+        "id": "a",
+        "items": [
+          {
+            "id": "a",
+            "status": "CONFIRMED",
+            "transaction_hash": "0x1111111111111111111111111111111111111111111111111111111111111111"
+          }
+        ]
+      },
+      {
+        "id": "b",
+        "items": [
+          {
+            "id": "b",
+            "status": "CONFIRMED",
+            "transaction_hash": "0x1111111111111111111111111111111111111111111111111111111111111111"
+          }
+        ]
+      }
+    ],
+    "expected": "ok 0x1111111111111111111111111111111111111111111111111111111111111111"
+  },
+  {
+    "operation": "waitForOrderFillSettlement",
+    "scenario": "unrelated",
+    "order": {
+      "ok": true,
+      "orderId": "snapshot",
+      "status": "matched",
+      "makingAmount": "1",
+      "takingAmount": "2",
+      "tradeIds": [
+        "a"
+      ],
+      "transactionsHashes": []
+    },
+    "params": {
+      "timeoutMs": 1000
+    },
+    "pages": [
+      {
+        "id": "a",
+        "items": [
+          {
+            "id": "other",
+            "status": "CONFIRMED",
+            "transaction_hash": "0x2222222222222222222222222222222222222222222222222222222222222222"
+          },
+          {
+            "id": "a",
+            "status": "CONFIRMED",
+            "transaction_hash": "0x1111111111111111111111111111111111111111111111111111111111111111"
+          }
+        ]
+      }
+    ],
+    "expected": "ok 0x1111111111111111111111111111111111111111111111111111111111111111"
+  },
+  {
+    "operation": "waitForOrderFillSettlement",
+    "scenario": "out of order",
+    "order": {
+      "ok": true,
+      "orderId": "snapshot",
+      "status": "matched",
+      "makingAmount": "1",
+      "takingAmount": "2",
+      "tradeIds": [
+        "a",
+        "b"
+      ],
+      "transactionsHashes": []
+    },
+    "params": {
+      "timeoutMs": 1000
+    },
+    "pages": [
+      {
+        "id": "a",
+        "items": []
+      },
+      {
+        "id": "b",
+        "items": [
+          {
+            "id": "b",
+            "status": "CONFIRMED",
+            "transaction_hash": "0x2222222222222222222222222222222222222222222222222222222222222222"
+          }
+        ]
+      },
+      {
+        "id": "a",
+        "items": [
+          {
+            "id": "a",
+            "status": "CONFIRMED",
+            "transaction_hash": "0x1111111111111111111111111111111111111111111111111111111111111111"
+          }
+        ]
+      }
+    ],
+    "expected": "ok 0x2222222222222222222222222222222222222222222222222222222222222222 0x1111111111111111111111111111111111111111111111111111111111111111"
+  },
+  {
+    "operation": "waitForOrderFillSettlement",
+    "scenario": "correction",
+    "order": {
+      "ok": true,
+      "orderId": "snapshot",
+      "status": "matched",
+      "makingAmount": "1",
+      "takingAmount": "2",
+      "tradeIds": [
+        "a",
+        "b"
+      ],
+      "transactionsHashes": []
+    },
+    "params": {
+      "timeoutMs": 1000
+    },
+    "pages": [
+      {
+        "id": "a",
+        "items": [
+          {
+            "id": "a",
+            "status": "CONFIRMED",
+            "transaction_hash": "0x1111111111111111111111111111111111111111111111111111111111111111"
+          }
+        ]
+      },
+      {
+        "id": "b",
+        "items": [
+          {
+            "id": "a",
+            "status": "FAILED",
+            "transaction_hash": "0x1111111111111111111111111111111111111111111111111111111111111111"
+          },
+          {
+            "id": "b",
+            "status": "CONFIRMED",
+            "transaction_hash": "0x2222222222222222222222222222222222222222222222222222222222222222"
+          }
+        ]
+      }
+    ],
+    "expected": "ok 0x2222222222222222222222222222222222222222222222222222222222222222"
+  },
+  {
+    "operation": "waitForOrderFillSettlement",
+    "scenario": "replacement",
+    "order": {
+      "ok": true,
+      "orderId": "snapshot",
+      "status": "matched",
+      "makingAmount": "1",
+      "takingAmount": "2",
+      "tradeIds": [
+        "a",
+        "b"
+      ],
+      "transactionsHashes": []
+    },
+    "params": {
+      "timeoutMs": 1000
+    },
+    "pages": [
+      {
+        "id": "a",
+        "items": [
+          {
+            "id": "a",
+            "status": "CONFIRMED",
+            "transaction_hash": "0x1111111111111111111111111111111111111111111111111111111111111111"
+          }
+        ]
+      },
+      {
+        "id": "b",
+        "items": [
+          {
+            "id": "a",
+            "status": "CONFIRMED",
+            "transaction_hash": "0x2222222222222222222222222222222222222222222222222222222222222222"
+          },
+          {
+            "id": "b",
+            "status": "CONFIRMED",
+            "transaction_hash": "0x1111111111111111111111111111111111111111111111111111111111111111"
+          }
+        ]
+      }
+    ],
+    "expected": "ok 0x2222222222222222222222222222222222222222222222222222222222222222 0x1111111111111111111111111111111111111111111111111111111111111111"
+  },
+  {
+    "operation": "waitForOrderFillSettlement",
+    "scenario": "pending timeout",
+    "order": {
+      "ok": true,
+      "orderId": "snapshot",
+      "status": "matched",
+      "makingAmount": "1",
+      "takingAmount": "2",
+      "tradeIds": [
+        "a",
+        "b"
+      ],
+      "transactionsHashes": []
+    },
+    "params": {
+      "timeoutMs": 1
+    },
+    "pages": [
+      {
+        "id": "a",
+        "items": [
+          {
+            "id": "a",
+            "status": "CONFIRMED",
+            "transaction_hash": "0x1111111111111111111111111111111111111111111111111111111111111111"
+          }
+        ]
+      },
+      {
+        "id": "b",
+        "items": []
+      },
+      {
+        "id": "b",
+        "items": [
+          {
+            "id": "b",
+            "status": "MINED",
+            "transaction_hash": "0x1111111111111111111111111111111111111111111111111111111111111111"
+          }
+        ]
+      }
+    ],
+    "expected": "timeout b"
+  },
+  {
+    "operation": "waitForOrderFillSettlement",
+    "scenario": "invalid timeout",
+    "order": {
+      "ok": true,
+      "orderId": "snapshot",
+      "status": "live",
+      "makingAmount": "1",
+      "takingAmount": "2",
+      "tradeIds": [],
+      "transactionsHashes": []
+    },
+    "params": {
+      "timeoutMs": 0
+    },
+    "pages": [],
+    "expected": "invalid"
+  },
+  {
+    "operation": "waitForOrderFillSettlement",
+    "scenario": "missing hash",
+    "order": {
+      "ok": true,
+      "orderId": "snapshot",
+      "status": "matched",
+      "makingAmount": "1",
+      "takingAmount": "2",
+      "tradeIds": [
+        "a"
+      ],
+      "transactionsHashes": []
+    },
+    "params": {
+      "timeoutMs": 1000
+    },
+    "pages": [
+      {
+        "id": "a",
+        "items": [
+          {
+            "id": "a",
+            "status": "CONFIRMED"
+          }
+        ]
+      }
+    ],
+    "expected": "schema"
+  },
+  {
+    "operation": "waitForOrderFillSettlement",
+    "scenario": "short hash",
+    "order": {
+      "ok": true,
+      "orderId": "snapshot",
+      "status": "matched",
+      "makingAmount": "1",
+      "takingAmount": "2",
+      "tradeIds": [
+        "a"
+      ],
+      "transactionsHashes": []
+    },
+    "params": {
+      "timeoutMs": 1000
+    },
+    "pages": [
+      {
+        "id": "a",
+        "items": [
+          {
+            "id": "a",
+            "status": "CONFIRMED",
+            "transaction_hash": "0x01"
+          }
+        ]
+      }
+    ],
+    "expected": "schema"
+  },
+  {
+    "operation": "waitForOrderFillSettlement",
+    "scenario": "malformed",
+    "order": {
+      "ok": true,
+      "orderId": "snapshot",
+      "status": "matched",
+      "makingAmount": "1",
+      "takingAmount": "2",
+      "tradeIds": [
+        "a"
+      ],
+      "transactionsHashes": []
+    },
+    "params": {
+      "timeoutMs": 1000
+    },
+    "pages": [
+      {
+        "id": "a",
+        "body": []
+      }
+    ],
+    "expected": "schema"
+  },
+  {
+    "operation": "waitForOrderFillSettlement",
+    "scenario": "http rejection",
+    "order": {
+      "ok": true,
+      "orderId": "snapshot",
+      "status": "matched",
+      "makingAmount": "1",
+      "takingAmount": "2",
+      "tradeIds": [
+        "a"
+      ],
+      "transactionsHashes": []
+    },
+    "params": {
+      "timeoutMs": 1000
+    },
+    "pages": [
+      {
+        "id": "a",
+        "body": {
+          "error": "rejected"
+        },
+        "status": 422
+      }
+    ],
+    "expected": "api 422"
+  },
+  {
+    "operation": "waitForOrderFillSettlement",
+    "scenario": "empty hash",
+    "order": {
+      "ok": true,
+      "orderId": "snapshot",
+      "status": "matched",
+      "makingAmount": "1",
+      "takingAmount": "2",
+      "tradeIds": [
+        "a"
+      ],
+      "transactionsHashes": []
+    },
+    "params": {
+      "timeoutMs": 1000
+    },
+    "pages": [
+      {
+        "id": "a",
+        "items": [
+          {
+            "id": "a",
+            "status": "CONFIRMED",
+            "transaction_hash": ""
+          }
+        ]
+      }
+    ],
+    "expected": "schema"
+  },
+  {
+    "operation": "waitForOrderFillSettlement",
+    "scenario": "future status",
+    "order": {
+      "ok": true,
+      "orderId": "snapshot",
+      "status": "matched",
+      "makingAmount": "1",
+      "takingAmount": "2",
+      "tradeIds": [
+        "a"
+      ],
+      "transactionsHashes": []
+    },
+    "params": {
+      "timeoutMs": 1000
+    },
+    "pages": [
+      {
+        "id": "a",
+        "items": [
+          {
+            "id": "a",
+            "status": "FUTURE",
+            "transaction_hash": "0x1111111111111111111111111111111111111111111111111111111111111111"
+          }
+        ]
+      },
+      {
+        "id": "a",
+        "items": [
+          {
+            "id": "a",
+            "status": "CONFIRMED",
+            "transaction_hash": "0x1111111111111111111111111111111111111111111111111111111111111111"
+          }
+        ]
+      }
+    ],
+    "expected": "ok 0x1111111111111111111111111111111111111111111111111111111111111111"
+  }
+]

@@ -1,0 +1,109 @@
+namespace discover.settlement
+
+priv fn strings(params: std.json.DocNode, name: str) -> Vec<str> fails { polymarket.Error } {
+    let a = discover.replay.need(params.get(name))?
+    let it = a.elems()
+    let values: Vec<str> = []
+    while it.next(a) is .Some(v) { values.push(discover.replay.need(v.as_str())?) }
+    values
+}
+priv struct Poll { target: str, response: polymarket.Response }
+priv service Counter { fn total() -> u64 }
+priv layer Snapshots(pages: Vec<Poll>): polymarket.AccountHttp, Counter {
+    let count: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn total() -> u64 { count.load(.SeqCst) }
+    fn get(target: str, timestamp_s: u64, auth: polymarket.Authorization) -> polymarket.Response fails { polymarket.Error } {
+        let i = count.fetch_add(1, .SeqCst)
+        if i >= pages.len() || pages[i].target != target { fail .Transport("unexpected settlement poll $target") }
+        let proof = discover.clob_replay.credentials().hmac("${timestamp_s}GET/data/trades")?
+        if !auth.signature.eq_str(proof.expose()) { fail .Signing }
+        pages[i].response.clone()
+    }
+}
+priv fn response(page: std.json.DocNode, trade: str) -> polymarket.Response fails { polymarket.Error } {
+    if page.get("body").is_some() {
+        let status: u64 = if page.get("status").is_some() { discover.replay.number(page, "status")? } else { 200 }
+        return polymarket.Response { status, body: discover.replay.raw(page, "body")? }
+    }
+    let items = discover.replay.need(page.get("items"))?
+    let it = items.elems()
+    let data: Vec<str> = []
+    while it.next(items) is .Some(v) {
+        let fields = std.bytes.to_str(v.raw_bytes()) catch { _ => fail polymarket.Error.Schema("trade") }
+        data.push("${trade[0..trade.len()-1]},${fields[1..fields.len()]}")
+    }
+    let body = "{\"count\":${data.len()},\"data\":[${std.text.join(data, ",")}],\"limit\":10,\"next_cursor\":\"LTE=\"}"
+    polymarket.Response { status: 200, body }
+}
+priv fn snapshot(row: std.json.DocNode) -> polymarket.AcceptedOrder fails { polymarket.Error } {
+    let o = discover.replay.need(row.get("order"))?
+    if discover.replay.raw(o, "ok")? != "true" { fail .Schema("not accepted") }
+    let status: polymarket.PlacementStatus = match discover.replay.read(o, "status")? {
+        "live" => .Live, "matched" => .Matched, "delayed" => .Delayed, _ => fail .Schema("status"),
+    }
+    polymarket.AcceptedOrder {
+        id: discover.replay.read(o, "orderId")?, status,
+        making: polymarket.Decimal.parse(discover.replay.read(o, "makingAmount")?)?,
+        taking: polymarket.Decimal.parse(discover.replay.read(o, "takingAmount")?)?,
+        trade_ids: strings(o, "tradeIds")?, transaction_hashes: strings(o, "transactionsHashes")?,
+    }
+}
+priv fn run_case(row: std.json.DocNode, trade: str) -> str fails { polymarket.Error } {
+    let order = snapshot(row)?
+    let arguments = discover.replay.need(row.get("params"))?
+    let pages = discover.replay.need(row.get("pages"))?
+    let it = pages.elems()
+    let steps: Vec<Poll> = []
+    while it.next(pages) is .Some(page) {
+        let target = "/data/trades?id=${discover.replay.read(page, "id")?}"
+        steps.push(Poll { target, response: response(page, trade)? })
+    }
+    let w = discover.clob_replay.wallet()?
+    let keys = discover.clob_replay.credentials()
+    provide {
+        std.sys.Clock.Test, std.tasks.Tasks.Deterministic, polymarket.BloodHmac(w, .Some(keys)), Snapshots(steps.clone()),
+    } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        let result = if arguments.get("timeoutMs").is_some() {
+            try polymarket.wait_for_order_fill_settlement(order, discover.replay.number(arguments, "timeoutMs")?)
+        } else {
+            try polymarket.wait_for_order_fill_settlement(order)
+        }
+        if Counter.total() != steps.len() { fail .Transport("missing poll") }
+        return match result {
+            .Ok(hashes) => {
+                let out = "ok"
+                for h in hashes { out.push(" $h") }
+                out
+            },
+            .Err(.Timeout(ids)) => "timeout $ids",
+            .Err(.TransactionFailed(_)) => "failed",
+            .Err(.Invalid(_)) => "invalid",
+            .Err(.Schema(_)) => "schema",
+            .Err(.AccountStatus(status)) => "api $status",
+            .Err(e) => fail e.clone(),
+        }
+    }
+}
+
+pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/settlement.json")?)?
+    let record = discover.replay.parse(std.sys.Fs.read_text("fixtures/settlement_record.json")?)?
+    let trade = std.bytes.to_str(record.root().raw_bytes()) catch { _ => fail polymarket.Error.Schema("template") }
+    let rows = doc.root()
+    let it = rows.elems()
+    let lines = ""
+    while it.next(rows) is .Some(row) {
+        let op = discover.replay.read(row, "operation")?
+        let result = run_case(row, trade)?
+        if result != discover.replay.read(row, "expected")? { fail .Schema("settlement replay $op $result") }
+        lines.push("$op $result\n")
+    }
+    lines
+}
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } { std.sys.Stdio.write_out(cases()?)? }
+}
+test "settlement snapshots replay official confirmations, failures and timeouts" {
+    provide { std.sys.Host } { assert !cases()?.is_empty() }
+}
