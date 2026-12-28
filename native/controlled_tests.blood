@@ -1,0 +1,83 @@
+namespace polymarket_native
+
+priv shareable service OrderedArrival { fn trace() -> u64 }
+@derive(Copy)
+priv enum ControlStop { OnOpen, AfterSubscribe, AfterFrame }
+priv layer Arrival(stop: ControlStop): OrderedArrival, polymarket.RealtimeControl, polymarket.RealtimeObserver {
+    // One socket reader calls the two services in wire order. Inspect the
+    // recorded order from the parent after the reader has joined.
+    let captured: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn trace() -> u64 { captured.load(.SeqCst) }
+    fn poll(channel: polymarket.Channel, initial: bool) -> polymarket.FeedChange {
+        if stop is .OnOpen || (!initial && stop is .AfterSubscribe) { return .Stop }
+        if captured.load(.SeqCst) != 0 { return .Stop }
+        .Keep
+    }
+    fn dropped(channel: polymarket.Channel, count: u64) {
+        assert channel == .Market
+        captured.store(captured.load(.SeqCst) * 10 + count, .SeqCst)
+    }
+    fn on_event(event: polymarket.RealtimeEvent) -> bool {
+        assert event is .Market(m) && m.update is .Best { .. }
+        captured.store(captured.load(.SeqCst) * 10 + 9, .SeqCst)
+        true
+    }
+    fn disconnected(channel: polymarket.Channel, attempt: u64) {
+        assert channel == .Market && attempt == 0
+        captured.store(captured.load(.SeqCst) * 10 + 8, .SeqCst)
+    }
+}
+
+@timeout(ms: 15000)
+test "controlled native feeds report damage at its exact position and close a stopped subscription" {
+    provide { std.sys.Host, http.LiteralLookup, std.tasks.PoolTasks, Arrival(.AfterFrame) } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let initial = polymarket.Subscription.new([polymarket.AssetId.parse("1")?], true)?
+        let handles = polymarket.Client.production()?.subscribe([.Market(initial.clone())])?
+        defer handles.close()
+        let good = r#"{"event_type":"best_bid_ask","market":"m","asset_id":"1","best_bid":"0.13","best_ask":"0.15"}"#
+        let other = r#"{"event_type":"best_bid_ask","market":"m","asset_id":"2","best_bid":"0.13","best_ask":"0.15"}"#
+        let bad = r#"{"event_type":"book"}"#
+        let payload = "[$bad,$good,$bad,$other,$bad,$good,$bad]"
+        let expected = initial.initial()
+        provide { LiveLoopback("ws://127.0.0.1:$port/ws/market") } {
+            let results = scope {
+                let task = fork { serve(listener, expected, payload) ?? false }
+                let result = try handles.run(0)
+                (result, std.tasks.Task.join_ok(move task))
+            }
+            assert results.0.is_ok()
+            assert results.1
+            assert handles.cancelled()
+            assert OrderedArrival.trace() == 192918
+        }
+    }
+}
+
+@timeout(ms: 15000)
+test "controlled native feeds can stop before or immediately after the first masked frame" {
+    provide { std.sys.Host, http.LiteralLookup, std.tasks.PoolTasks } {
+        for phase in [ControlStop.OnOpen, ControlStop.AfterSubscribe] {
+            let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
+            defer std.sys.Net.close_quiet(move listener)
+            let port = std.sys.Net.local_port(listener)?
+            let sub = polymarket.Subscription.new([polymarket.AssetId.parse("1")?], true)?
+            let handles = polymarket.Client.production()?.subscribe([.Market(sub.clone())])?
+            defer handles.close()
+            let expected: Vec<str> = if phase is .OnOpen { [] } else { [sub.initial()] }
+            provide { Arrival(phase), LiveLoopback("ws://127.0.0.1:$port/ws/market") } {
+                let results = scope {
+                    let task = fork { serve_frames(listener, expected, "") ?? false }
+                    let result = try handles.run(0)
+                    (result, std.tasks.Task.join_ok(move task))
+                }
+                assert results.0.is_ok()
+                assert results.1
+                assert handles.cancelled()
+                assert OrderedArrival.trace() == 8
+            }
+        }
+    }
+}

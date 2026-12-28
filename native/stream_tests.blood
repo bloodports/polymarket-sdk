@@ -60,19 +60,23 @@ priv fn serve_frames(listener: std.os.Fd, expected: Vec<str>, payload: str, peer
     if peer_close is .Some(code) {
         let close = http.ws_encode_frame(true, 8, code, .None)
         std.sys.Net.send(fd, close.view_of())?
-    } else {
+    } else if !payload.is_empty() {
         let greeting = http.ws_encode_frame(true, 1, payload, .None)
         std.sys.Net.send(fd, greeting.view_of())?
     }
-    bytes.clear()
+    // The final subscription and masked close may share one TCP read.
+    // Decode the unconsumed suffix before waiting for any further bytes.
     loop {
-        if std.sys.Net.recv(fd, mut bytes)? == 0 { return false }
-        if http.ws_decode_frame(bytes.view_of(), 8192) is .Frame { frame, .. } {
-            if frame.opcode != 8 || !frame.masked { return false }
-            if peer_close.is_some() { return true }
-            let reply = http.ws_encode_frame(true, 8, frame.payload.view_of(), .None)
-            std.sys.Net.send(fd, reply.view_of())?
-            return true
+        match http.ws_decode_frame(bytes.view_of(), 8192) {
+            .Frame { frame, .. } => {
+                if frame.opcode != 8 || !frame.masked { return false }
+                if peer_close.is_some() { return true }
+                let reply = http.ws_encode_frame(true, 8, frame.payload.view_of(), .None)
+                std.sys.Net.send(fd, reply.view_of())?
+                return true
+            },
+            .Incomplete => { if std.sys.Net.recv(fd, mut bytes)? == 0 { return false } },
+            _ => return false,
         }
     }
 }
