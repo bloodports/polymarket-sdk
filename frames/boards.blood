@@ -1,0 +1,82 @@
+namespace polymarket_frames
+
+// Projection runs on materialized rows only. Preserve the collector's
+// truncation flag even when the last successful page had no items.
+priv fn project_rows<T>(items: [T], end: polymarket.CollectionEnd, select: T -> Result<Row, Error>) -> arrow.RecordBatch fails { Error } {
+    let rows = Vec.with_capacity<Row>(items.len())
+    for item in items { rows.push(select(item)?) }
+    records(rows, end)?
+}
+
+priv fn trader_row(v: polymarket.Trader) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("rank", .Integer(ordinal(v.rank)?))?
+    r.add("wallet", .Text(v.wallet.text()))?
+    r.add("pnl", .Signed(v.pnl.clone()))?
+    r.add("volume", .Quantity(v.volume.clone()))?
+    r.add("user_name", text_cell(v.user_name))?
+    r.add("profile_image", text_cell(v.profile_image))?
+    r.add("x_username", text_cell(v.x_username))?
+    r.add("verified", .Flag(v.verified))?
+    r
+}
+
+priv fn builder_row(v: polymarket.Builder) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("rank", .Integer(ordinal(v.rank)?))?
+    r.add("builder_name", .Text(v.name.clone()))?
+    r.add("builder_code", .Text(v.code.text()))?
+    r.add("profile_image", text_cell(v.profile_image))?
+    r.add("verified", .Flag(v.verified))?
+    r.add("volume", .Quantity(v.volume.clone()))?
+    r.add("active_users", .Integer(ordinal(v.active_users)?))?
+    r
+}
+
+priv fn winner_row(v: polymarket.Winner) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("rank", .Integer(ordinal(v.rank)?))?
+    r.add("wallet", .Text(v.wallet.text()))?
+    r.add("pnl", .Signed(v.pnl.clone()))?
+    r.add("initial_value", .Quantity(v.initial_value.clone()))?
+    r.add("final_value", .Quantity(v.final_value.clone()))?
+    r.add("resolved_at", .EpochSeconds(v.resolved_at_s))?
+    r.add("user_name", text_cell(v.user_name))?
+    r.add("profile_image", text_cell(v.profile_image))?
+    r.add("event_title", .Text(v.event_title.clone()))?
+    match v.position {
+        .Market { condition_id, asset_id, event_id, slug } => {
+            r.add("kind", .Text("market"))?
+            r.add("condition_id", .Text(condition_id.text()))?
+            r.add("asset_id", .Text(asset_id.text()))?
+            r.add("event_id", .Text(event_id.clone()))?
+            r.add("event_slug", .Text(slug.clone()))?
+        },
+        .Combo { condition_id, position_id } => {
+            r.add("kind", .Text("combo"))?
+            r.add("condition_id", .Text(condition_id.text()))?
+            r.add("position_id", .Text(position_id.text()))?
+        },
+        .Unknown { kind, raw_json } => {
+            r.add("kind", .Text(kind.clone()))?
+            r.add("raw_json", .Text(raw_json.clone()))?
+        },
+    }
+    r
+}
+
+impl FrameModel for polymarket.Trader {
+    fn arrow_batch(rows: [polymarket.Trader], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
+        try project_rows(rows, end, { item => try trader_row(item) })
+    }
+}
+impl FrameModel for polymarket.Builder {
+    fn arrow_batch(rows: [polymarket.Builder], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
+        try project_rows(rows, end, { item => try builder_row(item) })
+    }
+}
+impl FrameModel for polymarket.Winner {
+    fn arrow_batch(rows: [polymarket.Winner], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
+        try project_rows(rows, end, { item => try winner_row(item) })
+    }
+}

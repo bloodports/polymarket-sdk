@@ -108,6 +108,15 @@ priv fn nested_projection() -> arrow.RecordBatch fails { polymarket.Error, polym
 }
 
 priv fn project(mode: str) -> arrow.RecordBatch needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error, polymarket_frames.Error } {
+    if mode == "traders" && data_sample("listTraderLeaderboard")? is .Trader(v) {
+        return polymarket_frames.to_arrow<polymarket.Trader>([v])?
+    }
+    if mode == "builders" && data_sample("listBuilderLeaderboard")? is .Builder(v) {
+        return polymarket_frames.to_arrow<polymarket.Builder>([v])?
+    }
+    if mode == "winners" && data_sample("listBiggestWinners")? is .Winner(v) {
+        return polymarket_frames.to_arrow<polymarket.Winner>([v])?
+    }
     if mode == "calendar" { return calendar_projection()? }
     if mode == "promoted" { return promoted_projection()? }
     if mode == "nested" { return nested_projection()? }
@@ -321,5 +330,25 @@ test "activity frames can retain the original unknown JSON record by explicit re
         let nested = polymarket_frames.activities(page.items)?
         assert nested.schema().fields[9].name == "raw"
         assert nested.column(9) is .Struct(_)
+    }
+}
+
+test "leaderboard frames preserve decimal signs and type-specific winner identities" {
+    provide { std.sys.Host } {
+        assert project("builders")?.num_columns() == 7
+        assert project("traders")?.num_columns() == 8
+        assert project("winners")?.num_columns() == 14
+        let .Winner(winner) = data_sample("listBiggestWinners")? else { fail arrow.Error.TypeMismatch }
+        let other = winner.clone()
+        other.position = .Unknown { kind: "future", raw_json: "{}" }
+        let combo = winner.clone()
+        let id = "0x03111111111111111111111111111111111111111111111111111111111111"
+        combo.position = .Combo { condition_id: polymarket.ComboId.parse(id)?, position_id: polymarket.AssetId.parse("${id}00")? }
+        let batch = polymarket_frames.to_arrow<polymarket.Winner>([winner, combo, other], .DepthLimit)?
+        assert batch.schema().metadata.len() == 2 && batch.num_columns() == 16
+        let .Some(.Binary(ids)) = batch.column_by_name("position_id") else { fail arrow.Error.TypeMismatch }
+        assert ids.get_str(0)?.is_none() && ids.get_str(1)? == .Some("${id}00") && ids.get_str(2)?.is_none()
+        let .Some(.Binary(raw)) = batch.column_by_name("raw_json") else { fail arrow.Error.TypeMismatch }
+        assert raw.get_str(2)? == .Some("{}")
     }
 }
