@@ -107,7 +107,7 @@ pub fn MarketEvent.condition_id(event: MarketEvent) -> Option<ConditionId> {
 priv fn market_event(n: std.json.DocNode, live: bool = false) -> MarketEvent fails { Error } {
     let name = nonempty_string(n, "event_type")?
     let market = optional_string(n, "market")?
-    let timestamp_ms = optional_uint(n, "timestamp")?
+    let timestamp_ms = book_timestamp(n)?
     let update: Update = match name {
         "book" => .Snapshot {
             asset_id: exchange_asset(n)?, bids: levels(n, "bids")?, asks: levels(n, "asks")?, sequence: sequence(n), info: snapshot_info(n)?,

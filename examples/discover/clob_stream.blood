@@ -69,8 +69,10 @@ priv fn compare_row(row: std.json.DocNode) -> str fails { polymarket.Error } {
     if n.get(field_name) is .Some(field) && !field.is_null() {
         if need(event.condition_id())?.text() != read(n, field_name)? { fail .Schema("condition") }
     } else if event.condition_id().is_some() { fail .Schema("unexpected condition") }
-    let timestamp = need(event.timestamp_ms)?
-    if "$timestamp" != read(n, "timestamp")? { fail .Schema("timestamp") }
+    if n.get("timestamp") is .Some(stamp) && !stamp.is_null() {
+        let expected = std.num.parse_u64(need(stamp.as_str())?) catch { _ => fail .Schema("fixture timestamp") }
+        if event.timestamp_ms != .Some(expected) { fail .Schema("timestamp") }
+    } else if event.timestamp_ms.is_some() { fail .Schema("unexpected timestamp") }
     let id = polymarket.AssetId.parse("1")?
     let basic = polymarket.Subscription.new([id.clone()], false)?
     let custom = polymarket.Subscription.new([id], true)?

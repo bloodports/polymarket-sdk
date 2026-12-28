@@ -64,6 +64,8 @@ Each pool belongs to one fixed client and credential scope. Provider and Chainli
 
 Use `parse_frame` to inspect a whole frame. A future textual trade side is returned as `.Unknown(original)`. For delivery, `parse_market_batch`, `MarketDecoder` and the pool count an unsupported side as a dropped event, matching the unified protocols. This invalidates depth at that point in the frame. A later snapshot can restore it. A numeric side always fails the schema.
 
+[Market messages](../fixtures/clob_stream.json) carry prices, quantities and timestamps as strings. A blank optional decimal means no value. Absent or null timestamps remain unknown. A numeric or blank timestamp makes the message unusable. The [wire comparisons](differences.csv) record Python's more permissive decoding.
+
 Use `event.condition_id()` to retrieve a typed ID. New-market announcements use the separate optional `condition_id`, independent of the opaque `market` string. Unknown events have no inferred condition. Books, price changes, trades, tick sizes, best quotes and resolutions require a 31- or 32-byte hexadecimal condition. A malformed ID counts as damage in the [batch reader](#locate-damage-within-a-batch). Compare parsed IDs with `a.same_bytes(b)` to ignore hexadecimal letter case while preserving width. `text()` and structural equality retain the original spelling.
 
 Maintain one `LiveBook.new(condition, asset)` for each asset. Pass each message from the associated watch to `book.apply_message(message)?`. A dropped market frame produces `.Gap`. A market disconnect produces `.Missing`. Both states immediately clear both sides. A resolution stays terminal until an explicit `reset()`. Perpetuals and reference price gaps do not affect a CLOB book.

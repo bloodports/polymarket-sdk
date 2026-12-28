@@ -28,14 +28,16 @@ priv fn levels(n: std.json.DocNode, key: str) -> Vec<Level> fails { Error } {
     }
     result
 }
+// CLOB HTTP and market WebSocket timestamps are millisecond strings.
+priv fn book_timestamp(n: std.json.DocNode) -> Option<u64> fails { Error } {
+    let .Some(s) = optional_string(n, "timestamp")? else { return .None }
+    if !digits(s) { fail .Schema("timestamp") }
+    .Some(std.num.parse_u64(s) catch { _ => fail .Schema("timestamp") })
+}
 priv fn book_node(n: std.json.DocNode) -> Book fails { Error } {
     let last: Option<Price> = .None
     if optional_string(n, "last_trade_price")? is .Some(s) && !s.is_empty() { last = .Some(price(s)?) }
-    let time: Option<u64> = .None
-    if optional_string(n, "timestamp")? is .Some(v) {
-        if !digits(v) { fail .Schema("timestamp") }
-        time = .Some(std.num.parse_u64(v) catch { _ => fail .Schema("timestamp") })
-    }
+    let time = book_timestamp(n)?
     let raw = if n.get("asset_id").is_some() { nonempty_string(n, "asset_id")? }
         else { nonempty_string(n, "token_id")? }
     if optional_string(n, "token_id")? is .Some(old) && raw != old { fail .Schema("conflicting asset") }

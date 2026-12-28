@@ -32,7 +32,8 @@ function check(row) {
   const { type, payload } = parsed.data
   const source = type === "new_market" ? row.frame.condition_id : row.frame.market
   assert.equal(payload.conditionId ?? null, source ?? null)
-  assert.equal(String(payload.timestamp), row.frame.timestamp)
+  if (row.frame.timestamp == null) assert.equal(payload.timestamp ?? null, null)
+  else assert.equal(BigInt(payload.timestamp), BigInt(row.frame.timestamp))
   return [type, ...project[type](payload), ...matches.map(f => f(parsed.data))].join(" ")
 }
 for (const row of fixtures) {

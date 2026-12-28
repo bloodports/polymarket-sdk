@@ -53,7 +53,11 @@ def check(row):
     field = "condition_id" if event.type == "new_market" else "market"
     assert event.payload.condition_id == row["frame"].get(field)
     dt = event.payload.timestamp
-    assert timegm(dt.utctimetuple()) * 1000 + dt.microsecond // 1000 == int(row["frame"]["timestamp"])
+    stamp = row["frame"].get("timestamp")
+    if stamp is None or stamp == "":
+        assert dt is None
+    else:
+        assert timegm(dt.utctimetuple()) * 1000 + dt.microsecond // 1000 == int(stamp)
     matches = [match_for(MarketSubscription(("1",), flag))(event) for flag in (False, True)]
     return " ".join(map(output, (event.type, *project(event.type, event.payload), *matches)))
 
