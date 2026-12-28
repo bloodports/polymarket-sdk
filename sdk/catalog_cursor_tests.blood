@@ -1,0 +1,75 @@
+namespace polymarket
+
+test "public walk checkpoints preserve filters on discovery during a process handoff" {
+    for f in [CursorFormat.Python, CursorFormat.TypeScript] {
+        provide { MarketPagesFixture } {
+            let first = MarketPages.new(limit: 1, protocol: .V2)?
+            assert first.checkpoint(f)?.is_none()
+            assert first.next()? is .Some(page) && page.items.is_empty()
+            let .Some(saved) = first.checkpoint(f)? else { fail Error.Pagination("saved market") }
+            let resumed = MarketPages.new(limit: 1, protocol: .V2)?.resume(saved, f)?
+            assert resumed.next()? is .Some(page) && page.items[0].id == "7"
+            assert resumed.checkpoint(f)?.is_none()
+        }
+        provide { AdvancedDiscovery } {
+            let request = EventQuery { game_ids: [1, 2], tag_ids: [3, 4], live: .Some(true) }
+            let first = request.pages()?
+            assert first.next()?.is_some()
+            let .Some(raw) = first.checkpoint(f)? else { fail Error.Pagination("saved event") }
+            let restored = request.pages()?.resume(raw, f)?
+            assert restored.next()? is .Some(items) && items.items[0].id == "43"
+            assert restored.checkpoint(f)?.is_none()
+        }
+    }
+}
+
+test "public walk checkpoints restore catalog page size and validate Python endpoint and filters" {
+    provide { CatalogWalk(r#"[{"id":"c"}]"#) } {
+        for f in [CursorFormat.Python, CursorFormat.TypeScript] {
+            let q = TagQuery { page: Offset { limit: 2, offset: 8 }, locale: .Some("pt-BR") }
+            let first = q.pages()?
+            assert first.next()?.is_some()
+            let .Some(raw) = first.checkpoint(f)? else { fail Error.Pagination("tag cursor") }
+            let restored = TagQuery { locale: .Some("pt-BR") }.pages()?.resume(raw, f)?
+            assert restored.next()? is .Some(r) && r.items[0].id == "c"
+            assert restored.checkpoint(f)?.is_none()
+            if f == .Python {
+                assert (try TeamQuery {}.pages()?.resume(raw, f)) is .Err(.Pagination(_))
+                assert (try TagQuery {}.pages()?.resume(raw, f)) is .Err(.Pagination(_))
+            }
+            let series = SeriesQuery { slugs: ["f", "g"], page: Offset { limit: 1 } }.pages()?
+            assert series.next()?.is_some()
+            let .Some(s) = series.checkpoint(f)? else { fail Error.Pagination("series cursor") }
+            let tail = series.resume(s, f)?
+            assert tail.next()? is .Some(page) && page.items.is_empty()
+            assert tail.checkpoint(f)?.is_none()
+        }
+    }
+    let teams = TeamQuery { provider_ids: [1, 2], leagues: ["ab"], order: .Some("id"), ascending: .Some(false) }.pages()?
+    assert teams.checkpoint(.Python)?.is_some()
+    let clarifications = ClarificationQuery { event_ids: ["91"] }.pages()?
+    assert clarifications.checkpoint(.Python)?.is_some()
+    let extra = ClarificationQuery { states: [.Queued] }.pages()?
+    assert (try extra.checkpoint(.Python)) is .Err(.Pagination(_))
+    assert extra.checkpoint()?.is_some()
+}
+
+test "public walk checkpoints stop at search depth and restore the grouped limit" {
+    provide { DiscoveryWindows(r#"{"pagination":{"hasMore":true}}"#, "[]") } {
+        for f in [CursorFormat.TypeScript, CursorFormat.Python] {
+            let start = Search { page: 98, limit: 2, search_tags: .Some(true) }.pages(" A+B ")?
+            assert start.next()?.is_some()
+            let .Some(raw) = start.checkpoint(f)? else { fail Error.Pagination("search cursor") }
+            let fresh = Search { search_tags: .Some(true) }
+            if f == .Python {
+                assert (try fresh.pages("A B")?.resume(raw, f)) is .Err(.Pagination(_))
+            }
+            let restored = fresh.pages("A+B")?.resume(raw, f)?
+            assert restored.next()? is .Some(p) && p.next == .Some(100)
+            assert restored.next()? is .Some(p) && p.limit_reached
+            assert restored.checkpoint(f)?.is_none()
+        }
+    }
+    let extras = Search { event_tags: ["A"], exclude_tag_ids: [1], keep_closed_markets: .Some(0), presets: ["demo"] }
+    assert extras.pages("abc")?.checkpoint(.Python)?.is_some()
+}

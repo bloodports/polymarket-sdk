@@ -1,0 +1,73 @@
+namespace polymarket
+
+/// Save the next token, if the walk has one. A resumed walk starts cycle
+/// detection at the saved boundary. Previous pages need not be retained.
+pub fn MarketPages.checkpoint(pages: MarketPages, format: CursorFormat = .TypeScript) -> Option<str> fails { Error } {
+    let .Some(raw) = pages.request.common.page.cursor else { return .None }
+    .Some(pages.request.cursor_scope(format)?.encode(.Key(raw.clone()))?)
+}
+pub fn MarketPages.resume(pages: MarketPages, raw: str, format: CursorFormat = .TypeScript) -> MarketPages fails { Error } {
+    pages.request.resume(raw, format)?.pages()?
+}
+pub fn EventPages.checkpoint(pages: EventPages, format: CursorFormat = .TypeScript) -> Option<str> fails { Error } {
+    let .Some(raw) = pages.request.common.page.cursor else { return .None }
+    .Some(pages.request.cursor_scope(format)?.encode(.Key(raw.clone()))?)
+}
+pub fn EventPages.resume(pages: EventPages, raw: str, format: CursorFormat = .TypeScript) -> EventPages fails { Error } {
+    pages.request.resume(raw, format)?.pages()?
+}
+
+priv fn catalog_filters(path: str) -> CursorFilters fails { Error } {
+    let params = CursorFilters.new()
+    for field in grouped_filters(path)? {
+        let v = field.values[0].clone()
+        let value: CursorValue = match field.name {
+            "ascending" | "closed" | "include_template" | "is_carousel" | "exclude_events" |
+            "search_tags" | "search_profiles" | "optimized" | "cache" => filter_flag(v)?,
+            "keep_closed_markets" => .Number(filter_uint(v)?),
+            "provider_id" | "exclude_tag_id" => filter_integers(field.values)?,
+            "slug" | "abbreviation" | "league" | "name" | "event_id" | "market_id" |
+            "question_id" | "presets" | "events_tag" => .Strings(field.values.clone()),
+            "state" | "show_in_frontend" => fail .Pagination("filter unavailable on the Python listing"),
+            _ => .Text(v),
+        }
+        params.add(field.name, move value)
+    }
+    params
+}
+
+pub fn CatalogPages.cursor_scope<T>(p: CatalogPages<T>, format: CursorFormat = .TypeScript) -> CursorScope fails { Error } {
+    let stop = p.path.find("?") ?? p.path.len()
+    let source: CursorSource = match p.path[0..stop].clone() {
+        "/tags" => .Tags, "/series" => .Series, "/teams" => .Teams,
+        "/market-clarifications" => .Clarifications,
+        _ => fail .Pagination("unknown catalog"),
+    }
+    if format == .TypeScript { return source.bind(format)? }
+    source.bind(format, catalog_filters(p.path)?)?
+}
+pub fn CatalogPages.checkpoint<T>(p: CatalogPages<T>, format: CursorFormat = .TypeScript) -> Option<str> fails { Error } {
+    if p.done { return .None }
+    .Some(p.cursor_scope(format)?.encode(.Offset(p.page))?)
+}
+pub fn CatalogPages.resume<T>(p: CatalogPages<T>, raw: str, format: CursorFormat = .TypeScript) -> CatalogPages<T> fails { Error } {
+    let .Offset(q) = p.cursor_scope(format)?.parse(raw)? else { fail .Pagination("expected catalog offset") }
+    catalog<T>(p.path, q)?
+}
+
+pub fn SearchPages.cursor_scope(p: SearchPages, format: CursorFormat = .TypeScript) -> CursorScope fails { Error } {
+    if format == .TypeScript { return CursorSource.Search.bind(format)? }
+    CursorSource.Search.bind(format, catalog_filters(p.query.path(p.text)?)?)?
+}
+pub fn SearchPages.checkpoint(p: SearchPages, format: CursorFormat = .TypeScript) -> Option<str> fails { Error } {
+    if p.done { return .None }
+    let position = ListingCursor.Search { page: p.query.page, limit: p.query.limit }
+    .Some(p.cursor_scope(format)?.encode(position)?)
+}
+pub fn SearchPages.resume(p: SearchPages, raw: str, format: CursorFormat = .TypeScript) -> SearchPages fails { Error } {
+    let .Search { page, limit } = p.cursor_scope(format)?.parse(raw)? else { fail .Pagination("expected search page") }
+    let q = p.query.clone()
+    q.page = page
+    q.limit = limit
+    q.pages(p.text)?
+}
