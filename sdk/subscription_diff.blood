@@ -72,26 +72,58 @@ pub fn FeedDriver.replace_user(mut d: FeedDriver, query: UserSubscription) -> Ve
 
 /// The loss-tolerant consumer API reports malformed siblings. parse_frame
 /// remains strict for callers that require the complete batch.
-pub struct MarketBatch { pub events: Vec<MarketEvent>, pub dropped: u64 }
-pub fn parse_market_batch(raw: str) -> MarketBatch fails { Error } {
-    let doc = document(raw)?
-    let root = doc.root()
+pub struct MarketBatch { pub events: Vec<MarketEvent> = [], pub dropped: u64 = 0 }
+
+priv fn read_market_rows(mut batch: MarketBatch, root: std.json.DocNode) {
     let count = if root.is_array() { std.num.min(root.len(), 128) } else { 1 }
-    let events = Vec.with_capacity<MarketEvent>(count)
-    let dropped: u64 = 0
+    batch.events.reserve(count)
     if root.is_array() {
         let it = root.elems()
         while it.next(root) is .Some(row) {
-            match try market_event(row) {
-                .Ok(event) => events.push(event),
-                .Err(_) => { dropped += 1 },
+            let result = try market_event(row)
+            match move result {
+                .Ok(event) => batch.events.push(move event),
+                .Err(_) => { batch.dropped += 1 },
             }
         }
     } else {
-        match try market_event(root) {
-            .Ok(event) => events.push(event),
-            .Err(_) => { dropped = 1 },
+        let result = try market_event(root)
+        match move result {
+            .Ok(event) => batch.events.push(move event),
+            .Err(_) => { batch.dropped = 1 },
         }
     }
-    MarketBatch { events, dropped }
+}
+
+pub fn parse_market_batch(raw: str) -> MarketBatch fails { Error } {
+    let doc = document(raw)?
+    let batch = MarketBatch {}
+    read_market_rows(mut batch, doc.root())
+    batch
+}
+
+/// Reuse the JSON tape across public market messages on one connection.
+/// The decoded values own their strings and outlive the next call.
+pub struct MarketDecoder { priv doc: std.json.Doc }
+pub fn MarketDecoder.new() -> MarketDecoder { MarketDecoder { doc: std.json.Doc.new() } }
+
+/// Clear both output fields before parsing, including on invalid JSON.
+/// A malformed sibling increments dropped while valid events keep wire order.
+pub fn MarketDecoder.decode_into(mut decoder: MarketDecoder, raw: str, mut batch: MarketBatch) fails { Error } {
+    batch.events.clear()
+    batch.dropped = 0
+    // Do not permanently grow the tape to fit an unusually large snapshot.
+    if raw.len() > 65536 {
+        let doc = document(raw)?
+        read_market_rows(mut batch, doc.root())
+        return
+    }
+    decoder.doc.parse_into(raw) catch { _ => fail .Schema("JSON") }
+    read_market_rows(mut batch, decoder.doc.root())
+}
+
+pub fn MarketDecoder.decode(mut decoder: MarketDecoder, raw: str) -> MarketBatch fails { Error } {
+    let batch = MarketBatch {}
+    decoder.decode_into(raw, mut batch)?
+    batch
 }

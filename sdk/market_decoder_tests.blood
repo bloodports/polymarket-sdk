@@ -1,0 +1,30 @@
+namespace polymarket
+
+test "market decoder reuse keeps owned output and clears invalid frames" {
+    let decoder = MarketDecoder.new()
+    let batch = MarketBatch {}
+    let event = r#"{"event_type":"future","market":"very long identifier longer than an inline string","timestamp":"1234567899876","field":"\u0062"}"#
+    let rows = "[null,$event,false,$event]"
+    let prev = decoder.decode(rows)?
+    assert prev.events.len() == 2 && prev.dropped == 2
+    decoder.decode_into(rows, mut batch)?
+    assert batch.events.len() == 2 && batch.dropped == 2
+    assert (try decoder.decode_into("{", mut batch)) == .Err(.Schema("JSON"))
+    assert batch.events.is_empty() && batch.dropped == 0
+    decoder.decode_into("null", mut batch)?
+    assert batch.events.is_empty() && batch.dropped == 1
+    decoder.decode_into("[]", mut batch)?
+    assert batch.events.is_empty() && batch.dropped == 0
+    let big = " "
+    for _ in 0..4096 { big.push("                ") }
+    big.push(event)
+    decoder.decode_into(big, mut batch)?
+    assert batch.dropped == 0 && batch.events.len() == 1
+    assert batch.events[0].timestamp_ms == .Some(1234567899876)
+    decoder.decode_into(r#"{"event_type":"other","value":"more bytes"}"#, mut batch)?
+    for item in prev.events {
+        assert item.market == .Some("very long identifier longer than an inline string")
+        assert item.update is .Unknown { raw, .. } && raw == event
+    }
+    assert batch.events[0].update is .Unknown { name, .. } && name == "other"
+}
