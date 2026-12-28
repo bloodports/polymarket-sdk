@@ -1,0 +1,123 @@
+namespace polymarket_native
+
+/// An explicitly trusted HTTP CONNECT proxy for the public transports.
+/// The host chooses the proxy. The SDK never consults environment variables,
+/// follows proxy redirects, sends credentials or disables origin TLS.
+pub struct PublicProxy { priv host: str, priv port: u16 }
+
+pub fn PublicProxy.parse(origin: str) -> PublicProxy fails { polymarket.Error } {
+    let p = http.parse_url(origin) catch { _ => fail .Invalid("expected an HTTP proxy origin") }
+    if !(p.scheme is .Http) || p.target != "/" || origin.contains("#") || origin.contains("@") {
+        fail .Invalid("expected an HTTP proxy origin without credentials or path")
+    }
+    PublicProxy { host: p.host.clone(), port: p.port }
+}
+
+// Restrict resolution to the proxy. Keep the requested host in the URL for
+// SNI, certificate checks and the WebSocket upgrade.
+priv layer ProxyLookup(proxy: PublicProxy, target: str): http.HostLookup needs { http.HostLookup } {
+    fn resolve(host: str) -> Vec<str> fails { http.FetchError } {
+        if host != target { fail .NoAddress { host: host.clone() } }
+        http.HostLookup.resolve(proxy.host)?
+    }
+}
+
+priv fn wait_proxy(mut poll: std.sys.Poller, until: u64) needs { std.sys.Clock, std.sys.Poll } fails { std.sys.IoError } {
+    let events: Vec<std.sys.PollEvent> = []
+    loop {
+        if std.tasks.scope_cancelled() { fail std.sys.io_of(std.os.ECANCELED, "CONNECT") }
+        let now = std.sys.Clock.now()
+        if now >= until { fail std.sys.io(.TimedOut, "CONNECT") }
+        let wait = std.num.min<u64>(until - now, 50000000)
+        if std.sys.Poll.wait(mut poll, mut events, .Some(wait))? > 0 { return }
+    }
+}
+
+priv fn send_connect(fd: std.os.Fd, target: str, mut poll: std.sys.Poller, until: u64) needs { std.sys.Net, std.sys.Clock, std.sys.Poll } fails { std.sys.IoError } {
+    let tx = std.bytes.Bytes.new()
+    tx.push_str("CONNECT $target:443 HTTP/1.1\r\nHost: $target:443\r\n\r\n")
+    let at = 0u64
+    while at < tx.len() {
+        wait_proxy(mut poll, until)?
+        let n = std.sys.Net.send_from(fd, tx, at) catch {
+            std.sys.IoError { kind: .WouldBlock, .. } => continue,
+            e => fail e,
+        }
+        if n == 0 { fail std.sys.io(.BrokenPipe, "CONNECT") }
+        at += n
+    }
+}
+
+priv fn read_connect(fd: std.os.Fd, mut poll: std.sys.Poller, until: u64) needs { std.sys.Net, std.sys.Clock, std.sys.Poll } fails { std.sys.IoError } {
+    let rx = std.bytes.Bytes.new()
+    while rx.len() < 8192 {
+        wait_proxy(mut poll, until)?
+        let start = if rx.len() > 3 { rx.len() - 3 } else { 0u64 }
+        let left = 8192 - rx.len()
+        let n = std.sys.Net.recv_upto(fd, mut rx, left) catch {
+            std.sys.IoError { kind: .WouldBlock, .. } => continue,
+            e => fail e,
+        }
+        if n == 0 { fail std.sys.io(.UnexpectedEof, "CONNECT") }
+        if std.bytes.find(rx.view_of(), start, rx.len(), b"\r\n\r\n") == rx.len() { continue }
+        let head = http.parse_reply_head_span(rx.view_of(), true) catch {
+            _ => fail std.sys.io(.Invalid, "CONNECT")
+        }
+        if head.status != 200 { fail std.sys.io(.Denied, "CONNECT") }
+        if head.body_start != rx.len() { fail std.sys.io(.Invalid, "CONNECT") }
+        return
+    }
+    fail std.sys.io(.Invalid, "CONNECT headers too large")
+}
+
+priv fn negotiate(fd: std.os.Fd, target: str, until: u64) needs { std.sys.Net, std.sys.Clock, std.sys.Poll } fails { std.sys.IoError } {
+    std.sys.Net.set_nonblocking(fd, true)?
+    let poll = std.sys.Poll.open()?
+    defer { std.sys.Poll.close(mut poll) ?? () }
+    let token = std.sys.Token { raw: 1 }
+    std.sys.Poll.register_fd(mut poll, fd.borrow(), token, std.sys.Interest.of(.Writable))?
+    send_connect(fd, target, mut poll, until)?
+    std.sys.Poll.modify_fd(mut poll, fd.borrow(), token, std.sys.Interest.of(.Readable))?
+    read_connect(fd, mut poll, until)?
+    std.sys.Net.set_nonblocking(fd, false)?
+}
+
+// Only active around the standard HTTP/WebSocket dial. Once CONNECT succeeds,
+// the original Blood client owns the descriptor and runs its normal TLS stack.
+priv layer ProxyDial(port: u16, target: str, until: u64): std.sys.Net needs { std.sys.Net, std.sys.Clock, std.sys.Poll } {
+    fn connect(addr: std.sys.SocketAddr, timeout: Option<std.os.Timespec>) -> std.os.Fd fails { std.sys.IoError } {
+        if addr.port() != 443 { fail std.sys.io(.Denied, "CONNECT port") }
+        let fd = std.sys.Net.connect(std.sys.SocketAddr.from_ip(addr.ip(), port), timeout)?
+        negotiate(fd, target, until) catch { err => {
+            std.sys.Net.close_quiet(move fd)
+            fail err
+        } }
+        fd
+    }
+    ..
+}
+
+priv fn shared_origin(channel: polymarket.Channel, url: str, extra: bool) -> str fails { polymarket.Error } {
+    if extra || (channel != .Market && channel != .Sports && channel != .Perps) || url != channel.url() {
+        fail .Invalid("expected a public production feed without custom headers")
+    }
+    let endpoint = http.parse_url("https://${url[6..]}") catch { _ => fail .Invalid("invalid feed origin") }
+    endpoint.host.clone()
+}
+
+/// Read-only public CLOB, sports and perpetuals market data over a trusted
+/// HTTP proxy. Authenticated subscriptions require a separate provider.
+pub layer PublicProxyFeeds(proxy: PublicProxy): polymarket.SharedConnection needs {
+    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots,
+    http.HostLookup, std.tasks.Tasks,
+} {
+    fn listen(mut stream: polymarket.SharedFeed) fails { polymarket.Error } {
+        let url = stream.url()
+        let host = shared_origin(stream.channel(), url, !stream.headers().is_empty())?
+        let config = http.WsDialConfig { allow_private_ips: true, connect_timeout_ms: 10000 }
+        let deadline = http.read_deadline(std.sys.Clock.now(), config.connect_timeout_ms)
+        provide { ProxyLookup(proxy.clone(), host.clone()), ProxyDial(proxy.port, host, deadline) } {
+            drive_shared(mut stream, url, config)?
+        }
+    }
+}

@@ -98,6 +98,14 @@ To pass a price filter to a new reader without a break, subscribe the second wat
 
 For a custom `SharedConnection` provider, send the optional `SharedFeed.initial()` frame, then call `written()` even if there was no frame. Repeat for each ordered `poll()` batch and return on `.None`. Feed text to `receive` and immediately send its optional reply. Count binary or malformed transport data with `dropped`. Never acknowledge a failed write. Bound all socket waits, poll during quiet periods, and close on every exit. The native provider checks for changes at least every 100 ms while waiting on an idle, connected socket.
 
+## Public feeds over a proxy
+
+The default provider connects directly. To use a trusted HTTP CONNECT proxy, parse an explicit origin with `polymarket_native.PublicProxy.parse("http://proxy.example:8080")?` and install `polymarket_native.PublicProxyFeeds(proxy)` in place of `SharedFeeds`. The library never reads proxy settings on its own.
+
+The proxy receives only the destination host and port. Blood handles the TLS handshake for the production hostname, checks the certificate and negotiates the WebSocket. A TLS-intercepting proxy with a locally trusted CA can see messages. Only use proxies you trust.
+
+This provider accepts the production market, sports and public perpetuals sockets. It rejects custom endpoints, extra headers, credentials in proxy URLs, authenticated subscriptions and non-HTTP proxies. The pinned dialer needs an IPv4 address for the proxy. The tunnel has a 10-second setup deadline, an 8 KiB response header limit and no redirect or authentication fallback.
+
 ## Select interests
 
 | Topic | Selection | Access |

@@ -1,0 +1,98 @@
+namespace polymarket_native
+
+test "proxy URLs exclude credentials, path, fragments and nested TLS" {
+    let proxy = PublicProxy.parse("http://proxy.example:8080/")?
+    assert proxy.host == "proxy.example" && proxy.port == 8080
+    assert PublicProxy.parse("http://localhost")?.port == 80
+    for invalid in ["", "http://host:0", "https://proxy", "http://x:pass@proxy", "http://x/path", "http://x/#f", "http://x/?q"] {
+        assert (try PublicProxy.parse(invalid)) is .Err(.Invalid(_))
+    }
+    assert shared_origin(.Market, polymarket.MARKET_WS, false)? == "ws-subscriptions-clob.polymarket.com"
+    assert shared_origin(.Sports, polymarket.Channel.Sports.url(), false)? == "sports-api.polymarket.com"
+    assert shared_origin(.Perps, polymarket.Channel.Perps.url(), false)? == "ws.perpetuals.polymarket.com"
+    assert (try shared_origin(.Market, polymarket.MARKET_WS, true)) is .Err(.Invalid(_))
+    assert (try shared_origin(.Sports, "wss://elsewhere", false)) is .Err(.Invalid(_))
+    for channel in [polymarket.Channel.User, .Quoter, .Realtime] {
+        assert (try shared_origin(channel, channel.url(), false)) is .Err(.Invalid(_))
+    }
+}
+
+priv fn proxy_reply(listener: std.os.Fd, response: str) -> bool needs { std.sys.Net } fails { std.sys.IoError, std.Malformed } {
+    let fd = std.sys.Net.accept(listener)?
+    defer std.sys.Net.close_quiet(move fd)
+    let bytes = std.bytes.Bytes.new()
+    while !bytes.to_str()?.contains("\r\n\r\n") {
+        if std.sys.Net.recv(fd, mut bytes)? == 0 { return false }
+    }
+    if bytes.to_str()? != "CONNECT example.org:443 HTTP/1.1\r\nHost: example.org:443\r\n\r\n" { return false }
+    if response.is_empty() { return true }
+    std.sys.Net.send(fd, response)?
+    bytes.clear()
+    // Both successful and rejected dials must eventually release their descriptor.
+    std.sys.Net.recv(fd, mut bytes)? == 0
+}
+
+priv fn test_dial(port: u16) -> Option<std.sys.IoKind> needs { std.sys.Net, std.sys.Clock, std.sys.Poll } {
+    let until = http.read_deadline(std.sys.Clock.now(), 2000)
+    provide { ProxyDial(port, "example.org", until) } {
+        let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(443), .None) catch { e => return .Some(e.kind) }
+        std.sys.Net.close_quiet(move fd)
+        .None
+    }
+}
+
+@timeout(ms: 15000)
+test "CONNECT uses a bounded HTTP head and closes the socket on refusal, EOF or invalid responses" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let oversized = ""
+        for _ in 0..1024 { oversized.push("11111111") }
+        let cases: Vec<(str, Option<std.sys.IoKind>)> = [
+            ("HTTP/1.1 200 Connection established\r\n\r\n", .None),
+            ("HTTP/1.1 407 Proxy Authentication Required\r\nX-Secret: ignored\r\n\r\n", .Some(.Denied)),
+            ("HTTP/1.1 302 Found\r\nLocation: https://example.org\r\n\r\n", .Some(.Denied)),
+            ("HTTP/1.1 200 OK\r\n\r\njunk", .Some(.Invalid)),
+            ("bad status line\r\n\r\n", .Some(.Invalid)),
+            ("", .Some(.UnexpectedEof)),
+            (oversized, .Some(.Invalid)),
+        ]
+        for (response, expected) in cases {
+            scope {
+                let server = fork { proxy_reply(listener, response) ?? false }
+                let actual = test_dial(port)
+                let closed = std.tasks.Task.join_ok(move server)
+                assert closed && actual == expected
+            }
+        }
+        let until = std.sys.Clock.now()
+        let poll = std.sys.Poll.open()?
+        defer { std.sys.Poll.close(mut poll) ?? () }
+        assert (try wait_proxy(mut poll, until)) is .Err(std.sys.IoError { kind: .TimedOut, .. })
+    }
+}
+
+@timeout(ms: 6000)
+test "public proxy effects resolve only the explicit proxy and reject a private or overridden endpoint" {
+    provide { std.sys.Host, http.LiteralLookup, std.tasks.PoolTasks } {
+        let proxy = PublicProxy.parse("http://127.0.0.1:8080")?
+        provide { ProxyLookup(proxy, "ws.example") } {
+            assert http.HostLookup.resolve("ws.example")? == ["127.0.0.1"]
+            assert (try http.HostLookup.resolve("other.example")) is .Err(.NoAddress { .. })
+        }
+        provide { PublicProxyFeeds(PublicProxy.parse("http://proxy.invalid")?) } {
+            for custom in [false, true] {
+                let env = polymarket.Environment.production()?
+                if custom { env.market_socket = "wss://custom.invalid" }
+                let pool = polymarket.Client.new(env).stream_pool()?
+                defer pool.close()
+                let watch = pool.subscribe([.Market(polymarket.Subscription.new([polymarket.AssetId.parse("1")?], false)?)])?
+                defer watch.close()
+                pool.run(0, true)?
+                if custom { assert (try watch.next()) is .Err(.Invalid(_)) }
+                else { assert (try watch.next()) is .Err(.Transport(_)) }
+            }
+        }
+    }
+}
