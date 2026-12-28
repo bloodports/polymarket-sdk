@@ -30,42 +30,34 @@ priv fn history(s: polymarket.PerpsSession, op: str, p: std.json.DocNode, mut ro
     match op {
         "listFundingPayments" => {
             let q = polymarket.PaymentsQuery { window, instrument_id: .Some(discover.replay.number(p, "instrumentId")?) }
-            loop {
-                let page = s.list_funding_payments(q)?
+            let walk = s.funding_payment_pages(q)?
+            while walk.next(s)? is .Some(page) {
                 pages.push(ids(page.items, { v => "${v.id}" }))
                 for item in page.items { rows.payments.push(item.clone()) }
-                let .Some(next) = page.next else { break }
-                q = next.clone()
             }
         },
         "listDeposits" => {
             if discover.replay.read(p, "depositStatus")? != "confirmed" { fail .Schema("deposit status") }
             let q = polymarket.DepositsQuery { window, status: .Some(.Confirmed) }
-            loop {
-                let page = s.list_deposits(q)?
+            let walk = s.deposit_pages(q)?
+            while walk.next(s)? is .Some(page) {
                 pages.push(ids(page.items, { v => v.amount.text() }))
                 for item in page.items { rows.deposits.push(item.clone()) }
-                let .Some(next) = page.next else { break }
-                q = next.clone()
             }
         },
         "listWithdrawals" => {
             let q = polymarket.WithdrawalsQuery { window, status: .Some(discover.replay.read(p, "withdrawalStatus")?) }
-            loop {
-                let page = s.list_withdrawals(q)?
+            let walk = s.withdrawal_pages(q)?
+            while walk.next(s)? is .Some(page) {
                 pages.push(ids(page.items, { v => "${v.id}" }))
                 for item in page.items { rows.withdrawals.push(item.clone()) }
-                let .Some(next) = page.next else { break }
-                q = next.clone()
             }
         },
         "listInternalTransfers" => {
-            loop {
-                let page = s.list_internal_transfers(window)?
+            let walk = s.internal_transfer_pages(window)?
+            while walk.next(s)? is .Some(page) {
                 pages.push(ids(page.items, { v => "${v.id}" }))
                 for item in page.items { rows.transfers.push(item.clone()) }
-                let .Some(next) = page.next else { break }
-                window = next.clone()
             }
         },
         "listEquityHistory" | "listPnlHistory" => {
@@ -75,12 +67,10 @@ priv fn history(s: polymarket.PerpsSession, op: str, p: std.json.DocNode, mut ro
                 _ => fail .Schema("interval"),
             }
             let q = polymarket.PerformanceQuery { start_ms: discover.replay.need(window.start_ms)?, end_ms: window.end_ms, interval }
-            loop {
-                let page = if op == "listEquityHistory" { s.list_equity_history(q)? } else { s.list_pnl_history(q)? }
+            let walk = if op == "listEquityHistory" { s.equity_pages(q)? } else { s.pnl_pages(q)? }
+            while walk.next(s)? is .Some(page) {
                 pages.push(ids(page.items, { v => "${v.timestamp_ms}" }))
                 for item in page.items { rows.history.push(item.clone()) }
-                let .Some(next) = page.next else { break }
-                q = next
             }
         },
         _ => fail .Schema("history operation"),
@@ -98,24 +88,20 @@ priv fn call(s: polymarket.PerpsSession, op: str, p: std.json.DocNode, mut rows:
                 sort: .Some(.Descending), instrument_id: .Some(discover.replay.number(p, "instrumentId")?.to_u32()),
                 start_ms: w.start_ms, end_ms: w.end_ms,
             }
-            loop {
-                let page = s.list_fills(q)?
+            let walk = s.fill_pages(q)?
+            while walk.next(s)? is .Some(page) {
                 pages.push(ids(page.items, { v => "${v.trade_id}" }))
                 for item in page.items { rows.fills.push(item.clone()) }
-                if page.next.is_none() { break }
-                q.cursor = page.next.clone()
             }
         },
         "listNotifications" => {
             let q = polymarket.NoticeQuery {
                 limit: .Some(discover.replay.number(p, "limit")?), since_seq: .Some(discover.replay.number(p, "sinceSeq")?),
             }
-            loop {
-                let page = s.list_notifications(q)?
+            let walk = s.notification_pages(q)?
+            while walk.next(s)? is .Some(page) {
                 pages.push(ids(page.items, { v => v.notification.id.clone() }))
                 for item in page.items { rows.notices.push(item.clone()) }
-                let .Some(next) = page.next else { break }
-                q = next.clone()
             }
         },
         "listBuilderEarnings" => {
@@ -123,13 +109,10 @@ priv fn call(s: polymarket.PerpsSession, op: str, p: std.json.DocNode, mut rows:
             let q = polymarket.PerpsEarningsFilter {
                 start_ms: w.start_ms, end_ms: w.end_ms, as_of_sequence: .Some(discover.replay.number(p, "asOfSequence")?),
             }
-            let cursor: Option<str> = .None
-            loop {
-                let page = s.list_builder_earnings(q, cursor)?
+            let walk = s.builder_earnings_pages(q)?
+            while walk.next(s)? is .Some(page) {
                 pages.push(ids(page.items, { v => v.id.clone() }))
                 for item in page.items { rows.earnings.push(item.clone()) }
-                if page.next.is_none() { break }
-                cursor = page.next.clone()
             }
         },
         "markNotificationsRead" => {

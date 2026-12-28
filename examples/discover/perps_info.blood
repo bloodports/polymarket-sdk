@@ -49,22 +49,25 @@ priv fn history(op: str, p: std.json.DocNode) -> Sample needs { polymarket.Http 
     match op {
         "listPerpsCandles" => {
             if read(p, "interval")? != "1s" { fail .Schema("candle interval fixture") }
-            let page = polymarket.perps_candles(polymarket.CandleCursor { window, interval: .Second })?
-            let end = polymarket.perps_candles(need(page.next)?)?
+            let walk = polymarket.CandleCursor { window, interval: .Second }.pages()
+            let page = need(walk.next()?)?
+            let end = need(walk.next()?)?
             if end.next.is_some() || !end.items.is_empty() { fail .Pagination("end of candles") }
             .Candle(page.items[0].clone())
         },
         "listPerpsFundingHistory" => {
-            let first = polymarket.perps_funding(window)?
-            let last = polymarket.perps_funding(need(first.next)?)?
+            let walk = window.funding_pages()
+            let first = need(walk.next()?)?
+            let last = need(walk.next()?)?
             if last.next.is_some() { fail .Pagination("end of funding") }
             .Rates([first.items[0].clone(), last.items[0].clone()])
         },
         "listPerpsTrades" => {
-            let first = polymarket.perps_trades(polymarket.PerpsTradeCursor { window })?
-            let second = polymarket.perps_trades(need(first.next)?)?
-            let third = polymarket.perps_trades(need(second.next)?)?
-            let end = polymarket.perps_trades(need(third.next)?)?
+            let walk = polymarket.PerpsTradeCursor { window }.pages()
+            let first = need(walk.next()?)?
+            let second = need(walk.next()?)?
+            let third = need(walk.next()?)?
+            let end = need(walk.next()?)?
             if second.items.len() != 1 || !third.items.is_empty() || end.next.is_some() { fail .Pagination("perps overlap") }
             .Trades([first.items[0].clone(), second.items[0].clone()])
         },
