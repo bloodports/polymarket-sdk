@@ -15,6 +15,8 @@ rm -f build/comparisons.json
 (cd "$ts" && node_modules/.bin/tsup packages/client/src/{index,node,actions/index}.ts --format esm --out-dir .compare/standalone --no-dts)
 node scripts/wire_values.mjs "$ts"
 "$py/.venv/bin/python" -B scripts/wire_values.py
+node scripts/condition_ids.mjs "$ts"
+"$py/.venv/bin/python" -B scripts/condition_ids.py
 node scripts/retry_after.mjs "$ts"
 "$py/.venv/bin/python" -B scripts/retry_after.py
 # Compile once, then start a clean process for every suite. The optional

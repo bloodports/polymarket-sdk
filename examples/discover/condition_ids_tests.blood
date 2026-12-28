@@ -1,0 +1,38 @@
+namespace discover.condition_ids
+
+priv fn expected(n: std.json.DocNode, key: str) -> Option<str> fails { polymarket.Error } {
+    let v = discover.replay.need(n.get(key))?
+    if v.is_null() { return .None }
+    .Some(discover.replay.need(v.as_str())?)
+}
+
+test "condition IDs distinguish market padding from combo and directional normalization" {
+    provide { std.sys.Host } {
+        let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/condition_ids.json")?)?
+        let rows = doc.root()
+        assert rows.len() == 68
+        let it = rows.elems()
+        while it.next(rows) is .Some(row) {
+            let value = discover.replay.read(row, "value")?
+            let condition: Option<str> = .None
+            let market: Option<str> = .None
+            let directional: Option<str> = .None
+            let combo: Option<str> = .None
+            let event: Option<str> = .None
+            if (try polymarket.ConditionId.parse(value)) is .Ok(c) {
+                condition = .Some(c.text())
+                if (try c.canonical_market()) is .Ok(key) { market = .Some(key.text()) }
+                if (try c.directional()) is .Ok(d) {
+                    directional = .Some(d.event.condition(d.descriptor)?.text())
+                }
+            }
+            if (try polymarket.ComboId.parse(value)) is .Ok(key) { combo = .Some(key.text()) }
+            if (try polymarket.DirectionalEvent.parse(value)) is .Ok(key) { event = .Some(key.text()) }
+            assert condition == expected(row, "condition")?
+            assert market == expected(row, "market")?
+            assert directional == expected(row, "directional")?
+            assert combo == expected(row, "combo")?
+            assert event == expected(row, "event")?
+        }
+    }
+}
