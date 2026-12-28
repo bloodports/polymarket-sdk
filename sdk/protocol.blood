@@ -12,6 +12,12 @@ pub fn AssetId.is_v2(id: AssetId) -> bool fails { Error } {
 pub enum Module { Binary, NegativeRisk, Combinatorial, Directional }
 @derive(Copy, Eq, Show)
 pub enum BinaryOutcome { Yes, No }
+/// The requester and quoter protocols currently accept only YES.
+pub fn BinaryOutcome.wire(value: BinaryOutcome) -> str {
+    match value {
+        .Yes => "YES", .No => "NO",
+    }
+}
 pub struct PositionKey { pub module_kind: Module, pub condition: ConditionId, pub outcome: BinaryOutcome }
 pub fn AssetId.position(id: AssetId) -> PositionKey fails { Error } {
     let value = asset_number(id)?

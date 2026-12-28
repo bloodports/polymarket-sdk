@@ -22,6 +22,11 @@ pub struct ComboQuote {
 }
 @derive(Copy, Eq, Show)
 pub enum Unavailable { NoQuotes, SizeTooLarge }
+pub fn Unavailable.wire(value: Unavailable) -> str {
+    match value {
+        .NoQuotes => "NO_QUOTES", .SizeTooLarge => "SIZE_TOO_LARGE",
+    }
+}
 pub enum QuoteResult { Ready(ComboQuote), Unavailable { rfq_id: str, reason: Unavailable } }
 
 priv fn rfq_owner(w: Wallet) fails { Error } {
@@ -131,7 +136,7 @@ pub fn ComboRequest.decode(q: ComboRequest, body: str) -> QuoteResult fails { Er
     let t = request_terms(q)?
     let echo = field(n, "request")?
     let size = field(echo, "requested_size")?
-    if wire_string(echo, "rfq_id")? != id || wire_string(echo, "side")? != "YES" || wire_string(echo, "direction")? != t.side.wire() {
+    if wire_string(echo, "rfq_id")? != id || wire_string(echo, "side")? != BinaryOutcome.Yes.wire() || wire_string(echo, "direction")? != t.side.wire() {
         fail .Schema("RFQ identity or direction mismatch")
     }
     let legs = string_list(field(echo, "leg_position_ids")?)?

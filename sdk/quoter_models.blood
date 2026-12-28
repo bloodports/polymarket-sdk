@@ -4,6 +4,11 @@ namespace polymarket
 pub enum QuoteSource { Collateral, Inventory }
 @derive(Copy, Eq, Show)
 pub enum Decision { Confirm, Decline }
+pub fn Decision.wire(value: Decision) -> str {
+    match value {
+        .Confirm => "CONFIRM", .Decline => "DECLINE",
+    }
+}
 @derive(Eq, Show)
 pub struct QuoteReference { pub rfq_id: str, pub quote_id: str }
 pub struct RfqMarket {
@@ -49,7 +54,7 @@ pub fn RfqEvent.event_type(event: RfqEvent) -> Option<str> {
     }
 }
 priv fn rfq_market(n: std.json.DocNode) -> RfqMarket fails { Error } {
-    if nonempty_string(n, "side")? != "YES" { fail .Schema("RFQ side") }
+    if nonempty_string(n, "side")? != BinaryOutcome.Yes.wire() { fail .Schema("RFQ side") }
     let direction: Side = match wire_string(n, "direction")? {
         "BUY" => .Buy, "SELL" => .Sell, _ => fail .Schema("RFQ direction"),
     }

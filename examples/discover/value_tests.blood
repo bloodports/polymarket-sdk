@@ -624,3 +624,26 @@ test "discovery response versions stay distinct from request filters and comment
         assert e.protocol_version().is_none() && m.protocol_version().is_none()
     }
 }
+
+test "RFQ labels include both outcomes but request construction permits only YES" {
+    provide { std.sys.Host } {
+        labels<polymarket.Unavailable>("ComboQuoteUnavailableReason", [.NoQuotes, .SizeTooLarge], { x => x.wire() })?
+        labels<polymarket.Decision>("RfqConfirmationDecision", [.Confirm, .Decline], { x => x.wire() })?
+        labels<polymarket.BinaryOutcome>("RfqSide", [.Yes, .No], { x => x.wire() })?
+        let amount = polymarket.Decimal.parse("1")?
+        labels<polymarket.RfqSize>("RfqRequestedSizeUnit",
+            [.Notional(amount.clone()), .Shares(amount.clone())], { s => s.unit() })?
+        assert (try polymarket.ComboRequest.from_legs(["1", "2"], .Sell(amount), .No)) is .Err(.Invalid("RFQ requires YES"))
+    }
+}
+
+test "all perpetual snapshot result tags stay distinct from a missing response" {
+    provide { std.sys.Host } {
+        let .PositionSnapshots(s) = account_sample("fetchPositionSnapshots")? else { fail polymarket.Error.Schema("snapshot") }
+        labels<polymarket.SnapshotStatus>("PerpsPositionSnapshotStatus", [
+            s.active[0].status.clone(), .NotFound, .HistoryPending, .HistoryLimit, .ResourceLimit,
+            .TemporarilyUnavailable, .Unavailable,
+        ], { x => x.wire() })?
+        assert polymarket.SnapshotStatus.Unknown("new_code").wire() == "new_code"
+    }
+}

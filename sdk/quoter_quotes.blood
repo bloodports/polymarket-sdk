@@ -60,7 +60,7 @@ priv fn quote_cancel(w: Wallet, r: QuoteReference) -> std.Redacted<str> {
     std.Redacted.new(move body)
 }
 priv fn quote_confirmation(r: QuoteReference, decision: Decision) -> std.Redacted<str> {
-    let name = if decision == .Confirm { "CONFIRM" } else { "DECLINE" }
+    let name = decision.wire()
     let body = "{\"decision\":\"$name\",\"quote_id\":${std.json.encode(r.quote_id)},\"rfq_id\":${std.json.encode(r.rfq_id)},\"type\":\"RFQ_CONFIRMATION_RESPONSE\"}"
     std.Redacted.new(move body)
 }
