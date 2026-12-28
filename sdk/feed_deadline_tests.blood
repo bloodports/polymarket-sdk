@@ -1,0 +1,57 @@
+namespace polymarket
+
+test "per channel heartbeat deadlines reject silent peers at the protocol boundary" {
+    let q = PriceSubscription { provider: .Pyth, query: .Equity { symbol: "aapl", events: .All } }
+    let prices = plan_feeds(feed_client()?, [.Prices(q)])?
+    let market = Subscription.new([AssetId.parse("1")?], false)?
+    let books = plan_feeds(Client.production()?, [.Market(market)])?
+    provide { std.sys.Clock.Test } {
+        let p = FeedDriver.start(prices[0])
+        let _ = p.initial()?
+        let _ = p.receive(r#"{"op":"authed","rid":"1"}"#)?
+        std.sys.Clock.TestControl.advance(std.time.millis(110))
+        assert p.poll()?.is_some()
+        let _ = p.receive(r#"{"op":"subscribed","rid":"2","channel":"price.equity","provider":"massive"}"#)?
+        assert !p.awaiting_acceptance()
+        let b = FeedDriver.start(books[0])
+        let _ = b.initial()?
+        std.sys.Clock.TestControl.advance(std.time.seconds(30))
+        assert b.poll()?.is_some() && p.poll()?.is_some()
+        assert p.poll()?.is_none()
+        std.sys.Clock.TestControl.advance(std.time.millis(1))
+        assert (try b.poll()) is .Err(.Transport("CLOB pong timeout"))
+        std.sys.Clock.TestControl.advance(std.time.millis(59998))
+        assert p.poll()?.is_some()
+        std.sys.Clock.TestControl.advance(std.time.millis(1))
+        assert (try p.poll()) is .Err(.Transport("price stream stale"))
+    }
+}
+
+test "a driver cannot mask a monotonic rollback by subtracting unsigned clocks" {
+    let feeds = plan_feeds(Client.production()?, [.Sports])?
+    let driver = provide { std.sys.Clock.Test } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(60))
+        FeedDriver.start(feeds[0])
+    }
+    provide { std.sys.Clock.Test } {
+        assert (try driver.poll()) is .Err(.Transport("monotonic clock moved backwards"))
+    }
+}
+
+test "market matching never delivers another asset's lifecycle or price events" {
+    let a = Subscription.new([AssetId.parse("1")?], false)?
+    let custom = Subscription.new([AssetId.parse("1")?], true)?
+    let outsider = feed_event(r#""event_type":"price_change","price_changes":[{"asset_id":"3","price":"0.4","size":"2","side":"BUY"}]"#, 1)?
+    let other = feed_event(r#""event_type":"market_resolved","id":"7","assets_ids":["2","3"]"#, 2)?
+    let own = feed_event(r#""event_type":"market_resolved","id":"8","assets_ids":["1","2"]"#, 3)?
+    assert !a.matches(outsider) && !custom.matches(outsider)
+    assert !a.matches(own) && custom.matches(own) && !custom.matches(other)
+    let feeds = plan_feeds(Client.production()?, [.Market(custom)])?
+    provide { std.sys.Clock.Test } {
+        let d = FeedDriver.start(feeds[0])
+        let _ = d.initial()?
+        let malformed = r#"{"event_type":"book","asset_id":"1","bids":[],"asks":[]}"#
+        let step = d.receive(malformed)?
+        assert step.dropped == 1 && step.events.is_empty()
+    }
+}
