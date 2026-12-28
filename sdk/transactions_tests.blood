@@ -62,3 +62,21 @@ test "transaction execution sequences EOA calls and validates the whole batch be
         assert WalletStats.submitted() == 3 && WalletStats.confirmed() == 1
     }
 }
+test "wallet handles distinguish relay IDs from direct transaction hashes" {
+    let h = TransactionHandle { id: .Direct(BUILDER_A.clone()), chain_id: 137, hash: .None }
+    assert h.relayer_id().is_none()
+    assert checked_handle(h, 137)?.hash == .Some(BUILDER_A.clone())
+    assert (try checked_handle(h, 1)) is .Err(.Schema(_))
+    h.hash = .Some("0xdead")
+    assert (try checked_handle(h, 137)) is .Err(.Schema(_))
+    h.hash = .Some("0x1111111111111111111111111111111111111111111111111111111111111111")
+    assert (try checked_handle(h, 137)) is .Err(.Schema(_))
+    h.hash = .None
+    h.id = .Direct("r/1")
+    assert (try checked_handle(h, 137)) is .Err(.Schema(_))
+    h.id = .Relayed("")
+    assert (try checked_handle(h, 137)) is .Err(.Schema(_))
+    h.id = .Relayed("r/1")
+    assert checked_handle(h, 137)?.relayer_id() == .Some("r/1")
+    assert checked_handle(h, 137)?.hash.is_none()
+}

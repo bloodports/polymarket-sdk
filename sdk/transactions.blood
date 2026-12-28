@@ -9,6 +9,32 @@ pub enum TransactionId { Direct(str), Relayed(str) }
 pub struct TransactionHandle { pub id: TransactionId, pub chain_id: u64, pub hash: Option<str> }
 pub struct Receipt { pub hash: str, pub block: Option<u64> = .None }
 
+/// A direct submission has a chain hash but no relayer ID. A relayed
+/// submission may not have a chain hash until the receipt arrives.
+pub fn TransactionHandle.relayer_id(h: TransactionHandle) -> Option<str> {
+    match h.id { .Direct(_) => .None, .Relayed(id) => .Some(id.clone()) }
+}
+
+priv fn checked_handle(h: TransactionHandle, chain_id: u64) -> TransactionHandle fails { Error } {
+    if h.chain_id != chain_id { fail .Schema("transaction chain") }
+    if h.hash is .Some(hash) {
+        if hash.len() != 66 || !valid_hex(hash) { fail .Schema("transaction hash") }
+    }
+    match h.id {
+        .Direct(id) => {
+            if id.len() != 66 || !valid_hex(id) { fail .Schema("direct transaction ID") }
+            if h.hash is .Some(hash) {
+                if std.text.lower(hash) != std.text.lower(id) { fail .Schema("direct transaction hash mismatch") }
+            }
+            return TransactionHandle { id: h.id.clone(), chain_id, hash: .Some(id.clone()) }
+        },
+        .Relayed(id) => {
+            if id.is_empty() { fail .Schema("relay transaction ID") }
+        },
+    }
+    h.clone()
+}
+
 /// Possession of an RPC read capability alone never grants submission.
 pub service ChainReader {
     fn batch(chain_id: u64, calls: Vec<Call>) -> Vec<str> fails { Error }
@@ -57,8 +83,7 @@ pub fn execute_transaction(request: Transaction) -> TransactionHandle needs { Wa
 }
 priv fn submit_transaction(request: Transaction) -> TransactionHandle needs { WalletExecution } fails { Error } {
     let handle = WalletExecution.submit(request)?
-    if handle.chain_id != request.chain_id { fail .Schema("transaction chain") }
-    handle
+    checked_handle(handle, request.chain_id)?
 }
 priv fn execute_calls(c: Contracts, wallet: Wallet, move calls: Vec<Call>, metadata: str) -> TransactionHandle needs { WalletExecution } fails { Error } {
     execute_transaction(Transaction { chain_id: c.chain_id, wallet: wallet.clone(), calls, metadata: metadata.clone() })?
