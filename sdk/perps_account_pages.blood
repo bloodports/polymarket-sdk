@@ -1,0 +1,44 @@
+namespace polymarket
+
+// Keep credentials and live sockets out of reusable pagination state. A
+// replacement session may continue a walk for the same proxy on this chain.
+priv struct HistoryOwner { chain: u64, proxy: Address }
+priv fn history_owner(s: PerpsSession) -> HistoryOwner fails { Error } {
+    ensure_perps(s)?
+    HistoryOwner { chain: s.chain_id, proxy: s.auth.proxy.clone() }
+}
+priv fn HistoryOwner.check(owner: HistoryOwner, s: PerpsSession) fails { Error } {
+    ensure_perps(s)?
+    if owner.chain != s.chain_id || !same_address(owner.proxy, s.auth.proxy) {
+        fail .Invalid("perpetuals cursor owner")
+    }
+}
+priv fn session_walk(cursor: Option<str>) -> Walk fails { Error } {
+    check_cursor(cursor)?
+    let walk = Walk.new()
+    if cursor.is_some() { let _ = walk.advance(cursor)? }
+    walk
+}
+
+pub struct PerpsFillPages {
+    priv owner: HistoryOwner, priv query: PerpsFillsQuery, priv walk: Walk,
+}
+pub fn PerpsSession.fill_pages(s: PerpsSession, filter: PerpsFillsQuery = PerpsFillsQuery {}) -> PerpsFillPages fails { Error } {
+    validate_range(filter.start_ms, filter.end_ms)?
+    PerpsFillPages { owner: history_owner(s)?, query: filter.clone(), walk: session_walk(filter.cursor)? }
+}
+pub fn PerpsFillPages.cursor(p: PerpsFillPages) -> Option<PerpsFillsQuery> {
+    if p.walk.done { .None } else { .Some(p.query.clone()) }
+}
+pub fn PerpsFillPages.next(mut p: PerpsFillPages, s: PerpsSession) -> Option<Page<PerpsFill>> needs { PerpsReads } fails { Error } {
+    if p.walk.done { return .None }
+    p.owner.check(s)?
+    let page = s.list_fills(p.query)?
+    let _ = p.walk.advance(page.next)?
+    p.query.cursor = page.next.clone()
+    .Some(page)
+}
+pub fn PerpsFillPages.collect(source: PerpsFillPages, s: PerpsSession, limit: Option<u64>) -> Collected<PerpsFill> needs { PerpsReads } fails { Error } {
+    let pages = source.clone()
+    collect_cursor<PerpsFill>(limit, { => try pages.next(s) })?
+}

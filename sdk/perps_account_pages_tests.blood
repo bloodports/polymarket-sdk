@@ -1,0 +1,63 @@
+namespace polymarket
+
+priv layer FillSequence(repeat: bool): PerpsReads {
+    fn get(target: str, auth: PerpsCredentials) -> Response fails { Error } {
+        let path = "/v1/account/fills?start_timestamp=1&end_timestamp=100&instrument_id=7&sort=desc"
+        let id = if target == path { 3u64 }
+            else if target == "$path&cursor=3" { 2u64 }
+            else if target == "$path&cursor=2" { if repeat { 3u64 } else { 1u64 } }
+            else { fail .Transport("unexpected fills query") }
+        let more = id != 1
+        let fields = r#""order_id":21,"instrument_id":7,"side":"long","price":"65","quantity":"1","taker":false,"fee":"0","fee_asset":"USDC","previous_size":"0","previous_entry_price":"0","pnl":"0","liquidation":false,"adl":false,"timestamp":16"#
+        let body = "{\"data\":[{\"trade_id\":$id,$fields}],\"more\":$more}"
+        Response { status: 200, body }
+    }
+}
+priv fn fill_query() -> PerpsFillsQuery {
+    PerpsFillsQuery { instrument_id: .Some(7), start_ms: .Some(1), end_ms: .Some(100), sort: .Some(.Descending) }
+}
+test "perps fill pages freeze filters, reject cycles and keep the last good continuation" {
+    let s = PerpsSession.new(137, synthetic_perps()?)?
+    let q = fill_query()
+    let pages = s.fill_pages(q)?
+    q.instrument_id = .Some(8)
+    provide { FillSequence(true) } {
+        assert pages.collect(s, .Some(0))?.end == .NotRequested
+        let part = pages.collect(s, .Some(1))?
+        assert part.end == .ItemLimit && part.items[0].trade_id == 3
+        assert (try pages.collect(s, .None)) is .Err(.Pagination(_))
+        assert pages.next(s)? is .Some(page) && page.next == .Some("3")
+        assert pages.next(s)? is .Some(page) && page.next == .Some("2")
+        assert (try pages.next(s)) is .Err(.Pagination(_))
+        assert pages.cursor() is .Some(saved) && saved.cursor == .Some("2")
+        let begin = fill_query()
+        begin.cursor = .Some("3")
+        assert (try s.fill_pages(begin)?.collect(s, .None)) is .Err(.Pagination(_))
+    }
+    provide { FillSequence(false) } {
+        assert pages.next(s)? is .Some(page) && page.items[0].trade_id == 1
+        assert pages.cursor().is_none() && pages.next(s)?.is_none()
+        let rows = s.fill_pages(fill_query())?.collect(s, .Some(3))?
+        assert rows.end == .Complete && rows.items.len() == 3
+        assert rows.items[0].trade_id == 3 && rows.items[2].trade_id == 1
+    }
+}
+test "perps fill pages retain no signing authority and cannot mix proxy identities or chains" {
+    let s = PerpsSession.new(137, synthetic_perps()?)?
+    let pages = s.fill_pages(fill_query())?
+    let changed = synthetic_perps()?
+    changed.proxy = demo_account(4)?
+    let other = PerpsSession.new(137, changed)?
+    let chain = PerpsSession.new(80002, synthetic_perps()?)?
+    provide { FillSequence(false) } {
+        assert (try pages.next(other)) is .Err(.Invalid(_))
+        assert (try pages.next(chain)) is .Err(.Invalid(_))
+        assert pages.cursor() is .Some(q) && q.cursor.is_none()
+        let renewed = synthetic_perps()?
+        renewed.secret = std.Redacted.new("renewed stub")
+        let same = PerpsSession.new(137, renewed)?
+        assert pages.next(same)?.is_some()
+    }
+    assert (try s.fill_pages(cursor: .Some(""))) is .Err(.Invalid(_))
+    assert (try s.fill_pages(start_ms: .Some(2), end_ms: .Some(1))) is .Err(.Invalid(_))
+}
