@@ -1,29 +1,184 @@
 namespace discover.extensions
 
-pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
-    let source = std.sys.Fs.read_text("fixtures/extensions.json")?
-    let doc = discover.replay.parse(source)?
+priv fn groups() -> Vec<(str, polymarket.Endpoint)> {
+    [
+        ("clob", .Rest(.Clob)),
+        ("clob.market", .ClobMarket),
+        ("clob.user", .ClobUser),
+        ("combos.builderGateway", .ComboBuilder),
+        ("combos.collateralReturn", .CollateralReturn),
+        ("combos", .Rest(.Combos)),
+        ("data", .Rest(.Data)),
+        ("gamma", .Rest(.Gamma)),
+        ("perps", .Rest(.Perps)),
+        ("predictions", .Rest(.Predictions)),
+        ("realtime", .Realtime),
+        ("relayer", .Relayer),
+        ("sports", .Sports),
+    ]
+}
+priv fn domain(name: str) -> polymarket.Environment fails { polymarket.Error } {
+    if name == "preproduction" { return polymarket.Environment.preproduction()? }
+    let base = polymarket.Environment.production()?
+    if name == "production" { return base }
+    if name != "custom" { fail .Invalid("unknown environment") }
+    base.name = "test"
+    base.contracts.safe_multisend_call_only = polymarket.Address.parse("0x1111111111111111111111111111111111111111")?
+    for entry in groups() {
+        base.set_header(entry.1, "X-Group", std.Redacted.new(entry.0.clone()))?
+        base.set_header(entry.1, "X-Fork", std.Redacted.new("original"))?
+    }
+    let env = base.clone()
+    env.name = "custom"
+    env.relayer_max_polls = 17
+    env.relayer_poll_ms = 312
+    env.contracts.proxy_implementation = polymarket.Address.parse("0x2222222222222222222222222222222222222222")?
+    for entry in groups() { env.set_header(entry.1, "X-Fork", std.Redacted.new("inherited"))? }
+    env
+}
+priv fn expect(n: std.json.DocNode, key: str, actual: str) fails { polymarket.Error } {
+    if discover.replay.read(n, key)? != actual { fail .Schema("environment field $key") }
+}
+priv fn compare(env: polymarket.Environment, n: std.json.DocNode) fails { polymarket.Error } {
+    expect(n, "chainId", "${env.contracts.chain_id}")?
+    expect(n, "clob.market.ws", env.market_socket)?
+    expect(n, "clob.rest", env.clob)?
+    expect(n, "clob.user.ws", env.user_socket)?
+    expect(n, "combos.builderGateway.rest", env.combo_builder)?
+    expect(n, "combos.collateralReturn.rest", env.collateral_return)?
+    expect(n, "combos.rest", env.combos)?
+    expect(n, "combos.ws", env.quoter_socket)?
+    expect(n, "contracts.autoRedeemOperator", std.text.lower(env.contracts.auto_redeem_operator.text()))?
+    expect(n, "contracts.binaryModule", std.text.lower(env.contracts.binary_module.text()))?
+    expect(n, "contracts.collateralAdapter", std.text.lower(env.contracts.collateral_adapter.text()))?
+    expect(n, "contracts.collateralToken", std.text.lower(env.contracts.collateral_token.text()))?
+    expect(n, "contracts.combinatorialModule", std.text.lower(env.contracts.combinatorial_module.text()))?
+    expect(n, "contracts.conditionalTokens", std.text.lower(env.contracts.conditional_tokens.text()))?
+    expect(n, "contracts.exchangeV3", std.text.lower(env.contracts.exchange_v3.text()))?
+    expect(n, "contracts.negRiskAdapter", std.text.lower(env.contracts.neg_risk_adapter.text()))?
+    expect(n, "contracts.negRiskCollateralAdapter", std.text.lower(env.contracts.neg_risk_collateral_adapter.text()))?
+    expect(n, "contracts.negRiskExchange", std.text.lower(env.contracts.neg_risk_exchange.text()))?
+    expect(n, "contracts.negRiskModule", std.text.lower(env.contracts.neg_risk_module.text()))?
+    expect(n, "contracts.perpsDepositContract", std.text.lower(env.contracts.perps_deposit_contract.text()))?
+    expect(n, "contracts.positionManager", std.text.lower(env.contracts.position_manager.text()))?
+    expect(n, "contracts.protocolV2Router", std.text.lower(env.contracts.protocol_v2_router.text()))?
+    expect(n, "contracts.relayHub", std.text.lower(env.contracts.relay_hub.text()))?
+    expect(n, "contracts.safeMultisend", std.text.lower(env.contracts.safe_multisend.text()))?
+    expect(n, "contracts.safeMultisendCallOnly", std.text.lower(env.contracts.safe_multisend_call_only.text()))?
+    expect(n, "contracts.standardExchange", std.text.lower(env.contracts.standard_exchange.text()))?
+    expect(n, "data.rest", env.data)?
+    expect(n, "gamma.rest", env.gamma)?
+    expect(n, "name", env.name)?
+    expect(n, "perps.rest", env.perps)?
+    expect(n, "perps.ws", env.perps_socket)?
+    expect(n, "predictions.rest", env.predictions)?
+    expect(n, "realtime.ws", env.realtime_socket)?
+    expect(n, "relayer.rest", env.relayer)?
+    expect(n, "relayerMaxPolls", "${env.relayer_max_polls}")?
+    expect(n, "relayerPollFrequencyMs", "${env.relayer_poll_ms}")?
+    expect(n, "rpc", env.rpc)?
+    expect(n, "sports.ws", env.sports_socket)?
+    expect(n, "walletDerivation.depositWalletBeacon", std.text.lower(env.contracts.deposit_wallet_beacon.text()))?
+    expect(n, "walletDerivation.depositWalletFactory", std.text.lower(env.contracts.deposit_wallet_factory.text()))?
+    expect(n, "walletDerivation.depositWalletImplementation", std.text.lower(env.contracts.deposit_wallet_implementation.text()))?
+    expect(n, "walletDerivation.proxyFactory", std.text.lower(env.contracts.proxy_factory.text()))?
+    expect(n, "walletDerivation.proxyImplementation", std.text.lower(env.contracts.proxy_implementation.text()))?
+    expect(n, "walletDerivation.safeFactory", std.text.lower(env.contracts.safe_factory.text()))?
+    expect(n, "walletDerivation.safeInitCodeHash", std.text.lower(env.contracts.safe_init_code_hash))?
+    for entry in groups() {
+        let hs = env.headers(entry.1)
+        let value = if hs.is_empty() { "-" } else {
+            if hs.len() != 2 || hs[0].name != "X-Group" || hs[1].name != "X-Fork" { fail .Schema("header merge") }
+            "${hs[0].value.expose()}/${hs[1].value.expose()}"
+        }
+        expect(n, "${entry.0}.headers", value)?
+    }
+}
+
+priv fn actions(move c: polymarket.Client) -> polymarket.Extensions<polymarket.Environment, str> {
+    let a = c.extend({ ctx => ctx.environment() })
+    a.extend({ ctx => if ctx.is_public() { "public" } else { "secure" } }).actions
+}
+priv fn access(c: polymarket.Client, a: polymarket.Extensions<polymarket.Environment, str>, n: std.json.DocNode) -> str needs { polymarket.GatewayInfo } fails { polymarket.Error } {
+    compare(a.previous, n)?
+    if c.is_secure() != (a.added == "secure") || c.is_public() == c.is_secure() { fail .Schema("access mode") }
+    "${a.added} ${c.supports_gasless()} ${c.has_builder_api_key()}"
+}
+priv fn wallet_type(kind: polymarket.WalletKind) -> str {
+    match kind { .Eoa => "EOA", .Proxy => "POLY_PROXY", .Safe => "GNOSIS_SAFE", .Deposit => "DEPOSIT_WALLET" }
+}
+priv fn cycle(env: polymarket.Environment, row: std.json.DocNode, n: std.json.DocNode) -> str needs { polymarket.GatewayInfo, polymarket.EthereumHash } fails { polymarket.Error } {
+    let c = polymarket.Client.new(env).decorated(actions)
+    let out = "${env.name} ${access(c.client, c.actions, n)?}"
+    if row.get("wallet").is_none() { return out }
+    let signer = polymarket.Address.parse(discover.offline_wallet.ADDRESS)?
+    let wallet = polymarket.Address.parse(discover.replay.read(row, "wallet")?)?
+    let identity = polymarket.Wallet.classify(env.contracts, signer, wallet)?
+    let conf = http.ClientStubConfig.empty()
+    provide {
+        std.sys.Clock.Test, http.Client.Stub(move conf), polymarket_native.Routed(polymarket_native.Routing.trusted(env)?),
+        polymarket_native.KeyExchange, polymarket_native.SignedReads, polymarket_native.SignedCommands,
+        discover.offline_wallet.Fixed, polymarket.TypedAttestations, polymarket.BloodHmac(identity, .Some(discover.gateway_replay.credentials())),
+    } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        http.ClientStubCtrl.on(.Get, .Url("${env.clob}/auth/api-keys"), 200, r#"{"apiKeys":["fixture"]}"#)
+        http.ClientStubCtrl.on(.Delete, .Url("${env.clob}/auth/api-key"), 200, r#""OK""#)
+        let secure = c.authenticate()?
+        let account = discover.replay.need(secure.client.account())?
+        let keys = account.credentials()
+        if !keys.key.eq_str("fixture") || !keys.passphrase.eq_str("mock") || !keys.secret.eq_str("dGVzdC1zZWNyZXQ=") { fail .Signing }
+        let role = if account.signer_type() == .Owner { "OWNER" } else { "SESSION_KEY" }
+        out.push(" ${access(secure.client, secure.actions, n)?} ${account.signer().text()} ${account.wallet().text()}")
+        out.push(" ${wallet_type(account.wallet_type())} $role")
+        let public = secure.end_authentication()?
+        if polymarket.AccountContext.current().is_some() { fail .Signing }
+        out.push(" ${access(public.client, public.actions, n)?}")
+        let sent = http.ClientStubCtrl.requests()
+        if sent.len() != 2 || http.ClientStubCtrl.open_body_count() != 0 { fail .Transport("lifecycle") }
+        for r in sent {
+            if r.headers.get("poly_api_key") != .Some("fixture") { fail .Signing }
+            if env.name == "custom" {
+                if r.headers.get("x-group") != .Some("clob") || r.headers.get("x-fork") != .Some("inherited") { fail .Signing }
+            } else if r.headers.contains("X-Group") || r.headers.contains("X-Fork") { fail .Signing }
+        }
+        return out
+    }
+}
+priv fn replay(row: std.json.DocNode, snapshots: std.json.DocNode) -> str needs { polymarket.BuilderSigner } fails { polymarket.Error } {
+    let name = discover.replay.read(row, "environment")?
+    let env = domain(name)?
+    let n = discover.replay.need(snapshots.get(name))?
+    provide { polymarket.BloodKeccak } {
+        match discover.replay.read(row, "gateway")? {
+            "public" => provide { polymarket.PublicGateway } { return cycle(env, row, n)? },
+            "relayer" => {
+                let owner = polymarket.Address.parse(discover.offline_wallet.ADDRESS)?
+                provide { polymarket.RelayerKey(owner, std.Redacted.new("local")) } { return cycle(env, row, n)? }
+            },
+            "builder" => provide { polymarket.BuilderGateway } {
+                return cycle(env, row, n)?
+            },
+            _ => fail .Schema("gateway capability"),
+        }
+    }
+}
+pub fn cases() -> str needs { std.sys.Fs, polymarket.BuilderSigner } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let snapshots = discover.replay.parse(std.sys.Fs.read_text("fixtures/environments.json")?)?
+    let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/extensions.json")?)?
     let rows = doc.root()
     let it = rows.elems()
     let lines = ""
     while it.next(rows) is .Some(row) {
-        let env = match discover.replay.read(row, "environment")? {
-            "production" => polymarket.Environment.production()?,
-            "preproduction" => polymarket.Environment.preproduction()?,
-            _ => fail .Invalid("unknown environment"),
-        }
-        let base = polymarket.Client.new(env).extend({ ctx => ctx.environment() })
-        let combined = base.extend({ ctx => if ctx.is_public() { "public" } else { "secure" } })
-        let applied = combined.actions
-        let result = "${applied.previous.name} ${applied.previous.contracts.chain_id} ${applied.added}"
+        let op = discover.replay.read(row, "operation")?
+        let result = replay(row, snapshots.root())?
         if result != discover.replay.read(row, "expected")? { fail .Schema("extension") }
-        lines.push("extend $result\n")
+        lines.push("$op $result\n")
     }
     lines
 }
 pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
-    provide { std.sys.Host } { std.sys.Stdio.write_out(cases()?)? }
+    provide { std.sys.Host, polymarket.LocalBuilder(discover.gateway_replay.credentials()) } { std.sys.Stdio.write_out(cases()?)? }
 }
 test "two typed client extensions see the same domain and access mode" {
-    provide { std.sys.Host } { assert !cases()?.is_empty() }
+    provide { std.sys.Host, polymarket.LocalBuilder(discover.gateway_replay.credentials()) } { assert !cases()?.is_empty() }
 }

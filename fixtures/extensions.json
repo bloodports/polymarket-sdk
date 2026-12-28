@@ -2,11 +2,55 @@
   {
     "operation": "extend",
     "environment": "production",
-    "expected": "production 137 public"
+    "gateway": "public",
+    "expected": "production public false false"
   },
   {
     "operation": "extend",
     "environment": "preproduction",
-    "expected": "preproduction 137 public"
+    "gateway": "public",
+    "expected": "preproduction public false false"
+  },
+  {
+    "operation": "extend",
+    "environment": "production",
+    "gateway": "builder",
+    "wallet": "0x0000000000000000000000000000000000000001",
+    "expected": "production public true true secure true true 0x0000000000000000000000000000000000000001 0x0000000000000000000000000000000000000001 EOA OWNER public true true"
+  },
+  {
+    "operation": "extend",
+    "environment": "preproduction",
+    "gateway": "builder",
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "expected": "preproduction public true true secure true true 0x0000000000000000000000000000000000000001 0x94bf330955a0b957662feaf878de77bf25f76cd9 DEPOSIT_WALLET OWNER public true true"
+  },
+  {
+    "operation": "endAuthentication",
+    "environment": "custom",
+    "gateway": "relayer",
+    "wallet": "0x57ffbc34de23124faeb8387fcd689d314e57accd",
+    "expected": "custom public true false secure true false 0x0000000000000000000000000000000000000001 0x57ffbc34de23124faeb8387fcd689d314e57accd DEPOSIT_WALLET OWNER public true false"
+  },
+  {
+    "operation": "extend",
+    "environment": "production",
+    "gateway": "relayer",
+    "wallet": "0x7754536ecd85c00b2e0cf9c1aa679340d8550756",
+    "expected": "production public true false secure true false 0x0000000000000000000000000000000000000001 0x7754536ecd85c00b2e0cf9c1aa679340d8550756 POLY_PROXY OWNER public true false"
+  },
+  {
+    "operation": "endAuthentication",
+    "environment": "preproduction",
+    "gateway": "public",
+    "wallet": "0x766b6851a199bf91ae3fa13b1cfac5187355118f",
+    "expected": "preproduction public false false secure false false 0x0000000000000000000000000000000000000001 0x766b6851a199bf91ae3fa13b1cfac5187355118f GNOSIS_SAFE OWNER public false false"
+  },
+  {
+    "operation": "extend",
+    "environment": "custom",
+    "gateway": "public",
+    "wallet": "0x0000000000000000000000000000000000000002",
+    "expected": "custom public false false secure false false 0x0000000000000000000000000000000000000001 0x0000000000000000000000000000000000000002 DEPOSIT_WALLET SESSION_KEY public false false"
   }
 ]
