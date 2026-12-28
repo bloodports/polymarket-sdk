@@ -521,6 +521,7 @@ def check_model_evidence():
         (command_review(), ("event-fields",)),
         (risk_review(), ("risk-fields",)),
         (perps_cancellation_review(), ("perps-cancel-fields",)),
+        (perps_order_review(), ("perps-order-fields",)),
     ):
         expected = {(key.split("/")[1], leaf) for key in keys for leaf in result_leaves(fields[key])}
         values = set()
@@ -1258,6 +1259,53 @@ def perps_cancellation_review():
     return reviews
 
 
+def perps_order_review():
+    outcomes, requests = defaultdict(dict), defaultdict(set)
+    policies = set()
+    for row in read_cases("session_orders"):
+        key, expected, params = row["key"], row["expected"], row["params"]
+        outcomes[key][row["scenario"]] = expected
+        if expected == "invalid":
+            if "wire" in row or "hash" in row:
+                fail(f"{key} invalid input reached signing")
+            continue
+        wire = json.loads(row["wire"])
+        if wire["type"] != "createOrders" or len(row["hash"]) != 66 or not wire["args"]:
+            fail(f"{key} missing signed placement")
+        if not row.get("compareFields"):
+            continue
+        requests[key].update(request_paths(params))
+        policies.update(leg["tif"] for leg in wire["args"] if "tif" in leg)
+        if "builder" in row and not all("builder" in leg for leg in wire["args"]):
+            fail(f"{key} missing builder terms on a grouped leg")
+        if "takeProfit" in params or "stopLoss" in params:
+            group = "order" if row["operation"] == "placeOrder" else "position"
+            exits = wire["args"][1:] if group == "order" else wire["args"]
+            if wire.get("grp") != group or not all(leg["ro"] and not leg["po"] for leg in exits):
+                fail(f"{key} malformed grouped exits")
+    entry = outcomes["perps-session/placeOrder"]
+    batch = outcomes["perps-session/postOrders"]
+    position = outcomes["perps-session/placePositionTpSl"]
+    if policies != {"ioc", "fok", "gtc", "gtd"} or entry.get("missing event") != "timeout":
+        fail("Missing order policy or event deadline")
+    if ("af" * 16 not in entry.get("generated client id", "") or entry.get("exit refusal") != "rejected"
+            or any(entry.get(k) != "schema" for k in ("wrong order", "wrong client", "wrong instrument", "missing target"))):
+        fail("Missing order identity or trigger rejection cases")
+    if batch.get("truncated") != "schema" or "future_reason" not in batch.get("partial", ""):
+        fail("Missing batch order size or per-order rejection checks")
+    if (position.get("long partial") != "41 42" or position.get("short full") != "41 42"
+            or any(position.get(k) != "invalid" for k in ("zero quantity", "coefficient overflow", "scale overflow",
+                                                         "zero position", "trailing below", "trailing above"))):
+        fail("Missing position validation or exact exit quantities")
+    reviews = {}
+    for key, scenarios in outcomes.items():
+        failures = set(scenarios.values()) & {"schema", "rejected", "invalid", "timeout"}
+        if not {"schema", "rejected", "invalid"} <= failures:
+            fail(f"{key} incomplete order failures")
+        reviews[key] = review_slots(key, {"request": requests[key]}, failures)
+    return reviews
+
+
 def check_reviews():
     reviews = {**discovery_review(), **market_review(), **portfolio_review(), **rewards_review(),
                **account_review(), **cancellation_review(), **settlement_review(), **posting_review(),
@@ -1274,7 +1322,8 @@ def check_reviews():
                **session_lifecycle_review(),
                **command_review(),
                **risk_review(),
-               **perps_cancellation_review()}
+               **perps_cancellation_review(),
+               **perps_order_review()}
     with (ROOT / "docs/methods.csv").open() as source:
         for row in csv.DictReader(source):
             name = row["group"] + "/" + (row["typescript"] or row["python"])

@@ -260,3 +260,43 @@ different outcomes. A successful call can include rejected items.
 The [scripted cancellation cases](../fixtures/session_cancel.json) check the
 signed IDs on every attempt. For `[11, 22, 33, 44]`, the next two subsets
 are `[22, 44]` and then `[22]` when only those IDs remain in flight.
+
+### Entry orders and exits
+
+Choose a `PerpsPolicy` for the order. The variant controls which fields
+can appear in the signed tuple.
+
+| Policy | Limit price | Other fields |
+| --- | --- | --- |
+| `.Gtc` | Required | `post_only` |
+| `.Gtd` | Required | `post_only` and `expiry_ms`, strictly in the future, at most 18,446,744,073,709 |
+| `.Ioc`, `.Fok` | Optional | No post-only flag |
+
+A GTD deadline controls how long a resting order lives. The optional
+`expires_at_ms` argument applies to the signed command. Keep those separate.
+
+- `PerpsOp.create_orders` prepares bytes without submitting anything.
+  Inspect `.body()` and `.message_pack()` with offline fixtures. Omitted
+  fields do not introduce a nil slot in the signed payload.
+- `post_orders` returns one `OrderAck` for each input, with rejected entries
+  retained in place. Check every item. The method does not wait for fills.
+- `place_order` joins a successful acknowledgement with the first matching
+  order update. Supply a 32-character lowercase hexadecimal `ClientOrderId`
+  for reconciliation. Omitting it generates 16 bytes through `std.sys.Random`.
+  Inspect `.order.status`, `.filled`, `.resting` and any `.exits`. Placement
+  does not imply a fill.
+- `place_position_tp_sl` reads the current position. It sells to close a
+  long and buys to close a short. A missing or flat position prevents a
+  command. A missing quantity requests a full close. An explicit quantity
+  must be positive with a 96-bit coefficient and at most 28 decimal places.
+
+Use `ExitOrders` with at least one leg. A fixed take-profit or stop-loss
+can specify a limit on an attached leg. Attached legs inherit the entry
+quantity. A trailing stop-loss takes 10 through 2,000 basis points and an
+optional positive activation price. Exit legs are reduce-only and can
+carry the same builder terms as the entry.
+
+If the command times out, returns a partial acknowledgement set or
+disagrees with an update, reconcile by client ID and check the position
+before taking any further action. The [offline replay](../examples/discover/session_orders.blood)
+uses a scripted socket and a synthetic signature for every case.
