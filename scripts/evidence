@@ -518,6 +518,7 @@ def check_model_evidence():
         (account_review(), ("account-fields",)),
         (perps_public_review(), ("perps-fields",)),
         (session_read_review(), ("session-fields",)),
+        (command_review(), ("event-fields",)),
     ):
         expected = {(key.split("/")[1], leaf) for key in keys for leaf in result_leaves(fields[key])}
         values = set()
@@ -1147,6 +1148,37 @@ def session_lifecycle_review():
     return reviews
 
 
+def command_review():
+    """Require both event orderings and verify independent iterator delivery."""
+    requests, failures = defaultdict(set), defaultdict(set)
+    kinds, reasons, before = set(), set(), set()
+    for row in read_cases("session_events"):
+        key, expected = row["key"], row["expected"]
+        if row.get("failure"):
+            if expected != row["failure"]:
+                fail(f"{key} missing command refusal")
+            failures[key].add(expected)
+            continue
+        if expected != row["hash"] + " ok " + row.get("select", "ack"):
+            fail(f"{key} missing typed command hash and reply")
+        if not row["hash"].startswith("0x") or len(row["hash"]) != 66 or not json.loads(row["wire"])["type"]:
+            fail(f"{key} missing signed frame")
+        requests[key].update(request_paths(row["params"]))
+        if "select" in row:
+            kinds.add(row["select"])
+            before.add(row["before"])
+            if row["select"] == "resync":
+                reasons.add("server" if row["event"].get("type") == "resync" else "gap")
+    if (len(requests) != 2 or before != {True, False} or reasons != {"server", "gap"}
+            or kinds != {"order", "fill", "builderFill", "funding", "balance", "deposit", "withdrawal",
+                         "tpsl", "portfolio", "notification", "resync"}):
+        fail("Missing event correlation and resync cases")
+    for key in requests:
+        if failures[key] != {"schema", "rejected"}:
+            fail(f"{key} missing acknowledgement failures")
+    return {key: review_slots(key, {"request": paths}, failures[key]) for key, paths in requests.items()}
+
+
 def check_reviews():
     reviews = {**discovery_review(), **market_review(), **portfolio_review(), **rewards_review(),
                **account_review(), **cancellation_review(), **settlement_review(), **posting_review(),
@@ -1160,7 +1192,8 @@ def check_reviews():
                **session_read_review(),
                **builder_consent_review(),
                **session_rest_review(),
-               **session_lifecycle_review()}
+               **session_lifecycle_review(),
+               **command_review()}
     with (ROOT / "docs/methods.csv").open() as source:
         for row in csv.DictReader(source):
             name = row["group"] + "/" + (row["typescript"] or row["python"])

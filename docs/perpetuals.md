@@ -193,3 +193,24 @@ a new socket.
 and compare handshake traffic, iterator delivery and teardown. The
 [overflow cases](../fixtures/perps_overflow.json) also run through Python's
 bounded iterator.
+
+### Correlating replies and events
+
+Use `execute_command` with a typed `PerpsOp`, an acknowledgement decoder
+and an optional millisecond expiry. With `execute_command_with_event`, pass
+a predicate as the third argument. Install a predicate that identifies the
+specific order or operation you expect. A channel name alone may also match
+unrelated traffic. The result has `.response` and `.event`.
+
+The waiter starts listening before it sends the command. An event received
+first remains queued for `next()`. It cannot turn a refusal or a malformed
+acknowledgement into a success. The two-second deadline for a missing event
+starts after the acknowledgement. On timeout, check current state. Do not
+retry the operation automatically.
+
+Match `PerpsEvent.Update(info, payload)` for typed messages. Both timestamps
+are in milliseconds. An engine horizon of zero becomes `info.event_ms == .None`.
+Use `event_type()` for routing and `resync_reason()` for recovery. The
+[correlation tests](../examples/discover/session_events.blood) use synthetic
+keys, a fixed clock and a scripted socket. They exercise every private update
+variant, server resync and a local sequence gap.
