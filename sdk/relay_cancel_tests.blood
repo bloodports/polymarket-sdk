@@ -1,0 +1,60 @@
+namespace polymarket
+
+// Deposit test flow: parameter lookup, typed signature, stale nonce,
+// corrected signature, success. Proxy gas estimation is another boundary.
+priv layer InterruptRelay(token: std.tasks.CancelToken, stop_at: u64): RelayReads, RelayCommands, RelayCount, PersonalSigner, TypedSigner, GasEstimator needs { std.tasks.Tasks } {
+    let calls: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn requests() -> u64 { calls.load(.SeqCst) }
+    fn get(path: str) -> Response fails { Error } {
+        if calls.fetch_add(1, .SeqCst) + 1 == stop_at { token.cancel() }
+        Response { status: 200, body: r#"{"address":"0x0000000000000000000000000000000000000006","nonce":"5"}"# }
+    }
+    fn estimate(chain_id: u64, sender: Address, request: Call) -> Units fails { Error } {
+        if calls.fetch_add(1, .SeqCst) + 1 == stop_at { token.cancel() }
+        Units.parse("12345")?
+    }
+    fn sign_bytes(signer: Address, hex: str) -> std.Redacted<str> fails { Error } {
+        if calls.fetch_add(1, .SeqCst) + 1 == stop_at { token.cancel() }
+        std.Redacted.new(EVM_FIXTURE.clone())
+    }
+    fn sign_typed_data(signer: Address, typed_data: str) -> std.Redacted<str> fails { Error } {
+        if calls.fetch_add(1, .SeqCst) + 1 == stop_at { token.cancel() }
+        std.Redacted.new(EVM_FIXTURE.clone())
+    }
+    fn send(target: RelayTarget, path: str, payload: std.Redacted<str>) -> Response fails { Error } {
+        let n = calls.fetch_add(1, .SeqCst) + 1
+        if n == stop_at { token.cancel() }
+        if n == 3 && payload.expose().contains("\"type\":\"WALLET\"") {
+            return Response { status: 400, body: "Batch nonce 5 does not match on-chain nonce 9" }
+        }
+        relay_ok()
+    }
+}
+
+test "relay cancellation prevents further estimation signatures and sends including nonce correction" {
+    let c = Contracts.polygon()?
+    let modes: Vec<(WalletKind, u64)> = [(.Safe, 3), (.Proxy, 4), (.Deposit, 5)]
+    provide { std.tasks.Tasks.Deterministic, std.sys.Clock.Test, BloodKeccak } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        for (kind, last) in modes {
+            let tx = demo_batch(kind)?
+            for n in 0..(last + 1) {
+                scope {
+                    let token = std.tasks.scope_token()
+                    provide { InterruptRelay(token, n) } {
+                        let run = tx.prepare_gasless(c)?
+                        if n == 0 { token.cancel() }
+                        let result = try run.execute()
+                        if n < last {
+                            assert result is .Err(.Cancelled)
+                        } else {
+                            assert result is .Ok(h) && h.relayer_id() == .Some("r/1")
+                        }
+                        assert RelayCount.requests() == n
+                        assert (try fetch_relay_transaction("r/1")) is .Err(.Cancelled)
+                    }
+                }
+            }
+        }
+    }
+}

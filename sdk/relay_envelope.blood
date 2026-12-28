@@ -51,8 +51,10 @@ priv fn execution_parameters(route: str, address: Address, kind: RelayType) -> R
     RelayParams { address: address_field(n, "address")?, nonce }
 }
 priv fn deposit_envelope(tx: Transaction, factory: Address, nonce: Units, deadline: u64) -> RelayEnvelope needs { TypedSigner } fails { Error } {
+    if std.tasks.scope_cancelled() { fail .Cancelled }
     let data = tx.deposit_typed_data(nonce, deadline)?
     let sig = TypedSigner.sign_typed_data(tx.wallet.signer, data)?
+    if std.tasks.scope_cancelled() { fail .Cancelled }
     check_signature(sig)?
     let signature = session_wrap(tx.wallet, "${sig.expose()}")?
     let body = "{\"depositWalletParams\":{\"calls\":${deposit_calls(tx.calls)?},\"deadline\":\"$deadline\",\"depositWallet\":\"${tx.wallet.funder.text()}\"},"
@@ -68,11 +70,17 @@ priv fn legacy_envelope(tx: Transaction, call: Call, nonce: Units, signature: st
     body.push("}")
     RelayEnvelope { body: std.Redacted.new(move body), nonce, deadline: .None }
 }
+priv fn sign_relay(signer: Address, payload: str) -> std.Redacted<str> needs { PersonalSigner } fails { Error } {
+    if std.tasks.scope_cancelled() { fail .Cancelled }
+    let signature = PersonalSigner.sign_bytes(signer, payload)?
+    if std.tasks.scope_cancelled() { fail .Cancelled }
+    signature
+}
 priv fn safe_envelope(tx: Transaction, multisend: Address, nonce: Units) -> RelayEnvelope needs { PersonalSigner, EthereumHash } fails { Error } {
     let batch = tx.calls.len() > 1
     let call = if batch { Call.multisend(multisend, tx.calls)? } else { tx.calls[0].clone() }
     let payload = safe_digest(tx, call, nonce, batch)?
-    let signature = pack_safe(PersonalSigner.sign_bytes(tx.wallet.signer, payload)?)?
+    let signature = pack_safe(sign_relay(tx.wallet.signer, payload)?)?
     let operation = if batch { "1" } else { "0" }
     let params = "{\"baseGas\":\"0\",\"gasPrice\":\"0\",\"gasToken\":\"$ZERO_ADDRESS\",\"operation\":\"$operation\",\"refundReceiver\":\"$ZERO_ADDRESS\",\"safeTxnGas\":\"0\"}"
     legacy_envelope(tx, call, nonce, signature, params)?
@@ -81,7 +89,7 @@ priv fn proxy_envelope(c: Contracts, tx: Transaction, p: RelayParams) -> RelayEn
     let call = Call.proxy(c, tx.calls)?
     let gas = GasEstimator.estimate(tx.chain_id, tx.wallet.signer, call)?
     let payload = proxy_digest(c, tx.wallet.signer, call, gas, p)?
-    let sig = PersonalSigner.sign_bytes(tx.wallet.signer, payload)?
+    let sig = sign_relay(tx.wallet.signer, payload)?
     check_signature(sig)?
     let params = "{\"gasLimit\":\"${gas.text()}\",\"gasPrice\":\"0\",\"relay\":\"${p.address.text()}\",\"relayHub\":\"${c.relay_hub.text()}\",\"relayerFee\":\"0\"}"
     legacy_envelope(tx, call, p.nonce, sig.expose(), params)?
@@ -89,6 +97,7 @@ priv fn proxy_envelope(c: Contracts, tx: Transaction, p: RelayParams) -> RelayEn
 pub fn prepare_relay(c: Contracts, tx: Transaction, call_only: bool = false) -> RelayEnvelope needs { RelayReads, GasEstimator, PersonalSigner, TypedSigner, EthereumHash, std.sys.Clock } fails { Error } {
     validate_relay(c, tx)?
     let params = relay_parameters(tx.wallet)?
+    if std.tasks.scope_cancelled() { fail .Cancelled }
     match tx.wallet.kind {
         .Deposit => deposit_envelope(tx, c.deposit_wallet_factory, params.nonce, seconds_now()? + 600)?,
         .Safe => {

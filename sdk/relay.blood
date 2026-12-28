@@ -35,6 +35,7 @@ priv fn submission(body: str, chain_id: u64) -> TransactionHandle fails { Error 
     TransactionHandle { id: .Relayed(id), chain_id, hash: relay_hash(h ?? "")? }
 }
 pub fn fetch_relay_transaction(id: str) -> RelayTransaction needs { RelayReads } fails { Error } {
+    if std.tasks.scope_cancelled() { fail .Cancelled }
     if id.is_empty() || id == "." || id == ".." { fail .Invalid("transaction id") }
     let r = RelayReads.get("/v1/account/transactions/${component(id)}")?
     let doc = document(account_body(move r)?)?
@@ -111,6 +112,7 @@ priv fn rejection(r: Response) -> RelayRejection {
 }
 priv enum RelayRoute { Standard, Combo(str), Directional(str, bool) }
 priv fn send_envelope(route: RelayRoute, e: RelayEnvelope) -> Response needs { RelayCommands } fails { Error } {
+    if std.tasks.scope_cancelled() { fail .Cancelled }
     match route {
         .Standard => RelayCommands.send(.Relayer, "/submit", e.body)?,
         .Combo(hash) => {
