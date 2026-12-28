@@ -329,6 +329,35 @@ def account_review():
     return review_queries("account_queries", actions, pages, commands, commands)
 
 
+def cancellation_review():
+    heartbeat = "sendOrderHeartbeat"
+    actions = {"cancelOrder", "cancelOrders", "cancelAll", "cancelMarketOrders",
+               "cancelWalletOrders", "cancelAllWalletOrders", heartbeat}
+    scenarios = defaultdict(dict)
+    for row in read_cases("cancellations"):
+        op, expected = row["operation"], row["expected"]
+        scenarios[op][row["scenario"]] = expected
+        if expected.startswith("/") and "#" not in expected:
+            fail(f"{op} missing signature")
+    for op in actions - {heartbeat}:
+        output = scenarios[op]
+        if output.get("restart") != "restarting -" or output.get("post only") != "post_only 1.75":
+            fail(f"{op} missing restriction evidence")
+        if not all(output.get(k, "").startswith("/") for k in ("full", "multiple", "none")):
+            fail(f"{op} missing multiple or empty cancellation response")
+        if any(output.get(k) != "schema" for k in ("bad ids", "bad reasons", "bad envelope")):
+            fail(f"{op} missing malformed result")
+        if "Wallet" in op and output.get("requires owner") != "invalid":
+            fail(f"{op} missing owner check")
+        if op in {"cancelOrders", "cancelWalletOrders"}:
+            if output.get("above maximum") != "invalid" or not output.get("maximum", "").startswith("/"):
+                fail(f"{op} missing size boundaries")
+    responses = set(scenarios[heartbeat].values())
+    if {'mismatch "authoritative"', 'mismatch ""', "api 400", "api 409"} - responses:
+        fail("Missing stale heartbeat and rejection paths")
+    return review_queries("cancellations", actions, (), actions, group="trading")
+
+
 def check_model_evidence():
     fields = json.loads((ROOT / "docs/typescript-fields.json").read_text())
     for keys, suites in (
@@ -350,7 +379,8 @@ def check_model_evidence():
 
 
 def check_reviews():
-    reviews = {**discovery_review(), **market_review(), **portfolio_review(), **rewards_review(), **account_review()}
+    reviews = {**discovery_review(), **market_review(), **portfolio_review(), **rewards_review(),
+               **account_review(), **cancellation_review()}
     with (ROOT / "docs/methods.csv").open() as source:
         for row in csv.DictReader(source):
             name = row["group"] + "/" + (row["typescript"] or row["python"])

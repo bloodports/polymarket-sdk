@@ -54,3 +54,19 @@ Use `OrderFilter.pages()`, `WalletOrders.pages(wallet_kind)` and `TradeFilter.pa
 | `dropNotifications` | 10 | 63–68 | Opaque keys, empty input, comma injection and rejection |
 
 The [model checks](../scripts/account_fields.py) compare 315 populated values across 172 distinct result fields with both SDKs. [Notification variants](../fixtures/notification-models.json) are synthetic. `parse_notification_batch` exposes the number of skipped future types. Malformed **known** payloads fail the read. Use `drop_notification_keys` to preserve leading zeroes in text keys. Deletion cases use intercepted HTTP only.
+
+## Cancellations and heartbeats
+
+[These cases](../fixtures/cancellations.json) pass through both official clients and the native signed command adapter with a fixed clock. Each client compares the complete ordered cancellation list and the entire map of rejection reasons. The request proof covers the verb, path and exact serialized body. The fixtures also assert that a restart or post-only response does not trigger a replay.
+
+| Operation | Cases | Checks |
+| --- | ---: | --- |
+| `cancelOrder` | 1–11 | Escaping, empty ID, missing reasons |
+| `cancelOrders` | 12–24 | Duplicate IDs, 3,000 and 3,001 entries |
+| `cancelAll` | 25–33 | Empty DELETE body |
+| `cancelMarketOrders` | 34–47 | Condition, asset, alias, both, ambiguous and absent selectors |
+| `cancelWalletOrders` | 48–62 | Deposit owner, hash shape, 1,000 and 1,001 entries |
+| `cancelAllWalletOrders` | 63–72 | Deposit owner and explicit all flag |
+| `sendOrderHeartbeat` | 73–85 | Empty initial ID, subsequent acknowledgement, stale ID, unrelated 400/409 |
+
+A heartbeat rejection does not extend the deadline. Handle `HeartbeatMismatch(expected)` explicitly, including the empty legacy ID. Retain the next successful ID. An interrupted write may have reached the server. Reconcile open orders and trades before deciding what to do next.
