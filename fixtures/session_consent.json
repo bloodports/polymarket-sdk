@@ -2,11 +2,13 @@
   {
     "operation": "approveBuilderFee",
     "key": "perps-session/approveBuilderFee",
+    "scenario": "replace active consent",
     "params": {
       "maxFeeRate": "0.002"
     },
     "owner": "0x0000000000000000000000000000000000000001",
     "builder": "0x0000000000000000000000000000000000000002",
+    "configured": "0x0000000000000000000000000000000000000002",
     "previous": {
       "data": [
         {
@@ -28,6 +30,7 @@
       "timestamp": 8,
       "sequence": 9
     },
+    "hash": "0x2963fadfb729551a0d3d25fe8d2583c971a5f37dd8726e7e07e887117632b98a",
     "status": {
       "address": "0x0000000000000000000000000000000000000002",
       "registered": true,
@@ -35,17 +38,18 @@
       "admission_enabled": true,
       "max_fee_rate": "0.001"
     },
-    "expected": "5 0.002 0.001",
-    "hash": "0x2963fadfb729551a0d3d25fe8d2583c971a5f37dd8726e7e07e887117632b98a"
+    "expected": "0x0000000000000000000000000000000000000001 0x0000000000000000000000000000000000000002 0.002 5 8 9 0x0000000000000000000000000000000000000002 0.001"
   },
   {
     "operation": "approveBuilderFee",
     "key": "perps-session/approveBuilderFee",
+    "scenario": "first consent with a zero platform cap",
     "params": {
       "maxFeeRate": "0.002"
     },
     "owner": "0x0000000000000000000000000000000000000001",
     "builder": "0x0000000000000000000000000000000000000002",
+    "configured": "0x0000000000000000000000000000000000000002",
     "previous": {
       "data": []
     },
@@ -58,6 +62,7 @@
       "timestamp": 8,
       "sequence": 9
     },
+    "hash": "0x2b3687d347e7604ace1921f2cc5d53e82375d79ce7166e2ed9fcc4a8d791a033",
     "status": {
       "address": "0x0000000000000000000000000000000000000002",
       "registered": true,
@@ -65,15 +70,16 @@
       "admission_enabled": true,
       "max_fee_rate": "0"
     },
-    "expected": "1 0.002 none",
-    "hash": "0x2b3687d347e7604ace1921f2cc5d53e82375d79ce7166e2ed9fcc4a8d791a033"
+    "expected": "0x0000000000000000000000000000000000000001 0x0000000000000000000000000000000000000002 0.002 1 8 9 - -"
   },
   {
     "operation": "revokeBuilderFee",
     "key": "perps-session/revokeBuilderFee",
+    "scenario": "revoke current",
     "params": {},
     "owner": "0x0000000000000000000000000000000000000001",
     "builder": "0x0000000000000000000000000000000000000002",
+    "configured": "0x0000000000000000000000000000000000000002",
     "previous": {
       "data": [
         {
@@ -95,7 +101,375 @@
       "timestamp": 8,
       "sequence": 9
     },
-    "expected": "5 0 none",
-    "hash": "0xd6a873fd10b46c8983b1f1e02a21f428150ba6aace53eda5dbf6bda2dffe844e"
+    "hash": "0xd6a873fd10b46c8983b1f1e02a21f428150ba6aace53eda5dbf6bda2dffe844e",
+    "expected": "0x0000000000000000000000000000000000000001 0x0000000000000000000000000000000000000002 0 5 8 9 - -"
+  },
+  {
+    "operation": "revokeBuilderFee",
+    "key": "perps-session/revokeBuilderFee",
+    "scenario": "revoke a different builder",
+    "params": {
+      "builderAddress": "0x0000000000000000000000000000000000000002"
+    },
+    "owner": "0x0000000000000000000000000000000000000001",
+    "builder": "0x0000000000000000000000000000000000000002",
+    "configured": "0x0000000000000000000000000000000000000004",
+    "previous": {
+      "data": [
+        {
+          "trader": "0x0000000000000000000000000000000000000001",
+          "builder": "0x0000000000000000000000000000000000000002",
+          "max_fee_rate": "0.001",
+          "approval_version": 4,
+          "timestamp": 8,
+          "sequence": 9
+        }
+      ]
+    },
+    "wire": "{\"type\":\"approveBuilder\",\"args\":{\"builder\":\"0x0000000000000000000000000000000000000002\",\"max_fee_rate\":\"0\",\"approval_version\":5}}",
+    "response": {
+      "trader": "0x0000000000000000000000000000000000000001",
+      "builder": "0x0000000000000000000000000000000000000002",
+      "max_fee_rate": "0",
+      "approval_version": 5,
+      "timestamp": 8,
+      "sequence": 9
+    },
+    "hash": "0xd6a873fd10b46c8983b1f1e02a21f428150ba6aace53eda5dbf6bda2dffe844e",
+    "expected": "0x0000000000000000000000000000000000000001 0x0000000000000000000000000000000000000002 0 5 8 9 0x0000000000000000000000000000000000000004 0.001"
+  },
+  {
+    "operation": "approveBuilderFee",
+    "key": "perps-session/approveBuilderFee",
+    "scenario": "set explicit builder",
+    "params": {
+      "builderAddress": "0x0000000000000000000000000000000000000002",
+      "maxFeeRate": "0.002"
+    },
+    "owner": "0x0000000000000000000000000000000000000001",
+    "builder": "0x0000000000000000000000000000000000000002",
+    "configured": null,
+    "previous": {
+      "data": [
+        {
+          "trader": "0x0000000000000000000000000000000000000001",
+          "builder": "0x0000000000000000000000000000000000000002",
+          "max_fee_rate": "0.001",
+          "approval_version": 4,
+          "timestamp": 8,
+          "sequence": 9
+        }
+      ]
+    },
+    "wire": "{\"type\":\"approveBuilder\",\"args\":{\"builder\":\"0x0000000000000000000000000000000000000002\",\"max_fee_rate\":\"0.002\",\"approval_version\":5}}",
+    "response": {
+      "trader": "0x0000000000000000000000000000000000000001",
+      "builder": "0x0000000000000000000000000000000000000002",
+      "max_fee_rate": "0.002",
+      "approval_version": 5,
+      "timestamp": 8,
+      "sequence": 9
+    },
+    "hash": "0x2963fadfb729551a0d3d25fe8d2583c971a5f37dd8726e7e07e887117632b98a",
+    "status": {
+      "address": "0x0000000000000000000000000000000000000002",
+      "registered": true,
+      "enabled": true,
+      "admission_enabled": true,
+      "max_fee_rate": "0.001"
+    },
+    "expected": "0x0000000000000000000000000000000000000001 0x0000000000000000000000000000000000000002 0.002 5 8 9 0x0000000000000000000000000000000000000002 0.001"
+  },
+  {
+    "operation": "approveBuilderFee",
+    "key": "perps-session/approveBuilderFee",
+    "scenario": "28 fractional digits",
+    "params": {
+      "builderAddress": "0x0000000000000000000000000000000000000002",
+      "maxFeeRate": "0.0001234567890123456789012345"
+    },
+    "owner": "0x0000000000000000000000000000000000000001",
+    "builder": "0x0000000000000000000000000000000000000002",
+    "configured": "0x0000000000000000000000000000000000000004",
+    "previous": {
+      "data": [
+        {
+          "trader": "0x0000000000000000000000000000000000000001",
+          "builder": "0x0000000000000000000000000000000000000002",
+          "max_fee_rate": "0.001",
+          "approval_version": 4,
+          "timestamp": 8,
+          "sequence": 9
+        }
+      ]
+    },
+    "wire": "{\"type\":\"approveBuilder\",\"args\":{\"builder\":\"0x0000000000000000000000000000000000000002\",\"max_fee_rate\":\"0.0001234567890123456789012345\",\"approval_version\":5}}",
+    "response": {
+      "trader": "0x0000000000000000000000000000000000000001",
+      "builder": "0x0000000000000000000000000000000000000002",
+      "max_fee_rate": "0.0001234567890123456789012345",
+      "approval_version": 5,
+      "timestamp": 8,
+      "sequence": 9
+    },
+    "status": {
+      "address": "0x0000000000000000000000000000000000000002",
+      "registered": true,
+      "enabled": true,
+      "admission_enabled": true,
+      "max_fee_rate": "0.001"
+    },
+    "hash": "0x86d9bbcd9f8c3bb2712cfc493503dc7bdba3f90a95d2e0b0bbdf2d5728313d10",
+    "expected": "0x0000000000000000000000000000000000000001 0x0000000000000000000000000000000000000002 0.0001234567890123456789012345 5 8 9 0x0000000000000000000000000000000000000002 0.0001234567890123456789012345"
+  },
+  {
+    "operation": "approveBuilderFee",
+    "key": "perps-session/approveBuilderFee",
+    "scenario": "zero approval",
+    "params": {
+      "maxFeeRate": "0"
+    },
+    "owner": "0x0000000000000000000000000000000000000001",
+    "builder": "0x0000000000000000000000000000000000000002",
+    "configured": "0x0000000000000000000000000000000000000002",
+    "previous": {
+      "data": [
+        {
+          "trader": "0x0000000000000000000000000000000000000001",
+          "builder": "0x0000000000000000000000000000000000000002",
+          "max_fee_rate": "0.001",
+          "approval_version": 4,
+          "timestamp": 8,
+          "sequence": 9
+        }
+      ]
+    },
+    "wire": "{\"type\":\"approveBuilder\",\"args\":{\"builder\":\"0x0000000000000000000000000000000000000002\",\"max_fee_rate\":\"0\",\"approval_version\":5}}",
+    "response": {
+      "trader": "0x0000000000000000000000000000000000000001",
+      "builder": "0x0000000000000000000000000000000000000002",
+      "max_fee_rate": "0",
+      "approval_version": 5,
+      "timestamp": 8,
+      "sequence": 9
+    },
+    "hash": "0xd6a873fd10b46c8983b1f1e02a21f428150ba6aace53eda5dbf6bda2dffe844e",
+    "expected": "0x0000000000000000000000000000000000000001 0x0000000000000000000000000000000000000002 0 5 8 9 - -"
+  },
+  {
+    "operation": "approveBuilderFee",
+    "key": "perps-session/approveBuilderFee",
+    "scenario": "missing builder",
+    "params": {
+      "maxFeeRate": "0.002"
+    },
+    "owner": "0x0000000000000000000000000000000000000001",
+    "builder": "0x0000000000000000000000000000000000000002",
+    "configured": null,
+    "hash": "-",
+    "failure": "invalid",
+    "expected": "invalid"
+  },
+  {
+    "operation": "approveBuilderFee",
+    "key": "perps-session/approveBuilderFee",
+    "scenario": "version overflow",
+    "params": {
+      "maxFeeRate": "0.002"
+    },
+    "owner": "0x0000000000000000000000000000000000000001",
+    "builder": "0x0000000000000000000000000000000000000002",
+    "configured": "0x0000000000000000000000000000000000000002",
+    "hash": "-",
+    "failure": "invalid",
+    "previous": {
+      "data": [
+        {
+          "trader": "0x0000000000000000000000000000000000000001",
+          "builder": "0x0000000000000000000000000000000000000002",
+          "max_fee_rate": "0.001",
+          "approval_version": 9007199254740991,
+          "timestamp": 8,
+          "sequence": 9
+        }
+      ]
+    },
+    "expected": "invalid"
+  },
+  {
+    "operation": "approveBuilderFee",
+    "key": "perps-session/approveBuilderFee",
+    "scenario": "rejected consent",
+    "params": {
+      "maxFeeRate": "0.002"
+    },
+    "owner": "0x0000000000000000000000000000000000000001",
+    "builder": "0x0000000000000000000000000000000000000002",
+    "configured": "0x0000000000000000000000000000000000000002",
+    "previous": {
+      "data": [
+        {
+          "trader": "0x0000000000000000000000000000000000000001",
+          "builder": "0x0000000000000000000000000000000000000002",
+          "max_fee_rate": "0.001",
+          "approval_version": 4,
+          "timestamp": 8,
+          "sequence": 9
+        }
+      ]
+    },
+    "wire": "{\"type\":\"approveBuilder\",\"args\":{\"builder\":\"0x0000000000000000000000000000000000000002\",\"max_fee_rate\":\"0.002\",\"approval_version\":5}}",
+    "response": {
+      "error": "refused"
+    },
+    "hash": "0x2963fadfb729551a0d3d25fe8d2583c971a5f37dd8726e7e07e887117632b98a",
+    "status": {
+      "address": "0x0000000000000000000000000000000000000002",
+      "registered": true,
+      "enabled": true,
+      "admission_enabled": true,
+      "max_fee_rate": "0.001"
+    },
+    "failure": "api 422",
+    "expected": "api 422"
+  },
+  {
+    "operation": "approveBuilderFee",
+    "key": "perps-session/approveBuilderFee",
+    "scenario": "malformed consent",
+    "params": {
+      "maxFeeRate": "0.002"
+    },
+    "owner": "0x0000000000000000000000000000000000000001",
+    "builder": "0x0000000000000000000000000000000000000002",
+    "configured": "0x0000000000000000000000000000000000000002",
+    "previous": {
+      "data": [
+        {
+          "trader": "0x0000000000000000000000000000000000000001",
+          "builder": "0x0000000000000000000000000000000000000002",
+          "max_fee_rate": "0.001",
+          "approval_version": 4,
+          "timestamp": 8,
+          "sequence": 9
+        }
+      ]
+    },
+    "wire": "{\"type\":\"approveBuilder\",\"args\":{\"builder\":\"0x0000000000000000000000000000000000000002\",\"max_fee_rate\":\"0.002\",\"approval_version\":5}}",
+    "response": {},
+    "hash": "0x2963fadfb729551a0d3d25fe8d2583c971a5f37dd8726e7e07e887117632b98a",
+    "status": {
+      "address": "0x0000000000000000000000000000000000000002",
+      "registered": true,
+      "enabled": true,
+      "admission_enabled": true,
+      "max_fee_rate": "0.001"
+    },
+    "failure": "schema",
+    "expected": "schema"
+  },
+  {
+    "operation": "revokeBuilderFee",
+    "key": "perps-session/revokeBuilderFee",
+    "scenario": "missing builder",
+    "params": {},
+    "owner": "0x0000000000000000000000000000000000000001",
+    "builder": "0x0000000000000000000000000000000000000002",
+    "configured": null,
+    "hash": "-",
+    "failure": "invalid",
+    "expected": "invalid"
+  },
+  {
+    "operation": "revokeBuilderFee",
+    "key": "perps-session/revokeBuilderFee",
+    "scenario": "version overflow",
+    "params": {},
+    "owner": "0x0000000000000000000000000000000000000001",
+    "builder": "0x0000000000000000000000000000000000000002",
+    "configured": "0x0000000000000000000000000000000000000002",
+    "hash": "-",
+    "failure": "invalid",
+    "previous": {
+      "data": [
+        {
+          "trader": "0x0000000000000000000000000000000000000001",
+          "builder": "0x0000000000000000000000000000000000000002",
+          "max_fee_rate": "0.001",
+          "approval_version": 9007199254740991,
+          "timestamp": 8,
+          "sequence": 9
+        }
+      ]
+    },
+    "expected": "invalid"
+  },
+  {
+    "operation": "revokeBuilderFee",
+    "key": "perps-session/revokeBuilderFee",
+    "scenario": "rejected consent",
+    "params": {},
+    "owner": "0x0000000000000000000000000000000000000001",
+    "builder": "0x0000000000000000000000000000000000000002",
+    "configured": "0x0000000000000000000000000000000000000002",
+    "previous": {
+      "data": [
+        {
+          "trader": "0x0000000000000000000000000000000000000001",
+          "builder": "0x0000000000000000000000000000000000000002",
+          "max_fee_rate": "0.001",
+          "approval_version": 4,
+          "timestamp": 8,
+          "sequence": 9
+        }
+      ]
+    },
+    "wire": "{\"type\":\"approveBuilder\",\"args\":{\"builder\":\"0x0000000000000000000000000000000000000002\",\"max_fee_rate\":\"0\",\"approval_version\":5}}",
+    "response": {
+      "error": "refused"
+    },
+    "hash": "0xd6a873fd10b46c8983b1f1e02a21f428150ba6aace53eda5dbf6bda2dffe844e",
+    "failure": "api 422",
+    "expected": "api 422"
+  },
+  {
+    "operation": "revokeBuilderFee",
+    "key": "perps-session/revokeBuilderFee",
+    "scenario": "malformed consent",
+    "params": {},
+    "owner": "0x0000000000000000000000000000000000000001",
+    "builder": "0x0000000000000000000000000000000000000002",
+    "configured": "0x0000000000000000000000000000000000000002",
+    "previous": {
+      "data": [
+        {
+          "trader": "0x0000000000000000000000000000000000000001",
+          "builder": "0x0000000000000000000000000000000000000002",
+          "max_fee_rate": "0.001",
+          "approval_version": 4,
+          "timestamp": 8,
+          "sequence": 9
+        }
+      ]
+    },
+    "wire": "{\"type\":\"approveBuilder\",\"args\":{\"builder\":\"0x0000000000000000000000000000000000000002\",\"max_fee_rate\":\"0\",\"approval_version\":5}}",
+    "response": {},
+    "hash": "0xd6a873fd10b46c8983b1f1e02a21f428150ba6aace53eda5dbf6bda2dffe844e",
+    "failure": "schema",
+    "expected": "schema"
+  },
+  {
+    "operation": "approveBuilderFee",
+    "key": "perps-session/approveBuilderFee",
+    "scenario": "excess fee precision",
+    "params": {
+      "maxFeeRate": "0.00012345678901234567890123456"
+    },
+    "owner": "0x0000000000000000000000000000000000000001",
+    "builder": "0x0000000000000000000000000000000000000002",
+    "configured": "0x0000000000000000000000000000000000000002",
+    "hash": "-",
+    "failure": "invalid",
+    "expected": "invalid"
   }
 ]

@@ -1,7 +1,7 @@
 namespace discover.session_consent
 
 priv struct Consent {
-    builder: str, previous: str, wire: str, response: str, status: str,
+    builder: str, previous: str, wire: str, response: str, status: str, code: u64,
 }
 priv service Counter { fn total() -> u64 }
 priv layer Replay(row: Consent): Counter, polymarket.PerpsReads, polymarket.PerpsWrites needs { discover.perps_replay.Signature } {
@@ -17,32 +17,53 @@ priv layer Replay(row: Consent): Counter, polymarket.PerpsReads, polymarket.Perp
         if count.fetch_add(1, .SeqCst) != 1 || method != .Post || path != "/v1/account/builder-approvals" { fail .Transport("unexpected builder consent") }
         let doc = discover.replay.parse(body.expose())?
         discover.perps_replay.check(doc.root(), row.wire, .None)?
-        polymarket.Response { status: 200, body: row.response.clone() }
+        polymarket.Response { status: row.code, body: row.response.clone() }
     }
 }
 
-priv fn run_case(row: std.json.DocNode, malformed: bool) -> str fails { polymarket.Error } {
+priv fn run_case(row: std.json.DocNode) -> str fails { polymarket.Error } {
     let owner = polymarket.Address.parse(discover.replay.read(row, "owner")?)?
     let address = polymarket.Address.parse(discover.replay.read(row, "builder")?)?
     let hash = discover.replay.read(row, "hash")?
     let approve = discover.replay.read(row, "operation")? == "approveBuilderFee"
-    let request = Consent {
-        builder: address.text(), previous: discover.replay.raw(row, "previous")?,
-        wire: discover.replay.read(row, "wire")?,
-        response: if malformed { "{}" } else { discover.replay.raw(row, "response")? },
-        status: if approve { discover.replay.raw(row, "status")? } else { "" },
+    let params = discover.replay.need(row.get("params"))?
+    let rate = if approve { polymarket.Decimal.parse(discover.replay.read(params, "maxFeeRate")?)? } else { polymarket.Decimal.parse("0")? }
+    let builder: Option<polymarket.Address> = .None
+    if params.get("builderAddress").is_some() {
+        builder = .Some(polymarket.Address.parse(discover.replay.read(params, "builderAddress")?)?)
     }
-    let base = polymarket.PerpsBuilderTerms { address, fee_rate: polymarket.Decimal.parse("0.001")? }
-    let options = polymarket.PerpsSessionOptions { builder: .Explicit(base) }
+    let fault = if row.get("failure").is_some() { discover.replay.read(row, "failure")? } else { "" }
+    let request = Consent {
+        builder: address.text(), code: if fault == "api 422" { 422 } else { 200 },
+        previous: if row.get("previous").is_some() { discover.replay.raw(row, "previous")? } else { "" },
+        wire: if row.get("wire").is_some() { discover.replay.read(row, "wire")? } else { "" },
+        response: if row.get("response").is_some() { discover.replay.raw(row, "response")? } else { "" },
+        status: if row.get("status").is_some() { discover.replay.raw(row, "status")? } else { "" },
+    }
+    let options = polymarket.PerpsSessionOptions {}
+    if discover.replay.need(row.get("configured"))?.as_str() is .Some(saved) {
+        let base = polymarket.Address.parse(saved)?
+        options.builder = .Explicit(polymarket.PerpsBuilderTerms { address: base, fee_rate: polymarket.Decimal.parse("0.001")? })
+    }
     let s = polymarket.PerpsSession.new(137, discover.perps_replay.credentials()?, options)?
     provide { discover.perps_replay.Signer(hash, owner.text()), polymarket.BloodKeccak, std.sys.Random.Fixed, std.sys.Clock.Test } {
         std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
         provide { Replay(request) } {
-            let result = if approve { try s.approve_builder_fee(owner, polymarket.Decimal.parse("0.002")?) } else { try s.revoke_builder_fee(owner) }
-            if Counter.total() != (if approve && !malformed { 3 } else { 2 }) { fail .Transport("unexpected consent attempt count") }
-            let v = match result { .Ok(value) => value, .Err(e) => fail e }
-            let terms = match s.builder_attribution() { .Some(b) => b.fee_rate.text(), .None => "none" }
-            return "${v.version} ${v.max_fee_rate.text()} $terms"
+            let result = if approve { try s.approve_builder_fee(owner, rate, builder) } else { try s.revoke_builder_fee(owner, builder) }
+            let calls: u64 = if fault == "invalid" {
+                if row.get("previous").is_some() { 1 } else { 0 }
+            } else if fault == "" && row.get("status").is_some() { 3 } else { 2 }
+            if Counter.total() != calls { fail .Transport("unexpected consent attempt count") }
+            if (discover.perps_replay.Signature.salt() == std.u64.MAX) != (hash == "-") { fail .Signing }
+            let v = match result {
+                .Ok(value) => value,
+                .Err(.Schema(_)) => return "schema",
+                .Err(.Invalid(_)) => return "invalid",
+                .Err(.AccountStatus(code)) => return "api $code",
+                .Err(e) => fail e,
+            }
+            let terms = match s.builder_attribution() { .Some(b) => "${b.address.text()} ${b.fee_rate.text()}", .None => "- -" }
+            return "${v.trader.text()} ${v.builder.text()} ${v.max_fee_rate.text()} ${v.version} ${v.timestamp_ms} ${v.sequence} $terms"
         }
     }
 }
@@ -54,9 +75,8 @@ pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malforme
     let lines = ""
     while it.next(rows) is .Some(row) {
         let op = discover.replay.read(row, "operation")?
-        let result = run_case(row, false)?
+        let result = run_case(row)?
         if result != discover.replay.read(row, "expected")? { fail .Schema("session terms") }
-        if !((try run_case(row, true)) is .Err(.Schema(_))) { fail .Schema("accepted malformed consent") }
         lines.push("$op ${discover.replay.read(row, "hash")?} $result\n")
     }
     lines
