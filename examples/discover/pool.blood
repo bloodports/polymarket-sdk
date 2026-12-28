@@ -10,13 +10,20 @@ priv fn snapshot(w: polymarket.StreamWatch) -> polymarket.MarketEvent fails { po
     event.clone()
 }
 
+priv fn same_snapshot(a: polymarket.MarketEvent, b: polymarket.MarketEvent) -> bool {
+    if a.market != b.market || a.timestamp_ms != b.timestamp_ms { return false }
+    let .Snapshot { asset_id, bids, asks, sequence, info } = a.update else { return false }
+    let .Snapshot { asset_id: id, bids: buy, asks: sell, sequence: cursor, info: fields } = b.update else { return false }
+    asset_id == id && bids == buy && asks == sell && sequence == cursor && info == fields
+}
+
 priv fn receive(first: polymarket.StreamWatch, second: polymarket.StreamWatch) -> polymarket.MarketEvent needs { std.tasks.Tasks, std.sys.Clock } fails { polymarket.Error } {
     first.wait_ready()?
     second.wait_ready()?
     let a = snapshot(first)?
     first.cancel()
     let b = snapshot(second)?
-    if a.market != b.market || a.timestamp_ms != b.timestamp_ms { fail .Schema("snapshot mismatch") }
+    if !same_snapshot(a, b) { fail .Schema("snapshot mismatch") }
     b
 }
 
@@ -97,7 +104,7 @@ pub fn main() -> u8 {
             let book = with_timeout(std.time.seconds(20)) { read_market(client, asset, proxy, system_tls)? }
             if selection is .Some(pick) { std.sys.Stdio.eprintln(quotes(pick, book)?) }
             if book.update is .Snapshot { bids, asks, .. } {
-                std.sys.Stdio.eprintln("Both readers received the same snapshot (${bids.len()} bid levels, ${asks.len()} ask levels)")
+                std.sys.Stdio.eprintln("Both readers received the same snapshot (bid levels ${bids.len()}, ask levels ${asks.len()})")
             }
             0
         } catch {

@@ -41,3 +41,13 @@ test "discovered books and stream snapshots must name the same instrument" {
         assert (try quotes(pick, events[0])) is .Err(.Schema("snapshot identity mismatch"))
     }
 }
+
+test "two snapshots at the same time must agree on every level, cursor and metadata" {
+    let events = polymarket.parse_frame(r#"[{"event_type":"book","asset_id":"7","market":"fixture","timestamp":"1","bids":[{"price":"0.51","size":"42"}],"asks":[]}]"#)?
+    assert same_snapshot(events[0], events[0])
+    for extra in [r#""size":"42.0"}]"#, r#""size":"42"}],"epoch":"x","seq":8"#, r#""size":"42"}],"tick_size":"0.01""#] {
+        let wire = "{\"event_type\":\"book\",\"asset_id\":\"7\",\"market\":\"fixture\",\"timestamp\":\"1\",\"asks\":[],\"bids\":[{\"price\":\"0.51\",$extra}"
+        let other = polymarket.parse_frame(wire)?
+        assert !same_snapshot(events[0], other[0])
+    }
+}
