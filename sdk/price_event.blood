@@ -2,6 +2,7 @@ namespace polymarket
 
 /// Keep source strings open. A configured provider and the source that
 /// produced a live price can differ, particularly for fallback prices.
+@derive(Eq, Show)
 pub enum EquityStatus { Open, Closed, Unknown, Other(str) }
 pub struct PricePoint { pub timestamp_ms: u64, pub value: SignedAmount }
 pub enum PriceData {
@@ -20,9 +21,7 @@ priv fn price_point(n: std.json.DocNode) -> PricePoint fails { Error } {
 priv fn equity_status(n: std.json.DocNode) -> Option<EquityStatus> fails { Error } {
     if n.get("market_status").is_none() { return .None }
     let s = wire_string(n, "market_status")?
-    .Some(match s {
-        "open" => .Open, "closed" => .Closed, "unknown" => .Unknown, _ => .Other(s.clone()),
-    })
+    .Some(EquityStatus.parse(s))
 }
 pub fn PriceEvent.decode(text: str) -> Option<PriceEvent> fails { Error } {
     let doc = document(text)?

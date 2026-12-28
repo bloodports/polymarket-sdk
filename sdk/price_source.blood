@@ -1,0 +1,46 @@
+namespace polymarket
+
+/// The actual feed source can differ from the requested provider.
+@derive(Eq, Show)
+pub enum PriceSource {
+    Binance, Pyth, Chainlink, Massive, Unknown(str),
+}
+pub fn PriceSource.parse(raw: str) -> PriceSource {
+    match raw {
+        "binance" => .Binance, "pyth" => .Pyth,
+        "chainlink" => .Chainlink, "massive" => .Massive,
+        _ => .Unknown(raw.clone()),
+    }
+}
+pub fn PriceSource.wire(value: PriceSource) -> str {
+    match value {
+        .Binance => "binance", .Pyth => "pyth", .Chainlink => "chainlink",
+        .Massive => "massive",
+        .Unknown(s) => s.clone(),
+    }
+}
+
+pub fn PriceEvent.price_source(e: PriceEvent) -> PriceSource { PriceSource.parse(e.source) }
+
+pub fn PriceProvider.parse(raw: str) -> Option<PriceProvider> {
+    match raw {
+        "binance" => .Some(.Binance), "chainlink" => .Some(.Chainlink),
+        "pyth" => .Some(.Pyth),
+        _ => .None,
+    }
+}
+
+/// The literal "unknown" is distinct from a new wire value.
+pub fn EquityStatus.parse(raw: str) -> EquityStatus {
+    match raw {
+        "open" => .Open, "closed" => .Closed,
+        "unknown" => .Unknown,
+        _ => .Other(raw.clone()),
+    }
+}
+pub fn EquityStatus.wire(value: EquityStatus) -> str {
+    match value {
+        .Open => "open", .Closed => "closed", .Unknown => "unknown",
+        .Other(s) => s.clone(),
+    }
+}

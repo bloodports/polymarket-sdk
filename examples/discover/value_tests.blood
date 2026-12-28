@@ -404,3 +404,32 @@ test "typed discovery values distinguish market resolution from oracle state" {
         assert team.team_ordering().is_none() && sport.team_ordering().is_none()
     }
 }
+
+test "reported price sources can differ from requestable providers" {
+    provide { std.sys.Host } {
+        assert strings("KnownPriceSource", { raw =>
+            let value = polymarket.PriceSource.parse(raw)
+            if value is .Unknown(_) { return false }
+            value.wire() == raw
+        })? == 4
+        assert strings("PriceProvider", { raw =>
+            let .Some(value) = polymarket.PriceProvider.parse(raw) else { return false }
+            value.wire() == raw
+        })? == 3
+        assert strings("EquityMarketStatus", { raw =>
+            let value = polymarket.EquityStatus.parse(raw)
+            if value is .Other(_) { return false }
+            value.wire() == raw
+        })? == 3
+    }
+    let raw = r#"{"channel":"price.equity","v":1,"seq":1,"ts":3,"payload":{"symbol":"AAPL","timestamp":2,"value":1.12,"full_accuracy_value":"1.120","market_status":"unknown","source":"massive"}}"#
+    let event = discover.replay.need(polymarket.PriceEvent.decode(raw)?)?
+    assert event.price_source() == .Massive
+    assert polymarket.PriceProvider.parse(event.source).is_none()
+    assert event.market_status == .Some(.Unknown)
+    assert polymarket.EquityStatus.parse("auction") == .Other("auction")
+    assert polymarket.EquityStatus.parse("auction").wire() == "auction"
+    event.source = "future_provider"
+    assert event.price_source() == .Unknown("future_provider")
+    assert event.price_source().wire() == event.source
+}
