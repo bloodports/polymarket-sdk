@@ -42,15 +42,32 @@ impl FrameModel for polymarket.Trade {
     fn arrow_batch(rows: [polymarket.Trade], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
         try trades(rows, end)
     }
+    fn ipc_stream(rows: [polymarket.Trade], end: polymarket.CollectionEnd) -> Result<std.bytes.Bytes, Error> {
+        try {
+            let plan = DecimalPlan { wide: true }
+            let batch = trade_batch(rows, end, mut plan)?
+            projected_ipc(batch, plan)?
+        }
+    }
 }
 impl FrameModel for polymarket.Activity {
     fn arrow_batch(rows: [polymarket.Activity], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
         try activities(rows, end)
     }
+    fn ipc_stream(rows: [polymarket.Activity], end: polymarket.CollectionEnd) -> Result<std.bytes.Bytes, Error> {
+        try activities_ipc(rows, end)
+    }
 }
 impl FrameModel for polymarket.Position {
     fn arrow_batch(rows: [polymarket.Position], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
         try positions(rows, end)
+    }
+    fn ipc_stream(rows: [polymarket.Position], end: polymarket.CollectionEnd) -> Result<std.bytes.Bytes, Error> {
+        try {
+            let plan = DecimalPlan { wide: true }
+            let batch = position_batch(rows, end, mut plan)?
+            projected_ipc(batch, plan)?
+        }
     }
 }
 impl FrameModel for Row {

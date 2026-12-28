@@ -34,10 +34,6 @@ pub fn seconds<T>(rows: [T], select: T -> Option<u64>) -> arrow.Array fails { Er
 }
 
 // Use the SDK's validated numeric types for every extractor.
-priv fn decimal_values<T>(rows: [T], select: T -> Option<str>) -> arrow.Array fails { Error } {
-    let narrow = DecimalPlan {}
-    planned_decimals(rows, select, mut narrow)?
-}
 priv fn planned_decimals<T>(rows: [T], select: T -> Option<str>, mut plan: DecimalPlan) -> arrow.Array fails { Error } {
     let col = Decimals {}
     for row in rows {
@@ -53,14 +49,18 @@ priv fn direction(side: polymarket.TradeSide) -> str {
 /// Public trade rows in original order. Include the legacy token_id alias for
 /// compatibility with Python's model export. Both identifiers remain strings.
 pub fn trades(rows: [polymarket.Trade], end: polymarket.CollectionEnd = .Complete) -> arrow.RecordBatch fails { Error } {
+    let narrow = DecimalPlan {}
+    trade_batch(rows, end, mut narrow)?
+}
+priv fn trade_batch(rows: [polymarket.Trade], end: polymarket.CollectionEnd, mut plan: DecimalPlan) -> arrow.RecordBatch fails { Error } {
     let t = Table.new()
     if rows.is_empty() { return t.finish(end)? }
     t.add("wallet", strings(rows, { r => .Some(r.wallet.text()) })?)?
     t.add("asset_id", strings(rows, { r => .Some(r.asset_id.text()) })?)?
     t.add("condition_id", strings(rows, { r => .Some(r.condition_id.text()) })?)?
     t.add("side", strings(rows, { r => .Some(direction(r.side)) })?)?
-    t.add("size", decimal_values(rows, { r => .Some(r.size.text()) })?)?
-    t.add("price", decimal_values(rows, { r => .Some(r.price.text()) })?)?
+    t.add("size", planned_decimals(rows, { r => .Some(r.size.text()) }, mut plan)?)?
+    t.add("price", planned_decimals(rows, { r => .Some(r.price.text()) }, mut plan)?)?
     t.add("timestamp", seconds(rows, { r => .Some(r.timestamp_s) })?)?
     t.add("transaction_hash", strings(rows, { r => .Some(r.transaction_hash.clone()) })?)?
     t.add("title", strings(rows, { r => r.market.title.clone() })?)?

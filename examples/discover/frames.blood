@@ -436,3 +436,23 @@ test "typed order book and history IPC streams preserve wide decimal prices" {
         assert polymarket_frames.to_ipc<polymarket.Point>([point])?.len() > 0
     }
 }
+
+test "typed trade and position IPC exports handle signed values larger than Decimal128" {
+    provide { std.sys.Host } {
+        let .Trade(t) = data_sample("listTrades")? else { fail polymarket.Error.Schema("trade") }
+        let .Position(p) = data_sample("listPositions")? else { fail polymarket.Error.Schema("position") }
+        t.size = polymarket.Decimal.parse("100000000000000000000000000000000000000.001")?
+        p.total_pnl = polymarket.SignedAmount.parse("-111111111111111111111111111111111111111.250001")?
+        assert (try polymarket_frames.trades([t.clone()])) is .Err(.DecimalPrecision)
+        assert (try polymarket_frames.positions([p.clone()])) is .Err(.DecimalPrecision)
+        assert polymarket_frames.to_ipc<polymarket.Trade>([t])?.len() > 0
+        assert polymarket_frames.to_ipc<polymarket.Position>([p])?.len() > 0
+        let future = activity_page(26, 1)?
+        let automatic = polymarket_frames.to_ipc<polymarket.Activity>(future.items, .ItemLimit)?
+        let (info, nested) = arrow.read_stream(automatic.view_of())?
+        assert info.metadata.len() == 1 && nested[0].column_by_name("raw") is .Some(.Struct(_))
+        let payload = polymarket_frames.activities_ipc(future.items, .DepthLimit, .Json)?
+        let (schema, batches) = arrow.read_stream(payload.view_of())?
+        assert schema.metadata.len() == 2 && batches[0].column_by_name("raw_json").is_some()
+    }
+}

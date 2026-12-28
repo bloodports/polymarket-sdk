@@ -79,24 +79,28 @@ priv fn opposite(r: polymarket.Position) -> Option<str> {
 /// Export Data API positions, retaining signed PnL and nested market metadata.
 /// Ignore the API's missing-value sentinels for calendar date and event ID.
 pub fn positions(rows: [polymarket.Position], end: polymarket.CollectionEnd = .Complete) -> arrow.RecordBatch fails { Error } {
+    let narrow = DecimalPlan {}
+    position_batch(rows, end, mut narrow)?
+}
+priv fn position_batch(rows: [polymarket.Position], end: polymarket.CollectionEnd, mut plan: DecimalPlan) -> arrow.RecordBatch fails { Error } {
     let t = Table.new()
     if rows.is_empty() { return t.finish(end)? }
     t.add("wallet", strings(rows, { r => .Some(r.wallet.text()) })?)?
     t.add("asset_id", strings(rows, { r => .Some(r.asset_id.text()) })?)?
     t.add("condition_id", strings(rows, { r => .Some(r.condition_id.text()) })?)?
-    t.add("current_size", decimal_values(rows, { r => .Some(r.size.text()) })?)?
-    t.add("avg_price", decimal_values(rows, { r => .Some(r.average_price.text()) })?)?
-    t.add("entry_cost_usdc", decimal_values(rows, { r => .Some(r.entry_cost_usdc.text()) })?)?
-    t.add("entry_fees_usdc", decimal_values(rows, { r => .Some(r.entry_fees_usdc.text()) })?)?
-    t.add("total_cost_usdc", decimal_values(rows, { r => .Some(r.total_cost_usdc.text()) })?)?
-    t.add("current_price", decimal_values(rows, { r => .Some(r.current_price.text()) })?)?
-    t.add("current_value", decimal_values(rows, { r => .Some(r.current_value.text()) })?)?
-    t.add("total_size", decimal_values(rows, { r => .Some(r.total_size.text()) })?)?
-    t.add("realized_pnl", decimal_values(rows, { r => .Some(r.realized_pnl.text()) })?)?
-    t.add("unrealized_pnl", decimal_values(rows, { r => .Some(r.unrealized_pnl.text()) })?)?
-    t.add("total_pnl", decimal_values(rows, { r => .Some(r.total_pnl.text()) })?)?
-    t.add("percent_pnl", decimal_values(rows, { r => .Some(r.percent_pnl.text()) })?)?
-    t.add("percent_realized_pnl", decimal_values(rows, { r => .Some(r.percent_realized_pnl.text()) })?)?
+    t.add("current_size", planned_decimals(rows, { r => .Some(r.size.text()) }, mut plan)?)?
+    t.add("avg_price", planned_decimals(rows, { r => .Some(r.average_price.text()) }, mut plan)?)?
+    t.add("entry_cost_usdc", planned_decimals(rows, { r => .Some(r.entry_cost_usdc.text()) }, mut plan)?)?
+    t.add("entry_fees_usdc", planned_decimals(rows, { r => .Some(r.entry_fees_usdc.text()) }, mut plan)?)?
+    t.add("total_cost_usdc", planned_decimals(rows, { r => .Some(r.total_cost_usdc.text()) }, mut plan)?)?
+    t.add("current_price", planned_decimals(rows, { r => .Some(r.current_price.text()) }, mut plan)?)?
+    t.add("current_value", planned_decimals(rows, { r => .Some(r.current_value.text()) }, mut plan)?)?
+    t.add("total_size", planned_decimals(rows, { r => .Some(r.total_size.text()) }, mut plan)?)?
+    t.add("realized_pnl", planned_decimals(rows, { r => .Some(r.realized_pnl.text()) }, mut plan)?)?
+    t.add("unrealized_pnl", planned_decimals(rows, { r => .Some(r.unrealized_pnl.text()) }, mut plan)?)?
+    t.add("total_pnl", planned_decimals(rows, { r => .Some(r.total_pnl.text()) }, mut plan)?)?
+    t.add("percent_pnl", planned_decimals(rows, { r => .Some(r.percent_pnl.text()) }, mut plan)?)?
+    t.add("percent_realized_pnl", planned_decimals(rows, { r => .Some(r.percent_realized_pnl.text()) }, mut plan)?)?
     t.add("status", strings(rows, { r => .Some(r.status.clone()) })?)?
     t.add("redeemable", flags(rows, { r => .Some(r.redeemable) }))?
     t.add("mergeable", flags(rows, { r => .Some(r.mergeable) }))?

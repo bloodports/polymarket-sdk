@@ -98,7 +98,10 @@ priv fn activity_row(v: polymarket.Activity, extra: UnknownFields) -> Row fails 
 /// Flatten public activity variants in first-seen field order. Choose Json
 /// to retain the literal spelling of every field on unknown kinds.
 pub fn activities(values: [polymarket.Activity], end: polymarket.CollectionEnd = .Complete, extra: UnknownFields = .Nested) -> arrow.RecordBatch fails { Error } {
-    let rows: Vec<Row> = []
-    for value in values { rows.push(activity_row(value, extra)?) }
-    records(rows, end)?
+    project_rows(values, end, { item => try activity_row(item, extra) })?
+}
+
+/// Preserve the selected unknown-activity layout in Decimal256-capable IPC.
+pub fn activities_ipc(values: [polymarket.Activity], end: polymarket.CollectionEnd = .Complete, extra: UnknownFields = .Nested) -> std.bytes.Bytes fails { Error } {
+    project_stream(values, end, { item => try activity_row(item, extra) })?
 }
