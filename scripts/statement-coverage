@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Measure Blood statement and written branch coverage in a disposable copy."""
 import argparse
+from probe_errors import excerpt
 from collections import Counter, defaultdict
 from pathlib import Path
 import json
@@ -84,8 +85,7 @@ def run_tests(dest):
                               stdout=log, stderr=subprocess.STDOUT)
         log.seek(0)
         if proc.returncode:
-            excerpt = [line for line in log if not re.search(rb"P\d+Q", line)]
-            print(b"".join(excerpt[:40] + excerpt[-15:]).decode(errors="replace")[:8000])
+            print(excerpt(log, re.compile(rb"P\d+Q")))
             raise SystemExit(proc.returncode)
         return {int(i) for line in log for i in re.findall(rb"P(\d+)Q",line)}
 
