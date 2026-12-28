@@ -59,3 +59,23 @@ test "perps ledger pages retry an exclusive transfer boundary without losing the
         assert pages.cursor().is_none() && pages.collect(s, .None)?.end == .Complete
     }
 }
+
+test "perps performance pages preserve the chosen series and pin the clock on continuation" {
+    let s = PerpsSession.new(137, synthetic_perps()?)?
+    let equity = s.equity_pages(start_ms: 0, end_ms: .Some(7200000), interval: .Hour)?
+    let pnl = s.pnl_pages(start_ms: 0, interval: .FourHours)?
+    provide { LedgerStub(false), std.sys.Clock.Test } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        let rows = equity.collect(s, .None)?
+        assert rows.end == .Complete && rows.items.len() == 3 && rows.items[2].value.text() == "10001"
+        assert equity.collect(s, .Some(2))?.end == .ItemLimit
+        assert equity.next(s)? is .Some(page) && page.next.is_some()
+        assert equity.cursor() is .Some(q) && q.start_ms == 7200000
+        assert pnl.next(s)? is .Some(page) && page.items[0].value.text() == "-9.00000000000000001"
+        std.sys.Clock.TestControl.advance(std.time.seconds(10))
+        assert pnl.cursor() is .Some(q) && q.start_ms == 14400000 && q.end_ms == .Some(1700000000000)
+        assert (try pnl.next(s)) is .Err(.Transport(_))
+        assert pnl.cursor() is .Some(q) && q.end_ms == .Some(1700000000000)
+        assert (try s.equity_pages(start_ms: 0, interval: .Second)?.collect(s, .None)) is .Err(.Invalid(_))
+    }
+}

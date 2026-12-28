@@ -63,3 +63,29 @@ pub fn InternalTransferPages.collect(source: InternalTransferPages, s: PerpsSess
     let pages = source.clone()
     collect_history<InternalTransfer, LedgerWindow>(limit, { => try pages.next(s) })?
 }
+
+// Keep the endpoint separate from the shared interval query. A single
+// saved walk cannot switch from equity to PnL between requests.
+@derive(Copy)
+priv enum PerformanceSeries { Equity, Pnl }
+pub struct PerformancePages { priv state: BoundWindow<PerformanceQuery>, priv series: PerformanceSeries }
+pub fn PerpsSession.equity_pages(s: PerpsSession, query: PerformanceQuery) -> PerformancePages fails { Error } {
+    PerformancePages { state: BoundWindow { owner: history_owner(s)?, query: .Some(query) }, series: .Equity }
+}
+pub fn PerpsSession.pnl_pages(s: PerpsSession, query: PerformanceQuery) -> PerformancePages fails { Error } {
+    PerformancePages { state: BoundWindow { owner: history_owner(s)?, query: .Some(query) }, series: .Pnl }
+}
+pub fn PerformancePages.cursor(p: PerformancePages) -> Option<PerformanceQuery> { p.state.query }
+pub fn PerformancePages.next(mut p: PerformancePages, s: PerpsSession) -> Option<HistoryPage<PerformancePoint, PerformanceQuery>> needs { PerpsReads, std.sys.Clock } fails { Error } {
+    let series = p.series
+    p.state.advance<PerformancePoint, PerformanceQuery>(s, { q =>
+        match series {
+            .Equity => try s.list_equity_history(q),
+            .Pnl => try s.list_pnl_history(q),
+        }
+    })?
+}
+pub fn PerformancePages.collect(source: PerformancePages, s: PerpsSession, limit: Option<u64>) -> Collected<PerformancePoint> needs { PerpsReads, std.sys.Clock } fails { Error } {
+    let pages = source.clone()
+    collect_history<PerformancePoint, PerformanceQuery>(limit, { => try pages.next(s) })?
+}
