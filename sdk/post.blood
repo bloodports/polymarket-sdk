@@ -76,18 +76,20 @@ priv fn trading_status(status: u64, body: str, retry_after_s: Option<u64> = .Non
     if restriction is .Some(kind) { return .TradingRestricted(kind) }
     .AccountStatus(status)
 }
-priv fn post_signed(path: str, owner: std.Redacted<str>, move body: str) -> str needs { AccountSigner, AccountCommands, std.sys.Clock } fails { Error } {
+priv fn post_signed(path: str, owner: std.Redacted<str>, move body: str) -> Response needs { AccountSigner, AccountCommands, std.sys.Clock } fails { Error } {
     let req = authorized_request(.Post, path, "", move body)?
     if !req.auth.api_key.eq_str(owner.expose()) { fail .Signing }
     let res = AccountCommands.send(req)?
     if res.status < 200 || res.status >= 300 { fail trading_status(res.status, res.body, res.retry_after_s) }
-    res.body
+    res
 }
 /// One attempt. A timeout is ambiguous. Reconcile before any retry.
 pub fn post_order(order: SignedOrder) -> Placement needs { CredentialStore, AccountSigner, AccountCommands, std.sys.Clock } fails { Error } {
     let .Some(owner) = CredentialStore.key() else { fail .Signing }
     let body = post_payload(order, owner)?
-    parse_placement(post_signed("/order", owner, move body)?)?
+    let reply = post_signed("/order", owner, move body)?
+    let doc = command_document(reply.body, reply.status)?
+    placement(doc.root())?
 }
 pub fn post_orders(orders: Vec<SignedOrder>) -> Vec<Placement> needs { CredentialStore, AccountSigner, AccountCommands, std.sys.Clock } fails { Error } {
     if orders.is_empty() || orders.len() > 15 { fail .Invalid("order batch must contain 1 to 15 orders") }
@@ -98,7 +100,8 @@ pub fn post_orders(orders: Vec<SignedOrder>) -> Vec<Placement> needs { Credentia
         body.push(post_payload(orders[i], owner)?)
     }
     body.push("]")
-    let doc = document(post_signed("/orders", owner, move body)?)?
+    let reply = post_signed("/orders", owner, move body)?
+    let doc = command_document(reply.body, reply.status)?
     let results = collect(doc.root(), { n => try placement(n) })?
     if results.len() != orders.len() { fail .Schema("batch response length") }
     results

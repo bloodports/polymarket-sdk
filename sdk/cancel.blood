@@ -6,7 +6,7 @@ priv fn cancel_request(path: str, move body: str) -> Cancellation needs { Accoun
     let request = authorized_request(.Delete, path, "", move body)?
     let response = AccountCommands.send(request)?
     if response.status < 200 || response.status >= 300 { fail trading_status(response.status, response.body, response.retry_after_s) }
-    let doc = document(response.body)?
+    let doc = command_document(response.body, response.status)?
     let n = doc.root()
     let canceled = string_list(field(n, "canceled")?)?
     let map = field(n, "not_canceled")?
@@ -59,13 +59,17 @@ pub fn send_order_heartbeat(id: str = "") -> str needs { AccountSigner, AccountC
     let body = "{\"heartbeat_id\":${std.json.encode<str>(id)}}"
     let request = authorized_request(.Post, "/v1/heartbeats", "", move body)?
     let response = AccountCommands.send(request)?
-    if response.status == 400 && (try document(response.body)) is .Ok(doc) {
-        let n = doc.root()
-        if (try wire_string(n, "error_msg")) is .Ok(msg) && msg == "Invalid Heartbeat ID" {
-            if (try wire_string(n, "heartbeat_id")) is .Ok(expected) { fail .HeartbeatMismatch(expected.clone()) }
+    if response.status < 200 || response.status >= 300 {
+        if (try document(response.body)) is .Ok(doc) {
+            let n = doc.root()
+            if uncertain_command(n, response.status) is .Some(err) { fail err.clone() }
+            if response.status == 400 && (try wire_string(n, "error_msg")) is .Ok(msg) && msg == "Invalid Heartbeat ID" {
+                if (try wire_string(n, "heartbeat_id")) is .Ok(expected) { fail .HeartbeatMismatch(expected.clone()) }
+            }
         }
+        fail .AccountStatus(response.status)
     }
-    let doc = document(account_body(move response)?)?
+    let doc = command_document(response.body, response.status)?
     let value = wire_string(doc.root(), "heartbeat_id")?
     if value.is_empty() { fail .Schema("empty heartbeat") }
     value

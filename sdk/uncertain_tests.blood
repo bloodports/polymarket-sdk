@@ -83,3 +83,46 @@ test "uncertain RFQ replies prevent a second acceptance even on apparent success
         }
     }
 }
+
+priv layer ConflictingCommands(reply: Response): AccountCommands {
+    fn send(request: AuthorizedRequest) -> Response fails { Error } { reply.clone() }
+}
+
+test "uncertain commands outrank successful payloads malformed siblings allowance hints and heartbeat conflicts" {
+    let code = r#""error":{"code":"submission_outcome_unknown"}"#
+    let row = "{$code,${RESTING[1..RESTING.len()]}"
+    assert (try parse_placement(row)) is .Err(.CommandUncertain { status: 200, code: .SubmissionOutcomeUnknown })
+    provide { LocalStore, FixtureSigner, std.sys.Clock.Test, BloodKeccak } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        enable_fixture()?
+        let signed = golden(.Eoa)?.attach(std.Redacted.new(FAKE_SIG.clone()))?
+        provide { ConflictingCommands(Response { status: 201, body: row.clone() }) } {
+            assert (try post_order(signed)) is .Err(.CommandUncertain { status: 201, code: .SubmissionOutcomeUnknown })
+        }
+        provide { ConflictingCommands(Response { status: 200, body: "[null,$row]" }) } {
+            assert (try post_orders([signed.clone(), signed.clone()])) is .Err(.CommandUncertain { status: 200, code: .SubmissionOutcomeUnknown })
+        }
+        let recover = "{$code,\"message\":\"allowance is not enough\"}"
+        provide { ConflictingCommands(Response { status: 400, body: recover }) } {
+            assert (try post_order(signed)) is .Err(.CommandUncertain { status: 400, code: .SubmissionOutcomeUnknown })
+        }
+        let cancel = r#"{"canceled":["one"],"not_canceled":{},"error":"cancel_outcome_unknown"}"#
+        provide { ConflictingCommands(Response { status: 200, body: cancel }) } {
+            assert (try cancel_order("one")) is .Err(.CommandUncertain { status: 200, code: .CancelOutcomeUnknown })
+        }
+        let pulse = r#"{"heartbeat_id":"other","error_msg":"Invalid Heartbeat ID","code":"cancel_outcome_unknown"}"#
+        for status in [200u64, 400u64, 503u64] {
+            provide { ConflictingCommands(Response { status, body: pulse.clone() }) } {
+                let err = try send_order_heartbeat()
+                assert err is .Err(.CommandUncertain { status: value, code: .CancelOutcomeUnknown }) && value == status
+            }
+        }
+        // Untrusted strings and order IDs can themselves look like codes.
+        // Never search the entire JSON text for a known substring.
+        let reason = r#"{"canceled":[],"message":"cancel_outcome_unknown","not_canceled":{"code":"cancel_outcome_unknown"}}"#
+        provide { ConflictingCommands(Response { status: 200, body: reason }) } {
+            let refused = cancel_order("code")?
+            assert refused.not_canceled[0].reason == "cancel_outcome_unknown"
+        }
+    }
+}

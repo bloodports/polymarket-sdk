@@ -70,7 +70,7 @@ priv fn placement(n: std.json.DocNode) -> Placement fails { Error } {
     .Rejected(OrderRejection { code, message, status })
 }
 pub fn parse_placement(body: str) -> Placement fails { Error } {
-    let doc = document(body)?
+    let doc = command_document(body, 200)?
     placement(doc.root())?
 }
 
