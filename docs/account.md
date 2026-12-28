@@ -38,3 +38,19 @@ The [reward queries](../fixtures/reward_queries.json) run through the public and
 All five paginated methods compare the resumed request. Use `Rewards.pages`, `RewardFilter.pages`, `daily_earning_pages` or `EarningsFilter.pages`. The total-earnings request accepts an optional cursor as in TypeScript and returns a list without a next cursor. Directory range bounds follow the service's minimum-exclusive and maximum-inclusive convention. A zero bound disables the filter.
 
 The [field comparison](../scripts/account_fields.py) populates all 96 structured result fields, including attached token and reward schedules. Scalar and dictionary returns have dedicated projections. Both scoring routes also exercise the [signed request policy](../fixtures/read_policy.json) in cases 33–50. The [difference ledger](parity.md#reading-the-comparison-results) records validation choices where one or both references disagree.
+
+## Order history and notifications
+
+Use `OrderFilter.pages()`, `WalletOrders.pages(wallet_kind)` and `TradeFilter.pages()` for demand-driven reads. A wallet page ends on an empty marker. Case 30 resumes even on `LTE=`, which ends the individual order and account trade feeds. Each resumed request uses the new cursor and retains its filters.
+
+| Operation | [Response](../fixtures/account.json) | [Client cases](../fixtures/account_queries.json) | Checks |
+| --- | ---: | ---: | --- |
+| `fetchClosedOnlyMode` | 1 | 1–4 | Strict boolean, envelope and HTTP failure |
+| `listOpenOrders` | 5 | 5–16 | Order, asset and market selectors, aliases and unknown statuses |
+| `fetchOrder` | 6 | 17–24 | Missing order, returned ID, trade list and expiry |
+| `listWalletOpenOrders` | 7 | 25–32 | Deposit scope, signer set, continuation marker |
+| `listAccountTrades` | 8 | 33–44 | Maker, time window, aliases, price type and status |
+| `fetchNotifications` | 9 | 45–62 | All eleven payload discriminants, unknown tags and timestamps |
+| `dropNotifications` | 10 | 63–68 | Opaque keys, empty input, comma injection and rejection |
+
+The [model checks](../scripts/account_fields.py) compare 315 populated values across 172 distinct result fields with both SDKs. [Notification variants](../fixtures/notification-models.json) are synthetic. `parse_notification_batch` exposes the number of skipped future types. Malformed **known** payloads fail the read. Use `drop_notification_keys` to preserve leading zeroes in text keys. Deletion cases use intercepted HTTP only.

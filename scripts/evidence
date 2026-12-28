@@ -240,7 +240,7 @@ def market_review():
     return reviewed
 
 
-def review_queries(suite, actions, paginated):
+def review_queries(suite, actions, paginated, commands=(), empty=(), group=None):
     """Check successful request paths, rejection evidence and resumed pages."""
     fields = json.loads((ROOT / "docs/typescript-fields.json").read_text())
     mapped = json.loads((ROOT / "docs/field-map.json").read_text())["operations"]
@@ -260,14 +260,16 @@ def review_queries(suite, actions, paginated):
     reviewed = {}
     for key, slots in fields.items():
         name = key.split("/")[1]
-        if name not in requests:
+        if name not in requests or (group and not key.startswith(group + "/")):
             continue
-        if key not in mapped or not {"schema", "api 422"} <= failures[name]:
-            fail(f"{key} needs a mapped response, schema failure and HTTP rejection")
+        errors = {"api 422", "invalid" if name in empty else "schema"}
+        if key not in mapped or errors - failures[name]:
+            fail(f"{key} needs a mapped response plus {errors - failures[name]}")
         required = set(slots.get("request", "").split())
         if required - requests[name]:
             fail(f"{key} missing request fields {sorted(required - requests[name])}")
-        if set(slots["options"].split()) != {"retries", "signal", "timeout"}:
+        options = set() if name in commands else {"retries", "signal", "timeout"}
+        if set(slots.get("options", "").split()) != options:
             fail(f"{key} review request options")
         reviewed[key] = dict(request_fields=len(required), result_leaves=len(result_leaves(slots)),
                              rejections=sorted(failures[name]))
@@ -302,6 +304,31 @@ def rewards_review():
     return review_queries("reward_queries", actions, {op for op in actions if op.startswith("list")})
 
 
+def account_review():
+    pages = {"listAccountTrades", "listOpenOrders", "listWalletOpenOrders"}
+    commands = {"dropNotifications"}
+    actions = pages | commands | {"fetchClosedOnlyMode", "fetchNotifications", "fetchOrder"}
+    samples = {row["operation"] for row in read_cases("account")}
+    if actions - samples:
+        fail(f"Missing direct account samples: {sorted(actions - samples)}")
+    rejected, skipped, wallet = set(), set(), False
+    for row in read_cases("account_queries"):
+        result = row["expected"]
+        if result.startswith("/") and any("#" not in p for p in result.split()):
+            fail("Missing signature on account request")
+        if row["operation"] == "listWalletOpenOrders" and row.get("marker") == "LTE=":
+            wallet |= " /data/wallet" in result
+        if row["operation"] != "fetchNotifications":
+            continue
+        if row["scenario"].startswith("missing fields ") and result == "schema":
+            rejected.add(row["body"][0]["type"])
+        if result.startswith("/") and "size" in row:
+            skipped.add((row["scenario"], row["size"]))
+    if rejected != set(range(1, 12)) or skipped != {("mixed", 2), ("future types", 0)} or not wallet:
+        fail("Missing notification tag checks or wallet cursor regression")
+    return review_queries("account_queries", actions, pages, commands, commands)
+
+
 def check_model_evidence():
     fields = json.loads((ROOT / "docs/typescript-fields.json").read_text())
     for keys, suites in (
@@ -309,6 +336,7 @@ def check_model_evidence():
         (market_review(), ("data-fields",)),
         (portfolio_review(), ("portfolio-fields",)),
         (rewards_review(), ("reward-fields",)),
+        (account_review(), ("account-fields",)),
     ):
         expected = {(key.split("/")[1], leaf) for key in keys for leaf in result_leaves(fields[key])}
         values = set()
@@ -322,7 +350,7 @@ def check_model_evidence():
 
 
 def check_reviews():
-    reviews = {**discovery_review(), **market_review(), **portfolio_review(), **rewards_review()}
+    reviews = {**discovery_review(), **market_review(), **portfolio_review(), **rewards_review(), **account_review()}
     with (ROOT / "docs/methods.csv").open() as source:
         for row in csv.DictReader(source):
             name = row["group"] + "/" + (row["typescript"] or row["python"])
