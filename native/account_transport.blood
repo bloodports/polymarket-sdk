@@ -1,0 +1,24 @@
+namespace polymarket_native
+
+/// One bounded attempt. Supply this transport to RetryingAccountReads or
+/// RetryingBuilderReads. It cannot issue order, cancellation or key commands.
+pub layer AccountTransport: polymarket.AccountReadTransport needs { http.Client, std.sys.Clock } {
+    fn attempt(read: polymarket.AccountRead, timestamp_s: u64, auth: polymarket.Authorization, builder: Option<polymarket.BuilderProof>, timeout_ms: Option<u64>) -> polymarket.ReadReply fails { polymarket.Error } {
+        if std.tasks.scope_cancelled() { fail .Cancelled }
+        let raw = match read {
+            .Get(target) => clob_request(.Get, target)?,
+            .Scores(body) => {
+                let req = clob_request(.Post, "/orders-scoring")?
+                let copy = body.clone()
+                let payload = copy.into_inner()
+                defer std.text.zeroize(mut payload)
+                req.with_json_body(payload)
+            },
+        }
+        let request = signed_headers(move raw, timestamp_s, auth)?
+        if builder is .Some(proof) {
+            return read_reply(proof_headers(move request, proof)?, timeout_ms)?
+        }
+        read_reply(move request, timeout_ms)?
+    }
+}

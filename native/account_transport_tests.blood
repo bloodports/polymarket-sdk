@@ -1,0 +1,49 @@
+namespace polymarket_native
+
+test "native signed reads expose rate metadata and keep per-attempt timeouts" {
+    let conf = http.ClientStubConfig.empty()
+    let policy = polymarket.ReadPolicy { retries: 0, timeout_ms: .Some(72) }
+    provide {
+        std.sys.Clock.Test, std.tasks.Tasks.Deterministic, http.Client.Stub(move conf), AccountTransport,
+        polymarket.ReadDelay.Scoped, polymarket.RateUpdates.Ignore, polymarket.RetryingAccountReads(policy),
+    } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        let headers = http.ClientHeaders.new()
+        headers.append("Poly-RateLimit-Remaining", "1")?
+        headers.append("Retry-After", "Tue, 14 Nov 2023 22:13:23 GMT")?
+        let target = http.StubMatch.Target("/order-scoring?order_id=7")
+        http.ClientStubCtrl.add_route(http.StubRoute.ok(.Get, move target, 429, move headers, std.bytes.of_str("{}")))
+        let result = try polymarket.AccountHttp.get("/order-scoring?order_id=7", 1700000000, fake_authorization()?)
+        let .Err(.RateLimited { retry_after_s: .Some(3), rate: .Some(limit) }) = result else { fail polymarket.Error.Signing }
+        assert limit.remaining == .Some(1) && limit.bucket.is_none()
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 1 && sent[0].timeout.total_ms == 72
+        assert sent[0].headers.get("POLY_SIGNATURE") == .Some("fake-signature")
+        assert !sent[0].headers.contains("POLY_BUILDER_API_KEY")
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+test "builder and account proof headers coexist on the exact scoring body" {
+    let conf = http.ClientStubConfig.empty()
+    let keys = polymarket.Credentials {
+        key: std.Redacted.new("builder"), secret: std.Redacted.new("dGVzdC1zZWNyZXQ="), passphrase: std.Redacted.new("builder pass"),
+    }
+    let body = r#"["a\"b"]"#
+    provide {
+        std.sys.Clock.Test, std.tasks.Tasks.Deterministic, http.Client.Stub(move conf), AccountTransport,
+        polymarket.ReadDelay.Scoped, polymarket.RateUpdates.Ignore, polymarket.LocalBuilder(keys),
+        polymarket.RetryingBuilderReads(polymarket.ReadPolicy {}),
+    } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        http.ClientStubCtrl.on_post("/orders-scoring", 200, "{}")
+        let reply = polymarket.ScoringHttp.scores(body, 1700000000, fake_authorization()?)?
+        assert reply.status == 200
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 1 && sent[0].body is .Json { data } && data == body
+        assert sent[0].headers.get("POLY_API_KEY") == .Some("fake-key")
+        assert sent[0].headers.get("POLY_BUILDER_API_KEY") == .Some("builder")
+        let expected = keys.hmac("1700000000POST/orders-scoring$body")?
+        assert sent[0].headers.get("POLY_BUILDER_SIGNATURE") is .Some(value) && expected.eq_str(value)
+    }
+}
