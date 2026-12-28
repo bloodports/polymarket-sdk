@@ -550,3 +550,75 @@ pub fn bench_clob_fresh_metrics(mut b: std.perf.Bencher) -> u64 {
 pub fn bench_clob_fresh_metrics_wide(mut b: std.perf.Bencher) -> u64 {
     timed_metrics(mut b, "0.49750000000000000000000", "0.50000000000000000000000")
 }
+
+// Model a single price key after its initial subscription. The point interval
+// divides the 120 second window. Each call should expire one old observation.
+priv fn history_fixture(step_ms: u64) -> (polymarket.PriceHistory, polymarket.PriceEvent, polymarket.PricePoint) fails { polymarket.Error } {
+    let .Some(event) = polymarket.PriceEvent.decode(PRICE)? else { fail .Schema("price fixture") }
+    let .Update { point, .. } = event.data else { fail .Schema("price update") }
+    let points = Vec.with_capacity<polymarket.PricePoint>(120000 / step_ms)
+    for i in 0..(120000 / step_ms) {
+        points.push(polymarket.PricePoint { timestamp_ms: point.timestamp_ms - 120000 + i * step_ms, value: point.value.clone() })
+    }
+    let baseline = event.clone()
+    baseline.data = .Snapshot(points)
+    let history = polymarket.PriceHistory.new()
+    history.apply(baseline)?
+    (history, event.clone(), point.clone())
+}
+
+priv fn advance_history(mut history: polymarket.PriceHistory, mut event: polymarket.PriceEvent, mut point: polymarket.PricePoint, step: u64) fails { polymarket.Error } {
+    event.data = .Update { point: point.clone(), received_ms: .None, carried: .None }
+    history.apply(event)?
+    event.sequence += 1
+    event.timestamp_ms += step
+    point.timestamp_ms += step
+}
+
+priv fn replay_time(history: polymarket.PriceHistory, step: u64) -> u64 fails { polymarket.Error } {
+    let .Some(event) = history.current() else { fail .Schema("price replay") }
+    let .Snapshot(data) = event.data else { fail .Schema("price replay data") }
+    if data.len() != 120000 / step { fail .Schema("price replay count") }
+    let last = data[data.len() - 1].timestamp_ms
+    if last - data[0].timestamp_ms != 120000 - step { fail .Schema("price replay range") }
+    last
+}
+
+test "rolling price benchmarks expire one sample per update and return exact history" {
+    for step in [120000u64, 1000u64, 100u64] {
+        let (history, event, point) = history_fixture(step)?
+        let initial_time = point.timestamp_ms
+        assert replay_time(history, step)? == initial_time - step
+        for i in 0..8 {
+            advance_history(mut history, mut event, mut point, step)?
+            assert replay_time(history, step)? == initial_time + i * step
+        }
+        let .Some(final_event) = history.current() else { fail polymarket.Error.Schema("no replay") }
+        let .Snapshot(points) = final_event.data else { fail polymarket.Error.Schema("no prices") }
+        assert final_event.sequence == 15
+        for i in 0..points.len() {
+            assert points[i].timestamp_ms == initial_time - 120000 + (8 + i) * step
+            assert points[i].value.text() == "65321.00400000000000001"
+        }
+    }
+}
+
+priv fn rolling_history(mut b: std.perf.Bencher, step: u64) -> u64 {
+    let (history, event, point) = history_fixture(step) catch { e => return failed(e) }
+    while b.step() {
+        advance_history(mut history, mut event, mut point, step) catch { e => return failed(e) }
+    }
+    replay_time(history, step) catch { e => return failed(e) }
+}
+pub fn bench_polybolt_rolling_1(mut b: std.perf.Bencher) -> u64 { rolling_history(mut b, 120000) }
+pub fn bench_polybolt_rolling_120(mut b: std.perf.Bencher) -> u64 { rolling_history(mut b, 1000) }
+pub fn bench_polybolt_rolling_1200(mut b: std.perf.Bencher) -> u64 { rolling_history(mut b, 100) }
+pub fn bench_polybolt_replay_1200(mut b: std.perf.Bencher) -> u64 {
+    let (history, _, _) = history_fixture(100) catch { e => return failed(e) }
+    let sum: u64 = 0
+    while b.step() {
+        let t = replay_time(history, 100) catch { e => return failed(e) }
+        sum = sum.wrapping_add(t)
+    }
+    sum
+}
