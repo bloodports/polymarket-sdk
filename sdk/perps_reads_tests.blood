@@ -155,3 +155,36 @@ test "perps reads reject price coercion, malformed filters and ambiguous counter
     assert (try fill_fee("1e-8")) is .Err(.Schema(_))
     assert fill_fee("-0.0000000000000001")?.text() == "-0.0000000000000001"
 }
+
+priv layer BuilderEarningsReply(metadata: str): PerpsReads {
+    fn get(target: str, auth: PerpsCredentials) -> Response fails { Error } {
+        if target != "/v1/account/builder-earnings?cursor=last" { fail .Transport("unexpected builder target") }
+        let body = "{\"start_timestamp\":0,\"end_timestamp\":500,\"as_of_sequence\":99,\"data\":[],$metadata}"
+        Response { status: 200, body }
+    }
+}
+
+test "builder earnings distinguish the last reported cursor from a usable continuation" {
+    let session = PerpsSession.new(137, synthetic_perps()?)?
+    let filter = PerpsEarningsFilter {}
+    let last = "last"
+    provide { BuilderEarningsReply(r#""more":false,"cursor":"last""#) } {
+        let page = session.list_builder_earnings(filter, .Some(last.clone()))?
+        assert !page.has_more() && page.next.is_none()
+        assert page.reported_cursor == .Some(last.clone()) && page.snapshot.as_of_sequence == 99
+    }
+    provide { BuilderEarningsReply(r#""more":true,"cursor":"go""#) } {
+        let page = session.list_builder_earnings(filter, .Some(last.clone()))?
+        assert page.has_more() && page.next == .Some("go") && page.reported_cursor == page.next
+    }
+    for raw in [r#""more":true"#, r#""more":true,"cursor":"last""#] {
+        provide { BuilderEarningsReply(raw) } {
+            assert (try session.list_builder_earnings(filter, .Some(last.clone()))) is .Err(.Pagination(_))
+        }
+    }
+    for raw in [r#""more":false,"cursor":null"#, r#""more":false,"cursor":3"#, r#""more":false,"cursor":"""#] {
+        provide { BuilderEarningsReply(raw) } {
+            assert (try session.list_builder_earnings(filter, .Some(last.clone()))) is .Err(.Schema(_))
+        }
+    }
+}

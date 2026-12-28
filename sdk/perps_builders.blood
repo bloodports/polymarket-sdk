@@ -6,7 +6,14 @@ pub struct EarningsWindow { pub start_ms: u64, pub end_ms: u64, pub as_of_sequen
 pub struct PerpsEarningsFilter {
     pub start_ms: Option<u64> = .None, pub end_ms: Option<u64> = .None, pub as_of_sequence: Option<u64> = .None,
 }
-pub struct BuilderEarningsPage { pub snapshot: EarningsWindow, pub items: Vec<BuilderEarning>, pub next: Option<str> }
+pub struct BuilderEarningsPage {
+    pub snapshot: EarningsWindow, pub items: Vec<BuilderEarning>,
+    /// A usable continuation. Always absent on a terminal page.
+    pub next: Option<str>,
+    /// Original nonempty cursor if supplied, even when more is false.
+    pub reported_cursor: Option<str> = .None,
+}
+pub fn BuilderEarningsPage.has_more(page: BuilderEarningsPage) -> bool { page.next.is_some() }
 pub struct BuilderEarningsSummary {
     pub snapshot: EarningsWindow, pub assets: Vec<BuilderAsset>, pub trader_count: u64, pub active_approvals: u64,
 }
@@ -40,9 +47,14 @@ pub fn PerpsSession.list_builder_earnings(s: PerpsSession, filter: PerpsEarnings
     let doc = document(account_endpoint(s, "builder-earnings", q)?)?
     let n = doc.root()
     let items = collect(field(n, "data")?, { v => try builder_earning(v) })?
-    let next: Option<str> = if boolean(n, "more")? { .Some(wire_string(n, "cursor")?) } else { .None }
-    if next.is_some() && (next == cursor || next == .Some("")) { fail .Pagination("stalled builder earnings cursor") }
-    BuilderEarningsPage { snapshot: earnings_window(n)?, items, next }
+    let reported_cursor = wire_optional_string(n, "cursor")?
+    if reported_cursor == .Some("") { fail .Schema("empty builder earnings cursor") }
+    let next: Option<str> = .None
+    if boolean(n, "more")? {
+        if reported_cursor.is_none() || reported_cursor == cursor { fail .Pagination("stalled builder earnings cursor") }
+        next = reported_cursor.clone()
+    }
+    BuilderEarningsPage { snapshot: earnings_window(n)?, items, next, reported_cursor }
 }
 pub fn PerpsSession.fetch_builder_earnings_summary(s: PerpsSession, filter: PerpsEarningsFilter = PerpsEarningsFilter {}) -> BuilderEarningsSummary needs { PerpsReads } fails { Error } {
     let doc = document(account_endpoint(s, "builder-earnings-summary", perps_earnings_query(filter)?)?)?
