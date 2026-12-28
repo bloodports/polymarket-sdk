@@ -176,3 +176,55 @@ test "perpetual ledger classifications share the deposit cursor vocabulary" {
         assert tr.flow().wire() == tr.direction
     }
 }
+
+priv fn instrument_sample(op: str) -> discover.perps_info.Sample needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let source = discover.replay.parse(std.sys.Fs.read_text("fixtures/perps_info.json")?)?
+    let rows = source.root()
+    let it = rows.elems()
+    while it.next(rows) is .Some(row) {
+        if discover.replay.read(row, "operation")? == op { return discover.perps_info.sample(row)? }
+    }
+    fail .Schema("missing instrument sample")
+}
+
+test "perpetual instruments and fees retain their category and liquidity role" {
+    provide { std.sys.Host } {
+        assert strings("PerpsKnownInstrumentCategory", { raw =>
+            let value = polymarket.InstrumentCategory.parse(raw)
+            if value is .Unknown(_) { return false }
+            value.wire() == raw
+        })? == 5
+        assert strings("PerpsInstrumentType", { raw =>
+            let value = polymarket.InstrumentType.parse(raw)
+            if value is .Unknown(_) { return false }
+            value.wire() == raw
+        })? == 1
+        assert strings("PerpsLiquidationMethod", { raw =>
+            let value = polymarket.LiquidationMethod.parse(raw)
+            if value is .Unknown(_) { return false }
+            value.wire() == raw
+        })? == 2
+        assert strings("PerpsLiquidityRole", { raw =>
+            let value = polymarket.LiquidityRole.parse(raw)
+            if value is .Unknown(_) { return false }
+            value.wire() == raw
+        })? == 2
+        let .Instrument(i) = instrument_sample("fetchPerpsInstruments")? else { fail polymarket.Error.Schema("instrument") }
+        let .PerpsFees(fees) = instrument_sample("fetchPerpsFees")? else { fail polymarket.Error.Schema("fees") }
+        assert i.asset_class() == .Unknown("next/index") && i.asset_class().wire() == i.category
+        assert fees.asset_class() == .Equity && i.product() == fees.product() && i.product() == .Perpetual
+        i.instrument_type = "future_option"
+        assert i.product().wire() == i.instrument_type
+        let .PerpsFill(fill) = account_sample("listFills")? else { fail polymarket.Error.Schema("fill") }
+        let details = discover.replay.need(fill.details)?
+        assert details.liquidation_method() == .Market
+        details.method = "future_method"
+        assert details.liquidation_method().wire() == details.method
+        let .BuilderEarning(earning) = account_sample("listBuilderEarnings")? else { fail polymarket.Error.Schema("earning") }
+        assert earning.liquidity_role() == fill.liquidity_role() && fill.liquidity_role() == .Maker
+        fill.taker = true
+        assert fill.liquidity_role() == .Taker
+        earning.role = "future_role"
+        assert earning.liquidity_role().wire() == earning.role
+    }
+}

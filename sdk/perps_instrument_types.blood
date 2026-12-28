@@ -1,0 +1,98 @@
+namespace polymarket
+
+/// Category shared by public instruments and fee schedules.
+@derive(Eq, Show)
+pub enum InstrumentCategory {
+    Equity, Commodity, Index, Crypto, PreIpo, Unknown(str),
+}
+pub fn InstrumentCategory.parse(raw: str) -> InstrumentCategory {
+    match raw {
+        "equity" => .Equity, "commodity" => .Commodity,
+        "index" => .Index, "crypto" => .Crypto,
+        "pre_ipo" => .PreIpo,
+        _ => .Unknown(raw.clone()),
+    }
+}
+pub fn InstrumentCategory.wire(value: InstrumentCategory) -> str {
+    match value {
+        .Equity => "equity", .Commodity => "commodity", .Index => "index",
+        .Crypto => "crypto", .PreIpo => "pre_ipo",
+        .Unknown(s) => s.clone(),
+    }
+}
+
+/// Public derivative type. Future products are never classified as perpetual.
+@derive(Eq, Show)
+pub enum InstrumentType {
+    Perpetual, Unknown(str),
+}
+pub fn InstrumentType.parse(raw: str) -> InstrumentType {
+    match raw {
+        "perpetual" => .Perpetual,
+        _ => .Unknown(raw.clone()),
+    }
+}
+pub fn InstrumentType.wire(value: InstrumentType) -> str {
+    match value {
+        .Perpetual => "perpetual",
+        .Unknown(s) => s.clone(),
+    }
+}
+
+/// Method reported on a liquidated perpetual fill.
+@derive(Eq, Show)
+pub enum LiquidationMethod {
+    Market, Backstop, Unknown(str),
+}
+pub fn LiquidationMethod.parse(raw: str) -> LiquidationMethod {
+    match raw {
+        "market" => .Market, "backstop" => .Backstop,
+        _ => .Unknown(raw.clone()),
+    }
+}
+pub fn LiquidationMethod.wire(value: LiquidationMethod) -> str {
+    match value {
+        .Market => "market", .Backstop => "backstop",
+        .Unknown(s) => s.clone(),
+    }
+}
+
+/// Liquidity role on fills and builder earnings.
+@derive(Eq, Show)
+pub enum LiquidityRole {
+    Maker, Taker, Unknown(str),
+}
+pub fn LiquidityRole.parse(raw: str) -> LiquidityRole {
+    match raw {
+        "maker" => .Maker, "taker" => .Taker,
+        _ => .Unknown(raw.clone()),
+    }
+}
+pub fn LiquidityRole.wire(value: LiquidityRole) -> str {
+    match value {
+        .Maker => "maker", .Taker => "taker",
+        .Unknown(s) => s.clone(),
+    }
+}
+
+pub fn Instrument.asset_class(i: Instrument) -> InstrumentCategory {
+    InstrumentCategory.parse(i.category)
+}
+pub fn PerpsFees.asset_class(f: PerpsFees) -> InstrumentCategory {
+    InstrumentCategory.parse(f.category)
+}
+pub fn Instrument.product(i: Instrument) -> InstrumentType {
+    InstrumentType.parse(i.instrument_type)
+}
+pub fn PerpsFees.product(f: PerpsFees) -> InstrumentType {
+    InstrumentType.parse(f.instrument_type)
+}
+pub fn LiquidationDetails.liquidation_method(item: LiquidationDetails) -> LiquidationMethod {
+    LiquidationMethod.parse(item.method)
+}
+pub fn PerpsFill.liquidity_role(fill: PerpsFill) -> LiquidityRole {
+    if fill.taker { .Taker } else { .Maker }
+}
+pub fn BuilderEarning.liquidity_role(e: BuilderEarning) -> LiquidityRole {
+    LiquidityRole.parse(e.role)
+}
