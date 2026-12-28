@@ -20,3 +20,18 @@ test "open ended history uses a clock without synthesizing an end parameter" {
         assert (try history_since(id, 704000, bucket_seconds: .Some(59))) is .Err(.Invalid(_))
     }
 }
+
+test "history requires positive seconds through the last second of year 9999" {
+    let id = AssetId.parse("7")?
+    let last: u64 = 253402300799
+    assert history_path(id, window: .Range { start_s: last, end_s: last })?.contains("&end=$last&")
+    assert (try history_path(id, window: .Range { start_s: last, end_s: last + 1 })) is .Err(.Invalid(_))
+    assert (try history_path(id, window: .Range { start_s: 0, end_s: 1 })) is .Err(.Invalid(_))
+    provide { std.sys.Clock.Test, HistoryRequests } {
+        let invalid: Vec<u64> = [0, last + 1, 18446744073709551615]
+        for seconds in invalid {
+            assert (try price_at(id, seconds)) is .Err(.Invalid(_))
+            assert (try history_since(id, seconds)) is .Err(.Invalid(_))
+        }
+    }
+}

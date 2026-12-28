@@ -54,7 +54,7 @@ test "data envelope invariant" {
 }
 test "history request ranges are ordered and capped" (seed: u64) {
     let id = AssetId.parse("123")?
-    let from_s = seed % 10000000
+    let from_s = 1 + seed % (253402300799 - 1296000)
     let ok = history_path(id, window: .Range { start_s: from_s, end_s: from_s + 1296000 })?
     assert ok.contains("&start=$from_s&end=")
     assert (try history_path(id, window: .Range { start_s: from_s, end_s: from_s + 1296001 })).is_err()

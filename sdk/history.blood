@@ -46,6 +46,12 @@ pub fn parse_history(body: str) -> Page<Point> fails { Error } {
     Page { items, next: data_cursor(n)? }
 }
 
+// The unified price-history endpoints accept whole seconds through
+// 9999-12-31T23:59:59Z. Validate before subtraction or any HTTP work.
+priv fn history_time(seconds: u64) fails { Error } {
+    if seconds == 0 || seconds > 253402300799 { fail .Invalid("history timestamp") }
+}
+
 pub fn history_path(id: AssetId, q: History) -> str fails { Error } {
     let path = "/v2/prices-history?token_id=${id.text()}"
     let minimum: u64 = 60
@@ -56,6 +62,8 @@ pub fn history_path(id: AssetId, q: History) -> str fails { Error } {
             if i is .Week { minimum = 300 }
         },
         .Range { start_s, end_s } => {
+            history_time(start_s)?
+            history_time(end_s)?
             if end_s < start_s || end_s - start_s > 1296000 { fail .Invalid("history range") }
             path.push("&start=$start_s&end=$end_s")
         },
@@ -66,6 +74,7 @@ pub fn list_history(id: AssetId, q: History) -> Page<Point> needs { Http } fails
     parse_history(fetch(.Data, history_path(id, q)?)?)?
 }
 pub fn price_at(id: AssetId, timestamp_s: u64) -> Option<Point> needs { Http } fails { Error } {
+    history_time(timestamp_s)?
     let page = parse_history(fetch(.Data, "/v2/prices-history?token_id=${id.text()}&as_of=$timestamp_s")?)?
     if page.items.len() > 1 || page.next.is_some() { fail .Schema("as_of") }
     page.items.get_cloned(0)

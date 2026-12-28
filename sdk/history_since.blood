@@ -23,6 +23,7 @@ priv fn complete_history(q: PriceHistoryPage, prefix: str, minimum: u64) -> str 
 /// The API chooses the upper bound. The injected clock only validates the
 /// fifteen-day client window, so an implicit end never appears on the wire.
 pub fn history_since(id: AssetId, start_s: u64, page: PriceHistoryPage = PriceHistoryPage {}) -> Page<Point> needs { Http, std.sys.Clock } fails { Error } {
+    history_time(start_s)?
     let now = seconds_now()?
     if now > start_s && now - start_s > 1296000 { fail .Invalid("history range") }
     let path = complete_history(page, "/v2/prices-history?token_id=${id.text()}&start=$start_s", 60)?
