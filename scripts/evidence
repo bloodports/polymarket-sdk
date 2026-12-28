@@ -240,11 +240,53 @@ def market_review():
     return reviewed
 
 
+def review_queries(suite, actions, paginated):
+    """Check successful request paths, rejection evidence and resumed pages."""
+    fields = json.loads((ROOT / "docs/typescript-fields.json").read_text())
+    mapped = json.loads((ROOT / "docs/field-map.json").read_text())["operations"]
+    requests, failures = defaultdict(set), defaultdict(set)
+    resumed = set()
+    for row in read_cases(suite):
+        op, expected = row["operation"], row["expected"]
+        if expected in ("invalid", "schema", "api 422"):
+            failures[op].add(expected)
+        elif expected.startswith("/"):
+            requests[op].update(request_paths(row["params"]))
+            if row.get("resume") and " /" in expected:
+                resumed.add(op)
+                requests[op].add("cursor")
+    if set(requests) != set(actions) or resumed != set(paginated):
+        fail(f"{suite} missing valid requests or resumed pages")
+    reviewed = {}
+    for key, slots in fields.items():
+        name = key.split("/")[1]
+        if name not in requests:
+            continue
+        if key not in mapped or not {"schema", "api 422"} <= failures[name]:
+            fail(f"{key} needs a mapped response, schema failure and HTTP rejection")
+        required = set(slots.get("request", "").split())
+        if required - requests[name]:
+            fail(f"{key} missing request fields {sorted(required - requests[name])}")
+        if set(slots["options"].split()) != {"retries", "signal", "timeout"}:
+            fail(f"{key} review request options")
+        reviewed[key] = dict(request_fields=len(required), result_leaves=len(result_leaves(slots)),
+                             rejections=sorted(failures[name]))
+    if len(reviewed) != len(actions):
+        fail("Unmapped or ambiguous query")
+    return reviewed
+
+
+def portfolio_review():
+    actions = ("listBuilderTrades", "listComboPositions", "listComboActivity")
+    return review_queries("portfolio_queries", actions, actions)
+
+
 def check_model_evidence():
     fields = json.loads((ROOT / "docs/typescript-fields.json").read_text())
     for keys, suites in (
         (discovery_review(), ("gamma-fields", "combo-pending")),
         (market_review(), ("data-fields",)),
+        (portfolio_review(), ("portfolio-fields",)),
     ):
         expected = {(key.split("/")[1], leaf) for key in keys for leaf in result_leaves(fields[key])}
         values = set()
@@ -258,7 +300,7 @@ def check_model_evidence():
 
 
 def check_reviews():
-    reviews = {**discovery_review(), **market_review()}
+    reviews = {**discovery_review(), **market_review(), **portfolio_review()}
     with (ROOT / "docs/methods.csv").open() as source:
         for row in csv.DictReader(source):
             name = row["group"] + "/" + (row["typescript"] or row["python"])
