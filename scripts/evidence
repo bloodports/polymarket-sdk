@@ -358,6 +358,45 @@ def cancellation_review():
     return review_queries("cancellations", actions, (), actions, group="trading")
 
 
+def review_slots(key, exercised, rejections):
+    """Check all named arguments against actual successful workflow fixtures."""
+    fields = json.loads((ROOT / "docs/typescript-fields.json").read_text())[key]
+    mapped = json.loads((ROOT / "docs/field-map.json").read_text())["operations"]
+    if key not in mapped or not rejections:
+        fail(f"{key} missing field mapping or rejection checks")
+    count = 0
+    for slot, paths in fields.items():
+        if slot == "result":
+            continue
+        required = set(paths.split())
+        missing = required - set(exercised.get(slot, ()))
+        if missing:
+            fail(f"{key} missing {slot} fields {sorted(missing)}")
+        count += len(required)
+    return dict(request_fields=count, result_leaves=len(result_leaves(fields)),
+                rejections=sorted(rejections))
+
+
+def settlement_review():
+    key = "trading/waitForOrderFillSettlement"
+    slots = defaultdict(set)
+    outcomes = {}
+    for row in read_cases("settlement"):
+        expected = row["expected"]
+        outcomes[row["scenario"]] = expected
+        if expected.startswith("ok"):
+            slots["order"].update(request_paths(row["order"]))
+            slots["request"].update(request_paths(row["params"]))
+    failures = {"failed", "timeout b", "schema", "invalid", "api 422"}
+    if failures - set(outcomes.values()):
+        fail("Missing settlement error comparisons")
+    for case in ("replacement", "correction", "shared hash", "partial", "out of order",
+                 "future status", "retry and discard stale hash", "fallback", "duplicates"):
+        if not outcomes.get(case, "").startswith("ok 0x"):
+            fail(f"Missing settlement observation: {case}")
+    return {key: review_slots(key, slots, failures)}
+
+
 def check_model_evidence():
     fields = json.loads((ROOT / "docs/typescript-fields.json").read_text())
     for keys, suites in (
@@ -380,7 +419,7 @@ def check_model_evidence():
 
 def check_reviews():
     reviews = {**discovery_review(), **market_review(), **portfolio_review(), **rewards_review(),
-               **account_review(), **cancellation_review()}
+               **account_review(), **cancellation_review(), **settlement_review()}
     with (ROOT / "docs/methods.csv").open() as source:
         for row in csv.DictReader(source):
             name = row["group"] + "/" + (row["typescript"] or row["python"])

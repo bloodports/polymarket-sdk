@@ -70,3 +70,17 @@ The [model checks](../scripts/account_fields.py) compare 315 populated values ac
 | `sendOrderHeartbeat` | 73–85 | Empty initial ID, subsequent acknowledgement, stale ID, unrelated 400/409 |
 
 A heartbeat rejection does not extend the deadline. Handle `HeartbeatMismatch(expected)` explicitly, including the empty legacy ID. Retain the next successful ID. An interrupted write may have reached the server. Reconcile open orders and trades before deciding what to do next.
+
+## Fill settlement
+
+Pass the `AcceptedOrder` from a successful placement to `wait_for_order_fill_settlement`. The snapshot tracks fills created at placement. Later matches on a resting order need separate account or user-feed reconciliation. Use `Settlement.start`, `pending`, `observe` and `result` to own the polling loop.
+
+The default wait uses up to eight signed reads at a time, a 250 ms polling interval and a 30 s timeout. Pass a third argument of `1` for serial reads. The timeout is checked between rounds. Configure the read transport's own timeout to bound a stalled HTTP call. Cancelling the parent scope cancels polling and joins its children.
+
+[Settlement comparisons](../fixtures/settlement.json) use a closed GET transport on all three clients.
+
+- Cases 1–5 cover empty snapshots, fallback hashes, duplicate trades and replacements before confirmation.
+- Cases 6–12 cover all-failed and mixed outcomes, shared hashes, unrelated trades, confirmation order and terminal corrections.
+- Cases 13–20 cover timeouts, missing and malformed hashes, schema and HTTP failures and an unknown status followed by confirmation.
+
+A mined hash is provisional. The returned list contains each confirmed hash once in first-observed trade order. When there are no trade IDs, both references return the placement's hash list unchanged. See [the comparison ledger](parity.md#reading-the-comparison-results) for the Python ordering difference.
