@@ -369,6 +369,17 @@
       "builderAddress": "@PerpsSession.revoke_builder_fee",
       "result": "BuilderApproval"
     },
+    "perps-session/updateLeverage": {
+      "request": "Leverage",
+      "result": "Leverage"
+    },
+    "perps-session/updateLeverages": {
+      "request": "@PerpsSession.update_leverages",
+      "result": "LeverageUpdate"
+    },
+    "perps-session/updateMargin": {
+      "request": "@PerpsSession.update_margin"
+    },
     "perps/depositToPerps": {
       "request": "@deposit_to_perps",
       "result": "TransactionHandle"
@@ -710,6 +721,9 @@
     "@PerpsSession.resume_twap": {
       "expiresAt": "expires_at_ms",
       "twapId": "id"
+    },
+    "@PerpsSession.update_margin": {
+      "amount": "value"
     },
     "@Relations.tags": {
       "id": "q.key",
@@ -1402,6 +1416,18 @@
       "imageUrl": "image",
       "marketId": "id",
       "sportsMarketType": "sports_type"
+    },
+    "Leverage": {
+      "crossMargin": "cross",
+      "leverage": "value",
+      "status": "~"
+    },
+    "LeverageUpdate": {
+      "crossMargin": "Applied.cross",
+      "error": "Rejected.reason",
+      "instrumentId": "Applied.instrument_id",
+      "leverage": "Applied.value",
+      "status": "@LeverageUpdate.status:result"
     },
     "LimitOrder": {
       "builderCode": "builder",

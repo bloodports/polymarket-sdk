@@ -137,4 +137,21 @@ priv fn session_samples() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.Io
         std.sys.Stdio.write_out("{\"operation\":\"$op\",\"value\":$item}\n")?
     }
 }
+
+priv fn risk_samples() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/session_risk.json")?)?
+    let rows = doc.root()
+    let it = rows.elems()
+    while it.next(rows) is .Some(row) {
+        if row.get("compareFields").is_none() { continue }
+        let op = discover.replay.read(row, "operation")?
+        for v in discover.session_risk.sample(row)? {
+            let item = match v {
+                .Applied(x) => "\"instrument_id\":${x.instrument_id},\"value\":${x.value},\"cross\":${x.cross}",
+                .Rejected { instrument_id, reason } => "\"instrument_id\":$instrument_id,\"reason\":${std.json.encode(reason)}",
+            }
+            std.sys.Stdio.write_out("{\"operation\":\"$op\",\"value\":{\"status\":\"${v.status()}\",$item}}\n")?
+        }
+    }
+}
 '''

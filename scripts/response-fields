@@ -125,6 +125,7 @@ pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
         perps_samples()?
         session_samples()?
         event_samples()?
+        risk_samples()?
     }
 }
 '''
@@ -358,6 +359,9 @@ def compare_data(samples, paths, suite="data-fields"):
             dest = row["blood"].split(".")[1:]
             model = group[0]["value"]
             typ = row["type"]
+            if suite == "risk-fields":
+                # Single success and the two batch result variants project to the same fields.
+                dest = ["status"] if field == "status" else dest[-1:]
             if suite == "event-fields":
                 payload = event_fields.projection(model["type"], field, TOOLS, ALIASES, MODELS)
                 if payload is None:
@@ -499,7 +503,7 @@ def main():
             for lang, cmd in commands.items()
         }
         for fixture, suite in (("perps_info", "perps-fields"), ("session_reads", "session-fields"),
-                               ("session_events", "event-fields")):
+                               ("session_events", "event-fields"), ("session_risk", "risk-fields")):
             fixture_rows = json.loads((work / f"fixtures/{fixture}.json").read_text())
             operations = {row["operation"] for row in fixture_rows}
             section = {"blood": [r for r in samples["blood"] if r["operation"] in operations]}
