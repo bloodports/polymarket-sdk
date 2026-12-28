@@ -822,13 +822,123 @@ def plan_review():
     return reviews
 
 
+def rfq_review():
+    requests, failures, results = defaultdict(set), defaultdict(set), defaultdict(set)
+    quoted = set()
+    for row in read_cases("rfq_requests"):
+        key, op = row["key"], row["operation"]
+        out = row["expected"].split()
+        if out[0] in ("rejected", "input", "schema"):
+            failures[key].add(out[0])
+            continue
+        if op == "acceptComboQuote":
+            # The input to accept is the result of the preceding quote call.
+            quote = row["requests"][0]["response"]
+            requests[key].update(quote_arguments(quote))
+            if len(out) < 6 or out[1] != quote["rfq_id"]:
+                fail("Incomplete acceptance")
+            results[key].add(out[3])
+            if out[2] != "-":
+                results[key].add("hash")
+            if "-" not in out[4:6]:
+                results[key].add("problem")
+            continue
+        requests[key].update(row["params"])
+        if op == "requestComboQuote":
+            if len(out) == 12 and "-" not in out[:11]:
+                quoted.update(quote_arguments(row["requests"][0]["response"]))
+                results[key].add(out[3])
+                if out[3] == "SELL" and out[-1] == "-":
+                    fail("Missing sell proceeds")
+            elif len(out) == 2:
+                results[key].add(out[1])
+            else:
+                fail("Incomplete RFQ result")
+        else:
+            status = op == "fetch_rfq_status"
+            if len(out) < 5 + status or out[0] != row["params"]["rfqId"]:
+                fail(f"Incomplete {op} status")
+            results[key].add(out[1])
+            if out[2] != "-":
+                results[key].add("hash")
+            if status and out[3] != "-":
+                results[key].add("order")
+            if "-" not in out[3 + status:5 + status]:
+                results[key].add("problem")
+            if len(row["requests"]) > 1:
+                results[key].add("polled")
+
+    if quoted != requests["rfq/acceptComboQuote"]:
+        fail("Both quote directions must round-trip through acceptance")
+    slots = {name: {"params": paths} for name, paths in requests.items()}
+    for row in read_cases("rfq_ws"):
+        key, op, out = row["key"], row["operation"], row["expected"].split()
+        if out[0] in ("auth", "blocked", "invalid", "INVALID_QUOTE", "INVALID_CONFIRMATION"):
+            failures[key].add(out[0])
+            continue
+        if op in ("openRfqSession", "connect", "close"):
+            results[key].add(out[2] if out[0] == "execution_update" else out[0])
+            continue
+        send = json.loads(row["steps"][1]["send"])
+        if out[0] != send["rfq_id"] or out[1] != send.get("quote_id", "q"):
+            fail(f"Missing RFQ reference for {op}")
+        if op == "quote":
+            q = next(e for e in row["steps"][0]["receive"]
+                     if e["type"] == "RFQ_REQUEST" and e.get("rfq_id") == out[0])
+            if len(out) != 24 or out[2] != "quote_request" or out[14] != "trade":
+                fail("Incomplete maker quote or buffered trade")
+            requests[key].update(camel_path(p).replace("requestedSize.valueE6", "requestedSize.value")
+                                 for p in request_paths(q))
+            slots.setdefault(key, {"request": requests[key], "response": set()})["response"].update(row["params"])
+            results[key].add((q["direction"], row["params"]["source"]))
+        elif op == "cancelQuote":
+            slots[key] = {"reference": {camel_path(p) for p in send}}
+            results[key].add("canceled")
+        elif len(out) == 17 and out[2] == "confirmation_request":
+            results[key].add(row["params"]["decision"])
+
+    coverage = {
+        "rfq/requestComboQuote": {"BUY", "SELL", "SIZE_TOO_LARGE", "NO_QUOTES"},
+        "rfq/acceptComboQuote": {"hash", "problem", "ACCEPTANCE_WINDOW_EXPIRED", "MAKER_DECLINED", "EXECUTION_FAILED"},
+        "python/fetch_rfq_status": {"hash", "order", "problem", "FUTURE_STATE"},
+        "rfq/waitForComboFill": {"polled", "hash", "problem", "FILLED", "FAILED", "CANCELED", "EXPIRED"},
+        "rfq/openRfqSession": {"ready", "MATCHED", "RETRYING", "CONFIRMED", "MINED", "FAILED"},
+        "rfq-session/connect": {"ready"},
+        "rfq-session/close": {"closed"},
+        "rfq-session/quote": {(d, s) for d in ("BUY", "SELL") for s in ("collateral", "inventory")},
+        "rfq-session/cancelQuote": {"canceled"},
+        "rfq-session/respondToConfirmation": {"CONFIRM", "DECLINE"},
+    }
+    reviews = {}
+    for key, required in coverage.items():
+        missing = required - results[key]
+        if missing or not failures[key]:
+            fail(f"Missing RFQ outcomes or failures for {key} {sorted(missing)}")
+        if key == "python/fetch_rfq_status":
+            reviews[key] = dict(request_fields=1, result_leaves=6, rejections=sorted(failures[key]))
+        else:
+            reviews[key] = review_slots(key, slots.get(key, {}), failures[key])
+    return reviews
+
+
+def quote_arguments(response):
+    fields = {camel_path(k.removesuffix("_e6")) for k in response["quote"]}
+    fields.update(camel_path(k) for k in ("rfq_id", "builder_code", "expires_at") if k in response)
+    if "direction" in response["request"]:
+        fields.add("direction")
+    if "yes_position_id" in response["request"]:
+        fields.add("positionId")
+    return fields
+
+
 def check_reviews():
     reviews = {**discovery_review(), **market_review(), **portfolio_review(), **rewards_review(),
                **account_review(), **cancellation_review(), **settlement_review(), **posting_review(),
                **trading_review(), **client_review(), **subscription_review(),
                **session_key_review(),
                **wallet_review(),
-               **plan_review()}
+               **plan_review(),
+               **rfq_review()}
     with (ROOT / "docs/methods.csv").open() as source:
         for row in csv.DictReader(source):
             name = row["group"] + "/" + (row["typescript"] or row["python"])

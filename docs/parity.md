@@ -38,7 +38,7 @@ Run `scripts/response-fields` to check populated discovery, CLOB book and last t
 | Account | External L1 typed data and L2 request signing boundary, closed-only status, balance and allowance, order details and open orders. Keep credentials and key management in the host. |
 | Orders | Limit and market preparation, [signed payloads](account.md#portable-signed-orders), submission, [cancellation and heartbeat](account.md#cancellations-and-heartbeats), [settlement](account.md#fill-settlement) and wallet-scoped methods are separate operations in the inventory. No live submissions in verification. |
 | [Wallet](wallet.md) | Approvals, transfer, split, merge, redeem, negative risk conversion, horizontal plans, collateral return, relayer, gasless and session key management require explicit host authority. |
-| Combos and RFQ | Discovery, [portfolio and builder trades](account.md), requester, acceptance, polling, quoter and confirmation sessions are tracked separately. |
+| [Combos and RFQ](rfq.md) | Discovery, [portfolio and builder trades](account.md), requester, acceptance, polling, quoter and confirmation sessions are tracked separately. |
 | Perpetuals | Experimental. Instruments, fee tiers, books, joined tickers, candles, trades and funding are tested. Registration, builders, positions, authenticated sessions, account reads, transfers and order management have separate rows. |
 | Client infrastructure | Transport, clock, random, observer and signer effects. Cancellable subscriptions, signed command rate telemetry and bounded public and account read retries are tested offline. Host signing and credential lifetimes require separate review. Python notebook frames and JavaScript framework integrations are language-specific. |
 

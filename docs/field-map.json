@@ -273,6 +273,42 @@
       "request": "@earnings_for_day",
       "result": "DailyEarning"
     },
+    "rfq-session/cancelQuote": {
+      "reference": "QuoteReference",
+      "result": "QuoteReference"
+    },
+    "rfq-session/close": {
+      "result": "@RfqSession.close"
+    },
+    "rfq-session/connect": {
+      "result": "@RfqSession.connect"
+    },
+    "rfq-session/quote": {
+      "request": "QuoteRequest",
+      "response": "QuoteOffer",
+      "result": "QuoteReference"
+    },
+    "rfq-session/respondToConfirmation": {
+      "decision": "Decision",
+      "quoteId": "QuoteReference",
+      "result": "QuoteReference",
+      "rfqId": "QuoteReference"
+    },
+    "rfq/acceptComboQuote": {
+      "params": "ComboQuote",
+      "result": "Acceptance"
+    },
+    "rfq/openRfqSession": {
+      "result": "RfqSession"
+    },
+    "rfq/requestComboQuote": {
+      "params": "ComboRequest",
+      "result": "QuoteResult"
+    },
+    "rfq/waitForComboFill": {
+      "params": "@wait_for_combo_fill",
+      "result": "ComboFill"
+    },
     "session-keys/authorizeSessionKey": {
       "request": "SessionGrant",
       "result": "AuthorizedSession"
@@ -617,6 +653,17 @@
       "cursor": "q.offset",
       "pageSize": "q.limit"
     },
+    "@wait_for_combo_fill": {
+      "pollingIntervalMs": "poll_ms",
+      "rfqId": "id"
+    },
+    "Acceptance": {
+      "error": "Failed.error",
+      "reason": "Failed.reason",
+      "rfqId": "Executing.id",
+      "status": "~",
+      "takerOrderHash": "Executing.taker_order_hash"
+    },
     "AcceptedOrder": {
       "makingAmount": "making",
       "ok": "~",
@@ -787,6 +834,12 @@
       "type": "kind",
       "wallet": "holding.wallet"
     },
+    "ComboFill": {
+      "error": "Failed.error",
+      "rfqId": "Filled.id",
+      "status": "Failed.state",
+      "txHash": "Filled.hash"
+    },
     "ComboLeg": {
       "legConditionId": "condition_id",
       "legCurrentPrice": "current_price",
@@ -815,6 +868,17 @@
       "positionId": "holding.position_id",
       "realizedPayoutUsdc": "realized_payout",
       "wallet": "holding.wallet"
+    },
+    "ComboQuote": {
+      "builderCode": "builder",
+      "expiresAt": "expires_at_ms"
+    },
+    "ComboRequest": {
+      "amount": "intent.Buy",
+      "direction": "intent",
+      "legPositionIds": "legs",
+      "side": "@ComboRequest.from_legs:side",
+      "size": "intent.Sell"
     },
     "ComboUser": {
       "conditionId": "conditions",
@@ -1323,6 +1387,24 @@
     "ProfileUser": {
       "mod": "moderator"
     },
+    "QuoteRequest": {
+      "conditionId": "market.condition",
+      "direction": "market.direction",
+      "legPositionIds": "market.legs",
+      "noPositionId": "no",
+      "requestedSize": "size",
+      "requestorPublicId": "requester",
+      "rfqId": "market.id",
+      "side": "@RfqMarket.side:result",
+      "submissionDeadline": "deadline_ms",
+      "type": "@RfqEvent.event_type:result",
+      "yesPositionId": "yes"
+    },
+    "QuoteResult": {
+      "quote": "Ready",
+      "reason": "Unavailable.reason",
+      "rfqId": "Unavailable.rfq_id"
+    },
     "Reaction": {
       "reactionType": "kind",
       "userAddress": "user"
@@ -1388,6 +1470,10 @@
       "assetId": "id",
       "outcome": "label",
       "tokenId": "id"
+    },
+    "RfqSize": {
+      "unit": "@RfqSize.unit:result",
+      "value": "@RfqSize.value:result"
     },
     "Series": {
       "new": "is_new",
