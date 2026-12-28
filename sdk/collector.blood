@@ -1,0 +1,48 @@
+namespace polymarket
+
+/// Why a bounded collection stopped. A zero limit performs no observation.
+/// A caller limit is reported only after seeing an additional item.
+@derive(Copy, Eq, Show)
+pub enum CollectionEnd { Complete, NotRequested, ItemLimit, DepthLimit }
+pub fn CollectionEnd.truncated(reason: CollectionEnd) -> bool {
+    reason == .ItemLimit || reason == .DepthLimit
+}
+pub struct Collected<T> { pub items: Vec<T>, pub end: CollectionEnd }
+
+@derive(Copy, Eq, Show)
+pub enum PageBoundary { More, Final, DepthLimit }
+
+/// Collect decoded records from any paginator. Pass .Some(n) for a hard item
+/// cap or .None for an explicit full traversal. Never preallocate from a limit.
+pub struct Collector<T> {
+    priv items: Vec<T>,
+    priv limit: Option<u64>,
+    priv end: Option<CollectionEnd>,
+}
+pub fn Collector.new<T>(limit: Option<u64>) -> Collector<T> {
+    let end: Option<CollectionEnd> = if limit == .Some(0) { .Some(.NotRequested) } else { .None }
+    Collector<T> { items: [], limit, end }
+}
+/// True when another page is required, including at a full page boundary.
+pub fn Collector.pending<T>(c: Collector<T>) -> bool { c.end.is_none() }
+/// Preserve the server depth limit independently of a user's item cap.
+pub fn Collector.append<T: std.Clone>(mut c: Collector<T>, items: [T], boundary: PageBoundary) fails { Error } {
+    if !c.pending() { fail .Pagination("collection already complete") }
+    for value in items {
+        if c.limit == .Some(c.items.len()) {
+            c.end = .Some(if boundary == .DepthLimit { .DepthLimit } else { .ItemLimit })
+            return
+        }
+        c.items.push(value.clone())
+    }
+    if boundary == .DepthLimit { c.end = .Some(.DepthLimit) }
+    else if boundary == .Final { c.end = .Some(.Complete) }
+}
+pub fn Collector.push<T: std.Clone>(mut c: Collector<T>, page: Page<T>) fails { Error } {
+    c.append(page.items, if page.next.is_some() { .More } else { .Final })?
+}
+/// Consume only after completion. Interrupted reads must not imply a full result.
+pub fn Collector.finish<T>(move c: Collector<T>) -> Collected<T> fails { Error } {
+    let .Some(end) = c.end else { fail .Pagination("collection still pending") }
+    Collected<T> { items: move c.items, end }
+}

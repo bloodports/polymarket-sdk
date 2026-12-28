@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # declarations, which have no body, and compiler-generated accessors.
 # A parameter can itself be a function pointer or a tuple. Stop at
 # the matching argument delimiter so the probe stays outside the signature.
-HEADER = re.compile(r"^(?:(?:pub|priv) |    )fn ([\w.]+)(?:<[\w, ]+>)?\((?:[^()\n]|\([^()\n]*\))*\)"
+HEADER = re.compile(r"^(?:(?:pub|priv) |    )fn ([\w.]+)(?:<[\w.,: +]+>)?\((?:[^()\n]|\([^()\n]*\))*\)"
                     r"(?: -> (?:[\w.<>]+(?:, ?[\w.<>]+)*|\([\w.<> ,]+\)|\[u8; \d+\]))?(?: (?:needs|from|fails) \{[^{}\n]*\})* \{", re.M)
 HIT = re.compile(r"BLD_COV_(\d+)_END")
 names = []

@@ -1,0 +1,51 @@
+namespace polymarket
+
+test "page collection distinguishes local limits, empty continuations and incomplete requests" {
+    let skip = Collector.new<u64>(.Some(0))
+    assert !skip.pending()
+    assert (try skip.append([1], .Final)) is .Err(.Pagination(_))
+    assert skip.finish()?.end == .NotRequested
+    let unfinished = Collector.new<u64>(.None)
+    assert (try unfinished.finish()) is .Err(.Pagination(_))
+    let c = Collector.new<u64>(.Some(2))
+    c.push(Page<u64> { items: [1, 2], next: .Some("more") })?
+    assert c.pending()
+    c.append([], .More)?
+    assert c.pending()
+    c.append([], .Final)?
+    let all = c.finish()?
+    assert all.end == .Complete && !all.end.truncated() && all.items.len() == 2
+    let within = Collector.new<u64>(.Some(1))
+    within.append([1, 2], .Final)?
+    let few = within.finish()?
+    assert few.end == .ItemLimit && few.end.truncated() && few.items.len() == 1
+    let depth = Collector.new<u64>(.Some(1))
+    depth.append([1, 2], .DepthLimit)?
+    assert depth.finish()?.end == .DepthLimit
+    let remote = Collector.new<u64>(.None)
+    remote.append([1, 2], .DepthLimit)?
+    let result = remote.finish()?
+    assert result.end == .DepthLimit && result.end.truncated() && result.items.len() == 2
+}
+test "page collection preserves prefixes and probes exactly one item past a user cap" (seed: u64) {
+    let page_size = 1u64 + seed % 9
+    let available = (seed / 11) % 70
+    let limit = (seed / 17) % 74
+    let collect = Collector.new<u64>(.Some(limit))
+    let start = 0u64
+    let fetched = 0u64
+    while collect.pending() {
+        let page: Vec<u64> = []
+        let next = std.num.min(start + page_size, available)
+        for i in start..next { page.push(i) }
+        collect.append(page, if next - start == page_size { .More } else { .Final })?
+        start = next
+        fetched += 1
+    }
+    let result = collect.finish()?
+    assert result.items.len() == std.num.min(available, limit)
+    for i in 0..result.items.len() { assert result.items[i] == i }
+    assert result.end.truncated() == (limit > 0 && available > limit)
+    if limit == 0 { assert fetched == 0 && result.end == .NotRequested }
+    else { assert fetched == std.num.min(available, limit) / page_size + 1 }
+}
