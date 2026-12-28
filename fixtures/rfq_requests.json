@@ -2482,5 +2482,59 @@
     "requests": [],
     "rejection": "input",
     "expected": "input"
+  },
+  {
+    "operation": "requestComboQuote",
+    "key": "rfq/requestComboQuote",
+    "params": {
+      "legPositionIds": [
+        "100",
+        "9"
+      ],
+      "direction": "BUY",
+      "amount": "2.50"
+    },
+    "requests": [
+      {
+        "path": "/v1/builder/rfq/requests",
+        "body": "{\"direction\":\"BUY\",\"leg_position_ids\":[\"9\",\"100\"],\"maker_address\":\"0x0000000000000000000000000000000000000001\",\"requested_size\":{\"unit\":\"notional\",\"value_e6\":\"2500000\"},\"side\":\"YES\",\"signature_type\":0,\"signer_address\":\"0x0000000000000000000000000000000000000001\"}",
+        "response": {
+          "code": "PRICE_E6_NOT_POSITIVE",
+          "message": "rejected"
+        },
+        "status": 400
+      }
+    ],
+    "rejection": "rejected",
+    "expected": "rejected 400 PRICE_E6_NOT_POSITIVE"
+  },
+  {
+    "operation": "requestComboQuote",
+    "key": "rfq/requestComboQuote",
+    "params": {
+      "legPositionIds": [
+        "100",
+        "9"
+      ],
+      "direction": "SELL",
+      "size": "2.50",
+      "side": "YES"
+    },
+    "requests": [
+      {
+        "path": "/v1/builder/rfq/requests",
+        "body": "{\"direction\":\"SELL\",\"leg_position_ids\":[\"9\",\"100\"],\"maker_address\":\"0x0000000000000000000000000000000000000001\",\"requested_size\":{\"unit\":\"shares\",\"value_e6\":\"2500000\"},\"side\":\"YES\",\"signature_type\":0,\"signer_address\":\"0x0000000000000000000000000000000000000001\"}",
+        "response": {
+          "rfq_id": "r/1",
+          "status": "FAILED",
+          "error": {
+            "code": "SIZE_E6_NOT_POSITIVE",
+            "message": "invalid"
+          }
+        }
+      }
+    ],
+    "rejection": "rejected",
+    "expected": "rejected 200 SIZE_E6_NOT_POSITIVE"
   }
 ]

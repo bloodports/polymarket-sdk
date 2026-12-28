@@ -79,6 +79,11 @@ priv fn rfq_rejection(n: std.json.DocNode, status: u64) -> Error {
     let code = n.get("code")
     if code is .Some(k) {
         if k.as_str() is .Some(s) {
+            // The documented E6 price and size codes include a digit.
+            // Keep the stricter redaction rule for unfamiliar input.
+            if RfqErrorCode.parse(s) is .Some(code) {
+                return .RfqRejected { status, code: code.wire() }
+            }
             if s.len() > 0 && s.len() <= 100 {
                 let valid = true
                 for i in 0..s.len() {

@@ -1,0 +1,173 @@
+namespace polymarket
+
+/// Codes from the RFQ HTTP API and status responses.
+@derive(Copy, Eq, Show)
+pub enum RfqErrorCode {
+    AddressMismatch, AllowanceValidationFailed, BalanceValidationFailed, ContradictoryLegs, ExpiredRfq,
+    InvalidAcceptance, InvalidConfirmation, InvalidExecutionResult, InvalidIdentity, InvalidMessage,
+    InvalidOrderSide, InvalidQuote, InvalidRfq, InvalidRfqState, InvalidRole, InvalidSignature,
+    InvalidSignatureType, InternalError, LegMetadataUnavailable, MakerAlreadyResponded, MakerDeclined,
+    MakerNotRequired, MakerQuoteLimited, MissingMakerAddressInQuote, MissingMakerAmountInSignedOrder,
+    MissingMakerInSignedOrder, MissingQuoteId, MissingRfqId, MissingSaltInSignedOrder,
+    MissingSignatureInSignedOrder, MissingSignerAddressInQuote, MissingSignerInSignedOrder,
+    MissingTakerAmountInSignedOrder, MissingTimestampInSignedOrder, MissingTokenIdInSignedOrder, NoQuotes,
+    OrderSideOrTokenDoesNotMatchRequest, PreExecutionBalanceReservationFailed, PriceE6NotPositive,
+    QuoteMismatch, QuoteUnavailable, QuotedPriceAboveSafetyThreshold, QuotedPriceOutOfRange, RateLimited,
+    RequestFailed, ServiceUnavailable, SignedOrderMakerAmountNotPositive, SignedOrderMakerDoesNotMatchAuth,
+    SignedOrderPriceWorseThanQuote, SignedOrderSignatureTypeDoesNotMatchAuth,
+    SignedOrderSignerDoesNotMatchAuth, SignedOrderSizeDoesNotCoverQuote, SignedOrderTakerAmountNotPositive,
+    SizeE6NotPositive, SizeTooLarge, SubmissionWindowClosed, TradeSubmissionFailed, Unauthenticated,
+    UnauthorizedRole, UnknownRfq,
+}
+pub fn RfqErrorCode.parse(raw: str) -> Option<RfqErrorCode> {
+    match raw {
+        "ADDRESS_MISMATCH" => .Some(.AddressMismatch),
+        "ALLOWANCE_VALIDATION_FAILED" => .Some(.AllowanceValidationFailed),
+        "BALANCE_VALIDATION_FAILED" => .Some(.BalanceValidationFailed),
+        "CONTRADICTORY_LEGS" => .Some(.ContradictoryLegs), "EXPIRED_RFQ" => .Some(.ExpiredRfq),
+        "INVALID_ACCEPTANCE" => .Some(.InvalidAcceptance),
+        "INVALID_CONFIRMATION" => .Some(.InvalidConfirmation),
+        "INVALID_EXECUTION_RESULT" => .Some(.InvalidExecutionResult),
+        "INVALID_IDENTITY" => .Some(.InvalidIdentity), "INVALID_MESSAGE" => .Some(.InvalidMessage),
+        "INVALID_ORDER_SIDE" => .Some(.InvalidOrderSide), "INVALID_QUOTE" => .Some(.InvalidQuote),
+        "INVALID_RFQ" => .Some(.InvalidRfq), "INVALID_RFQ_STATE" => .Some(.InvalidRfqState),
+        "INVALID_ROLE" => .Some(.InvalidRole), "INVALID_SIGNATURE" => .Some(.InvalidSignature),
+        "INVALID_SIGNATURE_TYPE" => .Some(.InvalidSignatureType), "INTERNAL_ERROR" => .Some(.InternalError),
+        "LEG_METADATA_UNAVAILABLE" => .Some(.LegMetadataUnavailable),
+        "MAKER_ALREADY_RESPONDED" => .Some(.MakerAlreadyResponded), "MAKER_DECLINED" => .Some(.MakerDeclined),
+        "MAKER_NOT_REQUIRED" => .Some(.MakerNotRequired), "MAKER_QUOTE_LIMITED" => .Some(.MakerQuoteLimited),
+        "MISSING_MAKER_ADDRESS_IN_QUOTE" => .Some(.MissingMakerAddressInQuote),
+        "MISSING_MAKER_AMOUNT_IN_SIGNED_ORDER" => .Some(.MissingMakerAmountInSignedOrder),
+        "MISSING_MAKER_IN_SIGNED_ORDER" => .Some(.MissingMakerInSignedOrder),
+        "MISSING_QUOTE_ID" => .Some(.MissingQuoteId), "MISSING_RFQ_ID" => .Some(.MissingRfqId),
+        "MISSING_SALT_IN_SIGNED_ORDER" => .Some(.MissingSaltInSignedOrder),
+        "MISSING_SIGNATURE_IN_SIGNED_ORDER" => .Some(.MissingSignatureInSignedOrder),
+        "MISSING_SIGNER_ADDRESS_IN_QUOTE" => .Some(.MissingSignerAddressInQuote),
+        "MISSING_SIGNER_IN_SIGNED_ORDER" => .Some(.MissingSignerInSignedOrder),
+        "MISSING_TAKER_AMOUNT_IN_SIGNED_ORDER" => .Some(.MissingTakerAmountInSignedOrder),
+        "MISSING_TIMESTAMP_IN_SIGNED_ORDER" => .Some(.MissingTimestampInSignedOrder),
+        "MISSING_TOKEN_ID_IN_SIGNED_ORDER" => .Some(.MissingTokenIdInSignedOrder),
+        "NO_QUOTES" => .Some(.NoQuotes),
+        "ORDER_SIDE_OR_TOKEN_DOES_NOT_MATCH_REQUEST" => .Some(.OrderSideOrTokenDoesNotMatchRequest),
+        "PRE_EXECUTION_BALANCE_RESERVATION_FAILED" => .Some(.PreExecutionBalanceReservationFailed),
+        "PRICE_E6_NOT_POSITIVE" => .Some(.PriceE6NotPositive), "QUOTE_MISMATCH" => .Some(.QuoteMismatch),
+        "QUOTE_UNAVAILABLE" => .Some(.QuoteUnavailable),
+        "QUOTED_PRICE_ABOVE_SAFETY_THRESHOLD" => .Some(.QuotedPriceAboveSafetyThreshold),
+        "QUOTED_PRICE_OUT_OF_RANGE" => .Some(.QuotedPriceOutOfRange), "RATE_LIMITED" => .Some(.RateLimited),
+        "REQUEST_FAILED" => .Some(.RequestFailed), "SERVICE_UNAVAILABLE" => .Some(.ServiceUnavailable),
+        "SIGNED_ORDER_MAKER_AMOUNT_NOT_POSITIVE" => .Some(.SignedOrderMakerAmountNotPositive),
+        "SIGNED_ORDER_MAKER_DOES_NOT_MATCH_AUTH" => .Some(.SignedOrderMakerDoesNotMatchAuth),
+        "SIGNED_ORDER_PRICE_WORSE_THAN_QUOTE" => .Some(.SignedOrderPriceWorseThanQuote),
+        "SIGNED_ORDER_SIGNATURE_TYPE_DOES_NOT_MATCH_AUTH" => .Some(.SignedOrderSignatureTypeDoesNotMatchAuth),
+        "SIGNED_ORDER_SIGNER_DOES_NOT_MATCH_AUTH" => .Some(.SignedOrderSignerDoesNotMatchAuth),
+        "SIGNED_ORDER_SIZE_DOES_NOT_COVER_QUOTE" => .Some(.SignedOrderSizeDoesNotCoverQuote),
+        "SIGNED_ORDER_TAKER_AMOUNT_NOT_POSITIVE" => .Some(.SignedOrderTakerAmountNotPositive),
+        "SIZE_E6_NOT_POSITIVE" => .Some(.SizeE6NotPositive), "SIZE_TOO_LARGE" => .Some(.SizeTooLarge),
+        "SUBMISSION_WINDOW_CLOSED" => .Some(.SubmissionWindowClosed),
+        "TRADE_SUBMISSION_FAILED" => .Some(.TradeSubmissionFailed),
+        "UNAUTHENTICATED" => .Some(.Unauthenticated), "UNAUTHORIZED_ROLE" => .Some(.UnauthorizedRole),
+        "UNKNOWN_RFQ" => .Some(.UnknownRfq),
+        _ => .None,
+    }
+}
+pub fn RfqErrorCode.wire(value: RfqErrorCode) -> str {
+    match value {
+        .AddressMismatch => "ADDRESS_MISMATCH", .AllowanceValidationFailed => "ALLOWANCE_VALIDATION_FAILED",
+        .BalanceValidationFailed => "BALANCE_VALIDATION_FAILED", .ContradictoryLegs => "CONTRADICTORY_LEGS",
+        .ExpiredRfq => "EXPIRED_RFQ", .InvalidAcceptance => "INVALID_ACCEPTANCE",
+        .InvalidConfirmation => "INVALID_CONFIRMATION", .InvalidExecutionResult => "INVALID_EXECUTION_RESULT",
+        .InvalidIdentity => "INVALID_IDENTITY", .InvalidMessage => "INVALID_MESSAGE",
+        .InvalidOrderSide => "INVALID_ORDER_SIDE", .InvalidQuote => "INVALID_QUOTE",
+        .InvalidRfq => "INVALID_RFQ", .InvalidRfqState => "INVALID_RFQ_STATE", .InvalidRole => "INVALID_ROLE",
+        .InvalidSignature => "INVALID_SIGNATURE", .InvalidSignatureType => "INVALID_SIGNATURE_TYPE",
+        .InternalError => "INTERNAL_ERROR", .LegMetadataUnavailable => "LEG_METADATA_UNAVAILABLE",
+        .MakerAlreadyResponded => "MAKER_ALREADY_RESPONDED", .MakerDeclined => "MAKER_DECLINED",
+        .MakerNotRequired => "MAKER_NOT_REQUIRED", .MakerQuoteLimited => "MAKER_QUOTE_LIMITED",
+        .MissingMakerAddressInQuote => "MISSING_MAKER_ADDRESS_IN_QUOTE",
+        .MissingMakerAmountInSignedOrder => "MISSING_MAKER_AMOUNT_IN_SIGNED_ORDER",
+        .MissingMakerInSignedOrder => "MISSING_MAKER_IN_SIGNED_ORDER", .MissingQuoteId => "MISSING_QUOTE_ID",
+        .MissingRfqId => "MISSING_RFQ_ID", .MissingSaltInSignedOrder => "MISSING_SALT_IN_SIGNED_ORDER",
+        .MissingSignatureInSignedOrder => "MISSING_SIGNATURE_IN_SIGNED_ORDER",
+        .MissingSignerAddressInQuote => "MISSING_SIGNER_ADDRESS_IN_QUOTE",
+        .MissingSignerInSignedOrder => "MISSING_SIGNER_IN_SIGNED_ORDER",
+        .MissingTakerAmountInSignedOrder => "MISSING_TAKER_AMOUNT_IN_SIGNED_ORDER",
+        .MissingTimestampInSignedOrder => "MISSING_TIMESTAMP_IN_SIGNED_ORDER",
+        .MissingTokenIdInSignedOrder => "MISSING_TOKEN_ID_IN_SIGNED_ORDER", .NoQuotes => "NO_QUOTES",
+        .OrderSideOrTokenDoesNotMatchRequest => "ORDER_SIDE_OR_TOKEN_DOES_NOT_MATCH_REQUEST",
+        .PreExecutionBalanceReservationFailed => "PRE_EXECUTION_BALANCE_RESERVATION_FAILED",
+        .PriceE6NotPositive => "PRICE_E6_NOT_POSITIVE", .QuoteMismatch => "QUOTE_MISMATCH",
+        .QuoteUnavailable => "QUOTE_UNAVAILABLE",
+        .QuotedPriceAboveSafetyThreshold => "QUOTED_PRICE_ABOVE_SAFETY_THRESHOLD",
+        .QuotedPriceOutOfRange => "QUOTED_PRICE_OUT_OF_RANGE", .RateLimited => "RATE_LIMITED",
+        .RequestFailed => "REQUEST_FAILED", .ServiceUnavailable => "SERVICE_UNAVAILABLE",
+        .SignedOrderMakerAmountNotPositive => "SIGNED_ORDER_MAKER_AMOUNT_NOT_POSITIVE",
+        .SignedOrderMakerDoesNotMatchAuth => "SIGNED_ORDER_MAKER_DOES_NOT_MATCH_AUTH",
+        .SignedOrderPriceWorseThanQuote => "SIGNED_ORDER_PRICE_WORSE_THAN_QUOTE",
+        .SignedOrderSignatureTypeDoesNotMatchAuth => "SIGNED_ORDER_SIGNATURE_TYPE_DOES_NOT_MATCH_AUTH",
+        .SignedOrderSignerDoesNotMatchAuth => "SIGNED_ORDER_SIGNER_DOES_NOT_MATCH_AUTH",
+        .SignedOrderSizeDoesNotCoverQuote => "SIGNED_ORDER_SIZE_DOES_NOT_COVER_QUOTE",
+        .SignedOrderTakerAmountNotPositive => "SIGNED_ORDER_TAKER_AMOUNT_NOT_POSITIVE",
+        .SizeE6NotPositive => "SIZE_E6_NOT_POSITIVE", .SizeTooLarge => "SIZE_TOO_LARGE",
+        .SubmissionWindowClosed => "SUBMISSION_WINDOW_CLOSED",
+        .TradeSubmissionFailed => "TRADE_SUBMISSION_FAILED", .Unauthenticated => "UNAUTHENTICATED",
+        .UnauthorizedRole => "UNAUTHORIZED_ROLE", .UnknownRfq => "UNKNOWN_RFQ",
+    }
+}
+
+/// The quoter protocol only admits a subset of RFQ rejections.
+@derive(Copy, Eq, Show)
+pub enum RfqRejectionCode {
+    InvalidJson, InvalidMessage, InvalidRole, UnauthorizedRole, Unauthenticated, AddressMismatch,
+    InvalidRfq, ContradictoryLegs, LegMetadataUnavailable, InvalidAcceptance, InvalidQuote,
+    InvalidSignature, InvalidIdentity, UnknownRfq, ExpiredRfq, InvalidRfqState, QuoteMismatch,
+    SubmissionWindowClosed, ServiceUnavailable, PreExecutionBalanceReservationFailed,
+    BalanceValidationFailed, AllowanceValidationFailed, TradeSubmissionFailed, RequestFailed,
+}
+pub fn RfqRejectionCode.parse(raw: str) -> Option<RfqRejectionCode> {
+    match raw {
+        "INVALID_JSON" => .Some(.InvalidJson), "INVALID_MESSAGE" => .Some(.InvalidMessage),
+        "INVALID_ROLE" => .Some(.InvalidRole), "UNAUTHORIZED_ROLE" => .Some(.UnauthorizedRole),
+        "UNAUTHENTICATED" => .Some(.Unauthenticated), "ADDRESS_MISMATCH" => .Some(.AddressMismatch),
+        "INVALID_RFQ" => .Some(.InvalidRfq), "CONTRADICTORY_LEGS" => .Some(.ContradictoryLegs),
+        "LEG_METADATA_UNAVAILABLE" => .Some(.LegMetadataUnavailable),
+        "INVALID_ACCEPTANCE" => .Some(.InvalidAcceptance), "INVALID_QUOTE" => .Some(.InvalidQuote),
+        "INVALID_SIGNATURE" => .Some(.InvalidSignature), "INVALID_IDENTITY" => .Some(.InvalidIdentity),
+        "UNKNOWN_RFQ" => .Some(.UnknownRfq), "EXPIRED_RFQ" => .Some(.ExpiredRfq),
+        "INVALID_RFQ_STATE" => .Some(.InvalidRfqState), "QUOTE_MISMATCH" => .Some(.QuoteMismatch),
+        "SUBMISSION_WINDOW_CLOSED" => .Some(.SubmissionWindowClosed),
+        "SERVICE_UNAVAILABLE" => .Some(.ServiceUnavailable),
+        "PRE_EXECUTION_BALANCE_RESERVATION_FAILED" => .Some(.PreExecutionBalanceReservationFailed),
+        "BALANCE_VALIDATION_FAILED" => .Some(.BalanceValidationFailed),
+        "ALLOWANCE_VALIDATION_FAILED" => .Some(.AllowanceValidationFailed),
+        "TRADE_SUBMISSION_FAILED" => .Some(.TradeSubmissionFailed), "REQUEST_FAILED" => .Some(.RequestFailed),
+        _ => .None,
+    }
+}
+pub fn RfqRejectionCode.wire(value: RfqRejectionCode) -> str {
+    match value {
+        .InvalidJson => "INVALID_JSON", .InvalidMessage => "INVALID_MESSAGE", .InvalidRole => "INVALID_ROLE",
+        .UnauthorizedRole => "UNAUTHORIZED_ROLE", .Unauthenticated => "UNAUTHENTICATED",
+        .AddressMismatch => "ADDRESS_MISMATCH", .InvalidRfq => "INVALID_RFQ",
+        .ContradictoryLegs => "CONTRADICTORY_LEGS", .LegMetadataUnavailable => "LEG_METADATA_UNAVAILABLE",
+        .InvalidAcceptance => "INVALID_ACCEPTANCE", .InvalidQuote => "INVALID_QUOTE",
+        .InvalidSignature => "INVALID_SIGNATURE", .InvalidIdentity => "INVALID_IDENTITY",
+        .UnknownRfq => "UNKNOWN_RFQ", .ExpiredRfq => "EXPIRED_RFQ", .InvalidRfqState => "INVALID_RFQ_STATE",
+        .QuoteMismatch => "QUOTE_MISMATCH", .SubmissionWindowClosed => "SUBMISSION_WINDOW_CLOSED",
+        .ServiceUnavailable => "SERVICE_UNAVAILABLE",
+        .PreExecutionBalanceReservationFailed => "PRE_EXECUTION_BALANCE_RESERVATION_FAILED",
+        .BalanceValidationFailed => "BALANCE_VALIDATION_FAILED",
+        .AllowanceValidationFailed => "ALLOWANCE_VALIDATION_FAILED",
+        .TradeSubmissionFailed => "TRADE_SUBMISSION_FAILED", .RequestFailed => "REQUEST_FAILED",
+    }
+}
+
+pub fn RfqProblem.known_code(problem: RfqProblem) -> Option<RfqErrorCode> {
+    RfqErrorCode.parse(problem.code)
+}
+pub fn QuoterProblem.known_code(problem: QuoterProblem) -> Option<RfqRejectionCode> {
+    RfqRejectionCode.parse(problem.code)
+}
+pub fn Error.rfq_code(e: Error) -> Option<RfqErrorCode> {
+    let .RfqRejected { code, .. } = e else { return .None }
+    RfqErrorCode.parse(code)
+}

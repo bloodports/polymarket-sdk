@@ -46,10 +46,12 @@ maker commands.
 
 ## Offline evidence
 
-The [70 requester cases](../fixtures/rfq_requests.json) check the two independent
+The [72 requester cases](../fixtures/rfq_requests.json) check the two independent
 authorization proofs, sorted legs, amount limits, retry identity and terminal
 outcomes. The [34 session cases](../fixtures/rfq_ws.json) check authenticated
 frames, both quote sources, stale acknowledgements, each confirmation decision,
 execution updates and repeated close. See [the comparison notes](parity.md) for
 different expiry error text, future status handling and the Python size limit.
 These tests establish behavior for the fixture inputs only.
+
+Use `error.rfq_code()` on `Error.RfqRejected`, `RfqProblem.known_code()` on a status response or `QuoterProblem.known_code()` on a socket rejection. The last uses the smaller quoter code set. Each returns `.None` on unrecognized values. Cases 71 and 72 verify the distinct `PRICE_E6_NOT_POSITIVE` and `SIZE_E6_NOT_POSITIVE` responses through the public requester. TypeScript lists both codes in its bindings but returns `REQUEST_FAILED` from the requester for these two responses. Python and Blood retain the precise codes. The fallback still rejects unfamiliar numeric strings.

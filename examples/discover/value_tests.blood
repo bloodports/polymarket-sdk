@@ -36,3 +36,28 @@ test "all gateway codes round trip without interpreting passthrough data" {
     p.code = .None
     assert p.gateway_code().is_none()
 }
+
+test "RFQ error codes keep price and size rejections distinct" {
+    provide { std.sys.Host } {
+        assert strings("RfqKnownErrorCode", { raw =>
+            let .Some(value) = polymarket.RfqErrorCode.parse(raw) else { return false }
+            value.wire() == raw
+        })? == 60
+        assert strings("RfqRejectionCode", { raw =>
+            let .Some(value) = polymarket.RfqRejectionCode.parse(raw) else { return false }
+            value.wire() == raw
+        })? == 24
+    }
+    let status = polymarket.RfqProblem { code: "PRICE_E6_NOT_POSITIVE", message: "" }
+    assert status.known_code() == .Some(.PriceE6NotPositive)
+    let e = polymarket.Error.RfqRejected { status: 400, code: "SIZE_E6_NOT_POSITIVE" }
+    assert e.rfq_code() == .Some(.SizeE6NotPositive)
+    assert polymarket.Error.Cancelled.rfq_code().is_none()
+    let p = polymarket.QuoterProblem {
+        code: "EXPIRED_RFQ", message: "", error_id: .None, request_type: .None, rfq_id: .None, quote_id: .None,
+    }
+    assert p.known_code() == .Some(.ExpiredRfq)
+    p.code = "PRICE_E6_NOT_POSITIVE"
+    assert p.known_code().is_none()
+    assert polymarket.RfqErrorCode.parse("UNKNOWN_NEW_CODE").is_none()
+}
