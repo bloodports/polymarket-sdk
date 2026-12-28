@@ -1,4 +1,5 @@
 """Read the actual native IPC stream with the pinned Python SDK's optional readers."""
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 import json
@@ -16,6 +17,12 @@ from polymarket.pagination import Page, Paginator
 from polymarket.models.data.activity import parse_activity
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+class Observed(BaseModel):
+    payload: bytes | None = None
+    day: date | None = None
+    observed: datetime
 
 
 class NumericRow(BaseModel):
@@ -41,6 +48,12 @@ class Snapshot(BaseModel):
 
 
 def cases():
+    epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
+    yield "calendar", [
+        Observed(payload=b"\x00\xff\xc3(", day=date(1969, 12, 31), observed=epoch - timedelta(microseconds=1)),
+        Observed(payload=b"", day=date(2024, 2, 29), observed=epoch + timedelta(seconds=1)),
+        Observed(observed=epoch + timedelta(milliseconds=1234)),
+    ]
     yield "promoted", [
         NumericRow(count=2, amount=False, metric=-3),
         NumericRow(count=True, amount=-9007199254740993, metric=0.125),

@@ -63,3 +63,27 @@ test "numeric promotions are order independent and never round an exact amount" 
         assert (try records(overflow)) is .Err(.IntegerRange)
     }
 }
+
+test "binary and calendar cells preserve an empty value, pre epoch time and a leap date" {
+    let a = Row.new()
+    let b = Row.new()
+    let c = Row.new()
+    a.add("payload", .Binary([0, 255, 195, 40]))?
+    b.add("payload", .Binary([]))?
+    a.add("date", .Date(std.time.parse_date("1969-12-31")?))?
+    b.add("date", .Date(std.time.parse_date("2024-02-29")?))?
+    a.add("moment", .EpochMicros(-1))?
+    b.add("moment", .EpochSeconds(1))?
+    c.add("moment", .EpochMillis(1234))?
+    let batch = records([a, b, c])?
+    let .Binary(payloads) = batch.column(0) else { fail arrow.Error.TypeMismatch }
+    assert payloads.bytes_at(0)[1] == 255 && payloads.bytes_at(1).is_empty()
+    assert payloads.is_valid(1) && !payloads.is_valid(2)
+    let .Primitive(dates) = batch.column(1) else { fail arrow.Error.TypeMismatch }
+    assert dates.i32_at(0) == -1 && dates.i32_at(1) == 19782
+    let .Primitive(times) = batch.column(2) else { fail arrow.Error.TypeMismatch }
+    assert times.i64_at(0) == -1 && times.i64_at(1) == 1000000 && times.i64_at(2) == 1234000
+    let invalid = Row.new()
+    invalid.add("date", .Date(std.time.parse_date("0000-01-01")?))?
+    assert (try records([invalid])) is .Err(.TimeRange)
+}

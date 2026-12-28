@@ -57,6 +57,20 @@ priv fn paginated(mode: str) -> arrow.RecordBatch needs { std.sys.Fs } fails { s
     }
 }
 /// Export only a checked-in public fixture. stdout contains one Arrow IPC stream.
+priv fn calendar_projection() -> arrow.RecordBatch fails { std.Malformed, polymarket_frames.Error } {
+    let a = polymarket_frames.Row.new()
+    let b = polymarket_frames.Row.new()
+    let c = polymarket_frames.Row.new()
+    a.add("payload", .Binary([0, 255, 195, 40]))?
+    a.add("day", .Date(std.time.parse_date("1969-12-31")?))?
+    a.add("observed", .EpochMicros(-1))?
+    b.add("payload", .Binary([]))?
+    b.add("day", .Date(std.time.parse_date("2024-02-29")?))?
+    b.add("observed", .EpochSeconds(1))?
+    c.add("observed", .EpochMillis(1234))?
+    polymarket_frames.records([a, b, c])?
+}
+
 priv fn promoted_projection() -> arrow.RecordBatch fails { polymarket.Error, polymarket_frames.Error } {
     let a = polymarket_frames.Row.new()
     let b = polymarket_frames.Row.new()
@@ -94,6 +108,7 @@ priv fn nested_projection() -> arrow.RecordBatch fails { polymarket.Error, polym
 }
 
 priv fn project(mode: str) -> arrow.RecordBatch needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error, polymarket_frames.Error } {
+    if mode == "calendar" { return calendar_projection()? }
     if mode == "promoted" { return promoted_projection()? }
     if mode == "nested" { return nested_projection()? }
     if mode.starts_with("page-") { return paginated(mode)? }

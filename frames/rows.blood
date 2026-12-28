@@ -5,7 +5,8 @@ namespace polymarket_frames
 pub enum Cell {
     Missing, Text(str), Integer(i64), Flag(bool), Float(f64),
     Quantity(polymarket.Decimal), Signed(polymarket.SignedAmount), Price(polymarket.Price),
-    EpochSeconds(u64), EpochMillis(u64), List(Vec<Cell>), Struct(Row),
+    EpochSeconds(u64), EpochMillis(u64), EpochMicros(i64), Date(std.time.Date),
+    Binary(Vec<u8>), List(Vec<Cell>), Struct(Row),
 }
 priv struct Entry { priv name: str, priv cell: Cell }
 pub struct Row { priv fields: Vec<Entry> = [] }
@@ -16,7 +17,7 @@ pub fn Row.add(mut r: Row, name: str, move cell: Cell) fails { Error } {
 }
 
 @derive(Copy, Eq)
-priv enum Kind { Empty, Text, Integer, Flag, Float, Decimal, Time, List, Struct }
+priv enum Kind { Empty, Text, Integer, Flag, Float, Decimal, Time, Date, Binary, List, Struct }
 priv fn logical(cell: Cell) -> Kind {
     match cell {
         .Missing => .Empty,
@@ -25,7 +26,9 @@ priv fn logical(cell: Cell) -> Kind {
         .Flag(_) => .Flag,
         .Float(_) => .Float,
         .Quantity(_) | .Signed(_) | .Price(_) => .Decimal,
-        .EpochSeconds(_) | .EpochMillis(_) => .Time,
+        .EpochSeconds(_) | .EpochMillis(_) | .EpochMicros(_) => .Time,
+        .Date(_) => .Date,
+        .Binary(_) => .Binary,
         .List(_) => .List,
         .Struct(_) => .Struct,
     }
@@ -145,11 +148,31 @@ priv fn build_column(mut col: Column, count: u64, depth: u64) -> arrow.Array fai
                 let ts: Option<i64> = match v {
                     .EpochSeconds(s) => .Some(epoch(s, 1000000)?),
                     .EpochMillis(ms) => .Some(epoch(ms, 1000)?),
+                    .EpochMicros(us) => .Some(us),
                     _ => .None,
                 }
                 times.push(ts)
             }
             utc_column(times)?
+        },
+        .Date => {
+            let b = arrow.Int32Builder.with_capacity(count)
+            for cell in col.cells {
+                if cell is .Date(d) {
+                    if d.year < 1 || d.year > 9999 { fail .TimeRange }
+                    let day = std.time.date(d.year, d.month, d.day) catch { _ => fail .TimeRange }
+                    b.append(std.time.days_from_civil(day).to_i32())
+                } else { b.append_null() }
+            }
+            b.finish_as(.Date32) catch { e => fail .Arrow(e) }
+        },
+        .Binary => {
+            let b = arrow.BinaryBuilder.with_capacity(count, 0)
+            for cell in col.cells {
+                if cell is .Binary(bytes) { b.append(bytes) catch { e => fail .Arrow(e) } }
+                else { b.append_null() }
+            }
+            b.finish()
         },
         .List => nested_lists(col.cells, depth + 1)?,
         .Struct => nested_rows(col.cells, depth + 1)?,
