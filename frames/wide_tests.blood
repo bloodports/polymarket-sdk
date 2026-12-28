@@ -48,3 +48,51 @@ test "wide IPC decimal precision combines integer and fractional widths before c
     assert encode_decimals(move ordinary, mut plan)?.data_type() == .Decimal128 { precision: 1, scale: 1 }
     assert plan.fields.len() == 1
 }
+
+test "wide IPC schema emits Decimal256 and a complete Arrow stream" {
+    let col = Decimals {}
+    append_decimal(mut col, "-12345678901234567890123456789012345678.001")?
+    col.cells.push(.None)
+    let plan = DecimalPlan { wide: true }
+    let table = Table.new()
+    table.add("cost", encode_decimals(move col, mut plan)?)?
+    let batch = table.finish(.DepthLimit)?
+    let encoded = projected_ipc(batch, plan)?
+    let buf = encoded.view_of()
+    let options = arrow.IpcReadOptions {}
+    let .Some(header) = arrow.parse_encapsulated_message(buf, 0, options)? else { fail arrow.Error.InvalidHeader }
+    assert header.header_type == 1 && header.body_len == 0
+    let message = arrow.FbTable.root(buf[header.fb_start..header.fb_start + header.fb_len])?
+    let .Some(schema) = message.get_table(8)? else { fail arrow.Error.InvalidSchema }
+    let .Some((start, count)) = schema.get_vec_header(6, 4)? else { fail arrow.Error.InvalidSchema }
+    assert count == 1
+    let field = schema.vec_table_at(start, count, 0)?
+    assert field.get_str(4)? == .Some("cost") && field.get_bool(6, false)? && field.get_u8(8, 0)? == 7
+    let .Some(format) = field.get_table(10)? else { fail arrow.Error.InvalidSchema }
+    assert format.get_i32(4, 0)? == 41 && format.get_i32(6, 0)? == 3 && format.get_i32(8, 0)? == 256
+    let .Some((_, size)) = schema.get_vec_header(8, 4)? else { fail arrow.Error.InvalidSchema }
+    assert size == 2
+    let .Some(body) = arrow.parse_encapsulated_message(buf, header.next_pos, options)? else { fail arrow.Error.InvalidHeader }
+    assert body.header_type == 3 && body.body_len >= 64 && body.next_pos + 8 == buf.len()
+    assert arrow.parse_encapsulated_message(buf, body.next_pos, options)?.is_none()
+    let narrow = DecimalPlan {}
+    let empty = Table.new().finish()?
+    assert (try projected_ipc(empty, plan)) is .Err(.Arrow(.InvalidSchema))
+    let out = std.bytes.Bytes.new()
+    assert (try wide_schema(mut out, batch.schema(), narrow)) is .Err(.Arrow(.InvalidSchema))
+    let ordinary = projected_ipc(empty, narrow)?
+    let (_, batches) = arrow.read_stream(ordinary.view_of())?
+    assert batches.len() == 1 && batches[0].num_columns() == 0
+}
+
+test "wide IPC schema rejects unsupported extensions and unexpected fields" {
+    let b = arrow.FbBuilder.with_capacity(128)
+    let plan = DecimalPlan { wide: true }
+    let cursor = FieldTypes {}
+    let f = arrow.Field.new("unexpected", .LargeUtf8, true)
+    assert (try ipc_field(mut b, f, plan, mut cursor, 0)) is .Err(.Arrow(.UnsupportedType))
+    assert (try ipc_field(mut b, f, plan, mut cursor, arrow.MAX_NESTING_DEPTH + 1)) is .Err(.Arrow(.DepthLimit))
+    f.data_type = .Utf8
+    f.metadata.push(arrow.MetadataEntry { key: "provider", value: "private" })
+    assert (try ipc_field(mut b, f, plan, mut cursor, 0)) is .Err(.Arrow(.UnsupportedType))
+}

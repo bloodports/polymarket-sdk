@@ -1,0 +1,136 @@
+namespace polymarket_frames
+
+// Arrow IPC V5, Schema.fbs and Message.fbs. Only the logical schema needs
+// an extension. FixedSizeBinary(32) and Decimal256 have the same validity
+// and data buffers. Blood's Arrow writer handles all batch offsets and padding.
+// The internal physical schema is never sent or handed out as a record batch.
+@derive(Copy)
+priv struct FieldTypes { next: u64 = 0 }
+
+// Type union tags from Schema.fbs. Reject anything the projector does not
+// produce rather than silently dropping a timezone or an extension type.
+priv fn ipc_type(mut b: arrow.FbBuilder, t: arrow.DataType, plan: DecimalPlan, mut cursor: FieldTypes) -> (u8, u32) fails { Error } {
+    let tag: u8 = match t {
+        .Boolean => { b.start_table(0); 6 },
+        .Utf8 => { b.start_table(0); 5 },
+        .Binary => { b.start_table(0); 4 },
+        .List { .. } => { b.start_table(0); 12 },
+        .Struct { .. } => { b.start_table(0); 13 },
+        .Int64 => {
+            b.start_table(2)
+            b.add_i32(0, 64)
+            b.add_bool(1, true)
+            2
+        },
+        .Float64 => {
+            b.start_table(1)
+            b.add_i16(0, 2)
+            3
+        },
+        .Date32 => {
+            b.start_table(1)
+            b.add_i16(0, 0)
+            8
+        },
+        .Timestamp { unit: .Microsecond, timezone: .Some(tz) } => {
+            let zone = b.create_string(tz)
+            b.start_table(2)
+            b.add_i16(0, 2)
+            b.add_uoffset(1, zone)
+            10
+        },
+        .Decimal128 { precision, scale } => {
+            b.start_table(3)
+            b.add_i32(0, precision.to_i32())
+            b.add_i32(1, scale.to_i32())
+            b.add_i32(2, 128)
+            7
+        },
+        .FixedSizeBinary { byte_width: 32 } => {
+            if cursor.next >= plan.fields.len() { fail .Arrow(.InvalidSchema) }
+            let format = plan.fields[cursor.next]
+            cursor.next += 1
+            b.start_table(3)
+            b.add_i32(0, format.precision.to_i32())
+            b.add_i32(1, format.scale.to_i32())
+            b.add_i32(2, 256)
+            7
+        },
+        _ => fail .Arrow(.UnsupportedType),
+    }
+    (tag, b.end_table())
+}
+
+priv fn ipc_field(mut b: arrow.FbBuilder, field: arrow.Field, plan: DecimalPlan, mut cursor: FieldTypes, depth: u64) -> u32 fails { Error } {
+    if depth > arrow.MAX_NESTING_DEPTH { fail .Arrow(.DepthLimit) }
+    if field.dict_id.is_some() || !field.metadata.is_empty() { fail .Arrow(.UnsupportedType) }
+    let children: Vec<u32> = []
+    match field.data_type {
+        .List { item } => children.push(ipc_field(mut b, item.view(), plan, mut cursor, depth + 1)?),
+        .Struct { fields } => {
+            for child in fields { children.push(ipc_field(mut b, child, plan, mut cursor, depth + 1)?) }
+        },
+        _ => (),
+    }
+    let offsets = b.create_offset_vector(children)
+    let name = b.create_string(field.name)
+    let (tag, info) = ipc_type(mut b, field.data_type, plan, mut cursor)?
+    b.start_table(7)
+    b.add_uoffset(0, name)
+    b.add_bool(1, field.nullable)
+    b.add_u8(2, tag)
+    b.add_uoffset(3, info)
+    b.add_uoffset(5, offsets)
+    b.end_table()
+}
+
+priv fn wide_schema(mut out: std.bytes.Bytes, schema: arrow.Schema, plan: DecimalPlan) fails { Error } {
+    let cursor = FieldTypes {}
+    let b = arrow.FbBuilder.with_capacity(512)
+    let fields: Vec<u32> = []
+    for field in schema.fields {
+        fields.push(ipc_field(mut b, field, plan, mut cursor, 0)?)
+    }
+    if cursor.next != plan.fields.len() { fail .Arrow(.InvalidSchema) }
+    let members = b.create_offset_vector(fields)
+    let entries: Vec<u32> = []
+    for entry in schema.metadata {
+        let key = b.create_string(entry.key)
+        let value = b.create_string(entry.value)
+        b.start_table(2)
+        b.add_uoffset(0, key)
+        b.add_uoffset(1, value)
+        entries.push(b.end_table())
+    }
+    let metadata = b.create_offset_vector(entries)
+    b.start_table(4)
+    b.add_i16(0, 0)
+    b.add_uoffset(1, members)
+    b.add_uoffset(2, metadata)
+    let description = b.end_table()
+    b.start_table(4)
+    b.add_i16(0, 4)
+    b.add_u8(1, 1)
+    b.add_uoffset(2, description)
+    b.add_i64(3, 0)
+    let root = b.end_table()
+    let encoded = b.finish(root)
+    if encoded.len() > arrow.DEFAULT_MAX_MESSAGE_BYTES { fail .Arrow(.SizeLimit) }
+    let _ = arrow.write_encapsulated_message(mut out, encoded, encoded[0..0], 8) catch { e => fail .Arrow(e) }
+}
+
+priv fn batch_ipc(batch: arrow.RecordBatch) -> std.bytes.Bytes fails { Error } {
+    let writer = arrow.StreamWriter.new(batch.schema().to_owned()) catch { e => fail .Arrow(e) }
+    writer.write_batch(batch) catch { e => fail .Arrow(e) }
+    writer.finish()
+}
+priv fn projected_ipc(batch: arrow.RecordBatch, plan: DecimalPlan) -> std.bytes.Bytes fails { Error } {
+    if plan.fields.is_empty() { return batch_ipc(batch)? }
+    let buffer = std.bytes.Bytes.new()
+    wide_schema(mut buffer, batch.schema(), plan)?
+    let scratch = arrow.IpcCompressScratch.new()
+    let _ = arrow.write_record_batch_message(mut buffer, batch, arrow.IpcWriteOptions {}, mut scratch) catch { e => fail .Arrow(e) }
+    buffer.push_u32_le(0xffff_ffffu32)
+    buffer.push_u32_le(0)
+    buffer
+}
