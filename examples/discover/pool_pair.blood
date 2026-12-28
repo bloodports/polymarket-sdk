@@ -1,0 +1,75 @@
+namespace discover.pool
+
+// This public example gives up on a damaged frame. A long-running
+// consumer would wait for fresh snapshots or explicitly resubscribe.
+priv fn next_pair(w: polymarket.StreamWatch, mut books: polymarket.LiveBooks, first: polymarket.AssetId,
+    second: polymarket.AssetId, max_age_ms: u64) -> polymarket.QuotePair
+    needs { std.sys.Clock, std.tasks.Tasks } fails { polymarket.Error } {
+    w.wait_ready()?
+    for _ in 0..256 {
+        match books.read(w, .Some(8000))? {
+            .Idle => fail .Timeout("waiting for two fresh books"),
+            .Closed => fail .Transport("stream closed before both outcomes arrived"),
+            .Message(.Dropped { .. }) => fail .Schema("incomplete market stream"),
+            .Message(_) => (),
+        }
+        let now = std.sys.Clock.wall().ns
+        if now < 0 { fail .Invalid("wall clock") }
+        if books.fresh_pair(first, second, now.to_u64() / 1000000, max_age_ms) is .Some(pair) {
+            return pair.clone()
+        }
+    }
+    fail .Timeout("no common market revision in 256 messages")
+}
+
+/// Read one price pair without leaving the watch, pool or worker running.
+pub fn opening_pair(client: polymarket.Client, market: polymarket.Market, max_age_ms: u64)
+    -> polymarket.QuotePair needs { polymarket.SharedConnection, std.tasks.Tasks, std.sys.Clock, std.sys.Random }
+    fails { polymarket.Error } {
+    let .Some(condition) = market.condition_id else { fail .Invalid("condition missing") }
+    let .Some(first) = market.book_asset(true) else { fail .Invalid("first outcome missing") }
+    let .Some(second) = market.book_asset(false) else { fail .Invalid("second outcome missing") }
+    let books = polymarket.LiveBooks.new([(condition.clone(), first.clone()), (condition.clone(), second.clone())])?
+    let pool = client.stream_pool()?
+    defer pool.close()
+    let watch = pool.subscribe([.Market(books.subscription())])?
+    defer watch.close()
+    scope {
+        let runner = fork { try pool.run(0) }
+        let result = try next_pair(watch, mut books, first, second, max_age_ms)
+        pool.cancel()
+        let stopped = std.tasks.Task.join_ok(move runner)
+        stopped?
+        result?
+    }
+}
+
+priv fn quote_line(label: str, quote: polymarket.OutcomeQuote) -> str fails { polymarket.Error } {
+    let mid = quote.top.midpoint()?.text()
+    "$label  bid ${quote.top.bid.price.text()}  ask ${quote.top.ask.price.text()}  mid $mid  time ${quote.timestamp_ms}"
+}
+
+priv fn show_pair() -> str needs { polymarket.Http, polymarket.SharedConnection, std.tasks.Tasks, std.sys.Clock, std.sys.Random } fails { polymarket.Error } {
+    let page = polymarket.list_markets(limit: 5)?
+    for market in page.items {
+        if market.accepting_orders == .Some(false) || market.closed == .Some(true) || market.condition_id.is_none() { continue }
+        if market.book_asset(true).is_none() || market.book_asset(false).is_none() { continue }
+        let pair = opening_pair(polymarket.Client.production()?, market, 30000)?
+        let title = market.question.clone() ?? market.id.clone()
+        let first = quote_line(market.yes.label, pair.first)?
+        let second = quote_line(market.no.label, pair.second)?
+        return "$title\n$first\n$second\ncondition ${pair.condition_id.text()}\nepoch ${pair.sequence.epoch}  seq ${pair.sequence.value}"
+    }
+    fail .Schema("no open market with two outcomes on this page")
+}
+
+priv fn pair_from(proxy: Option<str>, system_tls: bool) -> str
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, std.sys.Process }
+    fails { polymarket.Error } {
+    if proxy is .Some(origin) {
+        let tunnel = polymarket_native.PublicProxy.parse(origin)?
+        if system_tls { provide { discover.Curl, SystemProxy(tunnel) } { return show_pair()? } }
+        provide { discover.Curl, polymarket_native.PublicProxyFeeds(tunnel) } { return show_pair()? }
+    }
+    provide { http.Client.Live, polymarket_native.Public, polymarket_native.SharedFeeds } { show_pair()? }
+}
