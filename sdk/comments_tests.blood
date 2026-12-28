@@ -17,6 +17,10 @@ priv layer Threads: Http {
             "/comments/keyset?parent_entity_type=Event&parent_entity_id=4&order=id&ascending=true&limit=20" => r#"{"comments":[],"next_cursor":"A"}"#,
             "/comments/keyset?parent_entity_type=Event&parent_entity_id=4&order=id&ascending=true&limit=20&after_cursor=A" => r#"{"comments":[],"next_cursor":"B"}"#,
             "/comments/keyset?parent_entity_type=Event&parent_entity_id=4&order=id&ascending=true&limit=20&after_cursor=B" => r#"{"comments":[],"next_cursor":"A"}"#,
+            "/comments/keyset?parent_entity_type=Event&parent_entity_id=5&order=createdAt&ascending=false&limit=1" => r#"{"comments":[{"id":"91","profile":{"profileImageOptimized":null}}],"next_cursor":"q+=/"}"#,
+            "/comments/keyset?parent_entity_type=Event&parent_entity_id=5&order=createdAt&ascending=false&limit=1&after_cursor=q%2B%3D%2F" => r#"{"comments":[],"next_cursor":"q+=/"}"#,
+            "/comments/user_address/0x0000000000000000000000000000000000000001?limit=1&offset=199" => "[$reply]",
+            "/comments/user_address/0x0000000000000000000000000000000000000001?limit=1&offset=200" => "[]",
             "/comments/7?get_positions=true" => "[$root,$reply]",
             "/comments/user_address/0x0000000000000000000000000000000000000001?ascending=false&limit=1&offset=200&order=createdAt" => "[$reply]",
             _ => fail .Transport("unexpected comment filters"),
@@ -79,5 +83,34 @@ test "comment walk preserves filters through cursor cycles and offset ceilings" 
         assert last.next()? is .Some(first) && !first.limit_reached
         assert last.next()? is .Some(end) && end.limit_reached
         assert last.next()?.is_none()
+    }
+}
+
+test "comment paging wrappers preserve encoded keys and reject a stalled cursor immediately" {
+    provide { Threads } {
+        let q = CommentPaging { limit: 1 }
+        let page = list_comments(.Event(5), q)?
+        assert page.items.len() == 1 && page.items[0].id == "91"
+        assert page.items[0].profile is .Some(profile) && profile.optimized.is_none()
+        assert page.next == .Some("q+=/")
+        q.cursor = page.next.clone()
+        assert (try list_comments(.Event(5), q)) is .Err(.Pagination("stalled comment cursor"))
+        q.cursor = .Some("")
+        assert (try list_comments(.Event(5), q)) is .Err(.Invalid("empty comment key"))
+        for limit in [0u64, 101u64] {
+            assert (try list_comments(.Event(5), CommentPaging { limit })) is .Err(.Invalid("comments limit"))
+        }
+    }
+}
+
+test "author comments count replies and stop before requesting an offset beyond 200" {
+    let user = Address.parse("0x0000000000000000000000000000000000000001")?
+    provide { Threads } {
+        let page = comments_by_user(user, Offset { limit: 1, offset: 199 })?
+        assert page.next == .Some(200) && page.items[0].parent_comment == .Some("7")
+        let last = comments_by_user(user, Offset { limit: 1, offset: 200 })?
+        assert last.items.is_empty() && last.next.is_none()
+        assert (try comments(.Event(5), cursor: .Some(.Offset(201)))) is .Err(.Invalid("comments offset"))
+        assert (try comments_by_user(user, Offset { offset: 201 })) is .Err(.Invalid("comments offset"))
     }
 }
