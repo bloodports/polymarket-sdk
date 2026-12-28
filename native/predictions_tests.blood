@@ -1,0 +1,78 @@
+namespace polymarket_native
+
+test "predictions GET keeps repeated binary headers quota and caller deadline without replaying raw 429" {
+    let env = polymarket.Environment.production()?
+    env.predictions = "https://fixture.invalid/ui/"
+    env.set_header(.Rest(.Predictions), "x-trace", std.Redacted.new("base"))?
+    let s = polymarket.Client.new(env).predictions()
+    let config = http.ClientStubConfig.empty()
+    provide {
+        std.sys.Clock.Test, std.tasks.Tasks.Deterministic, http.Client.Stub(move config),
+        polymarket.ReadDelay.Scoped, QuotaListener, PredictionReader,
+    } {
+        let h = http.ClientHeaders.new()
+        h.append("Poly-RateLimit-Remaining", "-1")?
+        h.append("poly-ratelimit-warning", "TRUE")?
+        h.append("Retry-After", "2")?
+        h.append("X-Example", "first")?
+        let raw: Vec<u8> = [200, 201]
+        h.append_bytes("X-Example", raw.view_of())?
+        let target = http.StubMatch.Url("https://fixture.invalid/ui/example?k=hello+world")
+        http.ClientStubCtrl.add_route(http.StubRoute.ok(.Get, move target, 429, move h, [0,255]))
+        let options = polymarket.PredictionOptions {
+            response: .Raw, timeout_ms: .Some(55), bucket: .Some(.Cancel),
+            headers: [("X-Trace", std.Redacted.new("override"))],
+        }
+        let .Raw(reply) = s.get("/example", [("k","hello world")], options)? else { fail polymarket.Error.Schema("raw result") }
+        assert reply.status == 429 && reply.retry_after_s == .Some(2) && ObservedLimits.count() == 1
+        assert reply.body.len() == 2 && reply.body[1] == 255 && reply.header("x-example") == .Some("first")
+        assert reply.headers.len() == 5 && reply.headers[4].1 == raw
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 1 && sent[0].timeout.total_ms == 55 && sent[0].max_response_bytes == 16777216
+        assert sent[0].headers.get("x-trace") == .Some("override") && sent[0].headers.contains("polymarket_client")
+        assert !sent[0].headers.contains("POLY_SIGNATURE")
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+test "predictions single hop adapter maps every verb preserves DELETE JSON and closes the body" {
+    let env = polymarket.Environment.preproduction()?
+    let s = polymarket.Client.new(env).predictions()
+    let config = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move config), std.sys.Clock.Test, polymarket.RateUpdates.Ignore, PredictionWriter } {
+        let methods: Vec<http.Method> = [.Post, .Patch, .Delete]
+        for verb in methods {
+            let path = if verb == .Delete { "/item?x=1" } else { "/item" }
+            let target = http.StubMatch.Url("${env.predictions}$path")
+            http.ClientStubCtrl.add_route(http.StubRoute.ok(verb, move target, 200, http.ClientHeaders.new(), std.bytes.of_str("null")))
+        }
+        let options = polymarket.PredictionOptions { timeout_ms: .None, headers: [("Content-Type", std.Redacted.new("application/merge-patch+json"))] }
+        assert s.post("item")? is .Json("null")
+        assert s.patch("item", .Some("{}"), options)? is .Json("null")
+        assert s.delete("item", .Some("[1]"), [("x","1")])? is .Json("null")
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 3 && http.ClientStubCtrl.open_body_count() == 0
+        assert sent[0].timeout.total_ms == 30000 && !sent[0].headers.contains("content-type")
+        assert sent[1].timeout.total_ms == 0 && sent[1].headers.get("content-type") == .Some("application/merge-patch+json")
+        assert sent[2].body is .Json { data: "[1]" }
+        assert sent[2].headers.get("content-type") == .Some("application/json")
+    }
+}
+test "predictions reject untrusted base syntax and cancelled scopes before dispatch" {
+    let env = polymarket.Environment.production()?
+    env.predictions = "http://fixture.invalid"
+    let s = polymarket.Client.new(env).predictions()
+    let config = http.ClientStubConfig.empty()
+    provide {
+        std.sys.Clock.Test, std.tasks.Tasks.Deterministic, http.Client.Stub(move config),
+        polymarket.ReadDelay.Scoped, polymarket.RateUpdates.Ignore, PredictionReader, PredictionWriter,
+    } {
+        assert (try s.get("items")) is .Err(.Invalid(_))
+        assert (try s.post("items")) is .Err(.Invalid(_))
+        let cancelled = scope {
+            std.tasks.scope_token().cancel()
+            try s.get("items")
+        }
+        assert cancelled is .Err(.Cancelled)
+        assert http.ClientStubCtrl.request_count() == 0
+    }
+}

@@ -1,0 +1,43 @@
+namespace polymarket_native
+
+priv fn prediction_attempt(request: polymarket.PredictionRequest, move initial: http.ClientRequest) -> polymarket.PredictionReply needs { http.Client, std.sys.Clock } fails { polymarket.Error } {
+    let ms = request.timeout_ms() ?? 0
+    let timeout = http.ClientTimeout { connect_ms: ms, headers_ms: ms, total_ms: ms, idle_ms: ms }
+    let req = with_defaults(move initial, request.headers()) catch { _ => fail .Invalid("predictions header") }
+    let result = one_request(req.with_timeout(timeout).with_max_response_bytes(16777216))?
+    let headers: Vec<(str, Vec<u8>)> = []
+    for h in result.headers.entries() { headers.push((h.name.clone(), h.value.clone())) }
+    polymarket.PredictionReply {
+        status: result.status.to_u64(), headers: move headers, body: result.body,
+        rate: quota(result.headers, request.bucket()), retry_after_s: retry_hint(result.headers),
+    }
+}
+priv fn prediction_url(request: polymarket.PredictionRequest) -> str fails { polymarket.Error } {
+    "${rest_base(request.root())?}${request.path()}"
+}
+
+/// Use with a single-hop HTTP client. A GET never acquires the ability
+/// to issue a mutation even when given an authenticated Client.
+pub layer PredictionReader: polymarket.PredictionReads needs { http.Client, std.sys.Clock } {
+    fn get(request: polymarket.PredictionRequest) -> polymarket.PredictionReply fails { polymarket.Error } {
+        prediction_attempt(request, http.ClientRequest.get(prediction_url(request)?))?
+    }
+}
+
+/// Opt in separately to writing to the experimental UI service.
+pub layer PredictionWriter: polymarket.PredictionWrites needs { http.Client, std.sys.Clock } {
+    fn send(method: polymarket.PredictionWrite, request: polymarket.PredictionRequest, json: Option<std.Redacted<str>>) -> polymarket.PredictionReply fails { polymarket.Error } {
+        let url = prediction_url(request)?
+        let initial = match method {
+            .Post => http.ClientRequest.post(url),
+            .Patch => http.ClientRequest.patch(url),
+            .Delete => http.ClientRequest.delete(url),
+        }
+        if json is .Some(payload) {
+            let data = payload.clone().into_inner()
+            defer std.text.zeroize(mut data)
+            return prediction_attempt(request, initial.with_json_body(data))?
+        }
+        prediction_attempt(request, move initial)?
+    }
+}
