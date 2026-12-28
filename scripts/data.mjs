@@ -55,7 +55,12 @@ for (const row of fixtures) {
     return paging ? result.items : result
   }
   const value = await invoke(row.response)
-  const fields = project[op](Array.isArray(value) ? value[0] : value)
+  const item = Array.isArray(value) ? value[0] : value
+  if (process.argv.includes("--fields")) {
+    console.log(JSON.stringify({ operation: op, value: item }))
+    continue
+  }
+  const fields = project[op](item)
   assert.equal(fields.join(" "), row.expected, op)
   const malformed = paging ? { ...row.response, pagination: { ...row.response.pagination, has_more: false } } : {}
   await assert.rejects(() => invoke(malformed), error => error.name === "ZodError")

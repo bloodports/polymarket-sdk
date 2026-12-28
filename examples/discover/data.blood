@@ -26,7 +26,27 @@ priv fn amount_text(value: Option<polymarket.SignedAmount>) -> str {
     if value is .Some(v) { v.text() } else { "-" }
 }
 
-priv fn call(op: str) -> str needs { polymarket.Http } fails { polymarket.Error } {
+pub enum Sample {
+    Trade(polymarket.Trade),
+    Activity(polymarket.Activity),
+    Position(polymarket.Position),
+    PortfolioValue(polymarket.PortfolioValue),
+    PnlSeries(polymarket.PnlSeries),
+    UserVolume(polymarket.UserVolume),
+    UserStats(polymarket.UserStats),
+    Holders(polymarket.Holders),
+    OpenInterest(polymarket.OpenInterest),
+    Point(polymarket.Point),
+    Reference(polymarket.Reference),
+    Volume(polymarket.Volume),
+    Resolution(polymarket.Resolution),
+    Builder(polymarket.Builder),
+    BuilderVolume(polymarket.BuilderVolume),
+    Trader(polymarket.Trader),
+    Standing(polymarket.Standing),
+    Winner(polymarket.Winner),
+}
+priv fn call(op: str) -> Sample needs { polymarket.Http } fails { polymarket.Error } {
     let c = polymarket.ConditionId.parse("0x3333333333333333333333333333333333333333333333333333333333333333")?
     let user = polymarket.Address.parse("0x1111111111111111111111111111111111111111")?
     let board = polymarket.Board { category: .Some("Test"), window: .Some(.Day) }
@@ -37,100 +57,118 @@ priv fn call(op: str) -> str needs { polymarket.Http } fails { polymarket.Error 
                 basis: .Some(.Cash), minimum: .Some(polymarket.Decimal.parse("5")?),
                 filter: polymarket.DataFilter { conditions: [c], window: .Full },
             }
-            let t = item(q.fetch()?)?
-            "${t.asset_id.text()} ${side_name(t.side)} ${t.size.text()} ${t.price.text()} ${t.timestamp_s}"
+            .Trade(item(q.fetch()?)?)
         },
         "listActivity" => {
             let q = polymarket.ActivityQuery {
                 user, types: [.Trade, .Deposit], direction: .Some(.Descending),
                 filter: polymarket.DataFilter { event_ids: [1, 2], window: .Range { start_s: .Some(10), end_s: .Some(15) } },
             }
-            let a = item(q.fetch()?)?
-            let .Trade { asset_id, side, price, .. } = a.details else { fail .Schema("trade") }
-            "${a.kind} ${side_name(side)} ${a.size.text()} ${a.usdc_size.text()} ${price.text()} ${asset_id.text()}"
+            .Activity(item(q.fetch()?)?)
         },
         "listPositions" => {
             let q = polymarket.PositionQuery {
                 filter: polymarket.DataFilter { conditions: [c] }, status: .Some(.Open),
                 sort: .Some(.TotalPnl), direction: .Some(.Ascending),
             }
-            let p = item(q.fetch()?)?
+            .Position(item(q.fetch()?)?)
+        },
+        "fetchPortfolioValue" => .PortfolioValue(polymarket.portfolio_snapshot(user, [c])?),
+        "fetchUserPnl" => {
+            let q = polymarket.PnlQuery { user, interval: .Some(.Week), fidelity: .Some(.ThreeHours) }
+            .PnlSeries(q.fetch()?)
+        },
+        "fetchUserVolume" => .UserVolume(polymarket.user_volume_in(user, .Full)?),
+        "fetchUserStats" => .UserStats(need(polymarket.user_stats(user)?)?),
+        "listMarketHolders" => {
+            let q = polymarket.HolderQuery { conditions: [c], include_pnl: .Some(true), min_balance: .Some(polymarket.Decimal.parse("10")?) }
+            .Holders(item(q.fetch()?)?)
+        },
+        "fetchOpenInterest" => .OpenInterest(need(polymarket.open_interest([c])?.get_cloned(0))?),
+        "listPriceHistory" => {
+            let id = polymarket.AssetId.parse("7")?
+            .Point(item(polymarket.list_history(id, window: .Recent(.Hour), bucket_seconds: .Some(60), limit: 2)?)?)
+        },
+        "fetchTokenReferences" => .Reference(need(polymarket.TokenSelector.decimals([" 007 ", "7", "8"])?.fetch()?.get_cloned(0))?),
+        "fetchEventLiveVolume" => .Volume(polymarket.event_volumes([1, 2])?),
+        "fetchResolutions" => .Resolution(need(polymarket.resolutions(c)?.get_cloned(0))?),
+        "listBuilderLeaderboard" => .Builder(item(polymarket.builder_standings(.Some(.Week))?)?),
+        "fetchBuilderVolume" => {
+            let q = polymarket.BuilderHistory { interval: .Some(.Day), buckets: .Some(90) }
+            .BuilderVolume(need(q.fetch()?.get_cloned(0))?)
+        },
+        "listTraderLeaderboard" => .Trader(item(board.traders(.Some(.Volume))?)?),
+        "fetchTraderLeaderboardStanding" => .Standing(need(board.standing(user)?)?),
+        "listBiggestWinners" => .Winner(item(board.winners()?)?),
+        _ => fail .Invalid("unknown data operation"),
+    }
+}
+pub fn sample(op: str, target: str, body: str) -> Sample fails { polymarket.Error } {
+    provide { DataHttp(target.clone(), body.clone()) } { return call(op)? }
+}
+priv fn project(op: str, target: str, body: str) -> str fails { polymarket.Error } {
+    match sample(op, target, body)? {
+        .Trade(t) => {
+            "${t.asset_id.text()} ${side_name(t.side)} ${t.size.text()} ${t.price.text()} ${t.timestamp_s}"
+        },
+        .Activity(a) => {
+            let .Trade { asset_id, side, price, .. } = a.details else { fail .Schema("trade") }
+            "${a.kind} ${side_name(side)} ${a.size.text()} ${a.usdc_size.text()} ${price.text()} ${asset_id.text()}"
+        },
+        .Position(p) => {
             let index = need(need(p.metadata)?.instrument)?.index
             "${p.asset_id.text()} ${p.total_pnl.text()} ${p.entry_fees_usdc.text()} $index ${need(p.opposite_asset_id)?.text()}"
         },
-        "fetchPortfolioValue" => {
-            let v = polymarket.portfolio_snapshot(user, [c])?
+        .PortfolioValue(v) => {
             "${v.wallet.text()} ${v.value.text()}"
         },
-        "fetchUserPnl" => {
-            let q = polymarket.PnlQuery { user, interval: .Some(.Week), fidelity: .Some(.ThreeHours) }
-            let p = q.fetch()?
+        .PnlSeries(p) => {
             let a = p.points[0]
             "${p.interval} ${p.fidelity} ${p.source_fidelity} ${a.realized.text()} ${amount_text(a.maker_rebate)} ${a.trade_count}"
         },
-        "fetchUserVolume" => {
-            let v = polymarket.user_volume_in(user, .Full)?
+        .UserVolume(v) => {
             "${v.shares.text()} ${v.usdc.text()} ${v.trade_count}"
         },
-        "fetchUserStats" => {
-            let u = need(polymarket.user_stats(user)?)?
+        .UserStats(u) => {
             "${u.traded_market_count} ${u.biggest_win.text()} ${u.views} ${need(u.all_time)?.realized.text()}"
         },
-        "listMarketHolders" => {
-            let q = polymarket.HolderQuery { conditions: [c], include_pnl: .Some(true), min_balance: .Some(polymarket.Decimal.parse("10")?) }
-            let h = item(q.fetch()?)?
+        .Holders(h) => {
             "${h.asset_id.text()} ${h.holders[0].amount.text()} ${amount_text(h.holders[0].total_pnl)}"
         },
-        "fetchOpenInterest" => {
-            let o = polymarket.open_interest([c])?[0]
+        .OpenInterest(o) => {
             "${need(o.condition_id)?.text()} ${o.value.text()}"
         },
-        "listPriceHistory" => {
-            let id = polymarket.AssetId.parse("7")?
-            let h = item(polymarket.list_history(id, window: .Recent(.Hour), bucket_seconds: .Some(60), limit: 2)?)?
+        .Point(h) => {
             "${h.timestamp_s} ${h.price.text()} ${h.resolution_seconds}"
         },
-        "fetchTokenReferences" => {
-            let r = polymarket.TokenSelector.decimals([" 007 ", "7", "8"])?.fetch()?[0]
+        .Reference(r) => {
             "${r.asset_id.text()} ${r.module_name} ${r.outcome_index} ${need(r.opposite_asset_id)?.text()} ${need(r.event_id)?}"
         },
-        "fetchEventLiveVolume" => {
-            let v = polymarket.event_volumes([1, 2])?
+        .Volume(v) => {
             "${v.total.text()} ${v.conditions[0].value.text()}"
         },
-        "fetchResolutions" => {
-            let r = polymarket.resolutions(c)?[0]
+        .Resolution(r) => {
             let pair = need(r.payouts)?
             let amounts = "${amount_text(r.oracle_price)} ${amount_text(r.proposed_price)} ${amount_text(r.reproposed_price)}"
             "${r.status} $amounts ${need(r.log_index)?} ${pair.first.atoms(6)?} ${pair.second.atoms(6)?} ${std.time.format_rfc3339(r.last_updated)}"
         },
-        "listBuilderLeaderboard" => {
-            let b = item(polymarket.builder_standings(.Some(.Week))?)?
+        .Builder(b) => {
             "${b.rank} ${b.name} ${b.volume.text()} ${b.active_users} ${b.code.text()}"
         },
-        "fetchBuilderVolume" => {
-            let q = polymarket.BuilderHistory { interval: .Some(.Day), buckets: .Some(90) }
-            let b = q.fetch()?[0]
+        .BuilderVolume(b) => {
             "${b.date} ${b.builder.name} ${b.builder.volume.text()} ${b.builder.active_users}"
         },
-        "listTraderLeaderboard" => {
-            let t = item(board.traders(.Some(.Volume))?)?
+        .Trader(t) => {
             "${t.rank} ${need(t.user_name)?} ${t.pnl.text()} ${t.volume.text()}"
         },
-        "fetchTraderLeaderboardStanding" => {
-            let t = need(board.standing(user)?)?
+        .Standing(t) => {
             "${need(t.rank_pnl)?} ${need(t.user_name)?} ${t.pnl.text()} ${t.volume.text()}"
         },
-        "listBiggestWinners" => {
-            let w = item(board.winners()?)?
+        .Winner(w) => {
             let .Market { asset_id, .. } = w.position else { fail .Schema("market winner") }
             "${w.rank} market ${asset_id.text()} ${w.pnl.text()} ${w.resolved_at_s}"
         },
-        _ => fail .Invalid("unknown data operation"),
     }
-}
-priv fn project(op: str, target: str, body: str) -> str fails { polymarket.Error } {
-    provide { DataHttp(target.clone(), body.clone()) } { return call(op)? }
 }
 pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
     let raw = std.sys.Fs.read_text("fixtures/data.json")?

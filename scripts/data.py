@@ -3,6 +3,7 @@ from calendar import timegm
 from pathlib import Path
 import json
 import re
+import sys
 from urllib.parse import parse_qs, urlsplit
 
 from polymarket._internal.actions import data
@@ -85,6 +86,9 @@ for row in json.loads(Path("fixtures/data.json").read_text()):
         assert value.server_next_cursor == "a+/="
         value = value.items
     item = value[0] if isinstance(value, (tuple, list)) else value
+    if "--fields" in sys.argv:
+        print(json.dumps({"operation": op, "value": item.model_dump(mode="json")}))
+        continue
     fields = PROJECT[op](item)
     text = " ".join("-" if x is None else str(x) for x in fields)
     assert text == row["expected"], (op, text, row["expected"])
