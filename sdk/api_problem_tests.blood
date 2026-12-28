@@ -1,0 +1,31 @@
+namespace polymarket
+
+priv fn api_failure(status: u64, body: str, delay: Option<u64> = .None) -> Error {
+    .Api { status, body: body.clone(), retry_after_s: delay }
+}
+
+test "public HTTP errors retain exact delay and future gateway codes" {
+    let raw = r#"{"code":"FUTURE_9","message":"try again","retry_after_seconds":1.00000000000000001}"#
+    let err = api_failure(503, raw)
+    let .Some(info) = err.api_problem() else { fail Error.Schema("problem details") }
+    assert info.status == 503 && info.message == .Some("try again") && info.code == .Some("FUTURE_9")
+    assert err.retry_after() == .Some(Decimal.parse("1.00000000000000001")?)
+    assert api_failure(503, raw, .Some(4)).retry_after() == .Some(Decimal.parse("4")?)
+    assert api_failure(425, r#"{"error":"restart","retry_after_seconds":1e-2}"#).retry_after() == .Some(Decimal.parse("0.01")?)
+    assert Error.Cancelled.api_problem().is_none()
+}
+
+test "public HTTP errors infer symbolic passthrough codes only outside status 400" {
+    for s in ["market_closed", "NEXT_23", "ERR"] {
+        let body = "{\"error\":\"$s\"}"
+        assert api_failure(409, body).api_problem() is .Some(info) && info.code == .Some(s.clone())
+        assert api_failure(400, body).api_problem() is .Some(bad) && bad.code.is_none()
+    }
+    for s in ["", "mixed_Case", "bad request", "3rd_case", "no__key", "oops_", "_"] {
+        assert !symbolic_code(s)
+    }
+    for raw in ["<html>Denied</html>", "null", r#"{"message":"alone"}"#, r#"{"error":"bad","retry_after_seconds":-1}"#] {
+        let .Some(d) = api_failure(403, raw).api_problem() else { fail Error.Schema("unreadable error") }
+        assert d.status == 403 && d.message.is_none() && d.code.is_none() && d.retry_after.is_none()
+    }
+}

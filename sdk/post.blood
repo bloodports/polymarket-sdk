@@ -32,6 +32,10 @@ pub fn Error.trading_restriction(e: Error) -> Option<TradingRestriction> {
 /// Whole seconds from Retry-After or exact fractional seconds from the body.
 pub fn Error.retry_after(e: Error) -> Option<Decimal> {
     match e {
+        .Api { .. } => {
+            let .Some(info) = e.api_problem() else { return .None }
+            info.retry_after
+        },
         .RequestDeferred { seconds, .. } => .Some(seconds.clone()),
         .RateLimited { retry_after_s: .Some(s), .. } => try Decimal.parse("$s"),
         _ => .None,

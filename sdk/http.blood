@@ -18,7 +18,7 @@ pub enum Error {
     Invalid(str),
     Transport(str),
     RateLimited { retry_after_s: Option<u64>, rate: Option<RateLimit> },
-    Api { status: u64, body: str },
+    Api { status: u64, body: str, retry_after_s: Option<u64> },
     Schema(str),
     Pagination(str),
     InsufficientLiquidity,
@@ -54,7 +54,7 @@ pub fn fetch(api: Api, path: str) -> str needs { Http } fails { Error } {
 
 priv fn check_status(move response: Response) -> str fails { Error } {
     if response.status < 200 || response.status >= 300 {
-        fail .Api { status: response.status, body: response.body }
+        fail .Api { status: response.status, body: response.body, retry_after_s: response.retry_after_s }
     }
     response.body
 }

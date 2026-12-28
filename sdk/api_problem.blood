@@ -1,0 +1,57 @@
+namespace polymarket
+
+/// Parsed details from a public API rejection. The original body remains on
+/// Error.Api. Only recognized JSON envelopes contribute message and code.
+pub struct ApiProblem {
+    pub status: u64, pub message: Option<str> = .None, pub code: Option<str> = .None,
+    pub retry_after: Option<Decimal> = .None,
+}
+
+// Some upstream services put a machine-readable identifier in "error".
+// Only infer it for a single consistently cased snake_case token.
+priv fn symbolic_code(s: str) -> bool {
+    if s.is_empty() { return false }
+    let lower = s.byte(0) >= 97 && s.byte(0) <= 122
+    let start = true
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c == 95 && !start {
+            start = true
+            continue
+        }
+        let letter = if lower { c >= 97 && c <= 122 } else { c >= 65 && c <= 90 }
+        if !letter && (i == 0 || c < 48 || c > 57) { return false }
+        start = false
+    }
+    !start
+}
+
+priv fn problem_json(body: str, status: u64) -> ApiProblem fails { Error } {
+    let doc = document(body)?
+    let n = doc.root()
+    let code = optional_string(n, "code")?
+    if code == .Some("") { code = .None }
+    let message = optional_string(n, "error")?
+    if message.is_none() || message == .Some("") {
+        if code.is_none() { fail .Schema("gateway code") }
+        message = .Some(nonempty_string(n, "message")?)
+    }
+    if status != 400 && code.is_none() && message is .Some(s) && symbolic_code(s) {
+        code = .Some(s.clone())
+    }
+    let retry_after: Option<Decimal> = .None
+    if n.get("retry_after_seconds") is .Some(v) && !v.is_null() {
+        if !v.is_number() { fail .Schema("retry_after_seconds") }
+        retry_after = .Some(amount(scalar(v)?)?)
+    }
+    ApiProblem { status, message, code, retry_after }
+}
+
+/// Untrusted HTML and invalid error envelopes retain their HTTP status.
+/// Retry-After takes precedence over an exact JSON delay.
+pub fn Error.api_problem(e: Error) -> Option<ApiProblem> {
+    let .Api { status, body, retry_after_s } = e else { return .None }
+    let result = problem_json(body, status) ?? ApiProblem { status }
+    if retry_after_s is .Some(header) { result.retry_after = try Decimal.parse("$header") }
+    .Some(result)
+}
