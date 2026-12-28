@@ -18,6 +18,12 @@ from polymarket.models.data.activity import parse_activity
 ROOT = Path(__file__).resolve().parents[1]
 
 
+class NumericRow(BaseModel):
+    count: bool | int | None = None
+    amount: bool | int | Decimal | None = None
+    metric: bool | int | float | None = None
+
+
 class Quote(BaseModel):
     price: Decimal
     size: Decimal | None = None
@@ -35,6 +41,12 @@ class Snapshot(BaseModel):
 
 
 def cases():
+    yield "promoted", [
+        NumericRow(count=2, amount=False, metric=-3),
+        NumericRow(count=True, amount=-9007199254740993, metric=0.125),
+        NumericRow(count=False, amount=Decimal("0.4500"), metric=True),
+        NumericRow(),
+    ]
     yield "nested", [
         Snapshot(
             quotes=[Quote(price=Decimal("0.6200"), size=Decimal("9007199254740993.000010")),

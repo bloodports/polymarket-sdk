@@ -1,9 +1,9 @@
 namespace polymarket_frames
 
-/// An exact value for projections whose fields vary by record. Only cells of
-/// the same logical type can share a column, apart from Missing.
+/// A value for projections whose fields vary by record. Use Price,
+/// Quantity or Signed for money. Float is for nonmonetary measurements.
 pub enum Cell {
-    Missing, Text(str), Integer(i64), Flag(bool),
+    Missing, Text(str), Integer(i64), Flag(bool), Float(f64),
     Quantity(polymarket.Decimal), Signed(polymarket.SignedAmount), Price(polymarket.Price),
     EpochSeconds(u64), EpochMillis(u64), List(Vec<Cell>), Struct(Row),
 }
@@ -16,13 +16,14 @@ pub fn Row.add(mut r: Row, name: str, move cell: Cell) fails { Error } {
 }
 
 @derive(Copy, Eq)
-priv enum Kind { Empty, Text, Integer, Flag, Decimal, Time, List, Struct }
+priv enum Kind { Empty, Text, Integer, Flag, Float, Decimal, Time, List, Struct }
 priv fn logical(cell: Cell) -> Kind {
     match cell {
         .Missing => .Empty,
         .Text(_) => .Text,
         .Integer(_) => .Integer,
         .Flag(_) => .Flag,
+        .Float(_) => .Float,
         .Quantity(_) | .Signed(_) | .Price(_) => .Decimal,
         .EpochSeconds(_) | .EpochMillis(_) => .Time,
         .List(_) => .List,
@@ -40,11 +41,17 @@ priv fn fill(mut col: Column, length: u64) {
         while col.cells.len() < length { col.cells.push(.Missing) }
     }
 }
+priv fn promoted(left: Kind, right: Kind) -> Kind fails { Error } {
+    if left == .Empty || left == right { return right }
+    if left is .Flag | .Integer && right is .Flag | .Integer { return .Integer }
+    if left is .Flag | .Integer && right is .Float | .Decimal { return right }
+    if right is .Flag | .Integer && left is .Float | .Decimal { return left }
+    fail .Arrow(.TypeMismatch)
+}
 priv fn add_cell(mut col: Column, index: u64, cell: Cell) fails { Error } {
     let kind = logical(cell)
     if kind == .Empty { return }
-    if col.kind != .Empty && col.kind != kind { fail .Arrow(.TypeMismatch) }
-    col.kind = kind
+    col.kind = promoted(col.kind, kind)?
     fill(mut col, index)
     col.cells.push(cell.clone())
 }
@@ -98,7 +105,27 @@ priv fn build_column(mut col: Column, count: u64, depth: u64) -> arrow.Array fai
         .Integer => {
             let b = arrow.Int64Builder.new()
             for v in col.cells {
-                if v is .Integer(i) { b.append(i) } else { b.append_null() }
+                match v {
+                    .Integer(i) => b.append(i),
+                    .Flag(ok) => b.append(if ok { 1 } else { 0 }),
+                    _ => b.append_null(),
+                }
+            }
+            b.finish()
+        },
+        .Float => {
+            let b = arrow.Float64Builder.new()
+            for v in col.cells {
+                match v {
+                    .Integer(i) => {
+                        // Do not round an integer packed next to a measurement.
+                        if i < -9007199254740991 || i > 9007199254740991 { fail .IntegerRange }
+                        b.append(i.to_f64())
+                    },
+                    .Flag(ok) => b.append(if ok { 1.0 } else { 0.0 }),
+                    .Float(x) => b.append(x),
+                    _ => b.append_null(),
+                }
             }
             b.finish()
         },
@@ -107,6 +134,8 @@ priv fn build_column(mut col: Column, count: u64, depth: u64) -> arrow.Array fai
                 .Quantity(q) => .Some(q.text()),
                 .Signed(s) => .Some(s.text()),
                 .Price(p) => .Some(p.text()),
+                .Integer(i) => .Some("$i"),
+                .Flag(ok) => .Some(if ok { "1" } else { "0" }),
                 _ => .None,
             }
         })?,

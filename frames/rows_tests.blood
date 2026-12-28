@@ -41,3 +41,25 @@ test "mixed records reject ambiguous types and duplicate fields before export" {
     assert (try records([a, b])) is .Err(.Arrow(.TypeMismatch))
     assert records([])?.num_columns() == 0
 }
+
+test "numeric promotions are order independent and never round an exact amount" {
+    let flags = Row.new()
+    let exact = Row.new()
+    let approx = Row.new()
+    let big = Row.new()
+    flags.add("x", .Flag(true))?
+    exact.add("x", .Signed(polymarket.SignedAmount.parse("-0.1250")?))?
+    approx.add("x", .Float(1.25))?
+    big.add("x", .Integer(-9007199254740993))?
+    for reversed in [true, false] {
+        let values = if reversed { [exact.clone(), flags.clone(), big.clone()] } else { [big.clone(), flags.clone(), exact.clone()] }
+        let batch = records(values)?
+        assert batch.column(0).data_type() == arrow.DataType.Decimal128 { precision: 20, scale: 4 }
+        let floats = if reversed { [approx.clone(), flags.clone()] } else { [flags.clone(), approx.clone()] }
+        assert records(floats)?.column(0).data_type() == .Float64
+        let mismatch = if reversed { [exact.clone(), approx.clone()] } else { [approx.clone(), exact.clone()] }
+        assert (try records(mismatch)) is .Err(.Arrow(.TypeMismatch))
+        let overflow = if reversed { [big.clone(), approx.clone()] } else { [approx.clone(), big.clone()] }
+        assert (try records(overflow)) is .Err(.IntegerRange)
+    }
+}
