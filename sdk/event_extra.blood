@@ -1,0 +1,118 @@
+namespace polymarket
+
+// Gamma uses null or absence for unfetched references and [] for a
+// supplied empty relationship. Do not lose that distinction here.
+priv fn references<T>(n: std.json.DocNode, key: str, parse: std.json.DocNode -> Result<T, Error>) -> Option<Vec<T>> fails { Error } {
+    let .Some(rows) = n.get(key) else { return .None }
+    if rows.is_null() { return .None }
+    .Some(collect(rows, parse)?)
+}
+priv fn gamma_text(n: std.json.DocNode) -> str fails { Error } {
+    let .Some(s) = n.as_str() else { fail .Schema("expected string in array") }
+    s
+}
+
+/// A Gamma chat reference. Request chats with EventQuery.include_chat.
+pub struct Chat {
+    pub id: str,
+    pub channel_id: Option<str> = .None,
+    pub channel_name: Option<str> = .None,
+    pub channel_image: Option<str> = .None,
+    pub live: Option<bool> = .None,
+    pub start_time: Option<str> = .None,
+    pub end_time: Option<str> = .None,
+}
+priv fn chat_node(n: std.json.DocNode) -> Chat fails { Error } {
+    Chat {
+        id: nonempty_string(n, "id")?,
+        channel_id: optional_string(n, "channelId")?,
+        channel_name: optional_string(n, "channelName")?,
+        channel_image: optional_string(n, "channelImage")?,
+        live: flag(n, "live")?,
+        start_time: optional_string(n, "startTime")?,
+        end_time: optional_string(n, "endTime")?,
+    }
+}
+
+pub struct Category {
+    pub id: str,
+    pub label: Option<str> = .None,
+    pub parent_category: Option<str> = .None,
+    pub slug: Option<str> = .None,
+    pub published_at: Option<str> = .None,
+    pub created_by: Option<str> = .None,
+    pub updated_by: Option<str> = .None,
+    pub created_at: Option<str> = .None,
+    pub updated_at: Option<str> = .None,
+}
+priv fn category_node(n: std.json.DocNode) -> Category fails { Error } {
+    Category {
+        id: nonempty_string(n, "id")?,
+        label: optional_string(n, "label")?,
+        parent_category: optional_string(n, "parentCategory")?,
+        slug: optional_string(n, "slug")?,
+        published_at: optional_string(n, "publishedAt")?,
+        created_by: optional_string(n, "createdBy")?,
+        updated_by: optional_string(n, "updatedBy")?,
+        created_at: optional_string(n, "createdAt")?,
+        updated_at: optional_string(n, "updatedAt")?,
+    }
+}
+
+/// A public reference returned with an event or market.
+pub struct DirectoryUser {
+    pub id: str,
+    pub username: Option<str> = .None,
+}
+priv fn directory_user(n: std.json.DocNode) -> DirectoryUser fails { Error } {
+    DirectoryUser {
+        id: nonempty_string(n, "id")?,
+        username: optional_string(n, "username")?,
+    }
+}
+
+/// Supplementary Gamma fields omitted by the unified Event view.
+pub struct EventExtra {
+    pub is_template: Option<bool> = .None,
+    pub template_variables: Option<str> = .None,
+    pub created_by: Option<str> = .None,
+    pub updated_by: Option<str> = .None,
+    pub thread: Option<str> = .None,
+    pub carousel_map: Option<str> = .None,
+    pub turn_provider_id: Option<str> = .None,
+    pub pending_deployment: Option<bool> = .None,
+    pub deploying: Option<bool> = .None,
+    pub deploying_timestamp: Option<str> = .None,
+    pub scheduled_deployment_timestamp: Option<str> = .None,
+    pub sub_events: Option<Vec<str>> = .None,
+    pub categories: Option<Vec<Category>> = .None,
+    pub collections: Option<Vec<Collection>> = .None,
+    pub tag_labels: Option<Vec<str>> = .None,
+    pub tag_slugs: Option<Vec<str>> = .None,
+    pub chats: Option<Vec<Chat>> = .None,
+    pub templates: Option<Vec<TagTemplate>> = .None,
+    pub internal_users: Option<Vec<DirectoryUser>> = .None,
+}
+priv fn event_extra(n: std.json.DocNode) -> EventExtra fails { Error } {
+    EventExtra {
+        is_template: flag(n, "isTemplate")?,
+        template_variables: optional_string(n, "templateVariables")?,
+        created_by: optional_string(n, "createdBy")?,
+        updated_by: optional_string(n, "updatedBy")?,
+        thread: optional_string(n, "disqusThread")?,
+        carousel_map: optional_string(n, "carouselMap")?,
+        turn_provider_id: optional_string(n, "turnProviderId")?,
+        pending_deployment: flag(n, "pendingDeployment")?,
+        deploying: flag(n, "deploying")?,
+        deploying_timestamp: optional_string(n, "deployingTimestamp")?,
+        scheduled_deployment_timestamp: optional_string(n, "scheduledDeploymentTimestamp")?,
+        sub_events: references(n, "subEvents", { item => try gamma_text(item) })?,
+        categories: references(n, "categories", { item => try category_node(item) })?,
+        collections: references(n, "collections", { item => try collection_node(item) })?,
+        tag_labels: references(n, "tag_labels", { item => try gamma_text(item) })?,
+        tag_slugs: references(n, "tag_slugs", { item => try gamma_text(item) })?,
+        chats: references(n, "chats", { item => try chat_node(item) })?,
+        templates: references(n, "templates", { item => try tag_template(item) })?,
+        internal_users: references(n, "internalUsers", { item => try directory_user(item) })?,
+    }
+}

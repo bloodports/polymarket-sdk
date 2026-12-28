@@ -73,6 +73,7 @@ pub struct Event {
     pub resolution: EventResolution = EventResolution {},
     pub estimation: EventEstimation = EventEstimation {},
     pub sports: EventSports = EventSports {},
+    pub extra: EventExtra = EventExtra {},
 }
 
 // Gamma returns both arrays and JSON-encoded arrays.
@@ -189,6 +190,7 @@ priv fn event_node(n: std.json.DocNode) -> Event fails { Error } {
         resolution: event_resolution(n)?,
         estimation: event_estimation(n)?,
         sports: event_sports(n)?,
+        extra: event_extra(n)?,
     }
 }
 // Gamma omits the cursor on the last page. A present cursor must be an

@@ -1,0 +1,38 @@
+namespace discover.gamma_extra
+
+priv layer Reply(route: str, body: str): polymarket.Http {
+    fn get(api: polymarket.Api, path: str) -> polymarket.Response fails { polymarket.Error } {
+        if api != .Gamma || path != route { fail .Transport("unexpected Gamma request $path") }
+        polymarket.Response { status: 200, body: body.clone() }
+    }
+}
+
+test "Gamma event extras expose requested chats and distinguish empty relationships" {
+    let body = r#"{"events":[{"id":"1","chats":[{"id":"c1","channelId":"001","channelName":"Live","live":false,"endTime":null}],"subEvents":["7","009"],"templates":[{"id":"t","displayName":"Final"}],"collections":[{"id":"g","slug":"go"}],"categories":[{"id":"e","parentCategory":"sports"}],"internalUsers":[{"id":"u","username":"fixture"}],"tag_labels":["One"],"tag_slugs":[],"isTemplate":true,"deployingTimestamp":"2026-01-02T03:04:05.001Z"},{"id":"2","chats":null},{"id":"3","chats":[]}]}"#
+    provide { Reply("/events/keyset?limit=20&closed=false&include_chat=true", body) } {
+        let q = polymarket.EventQuery { include_chat: .Some(true) }
+        let page = q.fetch()?
+        let e = page.items[0].extra
+        let chats = discover.replay.need(e.chats)?
+        assert chats[0].channel_id == .Some("001") && chats[0].live == .Some(false)
+        assert chats[0].channel_name == .Some("Live") && chats[0].end_time.is_none()
+        assert discover.replay.need(e.templates)?[0].display_name == .Some("Final")
+        assert discover.replay.need(e.collections)?[0].slug == .Some("go")
+        assert discover.replay.need(e.categories)?[0].parent_category == .Some("sports")
+        assert discover.replay.need(e.internal_users)?[0].username == .Some("fixture")
+        assert discover.replay.need(e.sub_events)?[1] == "009"
+        assert discover.replay.need(e.tag_labels)?[0] == "One"
+        assert discover.replay.need(e.tag_slugs)?.is_empty()
+        assert e.is_template == .Some(true)
+        assert e.deploying_timestamp == .Some("2026-01-02T03:04:05.001Z")
+        assert page.items[1].extra.chats.is_none()
+        assert discover.replay.need(page.items[2].extra.chats)?.is_empty()
+        assert page.items[2].extra.categories.is_none()
+    }
+}
+test "Gamma event extras reject malformed reference lists and nontext IDs" {
+    for invalid in [r#""chats":{}"#, r#""chats":[{"id":123}]"#, r#""chats":[{"id":"a","live":"no"}]"#, r#""tag_slugs":[9]"#, r#""categories":[{}]"#, r#""internalUsers":[null]"#] {
+        let result = try polymarket.parse_events("{\"events\":[{\"id\":\"1\",$invalid}]}")
+        assert result is .Err(.Schema(_))
+    }
+}
