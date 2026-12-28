@@ -3,7 +3,7 @@ namespace discover.owner_keys
 priv const ROOT: str = "https://api.perpetuals.polymarket.com"
 priv const PROXY: str = "0x1a642f0e3c3af545e7acbd38b07251b3990914f1"
 priv service Check { fn done(opened: bool) -> bool }
-priv layer Fixture(expected: str): Check, polymarket.TypedSigner, polymarket.PerpsKeyring, polymarket.SessionSocket, std.sys.Random {
+priv layer Fixture(expected: str, builder_fills: bool, matching_key: bool): Check, polymarket.TypedSigner, polymarket.PerpsKeyring, polymarket.SessionSocket, std.sys.Random {
     let calls: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
     let opened_sockets: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
     let closed_sockets: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
@@ -13,14 +13,14 @@ priv layer Fixture(expected: str): Check, polymarket.TypedSigner, polymarket.Per
         let sockets: u64 = if opened { 1 } else { 0 }
         let signatures: u64 = if expected.is_empty() { 0 } else { 1 }
         calls.load(.SeqCst) == signatures && opened_sockets.load(.SeqCst) == sockets &&
-            closed_sockets.load(.SeqCst) == sockets && sent.load(.SeqCst) == sockets * 2 && reads.load(.SeqCst) == sockets * 2
+            closed_sockets.load(.SeqCst) == sockets && sent.load(.SeqCst) == sockets * (if builder_fills { 3 } else { 2 }) && reads.load(.SeqCst) == sockets * 2
     }
     fn bytes(n: u64) -> Vec<u8> {
         if n != 4 { return [] }
         [0u8, 0u8, 0u8, 42u8]
     }
     fn create_proxy() -> polymarket.Address fails { polymarket.Error } { polymarket.Address.parse(PROXY)? }
-    fn has_proxy(proxy: polymarket.Address) -> bool { proxy.text() == PROXY }
+    fn has_proxy(proxy: polymarket.Address) -> bool { matching_key && proxy.text() == PROXY }
     fn sign_typed_data(signer: polymarket.Address, typed_data: str) -> std.Redacted<str> fails { polymarket.Error } {
         if signer.text() != discover.offline_wallet.ADDRESS || calls.fetch_add(1, .SeqCst) != 0 || typed_data != expected { fail .Signing }
         std.Redacted.new(discover.perps_replay.SIGNATURE.clone())
@@ -39,7 +39,14 @@ priv layer Fixture(expected: str): Check, polymarket.TypedSigner, polymarket.Per
             let op = discover.replay.need(n.get("op"))?
             let args = discover.replay.need(op.get("args"))?
             if discover.replay.read(op, "type")? != "auth" || discover.replay.read(args, "proxy")? != PROXY || discover.replay.read(args, "secret")? != "stub only" { fail .Signing }
-        } else if i != 2 || discover.replay.read(n, "req")? != "sub" { fail .Transport("unexpected perps message") }
+        } else {
+            let channels = if i == 2 { r#"["balances","portfolio","orders","fills","funding","deposits","withdrawals","notifications","tpsl"]"# }
+                else if i == 3 && builder_fills { r#"["builderFills"]"# }
+                else { fail .Transport("unexpected request id") }
+            if discover.replay.read(n, "req")? != "sub" || discover.replay.raw(n, "chs")? != channels {
+                fail .Transport("unexpected perps subscription")
+            }
+        }
     }
     fn receive(id: u64, timeout_ms: u64) -> Option<str> fails { polymarket.Error } {
         match reads.fetch_add(1, .SeqCst) {
@@ -115,19 +122,33 @@ priv fn audit(op: str, p: std.json.DocNode, w: polymarket.Wallet) -> str needs {
     }
 }
 
+priv fn receipts(p: std.json.DocNode) -> bool {
+    if p.get("includeBuilderFills") is .Some(v) { return v.as_bool() == .Some(true) }
+    false
+}
 priv fn act(op: str, p: std.json.DocNode, w: polymarket.Wallet) -> str needs { polymarket.PerpsKeyring, polymarket.PerpsOwnerCommands, polymarket.PerpsReads, polymarket.SessionSocket, polymarket.TypedSigner, polymarket.EthereumHash, std.sys.Clock, std.sys.Random } fails { polymarket.Error } {
     let c = polymarket.Contracts.polygon()?
     match op {
         "openPerpsSession" => {
-            let access: polymarket.PerpsAccess = if p.get("resume").is_some() {
+            let access: polymarket.PerpsAccess = if p.get("credentials") is .Some(saved) {
                 .Resume(polymarket.PerpsCredentials {
-                    proxy: polymarket.Address.parse(PROXY)?, secret: std.Redacted.new("stub only"), expires_at_ms: 4102444700000,
+                    proxy: polymarket.Address.parse(discover.replay.read(saved, "proxy")?)?,
+                    secret: std.Redacted.new(discover.replay.read(saved, "secret")?),
+                    expires_at_ms: discover.replay.number(saved, "expiresAt")?,
                 })
             } else { .Create(proxy_request(p)?) }
-            let s = polymarket.open_perps_session(c, w, access)?
+            let options = polymarket.PerpsSessionOptions { builder_fills: receipts(p) }
+            if p.get("builderAttribution").is_some() {
+                options.builder = .Resolve(polymarket.Address.parse(discover.replay.read(p, "builderAttribution")?)?)
+            }
+            let s = polymarket.open_perps_session(c, w, access, options)?
             defer s.close()
             let keys = s.credentials()
-            "${keys.proxy.text()} ${keys.expires_at_ms}"
+            if !polymarket.PerpsKeyring.has_proxy(keys.proxy)? || !keys.secret.eq_str("stub only") { fail .Signing }
+            let terms = if s.builder_attribution() is .Some(b) { "${b.address.text()} ${b.fee_rate.text()}" } else { "- -" }
+            let closed = s.closed()
+            s.close()
+            "${keys.proxy.text()} ${keys.expires_at_ms} key-ok secret-ok $closed $terms ${s.closed()}"
         },
         "revokePerpsCredentials" => {
             polymarket.revoke_perps_credentials(c, w.signer, polymarket.Address.parse(discover.replay.read(p, "proxy")?)?)?
@@ -146,10 +167,13 @@ priv fn run_case(row: std.json.DocNode, op: str) -> str fails { polymarket.Error
     let w = polymarket.Wallet { signer: owner.clone(), funder: owner.clone(), kind: .Eoa }
     let typed = if row.get("typed").is_some() { discover.replay.read(row, "typed")? } else { "" }
     let p = discover.replay.need(row.get("params"))?
+    let matching = if p.get("credentials") is .Some(saved) {
+        discover.replay.read(saved, "privateKey")? == "fixture"
+    } else { true }
     let conf = http.ClientStubConfig.empty()
     provide {
         http.Client.Stub(move conf), polymarket_native.ProxyReads, polymarket_native.OwnerCommands,
-        Fixture(typed), std.sys.Clock.Test, polymarket.BloodKeccak,
+        Fixture(typed, receipts(p), matching), std.sys.Clock.Test, polymarket.BloodKeccak,
     } {
         std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
         request_steps(row, false)?
@@ -158,6 +182,7 @@ priv fn run_case(row: std.json.DocNode, op: str) -> str fails { polymarket.Error
             .Err(.Schema(_)) => "schema",
             .Err(.PerpsRejected(_)) => "rejected",
             .Err(.Invalid(_)) => "input",
+            .Err(.Signing) => if !matching { "input" } else { fail .Signing },
             .Err(e) => fail e.clone(),
         }
         request_steps(row, true)?

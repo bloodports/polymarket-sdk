@@ -31,8 +31,12 @@ pub fn transfer_perps_collateral(c: Contracts, wallet: Wallet, q: CollateralTran
     let op = PerpsOp.internal_transfer(c, wallet, q)?
     let raw = op.signed(c.chain_id, wallet.signer, PerpsStamp.fresh()?)?
     let body = owner_command(.Post, "/v1/account/internal-transfer", with_perps_label(raw, q.label))?
-    let doc = owner_receipt(body)?
-    wire_uint(doc.root(), "transfer_id")?
+    // The transfer endpoint only defines a strict success body. A 2xx
+    // response of any other shape has an unknown outcome and must not replay.
+    let doc = document(body)?
+    let n = doc.root()
+    if n.len() != 2 || wire_string(n, "status")? != "ok" { fail .Schema("transfer receipt") }
+    wire_uint(n, "transfer_id")?
 }
 
 /// Unlike collateral transfers and proxy registration, the Withdraw

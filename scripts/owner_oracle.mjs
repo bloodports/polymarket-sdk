@@ -41,6 +41,7 @@ globalThis.fixtureKey = () => "0x" + "01".repeat(32)
 globalThis.crypto.getRandomValues = arr => arr.fill(42)
 globalThis.fetch = () => { throw new Error("external fetch forbidden") }
 
+const channels = ["balances","portfolio","orders","fills","funding","deposits","withdrawals","notifications","tpsl"]
 async function run(row) {
   const steps = row.steps.slice()
   let calls = 0, closed = 0, signed
@@ -64,7 +65,10 @@ async function run(row) {
     send(text) {
       const frame = JSON.parse(text), id = ++calls
       if (id === 1) assert.deepEqual(frame, { id, req: "post", op: { type: "auth", args: { proxy, secret } } })
-      else assert.ok(id === 2 && frame.req === "sub" && frame.id === 2)
+      else {
+        assert.ok(id === 2 || id === 3 && row.params.includeBuilderFills)
+        assert.deepEqual(frame, { id, req: "sub", chs: id === 2 ? channels : ["builderFills"] })
+      }
       const data = id === 1 ? { status: "ok" } : [{ status: "ok" }]
       this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ id, data }) }))
     }
@@ -98,10 +102,18 @@ async function run(row) {
     const p = row.params
     switch (row.operation) {
       case "openPerpsSession": {
-        const credentials = { proxy, secret, expiresAt: 4102444700000, privateKey: globalThis.fixtureKey() }
-        const session = await s.openPerpsSession(p.resume ? { credentials } : p)
-        result = [session.credentials.proxy, session.credentials.expiresAt].join(" ")
+        const input = { ...p }
+        if (p.credentials) input.credentials = {
+          ...p.credentials, privateKey: p.credentials.privateKey === "fixture" ? globalThis.fixtureKey() : "0x" + "02".repeat(32),
+        }
+        const session = await s.openPerpsSession(input)
+        const keys = session.credentials, terms = session.builderAttribution
+        assert.equal(keys.privateKey, globalThis.fixtureKey())
+        assert.equal(keys.secret, secret)
+        assert.equal(session.closed, false)
         await session.close()
+        result = [keys.proxy, keys.expiresAt, "key-ok", "secret-ok", false,
+          terms?.builderAddress ?? "-", terms?.feeRate ?? "-", session.closed].join(" ")
         break
       }
       case "revokePerpsCredentials":
@@ -126,7 +138,7 @@ async function run(row) {
   }
   const opened = !row.failure && row.operation === "openPerpsSession"
   assert.equal(steps.length, 0)
-  assert.equal(calls, opened ? 2 : 0)
+  assert.equal(calls, opened ? (row.params.includeBuilderFills ? 3 : 2) : 0)
   assert.equal(closed, opened ? 1 : 0)
   assert.equal(Boolean(signed), row.steps.some(step => step.method !== "GET"))
   return [signed ?? "-", result].join(" ")

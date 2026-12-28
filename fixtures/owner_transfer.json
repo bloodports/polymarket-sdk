@@ -97,5 +97,96 @@
     "steps": [],
     "failure": "input",
     "expected": "- input"
+  },
+  {
+    "key": "perps/transferPerpsCollateral",
+    "operation": "transferPerpsCollateral",
+    "params": {
+      "recipient": "0x0000000000000000000000000000000000000004",
+      "amount": "2.000001",
+      "label": "sample"
+    },
+    "steps": [
+      {
+        "method": "POST",
+        "path": "/v1/account/internal-transfer",
+        "response": {
+          "status": "err",
+          "error": "denied"
+        },
+        "wire": "{\"op\":{\"type\":\"internalTransfer\",\"args\":{\"account\":\"0x0000000000000000000000000000000000000001\",\"token\":\"0xC011a7E12a19f7B1f670d46F03B03f3342E82DFB\",\"amount\":\"2.000001\",\"to\":\"0x0000000000000000000000000000000000000004\"}},\"salt\":42,\"sig\":\"0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab1b\",\"ts\":1700000000000,\"label\":\"sample\"}"
+      }
+    ],
+    "expected": "0x0cecdf328261bcdc4275a0ba95f2471ef74aecc9a8b41a0ea3d7e4875fd8307e schema",
+    "typed": "{\"domain\":{\"chainId\":137,\"name\":\"Polymarket\",\"version\":\"1\"},\"message\":{\"data\":\"0xbd84d08d056e65908a2c1cb6ae27db604a4b3042dba464a9af3129df54c5ade9\",\"salt\":\"42\",\"ts\":\"1700000000000\"},\"primaryType\":\"Op\",\"types\":{\"EIP712Domain\":[{\"name\":\"name\",\"type\":\"string\"},{\"name\":\"version\",\"type\":\"string\"},{\"name\":\"chainId\",\"type\":\"uint256\"}],\"Op\":[{\"name\":\"data\",\"type\":\"bytes32\"},{\"name\":\"salt\",\"type\":\"uint64\"},{\"name\":\"ts\",\"type\":\"uint64\"}]}}",
+    "failure": "schema"
+  },
+  {
+    "key": "perps/transferPerpsCollateral",
+    "operation": "transferPerpsCollateral",
+    "params": {
+      "recipient": "0x0000000000000000000000000000000000000004",
+      "amount": "2.000001",
+      "label": "sample"
+    },
+    "steps": [
+      {
+        "method": "POST",
+        "path": "/v1/account/internal-transfer",
+        "response": {
+          "status": "other"
+        },
+        "wire": "{\"op\":{\"type\":\"internalTransfer\",\"args\":{\"account\":\"0x0000000000000000000000000000000000000001\",\"token\":\"0xC011a7E12a19f7B1f670d46F03B03f3342E82DFB\",\"amount\":\"2.000001\",\"to\":\"0x0000000000000000000000000000000000000004\"}},\"salt\":42,\"sig\":\"0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab1b\",\"ts\":1700000000000,\"label\":\"sample\"}"
+      }
+    ],
+    "expected": "0x0cecdf328261bcdc4275a0ba95f2471ef74aecc9a8b41a0ea3d7e4875fd8307e schema",
+    "typed": "{\"domain\":{\"chainId\":137,\"name\":\"Polymarket\",\"version\":\"1\"},\"message\":{\"data\":\"0xbd84d08d056e65908a2c1cb6ae27db604a4b3042dba464a9af3129df54c5ade9\",\"salt\":\"42\",\"ts\":\"1700000000000\"},\"primaryType\":\"Op\",\"types\":{\"EIP712Domain\":[{\"name\":\"name\",\"type\":\"string\"},{\"name\":\"version\",\"type\":\"string\"},{\"name\":\"chainId\",\"type\":\"uint256\"}],\"Op\":[{\"name\":\"data\",\"type\":\"bytes32\"},{\"name\":\"salt\",\"type\":\"uint64\"},{\"name\":\"ts\",\"type\":\"uint64\"}]}}",
+    "failure": "schema"
+  },
+  {
+    "key": "perps/transferPerpsCollateral",
+    "operation": "transferPerpsCollateral",
+    "params": {
+      "recipient": "0x0000000000000000000000000000000000000004",
+      "amount": "2.000001",
+      "label": "sample"
+    },
+    "steps": [
+      {
+        "method": "POST",
+        "path": "/v1/account/internal-transfer",
+        "response": {
+          "status": "ok",
+          "transfer_id": 7200000000000000
+        },
+        "wire": "{\"op\":{\"type\":\"internalTransfer\",\"args\":{\"account\":\"0x0000000000000000000000000000000000000001\",\"token\":\"0xC011a7E12a19f7B1f670d46F03B03f3342E82DFB\",\"amount\":\"2.000001\",\"to\":\"0x0000000000000000000000000000000000000004\"}},\"salt\":42,\"sig\":\"0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab1b\",\"ts\":1700000000000,\"label\":\"sample\"}"
+      }
+    ],
+    "expected": "0x0cecdf328261bcdc4275a0ba95f2471ef74aecc9a8b41a0ea3d7e4875fd8307e 7200000000000000",
+    "typed": "{\"domain\":{\"chainId\":137,\"name\":\"Polymarket\",\"version\":\"1\"},\"message\":{\"data\":\"0xbd84d08d056e65908a2c1cb6ae27db604a4b3042dba464a9af3129df54c5ade9\",\"salt\":\"42\",\"ts\":\"1700000000000\"},\"primaryType\":\"Op\",\"types\":{\"EIP712Domain\":[{\"name\":\"name\",\"type\":\"string\"},{\"name\":\"version\",\"type\":\"string\"},{\"name\":\"chainId\",\"type\":\"uint256\"}],\"Op\":[{\"name\":\"data\",\"type\":\"bytes32\"},{\"name\":\"salt\",\"type\":\"uint64\"},{\"name\":\"ts\",\"type\":\"uint64\"}]}}"
+  },
+  {
+    "key": "perps/transferPerpsCollateral",
+    "operation": "transferPerpsCollateral",
+    "params": {
+      "recipient": "0x0000000000000000000000000000000000000004",
+      "amount": "2.000001",
+      "label": "sample"
+    },
+    "steps": [
+      {
+        "method": "POST",
+        "path": "/v1/account/internal-transfer",
+        "response": {
+          "status": "ok",
+          "transfer_id": 123,
+          "extra": true
+        },
+        "wire": "{\"op\":{\"type\":\"internalTransfer\",\"args\":{\"account\":\"0x0000000000000000000000000000000000000001\",\"token\":\"0xC011a7E12a19f7B1f670d46F03B03f3342E82DFB\",\"amount\":\"2.000001\",\"to\":\"0x0000000000000000000000000000000000000004\"}},\"salt\":42,\"sig\":\"0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab1b\",\"ts\":1700000000000,\"label\":\"sample\"}"
+      }
+    ],
+    "expected": "0x0cecdf328261bcdc4275a0ba95f2471ef74aecc9a8b41a0ea3d7e4875fd8307e schema",
+    "typed": "{\"domain\":{\"chainId\":137,\"name\":\"Polymarket\",\"version\":\"1\"},\"message\":{\"data\":\"0xbd84d08d056e65908a2c1cb6ae27db604a4b3042dba464a9af3129df54c5ade9\",\"salt\":\"42\",\"ts\":\"1700000000000\"},\"primaryType\":\"Op\",\"types\":{\"EIP712Domain\":[{\"name\":\"name\",\"type\":\"string\"},{\"name\":\"version\",\"type\":\"string\"},{\"name\":\"chainId\",\"type\":\"uint256\"}],\"Op\":[{\"name\":\"data\",\"type\":\"bytes32\"},{\"name\":\"salt\",\"type\":\"uint64\"},{\"name\":\"ts\",\"type\":\"uint64\"}]}}",
+    "failure": "schema"
   }
 ]

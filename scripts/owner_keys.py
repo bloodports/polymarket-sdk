@@ -1,5 +1,6 @@
 """Check owner signatures, commands and proxy creation with synthetic identities."""
 import asyncio
+from calendar import timegm
 from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
@@ -35,19 +36,32 @@ def digest(payload):
 
 async def dispatch(client, op, params):
     if op == "openPerpsSession":
-        if params.get("resume"):
+        options = dict(builder_attribution=params.get("builderAttribution"),
+                       include_builder_fills=params.get("includeBuilderFills", False))
+        if "credentials" in params:
+            p = params["credentials"]
             saved = PerpsCredentials(
-                proxy=PROXY, private_key="0x" + "01" * 32, secret=SECRET,
-                expires_at=Clock.fromtimestamp(4102444700, tz=timezone.utc),
+                proxy=p["proxy"], private_key="0x" + ("01" if p["privateKey"] == "fixture" else "02") * 32,
+                secret=p["secret"], expires_at=Clock.fromtimestamp(p["expiresAt"] / 1000, tz=timezone.utc),
             )
-            s = await client.open_perps_session(credentials=saved)
+            s = await client.open_perps_session(credentials=saved, **options)
         else:
             ttl = timedelta(milliseconds=params["expiresIn"])
-            s = await client.open_perps_session(expires_in=ttl, label=params.get("label"))
+            s = await client.open_perps_session(expires_in=ttl, label=params.get("label"), **options)
         try:
-            return f"{s.credentials.proxy.lower()} {int(s.credentials.expires_at.timestamp()) * 1000}"
+            if options["include_builder_fills"]:
+                await asyncio.sleep(0)  # let the optional channel run
+            assert not s.closed
+            keys = s.credentials
+            assert keys.private_key == "0x" + "01" * 32
+            assert keys.secret == SECRET
+            stamp = timegm(keys.expires_at.utctimetuple()) * 1000 + keys.expires_at.microsecond // 1000
+            terms = s.builder_attribution
+            builder = f"{terms.address.lower()} {terms.fee_rate:f}" if terms else "- -"
         finally:
             await s.close()
+        assert s.closed
+        return f"{keys.proxy.lower()} {stamp} key-ok secret-ok false {builder} true"
     if op == "withdrawFromPerps":
         return await client.withdraw_from_perps(amount=int(params["amount"]))
     if op == "revokePerpsCredentials":
@@ -59,6 +73,9 @@ async def dispatch(client, op, params):
 async def run(row):
     steps, signatures = row["steps"].copy(), []
     calls, closes = [], []
+    if "pyReadApprovals" in row:
+        # Python reads both endpoints before testing the disabled flag.
+        steps.append(row["pyReadApprovals"])
 
     class Connection:
         def __init__(self, **kwargs):
@@ -77,8 +94,10 @@ async def run(row):
                 assert frame["op"]["args"]["secret"] == SECRET
                 self.consume({"id": 1, "data": {"status": "ok"}})
             else:
-                assert idx == 2 and frame["req"] == "sub"
-                self.consume({"id": 2, "data": [{"status": "ok"}]})
+                assert idx == 2 or idx == 3 and row["params"].get("includeBuilderFills")
+                channels = ["balances","portfolio","orders","fills","funding","deposits","withdrawals","notifications","tpsl"]
+                assert frame == {"id": idx, "req": "sub", "chs": channels if idx == 2 else ["builderFills"]}
+                self.consume({"id": idx, "data": [{"status": "ok"}]})
             return True
 
         async def close(self):
@@ -93,6 +112,10 @@ async def run(row):
     def send(request):
         if str(request.url) == "https://clob.polymarket.com/auth/api-keys":
             return httpx.Response(200, json={"apiKeys": [CREDS.key]})
+        if row["params"].get("credentials", {}).get("secret") == "":
+            assert str(request.url) == ROOT + "/v1/account/credentials"
+            assert request.headers["POLYMARKET-SECRET"] == ""
+            return httpx.Response(422, json={"error": "empty secret"})
         step = steps.pop(0)
         assert request.method == step["method"]
         assert str(request.url) == ROOT + step["path"]
@@ -128,11 +151,12 @@ async def run(row):
                 assert not row.get("failure")
             except (RequestRejectedError, UnexpectedResponseError, UserInputError) as e:
                 result = {RequestRejectedError: "rejected", UnexpectedResponseError: "schema", UserInputError: "input"}[type(e)]
-                assert result == row["failure"]
+                assert result == row.get("pyFailure", row["failure"])
         opened = row["operation"] == "openPerpsSession" and not row.get("failure")
         assert not steps
-        assert len(calls) == (2 if opened else 0)
-        assert len(closes) == int(opened)
+        assert len(calls) == (2 + int(row["params"].get("includeBuilderFills", False)) if opened else 0)
+        # On a disabled builder Python also disposes the unconnected wrapper.
+        assert len(closes) == int(opened or "pyReadApprovals" in row)
         assert len(signatures) == int(any(x["method"] != "GET" for x in row["steps"]))
         return signatures[0] if signatures else "-", result
 

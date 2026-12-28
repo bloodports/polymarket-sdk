@@ -29,7 +29,7 @@
         }
       }
     ],
-    "expected": "0x9ef0b10d2d154d236530b241fe527c3a223976ece4a10eb34fc17a60c18297e0 0x1a642f0e3c3af545e7acbd38b07251b3990914f1 4102444800000",
+    "expected": "0x9ef0b10d2d154d236530b241fe527c3a223976ece4a10eb34fc17a60c18297e0 0x1a642f0e3c3af545e7acbd38b07251b3990914f1 4102444800000 key-ok secret-ok false - - true",
     "typed": "{\"domain\":{\"chainId\":137,\"name\":\"Polymarket\",\"version\":\"1\"},\"message\":{\"addr\":\"0x1a642f0e3c3af545e7acbd38b07251b3990914f1\",\"exp\":\"1700000060000\",\"salt\":\"42\",\"ts\":\"1700000000000\"},\"primaryType\":\"CreateProxy\",\"types\":{\"EIP712Domain\":[{\"name\":\"name\",\"type\":\"string\"},{\"name\":\"version\",\"type\":\"string\"},{\"name\":\"chainId\",\"type\":\"uint256\"}],\"CreateProxy\":[{\"name\":\"addr\",\"type\":\"address\"},{\"name\":\"exp\",\"type\":\"uint64\"},{\"name\":\"salt\",\"type\":\"uint64\"},{\"name\":\"ts\",\"type\":\"uint64\"}]}}"
   },
   {
@@ -67,7 +67,12 @@
     "key": "perps/openPerpsSession",
     "operation": "openPerpsSession",
     "params": {
-      "resume": true
+      "credentials": {
+        "proxy": "0x1a642f0e3c3af545e7acbd38b07251b3990914f1",
+        "privateKey": "fixture",
+        "secret": "stub only",
+        "expiresAt": 4102444700000
+      }
     },
     "steps": [
       {
@@ -84,13 +89,18 @@
         }
       }
     ],
-    "expected": "- 0x1a642f0e3c3af545e7acbd38b07251b3990914f1 4102444800000"
+    "expected": "- 0x1a642f0e3c3af545e7acbd38b07251b3990914f1 4102444800000 key-ok secret-ok false - - true"
   },
   {
     "key": "perps/openPerpsSession",
     "operation": "openPerpsSession",
     "params": {
-      "resume": true
+      "credentials": {
+        "proxy": "0x1a642f0e3c3af545e7acbd38b07251b3990914f1",
+        "privateKey": "fixture",
+        "secret": "stub only",
+        "expiresAt": 4102444700000
+      }
     },
     "steps": [
       {
@@ -114,7 +124,12 @@
     "key": "perps/openPerpsSession",
     "operation": "openPerpsSession",
     "params": {
-      "resume": true
+      "credentials": {
+        "proxy": "0x1a642f0e3c3af545e7acbd38b07251b3990914f1",
+        "privateKey": "fixture",
+        "secret": "stub only",
+        "expiresAt": 4102444700000
+      }
     },
     "steps": [
       {
@@ -133,7 +148,12 @@
     "key": "perps/openPerpsSession",
     "operation": "openPerpsSession",
     "params": {
-      "resume": true
+      "credentials": {
+        "proxy": "0x1a642f0e3c3af545e7acbd38b07251b3990914f1",
+        "privateKey": "fixture",
+        "secret": "stub only",
+        "expiresAt": 4102444700000
+      }
     },
     "steps": [
       {
@@ -281,5 +301,516 @@
     "steps": [],
     "failure": "input",
     "expected": "- input"
+  },
+  {
+    "key": "perps/openPerpsSession",
+    "operation": "openPerpsSession",
+    "params": {
+      "credentials": {
+        "proxy": "0x1a642f0e3c3af545e7acbd38b07251b3990914f1",
+        "privateKey": "fixture",
+        "secret": "stub only",
+        "expiresAt": 4102444700000
+      },
+      "builderAttribution": "0x0000000000000000000000000000000000000002",
+      "includeBuilderFills": true
+    },
+    "steps": [
+      {
+        "method": "GET",
+        "path": "/v1/account/credentials",
+        "response": {
+          "address": "0x0000000000000000000000000000000000000001",
+          "keys": [
+            {
+              "proxy": "0x1a642f0e3c3af545e7acbd38b07251b3990914f1",
+              "expiry": 4102444800000000000
+            }
+          ]
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v1/info/builder?address=0x0000000000000000000000000000000000000002",
+        "response": {
+          "address": "0x0000000000000000000000000000000000000002",
+          "registered": true,
+          "enabled": true,
+          "admission_enabled": true,
+          "max_fee_rate": "0.001"
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v1/account/builder-approvals?builder=0x0000000000000000000000000000000000000002",
+        "response": {
+          "data": [
+            {
+              "trader": "0x0000000000000000000000000000000000000001",
+              "builder": "0x0000000000000000000000000000000000000002",
+              "max_fee_rate": "0.00025",
+              "approval_version": 4,
+              "timestamp": 8,
+              "sequence": 9
+            }
+          ]
+        }
+      }
+    ],
+    "expected": "- 0x1a642f0e3c3af545e7acbd38b07251b3990914f1 4102444800000 key-ok secret-ok false 0x0000000000000000000000000000000000000002 0.00025 true"
+  },
+  {
+    "key": "perps/openPerpsSession",
+    "operation": "openPerpsSession",
+    "params": {
+      "credentials": {
+        "proxy": "0x1a642f0e3c3af545e7acbd38b07251b3990914f1",
+        "privateKey": "fixture",
+        "secret": "stub only",
+        "expiresAt": 4102444700000
+      },
+      "builderAttribution": "0x0000000000000000000000000000000000000002",
+      "includeBuilderFills": false
+    },
+    "steps": [
+      {
+        "method": "GET",
+        "path": "/v1/account/credentials",
+        "response": {
+          "address": "0x0000000000000000000000000000000000000001",
+          "keys": [
+            {
+              "proxy": "0x1a642f0e3c3af545e7acbd38b07251b3990914f1",
+              "expiry": 4102444800000000000
+            }
+          ]
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v1/info/builder?address=0x0000000000000000000000000000000000000002",
+        "response": {
+          "address": "0x0000000000000000000000000000000000000002",
+          "registered": true,
+          "enabled": true,
+          "admission_enabled": true,
+          "max_fee_rate": "0.002"
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v1/account/builder-approvals?builder=0x0000000000000000000000000000000000000002",
+        "response": {
+          "data": [
+            {
+              "trader": "0x0000000000000000000000000000000000000001",
+              "builder": "0x0000000000000000000000000000000000000002",
+              "max_fee_rate": "0.04",
+              "approval_version": 4,
+              "timestamp": 8,
+              "sequence": 9
+            }
+          ]
+        }
+      }
+    ],
+    "expected": "- 0x1a642f0e3c3af545e7acbd38b07251b3990914f1 4102444800000 key-ok secret-ok false 0x0000000000000000000000000000000000000002 0.002 true"
+  },
+  {
+    "key": "perps/openPerpsSession",
+    "operation": "openPerpsSession",
+    "params": {
+      "credentials": {
+        "proxy": "0x1a642f0e3c3af545e7acbd38b07251b3990914f1",
+        "privateKey": "fixture",
+        "secret": "stub only",
+        "expiresAt": 4102444700000
+      },
+      "builderAttribution": "0x0000000000000000000000000000000000000002",
+      "includeBuilderFills": true
+    },
+    "steps": [
+      {
+        "method": "GET",
+        "path": "/v1/account/credentials",
+        "response": {
+          "address": "0x0000000000000000000000000000000000000001",
+          "keys": [
+            {
+              "proxy": "0x1a642f0e3c3af545e7acbd38b07251b3990914f1",
+              "expiry": 4102444800000000000
+            }
+          ]
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v1/info/builder?address=0x0000000000000000000000000000000000000002",
+        "response": {
+          "address": "0x0000000000000000000000000000000000000002",
+          "registered": true,
+          "enabled": true,
+          "admission_enabled": true,
+          "max_fee_rate": "0.1"
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v1/account/builder-approvals?builder=0x0000000000000000000000000000000000000002",
+        "response": {
+          "data": [
+            {
+              "trader": "0x0000000000000000000000000000000000000001",
+              "builder": "0x0000000000000000000000000000000000000002",
+              "max_fee_rate": "0",
+              "approval_version": 4,
+              "timestamp": 8,
+              "sequence": 9
+            }
+          ]
+        }
+      }
+    ],
+    "expected": "- 0x1a642f0e3c3af545e7acbd38b07251b3990914f1 4102444800000 key-ok secret-ok false - - true"
+  },
+  {
+    "key": "perps/openPerpsSession",
+    "operation": "openPerpsSession",
+    "params": {
+      "credentials": {
+        "proxy": "0x1a642f0e3c3af545e7acbd38b07251b3990914f1",
+        "privateKey": "fixture",
+        "secret": "stub only",
+        "expiresAt": 4102444700000
+      },
+      "builderAttribution": "0x0000000000000000000000000000000000000002",
+      "includeBuilderFills": false
+    },
+    "steps": [
+      {
+        "method": "GET",
+        "path": "/v1/account/credentials",
+        "response": {
+          "address": "0x0000000000000000000000000000000000000001",
+          "keys": [
+            {
+              "proxy": "0x1a642f0e3c3af545e7acbd38b07251b3990914f1",
+              "expiry": 4102444800000000000
+            }
+          ]
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v1/info/builder?address=0x0000000000000000000000000000000000000002",
+        "response": {
+          "address": "0x0000000000000000000000000000000000000002",
+          "registered": true,
+          "enabled": true,
+          "admission_enabled": true,
+          "max_fee_rate": "0.1"
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v1/account/builder-approvals?builder=0x0000000000000000000000000000000000000002",
+        "response": {
+          "data": []
+        }
+      }
+    ],
+    "expected": "- 0x1a642f0e3c3af545e7acbd38b07251b3990914f1 4102444800000 key-ok secret-ok false - - true"
+  },
+  {
+    "key": "perps/openPerpsSession",
+    "operation": "openPerpsSession",
+    "params": {
+      "credentials": {
+        "proxy": "0x1a642f0e3c3af545e7acbd38b07251b3990914f1",
+        "privateKey": "fixture",
+        "secret": "stub only",
+        "expiresAt": 4102444700000
+      },
+      "builderAttribution": "0x0000000000000000000000000000000000000002",
+      "includeBuilderFills": false
+    },
+    "steps": [
+      {
+        "method": "GET",
+        "path": "/v1/account/credentials",
+        "response": {
+          "address": "0x0000000000000000000000000000000000000001",
+          "keys": [
+            {
+              "proxy": "0x1a642f0e3c3af545e7acbd38b07251b3990914f1",
+              "expiry": 4102444800000000000
+            }
+          ]
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v1/info/builder?address=0x0000000000000000000000000000000000000002",
+        "response": {
+          "address": "0x0000000000000000000000000000000000000002",
+          "registered": true,
+          "enabled": false,
+          "admission_enabled": true,
+          "max_fee_rate": "0.1"
+        }
+      }
+    ],
+    "expected": "- input",
+    "pyReadApprovals": {
+      "method": "GET",
+      "path": "/v1/account/builder-approvals?builder=0x0000000000000000000000000000000000000002",
+      "response": {
+        "data": []
+      }
+    },
+    "failure": "input"
+  },
+  {
+    "key": "perps/openPerpsSession",
+    "operation": "openPerpsSession",
+    "params": {
+      "credentials": {
+        "proxy": "0x1a642f0e3c3af545e7acbd38b07251b3990914f1",
+        "privateKey": "fixture",
+        "secret": "stub only",
+        "expiresAt": 4102444700000
+      },
+      "includeBuilderFills": true
+    },
+    "steps": [
+      {
+        "method": "GET",
+        "path": "/v1/account/credentials",
+        "response": {
+          "address": "0x0000000000000000000000000000000000000001",
+          "keys": [
+            {
+              "proxy": "0x0000000000000000000000000000000000000002",
+              "expiry": 1700000000000,
+              "label": "other"
+            },
+            {
+              "proxy": "0x1a642f0e3c3af545e7acbd38b07251b3990914f1",
+              "expiry": 4102444800000000000
+            }
+          ]
+        }
+      }
+    ],
+    "expected": "- 0x1a642f0e3c3af545e7acbd38b07251b3990914f1 4102444800000 key-ok secret-ok false - - true"
+  },
+  {
+    "key": "perps/openPerpsSession",
+    "operation": "openPerpsSession",
+    "params": {
+      "credentials": {
+        "proxy": "0x1a642f0e3c3af545e7acbd38b07251b3990914f1",
+        "privateKey": "fixture",
+        "secret": "stub only",
+        "expiresAt": 4102444700000
+      }
+    },
+    "steps": [
+      {
+        "method": "GET",
+        "path": "/v1/account/credentials",
+        "response": {
+          "address": "0x0000000000000000000000000000000000000001",
+          "keys": [
+            {
+              "proxy": "0x1a642f0e3c3af545e7acbd38b07251b3990914f1",
+              "expiry": 4102444800123
+            }
+          ]
+        }
+      }
+    ],
+    "expected": "- 0x1a642f0e3c3af545e7acbd38b07251b3990914f1 4102444800123 key-ok secret-ok false - - true"
+  },
+  {
+    "key": "perps/openPerpsSession",
+    "operation": "openPerpsSession",
+    "params": {
+      "credentials": {
+        "proxy": "0x1a642f0e3c3af545e7acbd38b07251b3990914f1",
+        "privateKey": "other",
+        "secret": "stub only",
+        "expiresAt": 4102444700000
+      }
+    },
+    "steps": [],
+    "expected": "- input",
+    "failure": "input"
+  },
+  {
+    "key": "perps/openPerpsSession",
+    "operation": "openPerpsSession",
+    "params": {
+      "credentials": {
+        "proxy": "0x1a642f0e3c3af545e7acbd38b07251b3990914f1",
+        "privateKey": "fixture",
+        "secret": "stub only",
+        "expiresAt": 4102444700000
+      }
+    },
+    "steps": [
+      {
+        "method": "GET",
+        "path": "/v1/account/credentials",
+        "response": {
+          "address": "0x0000000000000000000000000000000000000001",
+          "keys": [
+            {
+              "proxy": "0x1a642f0e3c3af545e7acbd38b07251b3990914f1"
+            }
+          ]
+        }
+      }
+    ],
+    "expected": "- schema",
+    "failure": "schema"
+  },
+  {
+    "key": "perps/openPerpsSession",
+    "operation": "openPerpsSession",
+    "params": {
+      "credentials": {
+        "proxy": "0x1a642f0e3c3af545e7acbd38b07251b3990914f1",
+        "privateKey": "fixture",
+        "secret": "stub only",
+        "expiresAt": 4102444700000
+      }
+    },
+    "steps": [
+      {
+        "method": "GET",
+        "path": "/v1/account/credentials",
+        "response": {
+          "address": "0x0000000000000000000000000000000000000001",
+          "keys": [
+            {
+              "proxy": "0x1a642f0e3c3af545e7acbd38b07251b3990914f1",
+              "expiry": 4102444800000000000
+            },
+            {
+              "proxy": "0x0000000000000000000000000000000000000002"
+            }
+          ]
+        }
+      }
+    ],
+    "expected": "- schema",
+    "failure": "schema"
+  },
+  {
+    "key": "perps/openPerpsSession",
+    "operation": "openPerpsSession",
+    "params": {
+      "credentials": {
+        "proxy": "0x1a642f0e3c3af545e7acbd38b07251b3990914f1",
+        "privateKey": "fixture",
+        "secret": "stub only",
+        "expiresAt": 4102444700000
+      }
+    },
+    "steps": [
+      {
+        "method": "GET",
+        "path": "/v1/account/credentials",
+        "response": {
+          "address": "0x0000000000000000000000000000000000000001",
+          "keys": [
+            {
+              "proxy": "0x1a642f0e3c3af545e7acbd38b07251b3990914f1",
+              "expiry": 1700000000000
+            }
+          ]
+        }
+      }
+    ],
+    "expected": "- schema",
+    "failure": "schema"
+  },
+  {
+    "key": "perps/openPerpsSession",
+    "operation": "openPerpsSession",
+    "params": {
+      "credentials": {
+        "proxy": "0x1a642f0e3c3af545e7acbd38b07251b3990914f1",
+        "privateKey": "fixture",
+        "secret": "",
+        "expiresAt": 4102444700000
+      }
+    },
+    "steps": [],
+    "expected": "- input",
+    "failure": "input",
+    "pyFailure": "rejected"
+  },
+  {
+    "key": "perps/revokePerpsCredentials",
+    "operation": "revokePerpsCredentials",
+    "params": {
+      "proxy": "0x1a642f0e3c3af545e7acbd38b07251b3990914f1"
+    },
+    "steps": [
+      {
+        "method": "DELETE",
+        "path": "/v1/account/proxy",
+        "response": {
+          "status": "future"
+        },
+        "wire": "{\"op\":{\"type\":\"deleteProxy\",\"args\":{\"proxy\":\"0x1a642f0e3c3af545e7acbd38b07251b3990914f1\"}},\"salt\":42,\"sig\":\"0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab1b\",\"ts\":1700000000000}"
+      }
+    ],
+    "expected": "0x6f918176cf6cefaf0416d33c2ea92e7289aecaec66f7ee49511801cd8bf03a2a schema",
+    "typed": "{\"domain\":{\"chainId\":137,\"name\":\"Polymarket\",\"version\":\"1\"},\"message\":{\"data\":\"0xed32a4d1038bbc17d81a78558441037341b3c86e84ca0171ab0fd577290b0795\",\"salt\":\"42\",\"ts\":\"1700000000000\"},\"primaryType\":\"Op\",\"types\":{\"EIP712Domain\":[{\"name\":\"name\",\"type\":\"string\"},{\"name\":\"version\",\"type\":\"string\"},{\"name\":\"chainId\",\"type\":\"uint256\"}],\"Op\":[{\"name\":\"data\",\"type\":\"bytes32\"},{\"name\":\"salt\",\"type\":\"uint64\"},{\"name\":\"ts\",\"type\":\"uint64\"}]}}",
+    "failure": "schema"
+  },
+  {
+    "key": "perps/withdrawFromPerps",
+    "operation": "withdrawFromPerps",
+    "params": {
+      "amount": "123456789012345678901234567890"
+    },
+    "steps": [
+      {
+        "method": "POST",
+        "path": "/v1/account/withdraw",
+        "response": {
+          "status": "err",
+          "error": "refused"
+        },
+        "wire": "{\"op\":{\"type\":\"withdraw\",\"args\":{\"account\":\"0x0000000000000000000000000000000000000001\",\"token\":\"0xC011a7E12a19f7B1f670d46F03B03f3342E82DFB\",\"amount\":\"123456789012345678901234567890\",\"to\":\"0x0000000000000000000000000000000000000001\"}},\"salt\":42,\"sig\":\"0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab1b\",\"ts\":1700000000}"
+      }
+    ],
+    "expected": "0x03e7a9fd653a89ad27644065bdfb278a860032fea35d87df82da81f317132545 rejected",
+    "typed": "{\"domain\":{\"chainId\":137,\"name\":\"Polymarket\",\"verifyingContract\":\"0xDCa4af75705dbB50f62437045afF9921947917d2\",\"version\":\"1\"},\"message\":{\"account\":\"0x0000000000000000000000000000000000000001\",\"amount\":\"123456789012345678901234567890\",\"fee\":\"0\",\"salt\":\"42\",\"token\":\"0xC011a7E12a19f7B1f670d46F03B03f3342E82DFB\",\"to\":\"0x0000000000000000000000000000000000000001\",\"ts\":\"1700000000\"},\"primaryType\":\"Withdraw\",\"types\":{\"EIP712Domain\":[{\"name\":\"name\",\"type\":\"string\"},{\"name\":\"version\",\"type\":\"string\"},{\"name\":\"chainId\",\"type\":\"uint256\"},{\"name\":\"verifyingContract\",\"type\":\"address\"}],\"Withdraw\":[{\"name\":\"account\",\"type\":\"address\"},{\"name\":\"token\",\"type\":\"address\"},{\"name\":\"amount\",\"type\":\"uint256\"},{\"name\":\"fee\",\"type\":\"uint256\"},{\"name\":\"to\",\"type\":\"address\"},{\"name\":\"salt\",\"type\":\"uint64\"},{\"name\":\"ts\",\"type\":\"uint64\"}]}}",
+    "failure": "rejected"
+  },
+  {
+    "key": "perps/withdrawFromPerps",
+    "operation": "withdrawFromPerps",
+    "params": {
+      "amount": "123456789012345678901234567890"
+    },
+    "steps": [
+      {
+        "method": "POST",
+        "path": "/v1/account/withdraw",
+        "response": {
+          "status": "ok",
+          "withdraw_id": 0
+        },
+        "wire": "{\"op\":{\"type\":\"withdraw\",\"args\":{\"account\":\"0x0000000000000000000000000000000000000001\",\"token\":\"0xC011a7E12a19f7B1f670d46F03B03f3342E82DFB\",\"amount\":\"123456789012345678901234567890\",\"to\":\"0x0000000000000000000000000000000000000001\"}},\"salt\":42,\"sig\":\"0xabababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab1b\",\"ts\":1700000000}"
+      }
+    ],
+    "expected": "0x03e7a9fd653a89ad27644065bdfb278a860032fea35d87df82da81f317132545 0",
+    "typed": "{\"domain\":{\"chainId\":137,\"name\":\"Polymarket\",\"verifyingContract\":\"0xDCa4af75705dbB50f62437045afF9921947917d2\",\"version\":\"1\"},\"message\":{\"account\":\"0x0000000000000000000000000000000000000001\",\"amount\":\"123456789012345678901234567890\",\"fee\":\"0\",\"salt\":\"42\",\"token\":\"0xC011a7E12a19f7B1f670d46F03B03f3342E82DFB\",\"to\":\"0x0000000000000000000000000000000000000001\",\"ts\":\"1700000000\"},\"primaryType\":\"Withdraw\",\"types\":{\"EIP712Domain\":[{\"name\":\"name\",\"type\":\"string\"},{\"name\":\"version\",\"type\":\"string\"},{\"name\":\"chainId\",\"type\":\"uint256\"},{\"name\":\"verifyingContract\",\"type\":\"address\"}],\"Withdraw\":[{\"name\":\"account\",\"type\":\"address\"},{\"name\":\"token\",\"type\":\"address\"},{\"name\":\"amount\",\"type\":\"uint256\"},{\"name\":\"fee\",\"type\":\"uint256\"},{\"name\":\"to\",\"type\":\"address\"},{\"name\":\"salt\",\"type\":\"uint64\"},{\"name\":\"ts\",\"type\":\"uint64\"}]}}"
   }
 ]
