@@ -1,0 +1,54 @@
+namespace polymarket_frames
+
+priv fn payment_row(v: polymarket.FundingPayment) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("id", .Integer(ordinal(v.id)?))?
+    r.add("instrument_id", .Integer(ordinal(v.instrument_id)?))?
+    r.add("size", .Signed(v.size.clone()))?
+    r.add("funding_rate", .Signed(v.funding_rate.clone()))?
+    r.add("funding_asset", .Text(v.funding_asset.clone()))?
+    r.add("funding", .Signed(v.funding.clone()))?
+    r.add("timestamp", .EpochMillis(v.timestamp_ms))?
+    r
+}
+
+priv fn transfer_row(v: polymarket.InternalTransfer) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("transfer_id", .Integer(ordinal(v.id)?))?
+    r.add("type", .Text(v.kind.clone()))?
+    r.add("asset", .Text(v.asset.clone()))?
+    r.add("amount", .Quantity(v.amount.clone()))?
+    r.add("direction", .Text(v.direction.clone()))?
+    r.add("counterparty", .Text(v.counterparty.text()))?
+    r.add("label", text_cell(v.label))?
+    r.add("created_at", .EpochMillis(v.created_ms))?
+    r
+}
+
+impl FrameModel for polymarket.FundingPayment {
+    fn arrow_batch(rows: [polymarket.FundingPayment], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
+        try project_rows(rows, end, { item => try payment_row(item) })
+    }
+}
+impl FrameModel for polymarket.InternalTransfer {
+    fn arrow_batch(rows: [polymarket.InternalTransfer], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
+        try project_rows(rows, end, { item => try transfer_row(item) })
+    }
+}
+
+/// Both time series return PerformancePoint, so the caller must select
+/// the series explicitly. Never infer the column name from its sign.
+@derive(Copy, Eq)
+pub enum SeriesKind { Equity, Pnl }
+
+pub fn performance(rows: [polymarket.PerformancePoint], kind: SeriesKind, end: polymarket.CollectionEnd = .Complete) -> arrow.RecordBatch fails { Error } {
+    let name = match kind { .Equity => "equity", .Pnl => "pnl" }
+    let result = Vec.with_capacity<Row>(rows.len())
+    for item in rows {
+        let r = Row.new()
+        r.add("timestamp", .EpochMillis(item.timestamp_ms))?
+        r.add(name, .Signed(item.value.clone()))?
+        result.push(move r)
+    }
+    records(result, end)?
+}

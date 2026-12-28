@@ -141,6 +141,7 @@ priv fn project(mode: str) -> arrow.RecordBatch needs { std.sys.Fs } fails { std
     if mode == "perps-trades" && perps_history("listPerpsTrades")? is .Trades(items) {
         return polymarket_frames.to_arrow<polymarket.PerpsTrade>(items)?
     }
+    if mode.starts_with("ledger-") { return discover.ledger_tables.project(mode)? }
     if mode == "calendar" { return calendar_projection()? }
     if mode == "promoted" { return promoted_projection()? }
     if mode == "nested" { return nested_projection()? }

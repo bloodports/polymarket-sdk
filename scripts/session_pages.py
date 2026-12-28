@@ -43,7 +43,7 @@ def snake(s):
     return re.sub(r"(?<!^)(?=[A-Z])", "_", s).lower()
 
 
-async def run(row):
+async def run(row, *, as_models=False):
     requests = list(row["requests"])
 
     def fetch(request):
@@ -76,9 +76,13 @@ async def run(row):
                 await session.mark_notifications_read(**params)
                 return "ok"
             pages = []
+            items = []
             async for page in cursor_bridge.pages(getattr(session, snake(op))(**params), op):
+                if as_models:
+                    items.extend(page.items)
+                    continue
                 pages.append(",".join(str(PROJECT[op](item)) for item in page.items) or "-")
-            return "|".join(pages)
+            return items if as_models else "|".join(pages)
         except UnexpectedResponseError:
             return "pagination"
         except UserInputError:
@@ -94,5 +98,6 @@ async def main():
         print(row["operation"], await run(row))
 
 
-asyncio.run(main())
-cursor_bridge.consumed()
+if __name__ == "__main__":
+    asyncio.run(main())
+    cursor_bridge.consumed()

@@ -8,6 +8,7 @@ import subprocess
 import warnings
 
 import perps_info
+import session_pages
 import pandas as pd
 import polars as pl
 from polars.testing import assert_frame_equal
@@ -94,6 +95,13 @@ def cases():
     yield "candles", asyncio.run(perps_info.run(perps["listPerpsCandles"], False))
     yield "funding", asyncio.run(perps_info.run(perps["listPerpsFundingHistory"], False))
     yield "perps-trades", asyncio.run(perps_info.run(perps["listPerpsTrades"], False))
+    ledger = {r["operation"]: r for r in json.loads((ROOT / "fixtures/session_pages.json").read_text())
+              if r["expected"] not in ("pagination", "invalid")}
+    for label, method in (
+        ("payments", "listFundingPayments"), ("transfers", "listInternalTransfers"),
+        ("pnl", "listPnlHistory"), ("equity", "listEquityHistory"),
+    ):
+        yield f"ledger-{label}", asyncio.run(session_pages.run(ledger[method], as_models=True))
     yield "traders", [TraderLeaderboardEntry.model_validate(data["listTraderLeaderboard"]["data"][0])]
     yield "builders", [BuilderStanding.model_validate(data["listBuilderLeaderboard"]["data"][0])]
     yield "winners", [MarketBiggestWinner.model_validate(data["listBiggestWinners"]["data"][0])]

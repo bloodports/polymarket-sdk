@@ -1,0 +1,27 @@
+namespace discover.ledger_tables
+
+pub fn project(mode: str) -> arrow.RecordBatch needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error, polymarket_frames.Error } {
+    match mode {
+        "ledger-payments" => polymarket_frames.to_arrow<polymarket.FundingPayment>(discover.session_pages.sample("listFundingPayments")?.payments)?,
+        "ledger-transfers" => polymarket_frames.to_arrow<polymarket.InternalTransfer>(discover.session_pages.sample("listInternalTransfers")?.transfers)?,
+        "ledger-pnl" => polymarket_frames.performance(discover.session_pages.sample("listPnlHistory")?.history, .Pnl)?,
+        "ledger-equity" => polymarket_frames.performance(discover.session_pages.sample("listEquityHistory")?.history, .Equity)?,
+        _ => fail polymarket.Error.Invalid("ledger table"),
+    }
+}
+
+test "ledger frames retain transfers, signed funding and explicit equity versus PnL labels" {
+    provide { std.sys.Host } {
+        assert project("ledger-payments")?.num_rows() == 2
+        let transfers = project("ledger-transfers")?
+        assert transfers.num_rows() == 3 && transfers.num_columns() == 8
+        let equity = project("ledger-equity")?
+        assert equity.num_rows() == 3 && equity.column_by_name("equity").is_some()
+        let pnl = project("ledger-pnl")?
+        assert pnl.num_rows() == 2 && pnl.column_by_name("pnl").is_some()
+        assert pnl.column_by_name("equity").is_none()
+        let v = discover.session_pages.sample("listPnlHistory")?.history
+        v[0].timestamp_ms = std.u64.MAX
+        assert (try polymarket_frames.performance(v, .Pnl)) is .Err(.TimeRange)
+    }
+}
