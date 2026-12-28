@@ -53,7 +53,7 @@ pub fn LiveBook.ingest(mut book: LiveBook, raw: str, mut decoder: MarketDecoder)
         if book.state != .Resolved { invalidate(mut book, .Gap) }
     }
     // A one-off large message must not set the steady-state buffer size.
-    if raw.len() > 65536 {
+    if raw.len() > MARKET_TAPE_LIMIT {
         let batch = parse_market_batch(raw)?
         return summarize_frame(mut book, batch)?
     }

@@ -72,13 +72,25 @@ priv fn event_targets(route: WatchRoute, event: RealtimeEvent, max_watch: u64) -
 
 // Return a discarded refusal's key so the driver still honors the
 // unsubscribe ordered by the departed listener.
-priv fn route_event(mut state: StreamState, socket: u64, through: u64, move event: RealtimeEvent) -> Option<PriceKey> {
+priv fn route_event(mut state: StreamState, socket: u64, through: u64, revision: u64, move event: RealtimeEvent) -> Option<PriceKey> {
     if event is .SequenceGap { channel, previous, current } {
         clear_price_history(mut state, socket, .Some(channel.clone()))
         announce(mut state, socket, .Gap { channel: channel.clone(), previous, current }, .Some(channel.clone()))
         return .None
     }
     let .Some(index) = route_index(state, socket) else { return .None }
+    // The market driver has already matched this event to the wire union.
+    // With one topic and the same revision that union is the topic itself.
+    // A concurrent addition or retirement always goes through the full matcher.
+    if state.revision == revision && event is .Market(_) &&
+       state.list.routes[index].owners.len() == 1 && state.list.routes[index].owners[0].listeners.len() == 1 {
+        let id = state.list.routes[index].owners[0].watch
+        let topic = state.list.routes[index].owners[0].listeners[0].index
+        let batch = DeliveryBatch {}
+        send_watch(mut batch, mut state, id, .Event { topic, event: move event })
+        finish_delivery(move batch, mut state)
+        return .None
+    }
     if event is .PriceRejected(item) {
         // A later registration is a different request. It cannot inherit
         // a rejection of a key that no longer had a listener.
@@ -235,6 +247,25 @@ pub fn SharedFeed.receive(mut stream: SharedFeed, raw: str) -> Option<std.Redact
 pub fn SharedFeed.receive_reusing(mut stream: SharedFeed, raw: str, mut decoder: MarketDecoder) -> Option<std.Redacted<str>> needs { std.sys.Clock } fails { Error } {
     if !stream.started { fail .Invalid("stream not started") }
     if std.tasks.scope_cancelled() { fail .Cancelled }
+    // A standalone CLOB object can contain many price changes, but is
+    // always one logical message. Skip both temporary event vectors. Let
+    // the driver handle heartbeats, arrays, whitespace and other channels.
+    if raw.starts_with("{") && stream.driver.feed.route is .Market(all, restricted) {
+        let event = market_object(mut decoder, raw) catch {
+            _ => {
+                report_loss(stream, 1, .None)
+                return .None
+            },
+        }
+        if !market_match(all, restricted, event) { return .None }
+        let revision = stream.revision
+        let socket = stream.socket
+        let through = stream.through
+        std.sync.Shared.with_mutex<StreamState, ()>(stream.state, |mut s: StreamState| {
+            let _ = route_event(mut s, socket, through, revision, .Market(move event))
+        })
+        return .None
+    }
     let adding = stream.driver.prices.pending is .Some(request) && request.operation == "subscribed"
     let step = stream.driver.receive_reusing(raw, mut decoder)?
     let id = stream.socket
@@ -245,6 +276,7 @@ pub fn SharedFeed.receive_reusing(mut stream: SharedFeed, raw: str, mut decoder:
     } else { .None }
     report_loss(stream, step.loss_before(0), report)
     let through = stream.through
+    let revision = stream.revision
     let FeedStep { events, send, dropped, loss_positions, .. } = move step
     let next = 0u64
     for event in move events {
@@ -252,7 +284,7 @@ pub fn SharedFeed.receive_reusing(mut stream: SharedFeed, raw: str, mut decoder:
         // registered watch may request the filter again.
         if event is .PriceRejected(_) { stream.driver.prices.rejected = [] }
         let retired = std.sync.Shared.with_mutex<StreamState, Option<PriceKey>>(stream.state, |mut s: StreamState| -> Option<PriceKey> {
-            route_event(mut s, id, through, move event)
+            route_event(mut s, id, through, revision, move event)
         })
         if retired is .Some(key) && !has_price_key(stream.driver.prices.cleanup, key) {
             stream.driver.prices.cleanup.push(key.clone())

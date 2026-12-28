@@ -11,7 +11,7 @@ pub struct MarketFrameStats { pub decoded: u64, pub dropped: u64 }
 pub fn LiveBooks.ingest(mut group: LiveBooks, raw: str, mut decoder: MarketDecoder) -> MarketFrameStats fails { Error } {
     if raw == "PONG" { return MarketFrameStats { decoded: 0, dropped: 0 } }
     errdefer interrupt_books(mut group, .Gap)
-    if raw.len() > 65536 {
+    if raw.len() > MARKET_TAPE_LIMIT {
         let batch = parse_market_batch(raw)?
         group.apply_batch(batch)?
         return MarketFrameStats { decoded: batch.events.len(), dropped: batch.dropped }
