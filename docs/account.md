@@ -121,7 +121,9 @@ A protected buy checks the final rounded amounts against the next executable pri
 
 ### When a command's result is unknown
 
-Match `Error.CommandUncertain { status, code }` on CLOB submission, cancellation and RFQ requests. The gateway may have processed the write. Reconcile against open orders, trade history or RFQ status before deciding what to do. The SDK keeps only the HTTP status and one of the three known outcome codes. An explicit unknown outcome takes priority over an allowance message or retry delay and never triggers approval or automatic replay.
+Match `Error.CommandUncertain { status, code }` on CLOB submission, cancellation and RFQ requests. The gateway may have processed the write. Reconcile against open orders, trade history or RFQ status before deciding what to do. The SDK keeps only the HTTP status and one of the three known outcome codes. An explicit unknown outcome takes priority over an allowance message, a retry delay or a conflicting heartbeat. It never triggers approval or automatic replay. On a signed batch, reconcile every item even if an earlier item looks malformed.
+
+The check examines `code`, an exact token in `error` and the immediate nested error object, including duplicate fields. It also runs on HTTP success. Per-order rejection reasons remain data. A sentence mentioning an unknown outcome is insufficient to identify a code. See the [RFQ acceptance comparisons](rfq.md#reconcile-an-unknown-outcome).
 
 `error.gateway_code()` also recognizes known public gateway errors. Check `code.outcome_unknown()` to identify this specific signal. A timeout, disconnect or malformed acknowledgement can also leave a write in doubt without such a code.
 
