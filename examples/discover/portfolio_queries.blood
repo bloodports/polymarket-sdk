@@ -91,7 +91,7 @@ priv fn run_case(row: std.json.DocNode, op: str, cases: std.json.DocNode) -> str
     } else if builder {
         r#"{"limit":100,"count":0,"data":[],"next_cursor":"new+"}"#
     } else {
-        r#"{"data":[],"pagination":{"has_more":true,"next_cursor":"new+"}}"#
+        r#"{"data":[],"pagination":{"limit":2,"offset":0,"has_more":true,"next_cursor":"new+"}}"#
     }
     let status = if row.get("status").is_some() { discover.replay.number(row, "status")? } else { 200 }
     provide { discover.requests.Record(api, body, .Some(last), status) } {

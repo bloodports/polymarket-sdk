@@ -7,7 +7,7 @@ priv layer DataReply(target: str, next: str): Http {
         if next == "bad" { return Response { status: 200, body: "{}" } }
         let cursor = if next.is_empty() { "null" } else { std.json.encode(next) }
         let more = !next.is_empty()
-        let body = "{\"data\":[],\"pagination\":{\"has_more\":$more,\"next_cursor\":$cursor}}"
+        let body = "{\"data\":[],\"pagination\":{\"limit\":25,\"offset\":0,\"has_more\":$more,\"next_cursor\":$cursor}}"
         Response { status: 200, body }
     }
 }
@@ -51,5 +51,23 @@ test "data walks reject empty and stuck cursors" {
     q.filter.page.cursor = .Some("old")
     provide { DataReply("/v2/trades?limit=100&cursor=old", "old") } {
         assert (try q.fetch()) is .Err(.Pagination(_))
+    }
+}
+
+test "data counters never control pagination and a bad echo does not consume the cursor" (seed: u64) {
+    let limit = seed % 2147483648
+    let offset = 2147483647 - limit
+    let target = "/v2/trades?limit=100&cursor=user%2B"
+    let pages = TradeQuery { filter: DataFilter { page: Paging { cursor: .Some("user+") } } }.pages()?
+    let head = "{\"data\":[],\"pagination\":{\"limit\":$limit,\"offset\":"
+    let tail = ",\"has_more\":true,\"next_cursor\":\"next+\"}}"
+    let invalid = if seed % 2 == 0 { "-${1 + offset}" } else { "${2147483648 + offset}" }
+    provide { ReferencePage(target.clone(), "$head$invalid$tail") } {
+        assert (try pages.next()) is .Err(.Schema("offset"))
+        assert pages.checkpoint()? == .Some("user+")
+    }
+    provide { ReferencePage(target, "$head$offset$tail") } {
+        assert pages.next()? is .Some(page) && page.items.is_empty() && page.next == .Some("next+")
+        assert pages.checkpoint()? == .Some("next+")
     }
 }

@@ -22,7 +22,7 @@ priv layer ComboResponses: Http {
         } else if path == "/v2/positions/combos?user=$owner&condition_id=$combo&status=OPEN%2CPARTIAL&sort_by=UPDATED&sort_direction=DESC&updated_after=40&updated_before=60&limit=100" {
             r#""outcome_index":1,"outcome_label":"No","current_size":"1.000","entry_avg_price_usdc":0.5,"entry_cost_usdc":"0.5","gross_entry_cost_usdc":0.51,"entry_fees_usdc":0.01,"realized_payout_usdc":0,"status":"OPEN","redeemable":false,"first_entry_at":"2026-10-10T00:00:00Z","legs_total":1,"legs_resolved":0,"legs_pending":1,"first_entry_at_micros":null,"updated_at":"2026-10-10T00:00:00.123456Z","updated_at_micros":1791590400123456"#
         } else { fail .Transport("unexpected combo filters") }
-        Response { status: 200, body: "{\"data\":[{$common,$extra}],\"pagination\":{\"has_more\":false,\"next_cursor\":null}}" }
+        Response { status: 200, body: "{\"data\":[{$common,$extra}],\"pagination\":{\"limit\":100,\"offset\":0,\"has_more\":false,\"next_cursor\":null}}" }
     }
 }
 

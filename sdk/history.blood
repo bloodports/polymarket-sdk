@@ -25,6 +25,10 @@ pub struct Point {
 }
 priv fn data_cursor(n: std.json.DocNode) -> Option<str> fails { Error } {
     let p = field(n, "pagination")?
+    // Data v2 declares both echoed counters as nonnegative int32 values.
+    // Validate the envelope without deriving progress from either number.
+    if wire_uint(p, "limit")? > 2147483647 { fail .Schema("limit") }
+    if wire_uint(p, "offset")? > 2147483647 { fail .Schema("offset") }
     let .Some(more) = flag(p, "has_more")? else { fail .Schema("has_more") }
     let v = field(p, "next_cursor")?
     if !more && v.is_null() { return .None }

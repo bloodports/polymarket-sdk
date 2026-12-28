@@ -53,8 +53,8 @@ priv layer FetchFixture: Http {
             (.Gamma, "/markets/slug/yes") => r#"{"id":"4","outcomes":["Y","N"]}"#,
             (.Gamma, "/markets/5") => r#"{"id":"5","outcomes":["A","B","C"]}"#,
             (.Gamma, "/events/2") => r#"{"id":"2","title":"A"}"#,
-            (.Data, "/v2/prices-history?token_id=7&interval=1d&limit=10000") => r#"{"data":[],"pagination":{"has_more":true,"next_cursor":"x"}}"#,
-            (.Data, "/v2/prices-history?token_id=7&as_of=100") => r#"{"data":[{"timestamp":90,"resolution_seconds":0,"price":0.1}],"pagination":{"has_more":false,"next_cursor":null}}"#,
+            (.Data, "/v2/prices-history?token_id=7&interval=1d&limit=10000") => r#"{"data":[],"pagination":{"limit":10000,"offset":0,"has_more":true,"next_cursor":"x"}}"#,
+            (.Data, "/v2/prices-history?token_id=7&as_of=100") => r#"{"data":[{"timestamp":90,"resolution_seconds":0,"price":0.1}],"pagination":{"limit":1,"offset":0,"has_more":false,"next_cursor":null}}"#,
             _ => fail .Transport("unexpected fetch"),
         }
         Response { status: 200, body }

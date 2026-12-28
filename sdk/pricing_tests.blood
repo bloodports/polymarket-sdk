@@ -48,8 +48,12 @@ test "market metadata and exact global interest" {
     }
 }
 test "data envelope invariant" {
-    for s in [r#"{"has_more":true,"next_cursor":null}"#, r#"{"has_more":false,"next_cursor":"x"}"#, r#"{"has_more":true,"next_cursor":""}"#] {
-        assert (try parse_history("{\"data\":[],\"pagination\":$s}")).is_err()
+    for s in [
+        r#"{"limit":100,"offset":0,"has_more":true,"next_cursor":null}"#,
+        r#"{"limit":100,"offset":0,"has_more":false,"next_cursor":"x"}"#,
+        r#"{"limit":100,"offset":0,"has_more":true,"next_cursor":""}"#,
+    ] {
+        assert (try parse_history("{\"data\":[],\"pagination\":$s}")) is .Err(.Pagination(_))
     }
 }
 test "history request ranges are ordered and capped" (seed: u64) {

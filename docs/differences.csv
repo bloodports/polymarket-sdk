@@ -87,7 +87,8 @@ market_failures,ts,167 184,schema,Require a real Gregorian calendar date in the 
 market_failures,both,179 181 182,identity,"Only return known requested tokens, once and in request order. Omitted unknown IDs are valid."
 market_failures,both,186 187 188 189 191 192 206 207,identity,"Every row on a user-scoped page must belong to that wallet. Reject the entire page on mismatch, leaving the cursor unchanged."
 market_failures,both,197 204 212,compatibility,Keep future combo leg statuses and unknown combo activity kinds visible to callers.
-market_failures,ts,239,compatibility,Use the requested limit and keyset cursor when optional page-size metadata is missing.
+market_failures,py,239 243 248 249 250 251 252 257 258 259 260,schema,Validate both required integer counters in a Data API keyset envelope.
+market_failures,both,244 245 253 254,schema,The Data API defines both limit and offset as nonnegative signed 32-bit integers.
 market_failures,both,240 241 242,representation,Both references reject an inconsistent cursor as a schema error. Blood returns a distinct pagination error.
 mixed_feeds,ts,34,request,Reject an empty list of subscriptions before opening a socket.
 order_preparation,ts,80 81,precision,Refuse to sign a precomputed order with zero base units after size rounding. These replay trading rows 90 and 91.

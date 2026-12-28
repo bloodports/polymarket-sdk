@@ -9,14 +9,14 @@ priv layer PriceArchive(last: str): Http, PageRequests {
         let _ = calls.fetch_add(1, .SeqCst)
         let prefix = "/v2/prices-history?token_id=7&interval=1h&limit=2"
         if path == prefix {
-            return Response { status: 200, body: r#"{"data":[{"timestamp":5,"price":0.165,"resolution_seconds":0},{"timestamp":6,"price":0.2,"resolution_seconds":0}],"pagination":{"has_more":true,"next_cursor":"a+="}}"# }
+            return Response { status: 200, body: r#"{"data":[{"timestamp":5,"price":0.165,"resolution_seconds":0},{"timestamp":6,"price":0.2,"resolution_seconds":0}],"pagination":{"limit":2,"offset":0,"has_more":true,"next_cursor":"a+="}}"# }
         }
         if path != "$prefix&cursor=a%2B%3D" { fail .Transport(path.clone()) }
         if last == "timeout" { fail .Timeout("collection probe") }
         let body = match last {
-            "empty" => r#"{"data":[],"pagination":{"has_more":false,"next_cursor":null}}"#,
-            "cycle" => r#"{"data":[],"pagination":{"has_more":true,"next_cursor":"a+="}}"#,
-            "more" => r#"{"data":[{"timestamp":7,"price":"0.0150","resolution_seconds":0}],"pagination":{"has_more":false,"next_cursor":null}}"#,
+            "empty" => r#"{"data":[],"pagination":{"limit":2,"offset":2,"has_more":false,"next_cursor":null}}"#,
+            "cycle" => r#"{"data":[],"pagination":{"limit":2,"offset":2,"has_more":true,"next_cursor":"a+="}}"#,
+            "more" => r#"{"data":[{"timestamp":7,"price":"0.0150","resolution_seconds":0}],"pagination":{"limit":2,"offset":2,"has_more":false,"next_cursor":null}}"#,
             _ => fail .Transport("unexpected advance"),
         }
         Response { status: 200, body }

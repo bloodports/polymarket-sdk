@@ -22,9 +22,9 @@ priv layer Archive: polymarket.Http {
         if api != .Data { fail .Transport("unexpected service") }
         let body = match path {
             "/v2/prices-history?token_id=7&start=1710000000&end=1710003600&bucket_seconds=60&limit=1" =>
-                r#"{"data":[{"timestamp":1710000000,"price":"0.4100","resolution_seconds":60}],"pagination":{"has_more":true,"next_cursor":"page+2="}}"#,
+                r#"{"data":[{"timestamp":1710000000,"price":"0.4100","resolution_seconds":60}],"pagination":{"limit":1,"offset":0,"has_more":true,"next_cursor":"page+2="}}"#,
             "/v2/prices-history?token_id=7&start=1710000000&end=1710003600&bucket_seconds=60&limit=1&cursor=page%2B2%3D" =>
-                r#"{"data":[{"timestamp":1710000060,"price":"0.4175","resolution_seconds":60}],"pagination":{"has_more":false,"next_cursor":null}}"#,
+                r#"{"data":[{"timestamp":1710000060,"price":"0.4175","resolution_seconds":60}],"pagination":{"limit":1,"offset":1,"has_more":false,"next_cursor":null}}"#,
             _ => fail .Transport("unexpected request"),
         }
         polymarket.Response { status: 200, body }

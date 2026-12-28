@@ -36,7 +36,7 @@ priv layer Archive(first: str, empty: bool): polymarket.Http, PageCount {
         if path == base { return polymarket.Response { status: 200, body: first.clone() } }
         if path != "$base&cursor=page%2B2%2F%3D" { fail .Transport("unexpected cursor") }
         let data = if empty { "[]" } else { r#"[{"timestamp":1751673700,"price":0.41,"resolution_seconds":0}]"# }
-        let body = "{\"data\":$data,\"pagination\":{\"has_more\":false,\"next_cursor\":null}}"
+        let body = "{\"data\":$data,\"pagination\":{\"limit\":100,\"offset\":0,\"has_more\":false,\"next_cursor\":null}}"
         polymarket.Response { status: 200, body }
     }
 }
