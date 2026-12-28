@@ -433,3 +433,76 @@ test "reported price sources can differ from requestable providers" {
     assert event.price_source() == .Unknown("future_provider")
     assert event.price_source().wire() == event.source
 }
+
+priv fn labels<T>(group: str, values: [T], encode: T -> str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let count = strings(group, { raw =>
+        let matched: u64 = 0
+        for item in values {
+            if encode(item) == raw { matched += 1 }
+        }
+        matched == 1
+    })?
+    if count != values.len() { fail .Schema("wire value count for $group") }
+}
+
+test "official data, trade, reward and RFQ enum sets match the public wire encoders" {
+    provide { std.sys.Host } {
+        labels<polymarket.ActivityType>("ActivityType", [
+            .Trade, .Split, .Merge, .Redeem, .Reward, .Conversion,
+            .Migration, .MakerRebate, .ReferralReward, .Yield, .Deposit, .Withdrawal,
+            .TakerRebate, .Tip, .DirectionalSplit, .DirectionalMerge, .ThresholdCompose,
+            .ThresholdDecompose,
+        ], { x => x.wire() })?
+        labels<polymarket.BoardWindow>("BuilderVolumeInterval", [.Day, .Week, .Month, .All], { x => x.wire() })?
+        labels<polymarket.AcceptFailure>("ComboAcceptFailureReason", [
+            .WindowExpired, .MakerDeclined, .ExecutionFailed,
+        ], { x => x.wire() })?
+        labels<polymarket.ComboStatus>("ComboPositionStatus", [
+            .Open, .Redeemable, .Partial, .ResolvedPartial, .Won, .Lost,
+        ], { x => x.wire() })?
+        labels<polymarket.BoardWindow>("LeaderboardWindow", [.Day, .Week, .Month, .All], { x => x.wire() })?
+        labels<polymarket.PlacementStatus>("OrderPostStatus", [.Live, .Matched, .Delayed], { x => x.wire() })?
+        labels<polymarket.RejectionCode>("OrderResponseErrorCode", [
+            .Unmatched, .MarketNotReady, .BalanceOrAllowance, .InvalidNonce, .InvalidExpiration,
+            .PostOnlyWouldCross, .PostOnlyMode, .FokNotFilled, .FakNotFilled, .Canceled, .Unknown,
+        ], { x => x.wire() })?
+        labels<polymarket.Side>("OrderSide", [.Buy, .Sell], { x => x.wire() })?
+        labels<polymarket.OrderType>("OrderType", [.Gtc, .Gtd, .Fak, .Fok], { x => x.wire() })?
+        labels<polymarket.CandleInterval>("PerpsKlineInterval", [
+            .Second, .Minute, .FiveMinutes, .QuarterHour, .Hour, .FourHours,
+            .Day, .Week,
+        ], { x => x.wire() })?
+        labels<polymarket.PerpsSide>("PerpsSide", [.Long, .Short], { x => x.wire() })?
+        labels<polymarket.FilterBasis>("PositionFilterType", [.Cash, .Tokens], { x => x.wire() })?
+        labels<polymarket.PositionSort>("PositionSortBy", [
+            .CurrentValue, .Price, .Tokens, .UnrealizedPnl, .RealizedPnl, .TotalPnl,
+            .Timestamp,
+        ], { x => x.wire() })?
+        labels<polymarket.PositionStatus>("PositionStatus", [
+            .Open, .Redeemable, .RedeemableLost, .Mergeable, .Closed,
+        ], { x => x.wire() })?
+        labels<polymarket.RewardSort>("RewardMarketSort", [
+            .MarketId, .CreatedAt, .Volume, .Spread, .Competitiveness, .MaxSpread,
+            .MinSize, .Question, .Change, .DailyRate, .Price, .EndDate,
+            .StartDate, .RewardEndDate,
+        ], { x => x.wire() })?
+        labels<polymarket.Side>("RfqDirection", [.Buy, .Sell], { x => x.wire() })?
+        labels<polymarket.RfqState>("RfqExecutionStatus", [
+            .Matched, .Mined, .Confirmed, .Retrying, .Failed,
+        ], { x => x.wire() })?
+        labels<polymarket.RfqState>("RfqStatus", [
+            .AwaitingRequester, .AwaitingMaker, .Executing, .Filled, .Failed, .Expired,
+            .Canceled,
+        ], { x => x.wire() })?
+        labels<polymarket.SessionScope>("SessionKeyKnownScope", [.All, .Clob, .CombosRfq], { x => x.text() })?
+        labels<polymarket.Direction>("SortDirection", [.Ascending, .Descending], { x => x.wire() })?
+        labels<polymarket.FilterBasis>("TradeFilterType", [.Cash, .Tokens], { x => x.wire() })?
+        labels<polymarket.TraderSort>("TraderLeaderboardSort", [.Pnl, .Volume], { x => x.wire() })?
+        labels<polymarket.PnlFidelity>("UserPnlFidelity", [
+            .Day, .EighteenHours, .TwelveHours, .ThreeHours, .Hour,
+        ], { x => x.wire() })?
+        labels<polymarket.PnlInterval>("UserPnlInterval", [
+            .Max, .Month, .Week, .Day, .TwelveHours, .SixHours,
+        ], { x => x.wire() })?
+    }
+}
