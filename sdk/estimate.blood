@@ -15,17 +15,36 @@ priv fn exact(s: str) -> decimal.Decimal fails { Error } {
 // instead of rounding a marginal order across the next level.
 priv struct DepthValue { raw: uint.U512, places: u64 }
 
-priv fn magnitude(d: Decimal) -> DepthValue fails { Error } {
+priv fn significant_places(d: Decimal) -> u64 {
     let places = d.scale()
     while places > 0 && d.value.byte(d.point + places) == 48 { places -= 1 }
+    places
+}
+priv fn magnitude(d: Decimal) -> DepthValue fails { Error } {
+    let places = significant_places(d)
+    if coefficient64(d, places) is .Some(n) {
+        return DepthValue { raw: uint.U512.from_u64(n), places }
+    }
     let digits_text = d.value[0..d.point].clone()
     if places > 0 { digits_text.push(d.value[d.point + 1..d.point + 1 + places]) }
     let raw = uint.U512.parse_dec(digits_text) catch { _ => fail .Precision }
     DepthValue { raw, places }
 }
+// 10^19 is the largest power of ten representable in a u64.
+priv fn decimal_shift(n: u64, step: u64) -> u64 fails { std.Overflow } {
+    if n == 0 || step == 0 { return n }
+    if step > 19 { fail std.Overflow {} }
+    let factor = 1u64
+    for _ in 0..step { factor *= 10 }
+    n.checked_mul(factor)?
+}
 priv fn at_scale(value: DepthValue, places: u64) -> uint.U512 fails { Error } {
     if value.places == places || value.raw == uint.U512.ZERO { return value.raw }
-    let power = uint.U512.from_u64(10).checked_pow(places - value.places) catch { _ => fail .Precision }
+    let step = places - value.places
+    if (try value.raw.to_u64_checked()) is .Ok(n) && (try decimal_shift(n, step)) is .Ok(v) {
+        return uint.U512.from_u64(v)
+    }
+    let power = uint.U512.from_u64(10).checked_pow(step) catch { _ => fail .Precision }
     value.raw.checked_mul(power) catch { _ => fail .Precision }
 }
 priv fn consume(mut remaining: DepthValue, value: DepthValue) -> bool fails { Error } {
