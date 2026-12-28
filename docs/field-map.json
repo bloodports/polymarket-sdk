@@ -69,6 +69,18 @@
       "request": "@Board.traders",
       "result": "Trader"
     },
+    "base/beginAuthentication": {
+      "request": "@begin_authentication"
+    },
+    "base/closeSubscriptions": {},
+    "base/endAuthentication": {
+      "result": "Client"
+    },
+    "base/extend": {
+      "result": "Client"
+    },
+    "base/isPublicClient": {},
+    "base/isSecureClient": {},
     "data/estimateMarketPrice": {
       "request": "@estimate_market_price"
     },
@@ -348,6 +360,10 @@
       "slug": "q.key",
       "status": "q.status"
     },
+    "@begin_authentication": {
+      "credentials": "@ClientAccount.credentials:result",
+      "wallet": "@Client.resolve_wallet:wallet"
+    },
     "@builder_standings": {
       "cursor": "page.cursor",
       "pageSize": "page.limit"
@@ -604,6 +620,39 @@
       "questionId": "question_ids",
       "state": "states"
     },
+    "Client": {
+      "account": "@Client.account:result",
+      "builderGateway": "@service:RfqRequester",
+      "clob": "@service:Http",
+      "combos": "@service:PlanReader",
+      "credentials": "@ClientAccount.credentials:result",
+      "data": "@service:Http",
+      "environment": "@Client.environment:result",
+      "gamma": "@service:Http",
+      "hasBuilderApiKey": "@Client.has_builder_api_key:result",
+      "perps": "@service:Http",
+      "predictions": "@service:Http",
+      "relayer": "@service:RelayReads",
+      "rfq": "@service:Http",
+      "rpc": "@service:RpcTransport",
+      "secureClob": "@service:AccountHttp",
+      "signer": "@service:TypedSigner",
+      "supportsGasless": "@Client.supports_gasless:result",
+      "webSockets": "~",
+      "webSockets.clobMarket": "@Client.subscribe:result",
+      "webSockets.clobUser": "@Client.subscribe:result",
+      "webSockets.perpsSession": "@open_perps_session:result",
+      "webSockets.perpsSubscriptions": "@Client.subscribe:result",
+      "webSockets.realtime": "@Client.subscribe:result",
+      "webSockets.rfqQuoter": "@open_rfq_session:result",
+      "webSockets.sports": "@Client.subscribe:result"
+    },
+    "ClientAccount": {
+      "signer": "@ClientAccount.signer:result",
+      "signerType": "@ClientAccount.signer_type:result",
+      "wallet": "@ClientAccount.wallet:result",
+      "walletType": "@ClientAccount.wallet_type:result"
+    },
     "Collection": {
       "disqusThread": "thread",
       "new": "is_new",
@@ -689,6 +738,52 @@
     "Earning": {
       "assetAddress": "asset",
       "assetRate": "rate"
+    },
+    "Environment": {
+      "chainId": "contracts.chain_id",
+      "clob": "~",
+      "clob.headers": "@Environment.headers:result",
+      "clob.market": "~",
+      "clob.market.headers": "@Environment.headers:result",
+      "clob.market.ws": "market_socket",
+      "clob.rest": "clob",
+      "clob.user": "~",
+      "clob.user.headers": "@Environment.headers:result",
+      "clob.user.ws": "user_socket",
+      "combos": "~",
+      "combos.builderGateway": "~",
+      "combos.builderGateway.headers": "@Environment.headers:result",
+      "combos.builderGateway.rest": "combo_builder",
+      "combos.collateralReturn": "~",
+      "combos.collateralReturn.headers": "@Environment.headers:result",
+      "combos.collateralReturn.rest": "collateral_return",
+      "combos.headers": "@Environment.headers:result",
+      "combos.rest": "combos",
+      "combos.ws": "quoter_socket",
+      "data": "~",
+      "data.headers": "@Environment.headers:result",
+      "data.rest": "data",
+      "gamma": "~",
+      "gamma.headers": "@Environment.headers:result",
+      "gamma.rest": "gamma",
+      "perps": "~",
+      "perps.headers": "@Environment.headers:result",
+      "perps.rest": "perps",
+      "perps.ws": "perps_socket",
+      "predictions": "~",
+      "predictions.headers": "@Environment.headers:result",
+      "predictions.rest": "predictions",
+      "realtime": "~",
+      "realtime.headers": "@Environment.headers:result",
+      "realtime.ws": "realtime_socket",
+      "relayer": "~",
+      "relayer.headers": "@Environment.headers:result",
+      "relayer.rest": "relayer",
+      "relayerPollFrequencyMs": "relayer_poll_ms",
+      "sports": "~",
+      "sports.headers": "@Environment.headers:result",
+      "sports.ws": "sports_socket",
+      "walletDerivation": "contracts"
     },
     "Event": {
       "metadata": "metadata_json",

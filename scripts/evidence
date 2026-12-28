@@ -522,10 +522,88 @@ def check_model_evidence():
             fail(f"Review model output for {suites}: {sorted(expected ^ values)}")
 
 
+def client_review():
+    """Exercise access transitions, including denied authentication and teardown."""
+    fields = json.loads((ROOT / "docs/typescript-fields.json").read_text())
+    extensions = read_cases("extensions")
+    snapshots = json.loads((ROOT / "fixtures/environments.json").read_text())
+    for op in ("extend", "endAuthentication"):
+        paths = {k.removeprefix("environment.") for k in result_leaves(fields["base/" + op])
+                 if k.startswith("environment.")}
+        if not paths or any(set(domain) != paths for domain in snapshots.values()):
+            fail(f"{op} missing environment fields")
+    if set(snapshots) != {"production", "preproduction", "custom"}:
+        fail("Missing client environment")
+    if any(v == "-" for v in snapshots["custom"].values()):
+        fail("Custom fork did not set every header scope")
+    roles = set()
+    for row in extensions:
+        if "wallet" in row:
+            parts = row["expected"].split()
+            if "secure" not in parts or parts[-3] != "public" or parts[8] != row["wallet"]:
+                fail("Incomplete decorator transition")
+            roles.add(tuple(parts[9:11]))
+    expected = {(kind, "OWNER") for kind in ("EOA", "POLY_PROXY", "GNOSIS_SAFE", "DEPOSIT_WALLET")}
+    if roles != expected | {("DEPOSIT_WALLET", "SESSION_KEY")}:
+        fail("Missing signer classification")
+    results = defaultdict(set)
+    requests = set()
+    for row in read_cases("client_auth"):
+        op, outcome = row["operation"], row["expected"]
+        results[op].add(outcome)
+        if op == "beginAuthentication" and outcome in ("activated", "reused"):
+            requests.add("wallet")
+            if row["mode"] == "fresh":
+                requests.add("nonce")
+            if row["mode"] == "reuse":
+                requests.update(("credentials", "credentials.key", "credentials.secret", "credentials.passphrase"))
+    needed = {
+        "beginAuthentication": {"activated", "reused", "invalid", "denied", "api 422", "schema"},
+        "endAuthentication": {"public", "api 401", "api 404", "api 422", "schema"},
+        "isPublicClient": {"true false"}, "isSecureClient": {"false true"},
+        "credentials": {"fixture"}, "environment": {"production"}, "wallet_type": {"EOA"},
+        "signer": {"0x" + "0" * 39 + "1"}, "wallet": {"0x" + "0" * 39 + "1"},
+        "fetch_api_keys": {"empty", "fixture", "additional fixture duplicate"},
+        "create_builder_api_key": {"builder"}, "delete_api_key": {"ok"}, "revoke_builder_api_key": {"ok"},
+        "fetch_builder_api_keys": {"empty", "first second 1700000000123 1700000123456"},
+    }
+    rejected = {"api 422", "schema"}
+    for op, cases in needed.items():
+        if op.endswith(("_key", "_keys")):
+            cases.update(rejected)
+        if not cases <= results[op]:
+            fail(f"{op} missing authentication outcomes {cases - results[op]}")
+    reviews = {}
+    for op in ("beginAuthentication", "endAuthentication", "extend", "isPublicClient", "isSecureClient"):
+        key = "base/" + op
+        negative = rejected if op.endswith("Authentication") else {"secure to public"}
+        reviews[key] = review_slots(key, {"request": requests}, negative)
+    for op in needed:
+        if "_" in op or op in ("environment", "credentials", "signer", "wallet"):
+            outcomes = results[op] & rejected or {"no account after endAuthentication"}
+            reviews["python/" + op] = dict(request_fields=0, result_leaves=0, rejections=sorted(outcomes))
+    transitions = set()
+    for row in read_cases("wallet_ready"):
+        sequence = [step["url"].split("/", 3)[-1].split("?")[0] for step in row["steps"]]
+        index = 1 if row.get("defaultWallet") else 0
+        if sequence[index] != "auth/api-keys" or (index and sequence[0] != "deployed"):
+            fail("Missing key check at wallet selection boundary")
+        if "submit" in sequence:
+            if sequence.index("submit") <= index or sequence.count("submit") != 1:
+                fail("Unexpected deployment attempt")
+            transitions.add("deployment")
+        transitions.add(row["expected"].split()[1] if not row["expected"].startswith("- 0x") else "ready")
+    if transitions != {"ready", "deployment", "failed", "input"}:
+        fail("Incomplete wallet readiness cases")
+    for op in ("is_gasless_ready", "setup_gasless_wallet"):
+        reviews["python/" + op] = dict(request_fields=0, result_leaves=0, rejections=["failed", "input"])
+    return reviews
+
+
 def check_reviews():
     reviews = {**discovery_review(), **market_review(), **portfolio_review(), **rewards_review(),
                **account_review(), **cancellation_review(), **settlement_review(), **posting_review(),
-               **trading_review()}
+               **trading_review(), **client_review()}
     with (ROOT / "docs/methods.csv").open() as source:
         for row in csv.DictReader(source):
             name = row["group"] + "/" + (row["typescript"] or row["python"])

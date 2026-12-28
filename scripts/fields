@@ -13,13 +13,15 @@ MAP = ROOT / "docs" / "field-map.json"
 
 
 def declarations():
-    """Only public fields and function parameters count. Blood checks actual types."""
-    models = {}
+    """Check public fields, function parameters and typed service identities."""
+    models = {"@service": {}}
     for folder in ("sdk", "native"):
         for path in sorted((ROOT / folder).glob("*.blood")):
             if path.name.endswith("_tests.blood"):
                 continue
             src = re.sub(r"//[^\n]*", "", path.read_text())
+            for service in re.findall(r"pub (?:shareable )?service (\w+)\s*\{", src):
+                models["@service"][service] = service
             for name, body in re.findall(
                 r"pub (?:linear )?struct (\w+)(?:<[^>]+>)?\s*\{([^{}]*(?:\{[^{}]*\}[^{}]*)*)\}", src
             ):

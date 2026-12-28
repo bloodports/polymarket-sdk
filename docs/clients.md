@@ -1,0 +1,67 @@
+# Clients, providers and credential lifetimes
+
+Start with `polymarket.Client.production()?` or pass an `Environment` to `Client.new`. The client is a value. A transport, clock, task pool and signer enter through `provide` where needed. A client on its own cannot make an authenticated request.
+
+## Configure an environment
+
+```blood
+let env = polymarket.Environment.production()?
+env.name = "internal"
+env.gamma = "https://discovery.example.org"
+env.set_header(.Rest(.Gamma), "X-Trace", std.Redacted.new("local"))?
+let routes = polymarket_native.Routing.trusted(env)?
+let client = polymarket.Client.new(env)
+```
+
+Only fork from trusted configuration. The preproduction fork retains production contracts, RPC, perpetuals and sockets. **It can still reach live services.** An endpoint receives the requests and credentials for its service. Clear inherited defaults with `env.clear_headers(scope)` before changing trust boundaries.
+
+- For public or authenticated REST, put `polymarket_native.Routed(routes)` immediately after a single-hop `http.Client` provider, before `Public`, `SignedReads` or the other SDK request layers. Build the routes after all endpoint edits. Do not mix environments inside one routed scope.
+- `DataTransport(env)` and `BuilderDataTransport(env)` accept the environment directly for public retry policies. The simple request layers assume production unless `Routed` is installed.
+- External signer and RPC endpoints are supplied separately. Keep them distinct from SDK service origins. Limit the routed scope to SDK traffic, disable redirects and never send custom credentials through untrusted middleware.
+- `Client.subscribe` snapshots the endpoint and defaults. Use `Feeds` or `ControlledFeeds` to connect. For the single-market API use `ConfiguredMarkets(env)`. For RFQ and private perpetual sessions use `PrivateSessions(SessionNetwork.trusted(env))`.
+
+| Header scope | Recipients |
+| --- | --- |
+| `.Rest(.Gamma)`, `.Rest(.Clob)`, `.Rest(.Data)`, `.Rest(.Predictions)` | Their individual REST endpoints |
+| `.ClobMarket`, `.ClobUser` | Separate CLOB WebSocket handshakes |
+| `.Rest(.Perps)` | Perpetual REST and both perpetual WebSocket interfaces |
+| `.Rest(.Combos)` | RFQ REST and the quoter WebSocket |
+| `.ComboBuilder`, `.CollateralReturn`, `.Relayer` | Separate gateways |
+| `.Sports`, `.Realtime` | Sports and Polybolt handshakes respectively |
+
+Names are compared without ASCII case distinctions. An explicit request header takes precedence. The SDK rejects control bytes and reserved framing, signature and handshake fields. Header values are redacted. A buffer in the underlying HTTP stack can still contain the original bytes. Never log a complete request.
+
+## Select the narrowest account flow
+
+| Need | Entry point | Effect on the account |
+| --- | --- | --- |
+| Public reads | `Client.production` | None |
+| Existing host-verified identity | `Client.with_account` | Local snapshot only |
+| Select the default or an explicit wallet | `Client.resolve_wallet` | The default performs a read for an existing UUPS deployment |
+| Reuse or obtain CLOB credentials | `Client.authenticate` | Validates the active key. May ask the wallet to attest and request a new key |
+| Also ensure wallet readiness | `Client.authenticate_ready` | **May request a beacon wallet deployment** through `RelayCommands` |
+| Discard an access snapshot | `Client.public_only` | Local projection only |
+| End authenticated access | `Client.end_authentication` | **Deletes the active API key** and invalidates the store |
+| Cancel managed feeds and end access | `ClientSession.end_authentication` | Signals registered subscriptions and revokes the key |
+
+For the high-level workflow resolve the identity first. Install the matching account provider, then call `authenticate_ready` only with deployment authority. The additional `ReadyWallet` reports `Direct`, `Existing` or `Deployed` with its receipt. A failure during setup invalidates the local credentials. No workflow grants token allowances by default. The Python compatibility query `is_gasless_ready` also returns true for a ready EOA. Use `uses_relayer` for the actual route. `Client.supports_gasless` and `has_builder_api_key` reflect the scoped gateway provider.
+
+The optional `BloodHmac` store is experimental. Keep private keys outside the process. A production integration needs independent security review of the host signer, HMAC, HTTP and WebSocket stacks. A nonzero nonce and provided credentials are mutually exclusive. Zero is the default when no nonce is specified. Only a missing or unauthorized key permits fallback. A 400 response to creation permits one derivation using the same signed proof.
+
+## Own every live handle
+
+`Client.open_session()` creates a linear owner. Register distinct groups with `session.subscribe(...)`, then run each group in a task scope. Closing one handle leaves other groups intact. `session.close_subscriptions()` signals all groups and permits new subscriptions. Wait for the enclosing scope to join the workers. Consume every handle with `.close()`. Finally consume the owner with `.close()` for local cleanup or `.end_authentication()?` for revocation. Independently created RFQ and perpetual sessions have separate close operations.
+
+Revoke only after signing tasks have stopped. The high-level method checks the active identity and key against the supplied snapshot. It rejects a stale snapshot before deleting anything. After a deletion attempt the store is invalidated even if the server responds with an error. Previously cloned values and external caches cannot be erased by the SDK. Drop them explicitly. A server rejection means revocation is unconfirmed.
+
+## Compose extensions
+
+Use `client.extend({ ctx => ... })` for immediate, typed composition with a borrowed callback. Successive results are accessible through `actions.previous` and `actions.added`. For a factory that must run again at each access transition, pass a named function of type `fn(move Client) -> A` to `client.decorated`. The [offline example](../examples/discover/extensions.blood) checks both directions using a stubbed client and compares all environment fields against the pinned TypeScript SDK.
+
+```bash
+blood --frozen run discover.extensions.main
+blood --frozen run discover.client_auth.main
+blood --frozen run discover.wallet_ready.main
+```
+
+These three programs use synthetic identities and in-process network substitutes. The last program checks simulated deployment behavior. No live credential, order or transaction is needed.

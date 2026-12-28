@@ -17,12 +17,12 @@ analytics,listBiggestWinners,list_biggest_winners,Board.winners,verified,leaderb
 analytics,listBuilderLeaderboard,list_builder_leaderboard,builder_standings,verified,leaderboard windows keep wallet ranks separate from builder and combo identifiers
 analytics,listBuilderTrades,list_builder_trades,builder_trades,verified,"builder trade cursor, exact basis points and legacy trade time"
 analytics,listTraderLeaderboard,list_trader_leaderboard,Board.traders,verified,leaderboard windows keep wallet ranks separate from builder and combo identifiers
-base,beginAuthentication,create,begin_authentication,tested,"key management reuses credentials, checks builder keys and releases the host scope"
-base,closeSubscriptions,close,Subscriptions.close,tested,structured subscription scopes close every connection and cannot restart after cancellation
-base,endAuthentication,end_authentication,end_authentication,tested,"key management reuses credentials, checks builder keys and releases the host scope"
-base,extend,,Client.extend,tested,client forks isolate endpoint choices and extensions compose without losing the account
-base,isPublicClient,,Client.is_public,tested,client forks isolate endpoint choices and extensions compose without losing the account
-base,isSecureClient,,Client.is_secure,tested,client forks isolate endpoint choices and extensions compose without losing the account
+base,beginAuthentication,create,begin_authentication,verified,"key management reuses credentials, checks builder keys and releases the host scope"
+base,closeSubscriptions,close,ClientSession.close_subscriptions,tested,session cancellation spans separately opened watches and permits new subscriptions
+base,endAuthentication,end_authentication,Client.end_authentication,verified,ending authentication preserves the environment and cannot revoke a replacement key
+base,extend,,Client.extend,verified,client forks isolate endpoint choices and extensions compose without losing the account
+base,isPublicClient,,Client.is_public,verified,client forks isolate endpoint choices and extensions compose without losing the account
+base,isSecureClient,,Client.is_secure,verified,client forks isolate endpoint choices and extensions compose without losing the account
 data,estimateMarketPrice,estimate_market_price,estimate_market_price,verified,market estimate validates before fetch and uses FOK unless FAK is explicit
 data,fetchEventLiveVolume,get_event_live_volume,event_volumes,verified,token lookup event volume and oracle codes use distinct selectors
 data,fetchLastTradePrice,get_last_trade_price,fetch_last_trade,verified,"CLOB requests, public response fields and malformed shapes match shared vectors"
@@ -184,23 +184,23 @@ wallet,redeemPositions,redeem_positions,redeem_positions,tested,redemption uses 
 wallet,setupTradingApprovals,setup_trading_approvals,setup_trading_approvals,tested,setup checks on chain grants only missing pairs and awaits each execution
 wallet,splitPosition,split_position,split_position,tested,market splits and merges select CTF adapters and V2 router from versioned market data
 wallet,transferErc20,transfer_erc20,transfer_erc20,tested,ERC20 transfer and approve plus ERC1155 revoke use exact ABI bytes and explicit execution
-python,,create_builder_api_key,create_builder_key,tested,"key management reuses credentials, checks builder keys and releases the host scope"
-python,,credentials,ClientAccount.credentials,tested,client forks isolate endpoint choices and extensions compose without losing the account
-python,,delete_api_key,delete_api_key,tested,"key management reuses credentials, checks builder keys and releases the host scope"
-python,,environment,Client.environment,tested,client forks isolate endpoint choices and extensions compose without losing the account
+python,,create_builder_api_key,create_builder_key,verified,"key management reuses credentials, checks builder keys and releases the host scope"
+python,,credentials,ClientAccount.credentials,verified,client forks isolate endpoint choices and extensions compose without losing the account
+python,,delete_api_key,delete_api_key,verified,"key management reuses credentials, checks builder keys and releases the host scope"
+python,,environment,Client.environment,verified,client forks isolate endpoint choices and extensions compose without losing the account
 python,,execute_transaction,execute_transaction,tested,transaction execution sequences EOA calls and validates the whole batch before dispatch
-python,,fetch_api_keys,api_keys,tested,"key management reuses credentials, checks builder keys and releases the host scope"
-python,,fetch_builder_api_keys,builder_keys,tested,"key management reuses credentials, checks builder keys and releases the host scope"
+python,,fetch_api_keys,api_keys,verified,"key management reuses credentials, checks builder keys and releases the host scope"
+python,,fetch_builder_api_keys,builder_keys,verified,"key management reuses credentials, checks builder keys and releases the host scope"
 python,,fetch_rfq_status,fetch_rfq_status,tested,RFQ status retains evolving states and refuses missing transaction hashes
 python,,get_balance_allowance,BalanceQuery.fetch,tested,balance query preserves optional identifiers signature kinds and exact base units
 python,,get_builder_fee_rates,builder_rates,tested,"builder trade cursor, exact basis points and legacy trade time"
-python,,is_gasless_ready,ReadyWallet.is_gasless_ready,tested,default wallet prefers deployed UUPS and only allows owner beacon creation
+python,,is_gasless_ready,ReadyWallet.is_gasless_ready,verified,default wallet prefers deployed UUPS and only allows owner beacon creation
 python,,merge_multiple_positions,merge_multiple_positions,tested,multiple merges validate all conditions and disallow reusing complementary balances
-python,,revoke_builder_api_key,revoke_builder_key,tested,"key management reuses credentials, checks builder keys and releases the host scope"
-python,,setup_gasless_wallet,setup_gasless_wallet,tested,default wallet prefers deployed UUPS and only allows owner beacon creation
-python,,signer,ClientAccount.signer,tested,client forks isolate endpoint choices and extensions compose without losing the account
-python,,wallet,ClientAccount.wallet,tested,client forks isolate endpoint choices and extensions compose without losing the account
-python,,wallet_type,ClientAccount.wallet_type,tested,client forks isolate endpoint choices and extensions compose without losing the account
+python,,revoke_builder_api_key,revoke_builder_key,verified,"key management reuses credentials, checks builder keys and releases the host scope"
+python,,setup_gasless_wallet,setup_gasless_wallet,verified,default wallet prefers deployed UUPS and only allows owner beacon creation
+python,,signer,ClientAccount.signer,verified,client forks isolate endpoint choices and extensions compose without losing the account
+python,,wallet,ClientAccount.wallet,verified,client forks isolate endpoint choices and extensions compose without losing the account
+python,,wallet_type,ClientAccount.wallet_type,verified,client forks isolate endpoint choices and extensions compose without losing the account
 perps-session,,builder_attribution,PerpsSession.builder_attribution,tested,perps builder attribution takes the lower cap then updates approval version and revokes
 perps-session,,closed,PerpsSession.closed,tested,perps session authenticates once and surfaces sequence gaps and resync
 perps-session,,credentials,PerpsSession.credentials,tested,perps session authenticates once and surfaces sequence gaps and resync
