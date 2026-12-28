@@ -1,0 +1,36 @@
+namespace polymarket
+
+test "perps market pages collect from a copy across equal timestamps and empty continuation pages" {
+    let window = PerpsRange { instrument_id: 1, start_ms: 0, end_ms: 2000 }
+    provide { HistoryInfo } {
+        let candles = CandleCursor { window, interval: .Second }.pages()
+        let rows = candles.collect(.Some(1))?
+        assert rows.end == .Complete && rows.items.len() == 1
+        assert rows.items[0].volume.text() == "1.08082"
+        assert candles.cursor() is .Some(q) && q.window.start_ms == 0
+        let rates = window.funding_pages().collect(.Some(1))?
+        assert rates.items.len() == 1 && rates.end == .ItemLimit
+        let trades = PerpsTradeCursor { window }.pages()
+        let all_rows = trades.collect(.None)?
+        assert all_rows.items.len() == 2 && all_rows.end == .Complete
+        assert all_rows.items[0].id == 4241731221018397 && all_rows.items[1].id == 9
+        let .Some(first) = trades.next()? else { fail Error.Pagination("first") }
+        assert first.items.len() == 1
+        let .Some(saved) = trades.cursor() else { fail Error.Pagination("cursor") }
+        assert saved.seen.len() == 1 && saved.window.end_ms == 1000
+        assert saved.pages().collect(.None)?.items.len() == 1
+        for _ in 0..3 { assert trades.next()?.is_some() }
+        assert trades.next()?.is_none() && trades.cursor().is_none()
+        assert trades.collect(.None)?.end == .Complete
+    }
+}
+
+test "perps market pages preserve the next query on failure and skip zero-limit reads" {
+    let window = PerpsRange { instrument_id: 42, start_ms: 0, end_ms: 2000 }
+    provide { HistoryInfo } {
+        let pages = window.funding_pages()
+        assert pages.collect(.Some(0))?.end == .NotRequested
+        assert (try pages.next()) is .Err(.Transport(_))
+        assert pages.cursor() == .Some(window)
+    }
+}

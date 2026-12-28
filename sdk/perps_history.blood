@@ -52,8 +52,13 @@ priv fn candle(n: std.json.DocNode) -> Candle fails { Error } {
     }
 }
 pub fn perps_candles(cursor: CandleCursor) -> HistoryPage<Candle, CandleCursor> needs { Http } fails { Error } {
-    let path = "/v1/info/klines?${range_query(cursor.window)?}&interval=${cursor.interval.wire()}"
-    let doc = document(fetch(.Perps, path)?)?
+    market_history<Candle, CandleCursor>(cursor)?
+}
+priv fn candles_path(cursor: CandleCursor) -> str fails { Error } {
+    "/v1/info/klines?${range_query(cursor.window)?}&interval=${cursor.interval.wire()}"
+}
+priv fn candles_response(cursor: CandleCursor, body: str) -> HistoryPage<Candle, CandleCursor> fails { Error } {
+    let doc = document(body)?
     let n = doc.root()
     let items = collect(field(n, "data")?, { r => try candle(r) })?
     let next: Option<CandleCursor> = .None
@@ -73,7 +78,13 @@ priv fn funding_rate(n: std.json.DocNode) -> FundingRate fails { Error } {
     FundingRate { timestamp_ms: wire_uint(n, "timestamp")?, rate: signed(nonempty_string(n, "funding_rate")?)? }
 }
 pub fn perps_funding(window: PerpsRange) -> HistoryPage<FundingRate, PerpsRange> needs { Http } fails { Error } {
-    let doc = document(fetch(.Perps, "/v1/info/funding?${range_query(window)?}")?)?
+    market_history<FundingRate, PerpsRange>(window)?
+}
+priv fn funding_path(window: PerpsRange) -> str fails { Error } {
+    "/v1/info/funding?${range_query(window)?}"
+}
+priv fn funding_response(window: PerpsRange, body: str) -> HistoryPage<FundingRate, PerpsRange> fails { Error } {
+    let doc = document(body)?
     let n = doc.root()
     let items = collect(field(n, "data")?, { r => try funding_rate(r) })?
     let next: Option<PerpsRange> = .None
@@ -113,7 +124,13 @@ priv fn perps_trade(n: std.json.DocNode) -> PerpsTrade fails { Error } {
 /// Inclusive time boundary. Only retain ids at the last millisecond.
 pub struct PerpsTradeCursor { pub window: PerpsRange, pub seen: Vec<u64> = [] }
 pub fn perps_trades(cursor: PerpsTradeCursor) -> HistoryPage<PerpsTrade, PerpsTradeCursor> needs { Http } fails { Error } {
-    let doc = document(fetch(.Perps, "/v1/info/trades?${range_query(cursor.window)?}")?)?
+    market_history<PerpsTrade, PerpsTradeCursor>(cursor)?
+}
+priv fn trades_path(cursor: PerpsTradeCursor) -> str fails { Error } {
+    "/v1/info/trades?${range_query(cursor.window)?}"
+}
+priv fn trades_response(cursor: PerpsTradeCursor, body: str) -> HistoryPage<PerpsTrade, PerpsTradeCursor> fails { Error } {
+    let doc = document(body)?
     let n = doc.root()
     let rows = field(n, "data")?
     let it = array(rows)?

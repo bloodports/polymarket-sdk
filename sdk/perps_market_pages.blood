@@ -1,0 +1,66 @@
+namespace polymarket
+
+/// The row type determines how to build a request and decode its continuation.
+/// No transport, clock or task scope is required by the codec.
+pub trait MarketHistoryRecord<C> {
+    fn history_path(query: C) -> Result<str, Error>
+    fn history_response(query: C, body: str) -> Result<HistoryPage<Self, C>, Error>
+}
+
+priv fn market_history<T: MarketHistoryRecord<C>, C>(query: C) -> HistoryPage<T, C> needs { Http } fails { Error } {
+    let path = MarketHistoryRecord.history_path<T>(query)?
+    let body = fetch(.Perps, path)?
+    MarketHistoryRecord.history_response<T>(query, body)?
+}
+impl MarketHistoryRecord<CandleCursor> for Candle {
+    fn history_path(query: CandleCursor) -> Result<str, Error> { try candles_path(query) }
+    fn history_response(query: CandleCursor, body: str) -> Result<HistoryPage<Candle, CandleCursor>, Error> {
+        try candles_response(query, body)
+    }
+}
+impl MarketHistoryRecord<PerpsRange> for FundingRate {
+    fn history_path(query: PerpsRange) -> Result<str, Error> { try funding_path(query) }
+    fn history_response(query: PerpsRange, body: str) -> Result<HistoryPage<FundingRate, PerpsRange>, Error> {
+        try funding_response(query, body)
+    }
+}
+impl MarketHistoryRecord<PerpsTradeCursor> for PerpsTrade {
+    fn history_path(query: PerpsTradeCursor) -> Result<str, Error> { try trades_path(query) }
+    fn history_response(query: PerpsTradeCursor, body: str) -> Result<HistoryPage<PerpsTrade, PerpsTradeCursor>, Error> {
+        try trades_response(query, body)
+    }
+}
+
+@derive(Copy)
+pub struct PerpsMarketPages<T, C> { priv query: Option<C> }
+pub fn CandleCursor.pages(q: CandleCursor) -> PerpsMarketPages<Candle, CandleCursor> {
+    PerpsMarketPages<Candle, CandleCursor> { query: .Some(q) }
+}
+pub fn PerpsRange.funding_pages(q: PerpsRange) -> PerpsMarketPages<FundingRate, PerpsRange> {
+    PerpsMarketPages<FundingRate, PerpsRange> { query: .Some(q) }
+}
+pub fn PerpsTradeCursor.pages(q: PerpsTradeCursor) -> PerpsMarketPages<PerpsTrade, PerpsTradeCursor> {
+    PerpsMarketPages<PerpsTrade, PerpsTradeCursor> { query: .Some(q.clone()) }
+}
+/// Save the exact next query. A failed read does not advance this state.
+pub fn PerpsMarketPages.cursor<T, C: std.Clone>(p: PerpsMarketPages<T, C>) -> Option<C> {
+    p.query.clone()
+}
+pub fn PerpsMarketPages.next<T: MarketHistoryRecord<C>, C: std.Clone>(mut p: PerpsMarketPages<T, C>) -> Option<HistoryPage<T, C>> needs { Http } fails { Error } {
+    let .Some(query) = p.query else { return .None }
+    let page = market_history<T, C>(query)?
+    p.query = page.next.clone()
+    .Some(page)
+}
+pub fn PerpsMarketPages.collect<T: MarketHistoryRecord<C> + std.Clone, C: std.Clone>(source: PerpsMarketPages<T, C>, limit: Option<u64>) -> Collected<T> needs { Http } fails { Error } {
+    let pages = source.clone()
+    let c = Collector.new<T>(limit)
+    while c.pending() {
+        let .Some(page) = pages.next()? else {
+            c.append([], .Final)?
+            break
+        }
+        c.append(page.items, if page.next.is_some() { .More } else { .Final })?
+    }
+    c.finish()?
+}

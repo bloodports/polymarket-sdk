@@ -13,12 +13,13 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 # Include private helpers, layer operations and trait implementations. Exclude abstract service
 # declarations, which have no body, and compiler-generated accessors.
+# Generic bounds can themselves be parameterized, as in MarketHistoryRecord<C>.
 # A parameter can itself be a function pointer or a tuple. Stop at
 # the matching argument delimiter so the probe stays outside the signature.
 # A tuple result can also be wrapped in Option, as in comment_order.
 # Keep spaces in return types restricted to comma separators so a needs or
 # fails clause cannot be mistaken for the opening brace of a function body.
-HEADER = re.compile(r"^(?:(?:pub|priv) |    )fn ([\w.]+)(?:<[\w.,: +?]+>)?\((?:[^()\n]|\([^()\n]*\))*\)"
+HEADER = re.compile(r"^(?:(?:pub|priv) |    )fn ([\w.]+)(?:<[\w.,: +?<>]+>)?\((?:[^()\n]|\([^()\n]*\))*\)"
                     r"(?: -> (?:view )?(?:[\w.<>]+(?:, ?[\w.<>]+)*|\([\w.<> ,]+\)|[\w.]+<\([\w.<> ,]+\)>|\[u8; \d+\]))?(?: (?:needs|from|fails) \{[^{}\n]*\})* \{", re.M)
 HIT = re.compile(rb"BLD_COV_(\d+)_END")
 names = []
