@@ -47,9 +47,11 @@ priv fn activity_details(n: std.json.DocNode, kind: str, market: MarketSummary, 
             if market.title.is_none() || (!combo && (market.outcome.is_none() || market.slug.is_none())) {
                 fail .Schema("trade metadata")
             }
+            let side = nonempty_string(n, "side")?
+            if side == "IN" || side == "OUT" { fail .Schema("tip direction on trade") }
             .Trade {
                 condition_id: activity_condition(n, combo)?, asset_id: id.clone(), combo,
-                price: price(required(n, "price")?)?, side: trade_side(required(n, "side")?),
+                price: price(required(n, "price")?)?, side: trade_side(side),
             }
         },
         "SPLIT" | "MERGE" | "REDEEM" | "CONVERSION" => {
@@ -89,7 +91,7 @@ priv fn activity_details(n: std.json.DocNode, kind: str, market: MarketSummary, 
     }
 }
 priv fn activity(n: std.json.DocNode) -> Activity fails { Error } {
-    let kind = required(n, "type")?
+    let kind = nonempty_string(n, "type")?
     let market = market_summary(n)?
     let asset_id = data_asset(n, "token_id")?
     let details = activity_details(n, kind, market, asset_id)?

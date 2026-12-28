@@ -1,0 +1,72 @@
+namespace discover.activity
+
+priv fn project(v: polymarket.Activity) -> str {
+    let kind = v.kind
+    let amount = v.usdc_size.text()
+    match v.details {
+        .Trade { asset_id, condition_id, side, price, combo } => {
+            let name = match side { .Buy => "BUY", .Sell => "SELL", .Unknown(s) => s.clone() }
+            "$kind ${condition_id.text()} ${asset_id.text()} $name ${price.text()} ${v.size.text()} $amount $combo"
+        },
+        .Market { condition_id, combo, operation } => {
+            let flag = if operation == .Conversion { "-" } else { "$combo" }
+            "${operation.wire()} ${condition_id.text()} - - - - $amount $flag"
+        },
+        .Threshold { condition_id, compose } => {
+            let action = if compose { "THRESHOLD_COMPOSE" } else { "THRESHOLD_DECOMPOSE" }
+            "$action ${condition_id.text()} - - - ${v.size.text()} - -"
+        },
+        .Directional { split, event } => {
+            let action = if split { "DIRECTIONAL_SPLIT" } else { "DIRECTIONAL_MERGE" }
+            let key = if event is .Some(e) { e.text() } else { "-" }
+            "$action $key - - - - $amount -"
+        },
+        .Tip(side) => {
+            let name = match side { .Some(.Incoming) => "IN", .Some(.Outgoing) => "OUT", .None => "-" }
+            "TIP - - $name - - $amount -"
+        },
+        .Cash(action) => "${action.wire()} - - - - - $amount -",
+        .Unknown { .. } => "$kind - - - - - - -",
+    }
+}
+
+priv fn run_case(row: std.json.DocNode, op: str) -> str fails { polymarket.Error } {
+    if op != "listActivity" { fail .Invalid("activity operation") }
+    let body = discover.replay.raw(row, "body")?
+    let response = "{\"data\":[$body],\"pagination\":{\"limit\":100,\"offset\":0,\"has_more\":false,\"next_cursor\":null}}"
+    let user = polymarket.Address.parse("0x1111111111111111111111111111111111111111")?
+    let target = "/v2/activity?exclude_deposits_withdrawals=false&limit=100&user=${user.text()}"
+    provide { discover.requests.Record(.Data, response, .None) } {
+        let q = polymarket.ActivityQuery { user }
+        let result = try q.fetch()
+        if discover.requests.Trace.targets() != target { fail .Transport("unexpected activity query") }
+        return match result {
+            .Ok(page) => {
+                if page.items.len() != 1 || page.next.is_some() { fail .Schema("activity count") }
+                project(page.items[0])
+            },
+            .Err(.Schema(_)) => "schema",
+            .Err(e) => fail e.clone(),
+        }
+    }
+}
+
+pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/activity.json")?)?
+    let rows = doc.root()
+    let it = rows.elems()
+    let lines = ""
+    while it.next(rows) is .Some(row) {
+        let op = discover.replay.read(row, "operation")?
+        let result = run_case(row, op)?
+        if result != discover.replay.read(row, "expected")? { fail .Schema("activity replay $op $result") }
+        lines.push("$op $result\n")
+    }
+    lines
+}
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } { std.sys.Stdio.write_out(cases()?)? }
+}
+test "wallet activity variants retain amounts, direction and identifier domains" {
+    provide { std.sys.Host } { assert !cases()?.is_empty() }
+}

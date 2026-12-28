@@ -432,4 +432,10 @@ node scripts/data_queries.mjs "$ts" > build/ts-data_queries.txt
 blood --frozen run discover.data_queries.main > build/blood-data_queries.txt
 diff -u fixtures/data_queries-ts.txt build/ts-data_queries.txt
 diff -u fixtures/data_queries-py.txt build/py-data_queries.txt
+
+node scripts/activity.mjs "$ts" > build/ts-activity.txt
+"$py/.venv/bin/python" -B scripts/activity.py > build/py-activity.txt
+blood --frozen run discover.activity.main > build/blood-activity.txt
+diff -u fixtures/activity-ts.txt build/ts-activity.txt
+diff -u fixtures/activity-py.txt build/py-activity.txt
 scripts/evidence --record
