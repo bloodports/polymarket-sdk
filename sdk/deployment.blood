@@ -37,9 +37,19 @@ pub fn setup_gasless_wallet(c: Contracts, w: Wallet, policy: RelayPolicy = Relay
     if w.session_key || w.kind != .Deposit || !same_address(current.funder, w.funder) {
         fail .Invalid("only a default beacon deposit wallet can be deployed")
     }
-    let body = "{\"from\":\"${w.signer.text()}\",\"metadata\":\"Deploy Deposit Wallet\",\"to\":\"${c.deposit_wallet_factory.text()}\",\"type\":\"WALLET-CREATE\"}"
-    let response = RelayCommands.send(.Relayer, "/submit", std.Redacted.new(move body))?
-    let handle = submission(account_body(move response)?, c.chain_id)?
+    let handle = deploy_deposit_wallet(c, w)?
     let receipt = wait_for_relay(handle, policy)?
     ReadyWallet { identity: w.clone(), state: .Deployed(receipt) }
+}
+
+/// Submit one explicit deployment for the owner's current factory wallet and
+/// return immediately with its handle. Use setup_gasless_wallet to check for
+/// an existing wallet and wait for confirmation instead. No automatic replay.
+pub fn deploy_deposit_wallet(c: Contracts, w: Wallet) -> TransactionHandle needs { RelayCommands } fails { Error } {
+    validate_wallet_identity(w)?
+    if w.session_key || c.chain_id == 0 { fail .Invalid("deposit wallet owner or chain") }
+    if std.tasks.scope_cancelled() { fail .Cancelled }
+    let body = "{\"from\":\"${w.signer.text()}\",\"metadata\":\"Deploy Deposit Wallet\",\"to\":\"${c.deposit_wallet_factory.text()}\",\"type\":\"WALLET-CREATE\"}"
+    let response = RelayCommands.send(.Relayer, "/submit", std.Redacted.new(move body))?
+    submission(account_body(move response)?, c.chain_id)?
 }

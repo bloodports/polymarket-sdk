@@ -1,0 +1,45 @@
+namespace polymarket
+
+priv layer RelayRecord(body: str): RelayReads {
+    fn get(path: str) -> Response fails { Error } {
+        if path != "/v1/account/transactions/b%2F1" { fail .Transport("unexpected query") }
+        Response { status: 200, body: body.clone() }
+    }
+}
+
+test "standalone deposit deployment returns a handle without waiting or replaying ambiguity" {
+    let c = Contracts.polygon()?
+    let w = demo_wallet()?
+    provide { RelayStub(8), std.tasks.Tasks.Deterministic } {
+        let handle = deploy_deposit_wallet(c, w)?
+        assert handle.chain_id == c.chain_id && handle.relayer_id() == .Some("r/1") && handle.hash == .Some(BUILDER_A.clone())
+        let cancelled = scope {
+            std.tasks.scope_token().cancel()
+            try deploy_deposit_wallet(c, w)
+        }
+        assert cancelled is .Err(.Cancelled)
+        w.kind = .Deposit
+        w.session_key = true
+        assert (try deploy_deposit_wallet(c, w)) is .Err(.Invalid(_))
+        assert RelayCount.requests() == 1
+    }
+    w.session_key = false
+    provide { RelayStub(6) } {
+        assert (try deploy_deposit_wallet(c, w)) is .Err(.Transport(_))
+        assert RelayCount.requests() == 1
+    }
+}
+test "relayer transaction diagnostics retain redacted errors without coercing types" {
+    let prefix = r#"{"transaction_id":"b/1","state":"STATE_FAILED","transaction_hash":"","error_msg":"#
+    provide { RelayRecord("$prefix\"private\"}") } {
+        let tx = fetch_relay_transaction("b/1")?
+        let .Some(reason) = tx.error_msg else { fail Error.Schema("relayer reason") }
+        assert reason.eq_str("private") && tx.hash.is_none() && tx.state is .Failed
+    }
+    provide { RelayRecord("${prefix}null}") } {
+        assert fetch_relay_transaction("b/1")?.error_msg.is_none()
+    }
+    provide { RelayRecord("${prefix}7}") } {
+        assert (try fetch_relay_transaction("b/1")) is .Err(.Schema(_))
+    }
+}

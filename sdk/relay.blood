@@ -8,7 +8,11 @@ priv fn validate_relay_policy(p: RelayPolicy) fails { Error } {
     if p.max_polls == 0 || p.poll_ms > 86400000 || p.retries > 10 { fail .Invalid("relay policy") }
 }
 pub enum RelayState { New, Mined, Executed, Confirmed, Failed, Invalid, Unknown(str) }
-pub struct RelayTransaction { pub id: str, pub hash: Option<str>, pub state: RelayState }
+pub struct RelayTransaction {
+    pub id: str, pub hash: Option<str>, pub state: RelayState,
+    /// Optional relayer diagnostics may contain account details.
+    pub error_msg: Option<std.Redacted<str>> = .None,
+}
 priv fn relay_hash(value: str) -> Option<str> fails { Error } {
     if value.is_empty() { return .None }
     if value.len() != 66 || !valid_hex(value) { fail .Schema("relay transaction hash") }
@@ -34,7 +38,11 @@ pub fn fetch_relay_transaction(id: str) -> RelayTransaction needs { RelayReads }
         "STATE_CONFIRMED" => .Confirmed, "STATE_FAILED" => .Failed, "STATE_INVALID" => .Invalid,
         "" => fail .Schema("relay state"), s => .Unknown(s.clone()),
     }
-    RelayTransaction { id: id.clone(), state, hash: relay_hash(wire_string(n, "transaction_hash")?)? }
+    let error_msg: Option<std.Redacted<str>> = match optional_string(n, "error_msg")? {
+        .Some(s) => .Some(std.Redacted.new(s.clone())),
+        .None => .None,
+    }
+    RelayTransaction { id: id.clone(), state, error_msg, hash: relay_hash(wire_string(n, "transaction_hash")?)? }
 }
 pub fn wait_for_relay(h: TransactionHandle, policy: RelayPolicy = RelayPolicy {}) -> Receipt needs { RelayReads, std.tasks.Tasks } fails { Error } {
     validate_relay_policy(policy)?
