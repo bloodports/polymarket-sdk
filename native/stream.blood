@@ -1,11 +1,5 @@
 namespace polymarket_native
 
-priv fn send(mut socket: http.WsConn, text: str) needs { std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random } fails { polymarket.Error } {
-    socket.send_text(text, std.sys.Clock.now() + 5000000000) catch {
-        e => fail .Transport("$e")
-    }
-}
-
 /// Each invocation has a fresh heartbeat, resends the initial snapshot request
 /// and consumes its socket on cancellation, protocol failure or remote EOF.
 pub layer Markets: polymarket.MarketSession needs {
@@ -41,32 +35,21 @@ priv fn connect_socket(url: str, defaults: Vec<polymarket.EndpointHeader>, confi
 
 priv fn drive(subscription: polymarket.Subscription, url: str, config: http.WsDialConfig, defaults: Vec<polymarket.EndpointHeader> = []) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, polymarket.Observer, std.tasks.Tasks } fails { polymarket.Error } {
     scope {
-        let socket = connect_socket(url, defaults, config) catch {
-            http.WsConnError.Transport(http.FetchError.Cancelled {}) => fail .Cancelled,
-            _ => fail .Transport("WebSocket handshake failed")
-        }
+        let socket = open_feed(url, defaults, config)?
         defer socket.close(http.WsClose.normal(), 1000)
-        send(mut socket, subscription.initial())?
+        send_frame(mut socket, .Some(std.Redacted.new(subscription.initial())))?
         let pulse = polymarket.Heartbeat.start()
         loop {
             if polymarket.Observer.cancelled() || std.tasks.scope_token().is_cancelled() { fail .Cancelled }
             match pulse.poll() {
                 .Stale => fail .Transport("missing PONG"),
-                .Ping => send(mut socket, "PING")?,
+                .Ping => send_frame(mut socket, .Some(std.Redacted.new("PING")))?,
                 .Wait => (),
             }
-            let event = socket.next_event(std.sys.Clock.now() + 250000000) catch {
-                http.WsConnError.Transport(http.FetchError.Timeout {}) => continue,
-                http.WsConnError.Transport(http.FetchError.Cancelled {}) => fail .Cancelled,
-                e => fail .Transport("$e"),
-            }
-            match event {
-                .Some(.Message(.Text(text))) => {
-                    if !pulse.receive(text)? { return }
-                },
-                .Some(.Message(.Binary(_))) => fail .Schema("binary market frame"),
-                .Some(.Closed(_)) | .None => fail .Transport("market stream closed"),
-                _ => (),
+            match read_stream_frame(mut socket)? {
+                .Text(text) => { if !pulse.receive(text)? { return } },
+                .Binary => fail .Schema("binary market frame"),
+                .Wait => (),
             }
         }
     }

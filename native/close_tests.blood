@@ -1,0 +1,18 @@
+namespace polymarket_native
+
+@timeout(ms: 15000)
+test "market close policy survives a real WebSocket handshake with only the numeric status" {
+    provide { std.sys.Host, http.LiteralLookup, std.tasks.PoolTasks, First } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let q = polymarket.Subscription.new([polymarket.AssetId.parse("1")?], false)?
+        let expected = q.initial()
+        let results = scope {
+            let server = fork { serve_frames(listener, [expected.clone()], "", .Some([3u8, 240u8])) ?? false }
+            let result = try drive(q, "ws://127.0.0.1:$port/ws/market", allow_private_ips: true, allow_insecure: true)
+            (result, std.tasks.Task.join_ok(move server))
+        }
+        assert results.0 is .Err(.SocketClosed(1008)) && results.1
+    }
+}

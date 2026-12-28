@@ -8,7 +8,8 @@ pub shareable service Observer {
 }
 
 /// Providers own exactly one connection and must close it on every exit.
-/// Successful return ends the stream. Only Transport failures are retried.
+/// Successful return ends the stream. Transport failures and WebSocket
+/// closes use Channel.Market retry policy. A policy violation is terminal.
 pub shareable service MarketSession {
     fn listen(subscription: Subscription, attempt: u64) fails { Error }
 }
@@ -78,17 +79,12 @@ pub fn stream(subscription: Subscription, retries: u64) needs { MarketSession, O
             if Observer.cancelled() || std.tasks.scope_token().is_cancelled() { fail .Cancelled }
             let result = try MarketSession.listen(subscription, attempt)
             Observer.disconnected()
-            match result {
-                .Ok(_) => return,
-                .Err(.Transport(reason)) => {
-                    if Observer.cancelled() || std.tasks.scope_token().is_cancelled() { fail .Cancelled }
-                    if attempt >= retries { fail .Transport(reason) }
-                    let delay = reconnect_ms(attempt)?
-                    std.tasks.sleep(std.time.millis(delay.to_i64())) catch { _ => fail .Cancelled }
-                    attempt += 1
-                },
-                .Err(e) => fail e,
-            }
+            let .Err(err) = result else { return }
+            if Observer.cancelled() || std.tasks.scope_token().is_cancelled() { fail .Cancelled }
+            if attempt >= retries { fail err.clone() }
+            let .Some(delay) = Channel.Market.retry_delay_ms(err, attempt)? else { fail err.clone() }
+            std.tasks.sleep(std.time.millis(delay.to_i64())) catch { _ => fail .Cancelled }
+            attempt += 1
         }
     }
 }

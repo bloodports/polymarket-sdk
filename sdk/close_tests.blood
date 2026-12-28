@@ -1,0 +1,23 @@
+namespace polymarket
+
+priv layer ClosedOnce(code: u16): MarketSession {
+    fn listen(s: Subscription, attempt: u64) fails { Error } {
+        if attempt == 0 { fail .SocketClosed(code) }
+        assert attempt == 1
+    }
+}
+test "market close policy retries temporary peer closes and preserves terminal codes" {
+    provide { std.tasks.Tasks.Deterministic, std.sys.Random.Fixed, Monitor } {
+        let q = subscription()?
+        provide { ClosedOnce(1008) } {
+            assert (try stream(q, 4)) == .Err(.SocketClosed(1008))
+            assert Counts.exits() == 1
+        }
+        provide { ClosedOnce(1011) } {
+            assert (try stream(q, 0)) == .Err(.SocketClosed(1011))
+            assert Counts.exits() == 2
+            stream(q, 1)?
+            assert Counts.exits() == 4
+        }
+    }
+}
