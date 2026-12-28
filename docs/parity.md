@@ -161,6 +161,8 @@ scripts/differences --category identity --reference ts --json
 
 The lookup is offline. To check for drift, run `scripts/ci --upstreams ../ts-sdk ../py-sdk`. This checks the actual comparison output against the table and refuses unexplained differences, obsolete decisions and duplicate row references. The `decisions` object in `build/comparisons.json` uses keys such as `trading:90:ts`. A named difference records a compatibility decision. It does not turn a differing output into an agreement.
 
+For arithmetic beyond the client ledger, see [protected BUY sizing](account.md#size-a-buy-before-signing). The three-way grid covers every legal price. A separate set of fee boundary cases records where exact decimal thresholds differ from the two reference implementations.
+
 ### Verify the results
 
 Run `scripts/ci --upstreams ../ts-sdk ../py-sdk` after the setup in [CONTRIBUTING.md](../CONTRIBUTING.md). The optional gate checks pinned revisions, executes both official clients or their bindings on the same fixtures, compares the Blood output and writes `build/comparisons.json`. The report links operation names to fixture rows and fingerprints the inputs and results. `scripts/evidence --require-current` rejects stale results. Use `scripts/parity --require-complete` to check that every operation has passed its scoped offline review. The inventory excludes external providers. Any differences listed below still apply.
@@ -229,10 +231,12 @@ Each comparison checks selected behavior. A row may exercise a binding, a public
 
 Official API documentation takes precedence on wire behavior. The [migration guide](https://docs.polymarket.com/migrate/clob-sdk-to-unified-sdk) explains the change from legacy clients. For example, discovery uses Gamma keyset pagination and history uses the Data v2 envelope. Market WebSocket book ordering uses the per-asset cursor.
 
-The following mutable pages were read on 2026-12-27. SHA-256 identifies the exact responses used.
+The following mutable pages were read on 2026-12-27 unless a different date is shown. SHA-256 identifies the exact responses used.
 
 | Page | SHA-256 |
 | --- | --- |
+| [Venue fees](https://docs.polymarket.com/trading/fees.md) (2026-12-28) | `8809c9e53bbdb04976262ffb8bcab24696b07826860aa45dd6403c96a9ea701e` |
+| [Market details](https://docs.polymarket.com/market-data/market-details.md) (2026-12-28) | `cea612c85737d5c683d1d922bf7401aa952cae64ea669db26b689cba0c495cff` |
 | [Prediction APIs](https://docs.polymarket.com/_llms/en/api-reference/predictions.txt) | `8b497131ae1cb2b08530d6743d8d234bef47d92ecda6e0bc04bc2e08628465a0` |
 | [Migration](https://docs.polymarket.com/migrate/clob-sdk-to-unified-sdk.md) | `06e4524b3f513d72d5114663ca9be790671fc35fa6f1dd259a82db570d6626de` |
 | [Market stream](https://docs.polymarket.com/api-reference/wss/market.md) | `42082cc882c3a5882510a0c58bf594df56222330e9751386677eec97cb92fe8f` |

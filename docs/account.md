@@ -125,6 +125,26 @@ Match `Error.CommandUncertain { status, code }` on CLOB submission, cancellation
 
 `error.gateway_code()` also recognizes known public gateway errors. Check `code.outcome_unknown()` to identify this specific signal. A timeout, disconnect or malformed acknowledgement can also leave a write in doubt without such a code.
 
+### Size a BUY before signing
+
+Get metadata with `cache.market(asset_id)?` and the builder fraction with `cache.taker_rate(builder)?`. Call `metadata.buy_amounts(price, amount, max_spend, builder_rate)?` to calculate the protected BUY in memory. All four inputs use decimal money or prices. A builder rate of 0.01 means 1%. The result gives `offered` collateral and `requested` shares as integer base units. Call `.text()` on each to inspect it. No clock, entropy, wallet, signing provider or I/O is needed once you have the inputs.
+
+The order cache retains `OrderMetadata.exponent` as a `Decimal`. Callers constructing metadata directly should change integer literals to `Decimal.parse("1")?` or the supplied exponent. The `BuyCap` convenience record still takes a whole exponent.
+
+For price *p* and exponent *e*, the SDK evaluates the capped amount from the unified order helpers
+
+```text
+min(amount, max_spend / (1 + builder_rate + rate × (p × (1 − p))^e / p))
+```
+
+It rounds the offer down to cents, rounds shares down for the tick and checks the effective price against the next possible ask on the finest grid. For example, at 0.20 with a 5% rate, exponent 0.5 and 1% builder fee, a cap of 11.10 permits 10.00. A cap of 11.099999999999999999 permits 9.99. The fee estimate for sizing cannot predict realized fills or venue settlement rounding. See [market details](https://docs.polymarket.com/market-data/market-details) and [venue fees](https://docs.polymarket.com/trading/fees).
+
+Fractional curves use integer inequalities to test affordability. With a nonzero platform rate, exponents must be at most 32 with a reduced denominator at most 100. Fee inputs and spend caps allow up to 77 fractional places. Values outside supported arithmetic limits fail with `Error.Precision`. The amount and resulting order fields must fit the wire's unsigned 256-bit representation. Limit and uncapped orders do not need this calculation.
+
+**Reproduce the boundary checks.** Run `python3 -B scripts/fee_caps.py` for the independent fraction calculation and `blood --frozen test -k 'capped buy differential'` for Blood. The [183 cases](../fixtures/fee_caps.json) supply `exact` outputs and sparse `ts` or `python` overrides. On 15 caps a tiny amount below an exact threshold, JavaScript permits one extra cent. Python's decimal context gives one cent less in three other high-precision cases. The Blood result follows the exact inequality. These supplemental differences are counted separately from the client ledger.
+
+The strict check also exhausts all 11,704 legal prices across six ticks, at two sizes each, in [the grid replay](../examples/discover/order_grid.blood). All three SDKs agree on the 23,408 uncapped rows, including 615 protected BUY refusals. Each row also checks limit BUY, limit SELL and market SELL. These checks use no live orders.
+
 ### Allowance policy
 
 Prefer `AllowanceRecovery.Never`. The opt-in `AllowanceRecovery.Approve` layer can grant an **unlimited ERC-20 allowance or ERC-1155 operator approval**. It needs a separately supplied wallet execution capability. A qualifying 400 error, insufficient allowance for the exact exchange, confirmed approval and balance refresh permit one retry using the same signed order. A missing refresh endpoint is tolerated. Other refresh failures stop the retry.
