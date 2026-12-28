@@ -129,6 +129,8 @@ def cases():
     yield "community-activity", [catalog["listComboActivity"]]
     yield "community-positions", [catalog["listComboPositions"]]
     yield "community-legs", catalog["listComboPositions"].legs
+    yield "community-comments", [catalog["listComments"]]
+    yield "community-user", [catalog["listCommentsByUserAddress"]]
     yield "traders", [TraderLeaderboardEntry.model_validate(data["listTraderLeaderboard"]["data"][0])]
     yield "builders", [BuilderStanding.model_validate(data["listBuilderLeaderboard"]["data"][0])]
     yield "winners", [MarketBiggestWinner.model_validate(data["listBiggestWinners"]["data"][0])]

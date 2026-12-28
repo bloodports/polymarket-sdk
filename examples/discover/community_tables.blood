@@ -28,6 +28,12 @@ pub fn project(mode: str) -> arrow.RecordBatch needs { std.sys.Fs } fails { std.
     if mode == "community-legs" && sample("listComboPositions")? is .ComboPosition(v) {
         return polymarket_frames.to_arrow<polymarket.ComboLeg>(v.holding.legs)?
     }
+    if mode == "community-comments" && sample("listComments")? is .Comment(v) {
+        return polymarket_frames.to_arrow<polymarket.Comment>([v])?
+    }
+    if mode == "community-user" && sample("listCommentsByUserAddress")? is .Comment(v) {
+        return polymarket_frames.to_arrow<polymarket.Comment>([v])?
+    }
     fail polymarket.Error.Invalid("community table")
 }
 
@@ -77,5 +83,40 @@ test "combo position frames preserve nested markets, calendar times and optional
         assert single.column_by_name("market") is .Some(.Binary(_))
         v.holding.legs[0].resolved_at = .Some("not a timestamp")
         assert (try polymarket_frames.to_arrow<polymarket.ComboLeg>(v.holding.legs)) is .Err(.TimeRange)
+    }
+}
+
+test "comment frames preserve optional arrays and reject integers beyond the Arrow range" {
+    provide { std.sys.Host } {
+        assert project("community-comments")?.num_columns() == 15
+        assert project("community-user")?.num_columns() == 15
+        let .Comment(v) = sample("listComments")? else { fail arrow.Error.TypeMismatch }
+        let .Some(author) = v.profile else { fail arrow.Error.TypeMismatch }
+        let p = author.clone()
+        p.optimized = .Some(polymarket.ImageInfo {
+            id: "2", source: .None, optimized: .None, source_kb: .Some(polymarket.Decimal.parse("1.5")?),
+            optimized_kb: .None, complete: .Some(true), updated_at: .Some("2026-03-05T00:00:00Z"),
+            relation_id: .Some(1), field_name: .None, relation: .None,
+        })
+        p.positions.clear()
+        p.positions_present = false
+        v.profile = .Some(p.clone())
+        v.media.push(polymarket.CommentMedia {
+            id: "1", comment_id: .Some(7), provider: .None, provider_id: .None,
+            url: .None, kind: .None, alt: .None, created_at: .None,
+        })
+        v.reactions.push(polymarket.Reaction {
+            id: "2", comment_id: .Some(7), kind: .Some("new"), icon: .None,
+            user: .None, created_at: .None, profile: .None,
+        })
+        let result = polymarket_frames.to_arrow<polymarket.Comment>([v.clone()])?
+        assert result.num_rows() == 1 && result.column_by_name("profile") is .Some(.Struct(_))
+        p.positions.push(polymarket.CommentPosition { token: .None, base_units: .None })
+        p.positions_present = true
+        v.profile = .Some(p.clone())
+        assert polymarket_frames.to_arrow<polymarket.Comment>([v.clone()])?.num_rows() == 1
+        p.positions[0].base_units = .Some("9223372036854775808")
+        v.profile = .Some(p)
+        assert (try polymarket_frames.to_arrow<polymarket.Comment>([v])) is .Err(.IntegerRange)
     }
 }

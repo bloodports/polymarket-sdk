@@ -1,0 +1,122 @@
+namespace polymarket_frames
+
+priv fn yes_no(v: Option<bool>) -> Cell {
+    if v is .Some(b) { .Flag(b) } else { .Missing }
+}
+
+// The Python image metadata schema expresses file sizes in Float64 KiB.
+// This conversion is not used for any monetary value.
+priv fn image_kb(v: Option<polymarket.Decimal>) -> Cell fails { Error } {
+    let .Some(n) = v else { return .Missing }
+    let kb = std.num.parse_f64(n.text()) catch { _ => fail .InvalidRecord }
+    if !std.f64.is_finite(kb) { fail .InvalidRecord }
+    .Float(kb)
+}
+priv fn image_cell(value: Option<polymarket.ImageInfo>) -> Cell fails { Error } {
+    let .Some(v) = value else { return .Missing }
+    let r = Row.new()
+    r.add("id", .Text(v.id.clone()))?
+    r.add("image_url_source", text_cell(v.source))?
+    r.add("image_url_optimized", text_cell(v.optimized))?
+    r.add("image_size_kb_source", image_kb(v.source_kb)?)?
+    r.add("image_size_kb_optimized", image_kb(v.optimized_kb)?)?
+    r.add("image_optimized_complete", yes_no(v.complete))?
+    r.add("image_optimized_last_updated", optional_date_time(v.updated_at)?)?
+    r.add("rel_id", index_cell(v.relation_id)?)?
+    r.add("field", text_cell(v.field_name))?
+    r.add("relname", text_cell(v.relation))?
+    .Struct(r)
+}
+
+priv fn comment_positions(v: polymarket.CommentProfile) -> Cell fails { Error } {
+    if !v.positions_present && v.positions.is_empty() { return .Missing }
+    let list: Vec<Cell> = []
+    for p in v.positions {
+        let r = Row.new()
+        let key: Cell = if p.token is .Some(id) { .Text(id.text()) } else { .Missing }
+        r.add("token_id", move key)?
+        let n: Cell = if p.base_units is .Some(s) {
+            .Integer(std.num.parse_i64(s) catch { _ => fail .IntegerRange })
+        } else { .Missing }
+        r.add("position_size", move n)?
+        list.push(.Struct(r))
+    }
+    .List(list)
+}
+
+priv fn author_cell(value: Option<polymarket.CommentProfile>) -> Cell fails { Error } {
+    let .Some(v) = value else { return .Missing }
+    let r = Row.new()
+    r.add("name", text_cell(v.name))?
+    r.add("pseudonym", text_cell(v.pseudonym))?
+    r.add("display_username_public", yes_no(v.public_name))?
+    r.add("bio", text_cell(v.bio))?
+    r.add("is_mod", yes_no(v.moderator))?
+    r.add("is_creator", yes_no(v.creator))?
+    r.add("wallet", text_cell(v.wallet))?
+    r.add("base_address", text_cell(v.base_address))?
+    r.add("profile_image", text_cell(v.image))?
+    r.add("profile_image_optimized", image_cell(v.optimized)?)?
+    r.add("positions", comment_positions(v)?)?
+    .Struct(r)
+}
+
+priv fn comment_media(v: polymarket.Comment) -> Cell fails { Error } {
+    if !v.media_present && v.media.is_empty() { return .Missing }
+    let list: Vec<Cell> = []
+    for item in v.media {
+        let r = Row.new()
+        r.add("id", .Text(item.id.clone()))?
+        r.add("comment_id", index_cell(item.comment_id)?)?
+        r.add("provider", text_cell(item.provider))?
+        r.add("provider_media_id", text_cell(item.provider_id))?
+        r.add("url", text_cell(item.url))?
+        r.add("media_type", text_cell(item.kind))?
+        r.add("alt_text", text_cell(item.alt))?
+        r.add("created_at", optional_date_time(item.created_at)?)?
+        list.push(.Struct(r))
+    }
+    .List(list)
+}
+priv fn comment_reactions(v: polymarket.Comment) -> Cell fails { Error } {
+    if !v.reactions_present && v.reactions.is_empty() { return .Missing }
+    let list: Vec<Cell> = []
+    for item in v.reactions {
+        let r = Row.new()
+        r.add("id", .Text(item.id.clone()))?
+        r.add("comment_id", index_cell(item.comment_id)?)?
+        r.add("reaction_type", text_cell(item.kind))?
+        r.add("icon", text_cell(item.icon))?
+        r.add("user_address", text_cell(item.user))?
+        r.add("created_at", optional_date_time(item.created_at)?)?
+        r.add("profile", author_cell(item.profile)?)?
+        list.push(.Struct(r))
+    }
+    .List(list)
+}
+
+priv fn comment_row(v: polymarket.Comment) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("id", .Text(v.id.clone()))?
+    r.add("body", text_cell(v.body))?
+    r.add("parent_entity_type", text_cell(v.entity_type))?
+    r.add("parent_entity_id", text_cell(v.entity_id))?
+    r.add("parent_comment_id", text_cell(v.parent_comment))?
+    r.add("user_address", text_cell(v.author))?
+    r.add("reply_address", text_cell(v.reply_to))?
+    r.add("created_at", optional_date_time(v.created_at)?)?
+    r.add("updated_at", optional_date_time(v.updated_at)?)?
+    r.add("media", comment_media(v)?)?
+    r.add("profile", author_cell(v.profile)?)?
+    r.add("reactions", comment_reactions(v)?)?
+    r.add("report_count", index_cell(v.reports)?)?
+    r.add("reaction_count", index_cell(v.reaction_count)?)?
+    r.add("trade_asset", text_cell(v.trade_asset))?
+    r
+}
+
+impl FrameModel for polymarket.Comment {
+    fn arrow_batch(rows: [polymarket.Comment], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
+        try project_rows(rows, end, { item => try comment_row(item) })
+    }
+}
