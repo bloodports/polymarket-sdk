@@ -1,11 +1,11 @@
 namespace polymarket_frames
 
-/// An exact scalar for projections whose fields vary by record. Only cells of
+/// An exact value for projections whose fields vary by record. Only cells of
 /// the same logical type can share a column, apart from Missing.
 pub enum Cell {
     Missing, Text(str), Integer(i64), Flag(bool),
     Quantity(polymarket.Decimal), Signed(polymarket.SignedAmount), Price(polymarket.Price),
-    EpochSeconds(u64), EpochMillis(u64),
+    EpochSeconds(u64), EpochMillis(u64), List(Vec<Cell>), Struct(Row),
 }
 priv struct Entry { priv name: str, priv cell: Cell }
 pub struct Row { priv fields: Vec<Entry> = [] }
@@ -16,7 +16,7 @@ pub fn Row.add(mut r: Row, name: str, move cell: Cell) fails { Error } {
 }
 
 @derive(Copy, Eq)
-priv enum Kind { Empty, Text, Integer, Flag, Decimal, Time }
+priv enum Kind { Empty, Text, Integer, Flag, Decimal, Time, List, Struct }
 priv fn logical(cell: Cell) -> Kind {
     match cell {
         .Missing => .Empty,
@@ -25,6 +25,8 @@ priv fn logical(cell: Cell) -> Kind {
         .Flag(_) => .Flag,
         .Quantity(_) | .Signed(_) | .Price(_) => .Decimal,
         .EpochSeconds(_) | .EpochMillis(_) => .Time,
+        .List(_) => .List,
+        .Struct(_) => .Struct,
     }
 }
 priv struct Column {
@@ -46,7 +48,49 @@ priv fn add_cell(mut col: Column, index: u64, cell: Cell) fails { Error } {
     fill(mut col, index)
     col.cells.push(cell.clone())
 }
-priv fn build_column(mut col: Column, count: u64) -> arrow.Array fails { Error } {
+priv fn nested_rows(cells: Vec<Cell>, depth: u64) -> arrow.Array fails { Error } {
+    let rows: Vec<Row> = []
+    let valid = arrow.NullBuilder.new()
+    for cell in cells {
+        if cell is .Struct(row) {
+            rows.push(row.clone())
+            valid.append_valid()
+        } else {
+            rows.push(Row.new())
+            valid.append_null()
+        }
+    }
+    let table = records_table(rows, depth)?
+    table.nested(valid.finish())?
+}
+
+priv fn nested_lists(cells: Vec<Cell>, depth: u64) -> arrow.Array fails { Error } {
+    // All non-null elements share one Arrow child type. Flatten in row
+    // order and keep a distinct validity bit for null versus empty lists.
+    let values = Column { name: "item" }
+    let valid = arrow.NullBuilder.new()
+    let offsets = std.bytes.Bytes.new()
+    offsets.push_u32_le(0)
+    let count: u64 = 0
+    for cell in cells {
+        if cell is .List(items) {
+            if items.len() > 2147483647 - count { fail .Arrow(.SizeLimit) }
+            for item in items {
+                add_cell(mut values, count, item)?
+                count += 1
+            }
+            valid.append_valid()
+        } else { valid.append_null() }
+        offsets.push_u32_le(count.to_u32())
+    }
+    let data = build_column(mut values, count, depth)?
+    let field = arrow.Field.new("item", data.data_type(), true)
+    let list = arrow.ListArray.from_parts(move field, false, arrow.Buffer.from_bytes(move offsets), move data, valid.finish(), 0, cells.len()) catch { e => fail .Arrow(e) }
+    .List(move list)
+}
+
+priv fn build_column(mut col: Column, count: u64, depth: u64) -> arrow.Array fails { Error } {
+    if depth > arrow.MAX_NESTING_DEPTH { fail .Arrow(.DepthLimit) }
     if col.kind != .Empty { fill(mut col, count) }
     match col.kind {
         .Text => strings(col.cells, { v => if v is .Text(s) { .Some(s.clone()) } else { .None } })?,
@@ -78,13 +122,13 @@ priv fn build_column(mut col: Column, count: u64) -> arrow.Array fails { Error }
             }
             utc_column(times)?
         },
+        .List => nested_lists(col.cells, depth + 1)?,
+        .Struct => nested_rows(col.cells, depth + 1)?,
         .Empty => missing_column(count),
     }
 }
 
-/// Preserve first-seen field order and pad absent fields with Arrow nulls.
-/// Project explicitly typed values only. No global type registry or JSON round trip.
-pub fn records(rows: [Row], end: polymarket.CollectionEnd = .Complete) -> arrow.RecordBatch fails { Error } {
+priv fn records_table(rows: [Row], depth: u64) -> Table fails { Error } {
     let indices = Map.new<str, u64>()
     let columns: Vec<Column> = []
     for i in 0..rows.len() {
@@ -100,8 +144,15 @@ pub fn records(rows: [Row], end: polymarket.CollectionEnd = .Complete) -> arrow.
     }
     let table = Table.new()
     for i in 0..columns.len() {
-        let values = build_column(mut columns[i], rows.len())?
+        let values = build_column(mut columns[i], rows.len(), depth)?
         table.add(columns[i].name, move values)?
     }
+    table
+}
+
+/// Preserve first-seen field order and pad absent fields with Arrow nulls.
+/// Project explicitly typed values only. No global type registry or JSON round trip.
+pub fn records(rows: [Row], end: polymarket.CollectionEnd = .Complete) -> arrow.RecordBatch fails { Error } {
+    let table = records_table(rows, 0)?
     table.finish(end)?
 }

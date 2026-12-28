@@ -57,7 +57,28 @@ priv fn paginated(mode: str) -> arrow.RecordBatch needs { std.sys.Fs } fails { s
     }
 }
 /// Export only a checked-in public fixture. stdout contains one Arrow IPC stream.
+priv fn nested_projection() -> arrow.RecordBatch fails { polymarket.Error, polymarket_frames.Error } {
+    let a = polymarket_frames.Row.new()
+    let b = polymarket_frames.Row.new()
+    let c = polymarket_frames.Row.new()
+    let ask = polymarket_frames.Row.new()
+    ask.add("price", .Price(polymarket.Price.parse("0.6200")?))?
+    ask.add("size", .Quantity(polymarket.Decimal.parse("9007199254740993.000010")?))?
+    let bid = polymarket_frames.Row.new()
+    bid.add("price", .Price(polymarket.Price.parse("0.31")?))?
+    let extra = polymarket_frames.Row.new()
+    extra.add("active", .Flag(false))?
+    extra.add("tags", .List([.Text("ETF"), .Missing, .Text("alpha")]))?
+    a.add("quotes", .List([.Struct(move ask), .Missing, .Struct(move bid)]))?
+    a.add("metadata", .Struct(move extra))?
+    a.add("matrix", .List([.List([.Integer(1), .Integer(-4)]), .List([])]))?
+    b.add("quotes", .List([]))?
+    c.add("matrix", .List([.List([.Integer(5)])]))?
+    polymarket_frames.records([a, b, c])?
+}
+
 priv fn project(mode: str) -> arrow.RecordBatch needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error, polymarket_frames.Error } {
+    if mode == "nested" { return nested_projection()? }
     if mode.starts_with("page-") { return paginated(mode)? }
     if mode == "activities" { return polymarket_frames.activities(activity_page(0, 26)?.items)? }
     if mode == "credits" { return polymarket_frames.activities(activity_page(9, 11)?.items)? }

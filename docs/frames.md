@@ -82,6 +82,10 @@ Use `Row.new()`, `row.add(name, cell)` and `polymarket_frames.records(rows)` for
 
 Use `.Price`, `.Quantity` and `.Signed` for amounts. These three can share a decimal column. `.EpochSeconds` and `.EpochMillis` can share a UTC timestamp column. `.Integer`, `.Text` and `.Flag` each require a separate column. Choose the units explicitly. A typed projection function replaces a Python type-specific override without any shared registration state.
 
+Use `.List([...])` for repeated values and `.Struct(row)` for a nested record. The field order inside a struct also follows first appearance. Lists distinguish `.Missing`, `.List([])` and `.List([.Missing])`. When every list is empty or every element is missing, the item type defaults to nullable UTF-8. Mixed nested shapes fail with `.Arrow(.TypeMismatch)`. The Arrow package bounds nesting at 64 and list offsets at 2,147,483,647 elements per child column.
+
+The [nested projection](../examples/discover/frames.blood) shows a list of quotes with exact decimal values, a struct containing nullable tags and a list of lists. The Python comparison uses Pydantic models for the same data and checks the full IPC schema, values and optional readers.
+
 ## Custom projections
 
 Use `flags(rows, select)` for nullable Booleans. Use `table.nested(validity)` to turn a projection into an Arrow struct column. Supply a validity bitmap of the same length as the child arrays.

@@ -1,4 +1,5 @@
 """Read the actual native IPC stream with the pinned Python SDK's optional readers."""
+from decimal import Decimal
 from pathlib import Path
 import json
 import subprocess
@@ -8,6 +9,7 @@ import pandas as pd
 import polars as pl
 from polars.testing import assert_frame_equal
 import pyarrow as pa
+from pydantic import BaseModel
 from polymarket.frames import to_arrow, to_pandas, to_polars
 from polymarket.models import OrderBook, PriceHistoryPoint, Trade, Position
 from polymarket.pagination import Page, Paginator
@@ -16,7 +18,33 @@ from polymarket.models.data.activity import parse_activity
 ROOT = Path(__file__).resolve().parents[1]
 
 
+class Quote(BaseModel):
+    price: Decimal
+    size: Decimal | None = None
+
+
+class Metadata(BaseModel):
+    active: bool
+    tags: list[str | None]
+
+
+class Snapshot(BaseModel):
+    quotes: list[Quote | None] | None = None
+    metadata: Metadata | None = None
+    matrix: list[list[int]] | None = None
+
+
 def cases():
+    yield "nested", [
+        Snapshot(
+            quotes=[Quote(price=Decimal("0.6200"), size=Decimal("9007199254740993.000010")),
+                    None, Quote(price=Decimal("0.31"))],
+            metadata=Metadata(active=False, tags=["ETF", None, "alpha"]),
+            matrix=[[1, -4], []],
+        ),
+        Snapshot(quotes=[]),
+        Snapshot(matrix=[[5]]),
+    ]
     raw = json.loads((ROOT / "fixtures/book.json").read_text())
     book = OrderBook.model_validate(raw)
     second = OrderBook.model_validate({
