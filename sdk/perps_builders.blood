@@ -69,7 +69,7 @@ priv fn builder_cap(s: PerpsSession, addr: Address, require_active: bool) -> Dec
 priv fn builder_terms(address: Address, cap: Decimal, approved: Decimal) -> Option<PerpsBuilderTerms> fails { Error } {
     let scale = std.num.max(cap.scale(), approved.scale())
     if scale > 28 { fail .Invalid("builder fee precision") }
-    let fee_rate = if scaled(cap, scale, false)? < scaled(approved, scale, false)? { cap.clone() } else { approved.clone() }
+    let fee_rate = if cap.compare(approved) == .Less { cap.clone() } else { approved.clone() }
     if fee_rate.normalized() == "0" { return .None }
     .Some(PerpsBuilderTerms { address: address.clone(), fee_rate })
 }

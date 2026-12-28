@@ -1,0 +1,83 @@
+namespace polymarket
+
+/// Canonical numeric spelling, independent of the original wire scale.
+pub fn Decimal.normalized(d: Decimal) -> str {
+    let start: u64 = 0
+    while start + 1 < d.point && d.value.byte(start) == 48 { start += 1 }
+    let end = d.value.len()
+    while end > d.point + 1 && d.value.byte(end - 1) == 48 { end -= 1 }
+    if end == d.point + 1 { end -= 1 }
+    d.value[start..end].clone()
+}
+
+/// Compare values numerically. Decimal equality retains the spelling and scale.
+pub fn Decimal.compare(a: Decimal, b: Decimal) -> std.Ordering {
+    let x = a.normalized()
+    let y = b.normalized()
+    let whole_x = x.find(".") ?? x.len()
+    let whole_y = y.find(".") ?? y.len()
+    if whole_x != whole_y { return whole_x.cmp(whole_y) }
+    x.cmp(y)
+}
+
+pub struct SignedAmount { pub negative: bool, pub magnitude: Decimal }
+priv fn signed(s: str) -> SignedAmount fails { Error } {
+    let negative = s.starts_with("-")
+    SignedAmount { negative, magnitude: if negative { amount(s[1..s.len()].clone())? } else { amount(s)? } }
+}
+pub fn SignedAmount.text(v: SignedAmount) -> str {
+    if v.negative { "-${v.magnitude.text()}" } else { v.magnitude.text() }
+}
+
+/// Parse an optionally negative fixed-point quantity with no exponent.
+/// Retain the supplied precision even when the magnitude is zero.
+pub fn SignedAmount.parse(s: str) -> SignedAmount fails { Error } {
+    let negative = s.starts_with("-")
+    let magnitude = Decimal.parse(if negative { s[1..s.len()].clone() } else { s.clone() })?
+    SignedAmount { negative, magnitude }
+}
+
+pub fn SignedAmount.compare(a: SignedAmount, b: SignedAmount) -> std.Ordering {
+    let x = a.negative && !a.magnitude.is_zero()
+    let y = b.negative && !b.magnitude.is_zero()
+    if x != y { return if x { .Less } else { .Greater } }
+    let order = a.magnitude.compare(b.magnitude)
+    if x { order.reverse() } else { order }
+}
+
+priv fn signed_coefficient(value: SignedAmount, scale: u64) -> std.bigint.BigInt fails { Error } {
+    let d = value.magnitude
+    let s = d.value[0..d.point].clone()
+    if d.scale() > 0 { s.push(d.value[d.point + 1..d.value.len()]) }
+    for _ in d.scale()..scale { s.push("0") }
+    let v = std.bigint.BigInt.parse_radix(s, 10) catch { _ => fail .Precision }
+    if value.negative { v.neg() } else { v }
+}
+
+priv fn from_coefficient(v: std.bigint.BigInt, scale: u64) -> SignedAmount fails { Error } {
+    let digits = v.abs().to_str()
+    let point = std.num.max(digits.len(), scale) - scale
+    let raw = if scale == 0 { digits.clone() } else if point > 0 {
+        "${digits[0..point]}.${digits[point..digits.len()]}"
+    } else {
+        let s = "0."
+        for _ in digits.len()..scale { s.push("0") }
+        s.push(digits)
+        s
+    }
+    let magnitude = Decimal.parse(Decimal.parse(raw)?.normalized())?
+    SignedAmount { negative: v.is_neg(), magnitude }
+}
+
+/// Add maker rebates and fees at full wire precision. The sum is canonical.
+/// Protocol amounts still have to fit their own limits at conversion time.
+pub fn SignedAmount.plus(a: SignedAmount, b: SignedAmount) -> SignedAmount fails { Error } {
+    let scale = std.num.max(a.magnitude.scale(), b.magnitude.scale())
+    let x = signed_coefficient(a, scale)?
+    let y = signed_coefficient(b, scale)?
+    from_coefficient(x.add(y), scale)?
+}
+
+pub fn SignedAmount.minus(a: SignedAmount, b: SignedAmount) -> SignedAmount fails { Error } {
+    a.plus(SignedAmount { negative: !b.negative, magnitude: b.magnitude.clone() })?
+}

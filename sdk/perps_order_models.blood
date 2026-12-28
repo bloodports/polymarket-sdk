@@ -95,20 +95,6 @@ priv fn liquidation_details(n: std.json.DocNode) -> Option<LiquidationDetails> f
     .Some(decode_liquidation(v)?)
 }
 
-/// Exact addition for maker rebates and positive fees. Reject any scale or
-/// coefficient that cannot be represented in the uint256 intermediate.
-pub fn SignedAmount.plus(a: SignedAmount, b: SignedAmount) -> SignedAmount fails { Error } {
-    let scale = std.num.max(a.magnitude.scale(), b.magnitude.scale())
-    let x = scaled(a.magnitude, scale, false)?
-    let y = scaled(b.magnitude, scale, false)?
-    let negative = if x >= y { a.negative } else { b.negative }
-    let raw = if a.negative == b.negative { add(x, y)? }
-        else if x >= y { x.checked_sub(y) catch { _ => fail .Precision } }
-        else { y.checked_sub(x) catch { _ => fail .Precision } }
-    let value = Units { value: raw }
-    SignedAmount { negative: negative && !value.is_zero(), magnitude: Decimal.parse(value.decimal(scale)?.normalized())? }
-}
-
 pub struct PerpsFill {
     pub trade_id: u64, pub order_id: u64, pub instrument_id: u64, pub side: PerpsSide,
     pub settlement: bool, pub price: Decimal, pub quantity: Decimal, pub taker: bool,

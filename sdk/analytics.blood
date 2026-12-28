@@ -12,15 +12,6 @@ priv fn wallet(n: std.json.DocNode) -> Address fails { Error } {
     Address.parse(s) catch { _ => fail .Schema("proxy_wallet") }
 }
 
-pub struct SignedAmount { pub negative: bool, pub magnitude: Decimal }
-priv fn signed(s: str) -> SignedAmount fails { Error } {
-    let negative = s.starts_with("-")
-    SignedAmount { negative, magnitude: if negative { amount(s[1..s.len()].clone())? } else { amount(s)? } }
-}
-pub fn SignedAmount.text(v: SignedAmount) -> str {
-    if v.negative { "-${v.magnitude.text()}" } else { v.magnitude.text() }
-}
-
 pub struct Paging { pub limit: u64 = 100, pub cursor: Option<str> = .None }
 
 // Only a successfully decoded page can advance a walk. Keep the validated

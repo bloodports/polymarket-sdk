@@ -56,14 +56,6 @@ pub struct PlanReport {
     pub created: Vec<PlanPosition>, pub candidates: Vec<AssetId>,
 }
 
-pub fn Decimal.normalized(d: Decimal) -> str {
-    let start: u64 = 0
-    while start + 1 < d.point && d.value.byte(start) == 48 { start += 1 }
-    let end = d.value.len()
-    while end > d.point + 1 && d.value.byte(end - 1) == 48 { end -= 1 }
-    if end == d.point + 1 { end -= 1 }
-    d.value[start..end].clone()
-}
 priv fn wire_units(n: std.json.DocNode, key: str) -> Units fails { Error } {
     Units.parse(wire_string(n, key)?) catch { _ => fail .Schema(key.clone()) }
 }
