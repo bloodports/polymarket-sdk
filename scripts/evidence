@@ -1608,28 +1608,49 @@ def verify_report(recorded, current):
             fail(f"Comparison report changed at {key}. Run scripts/ci --upstreams TS PYTHON.")
 
 
+def comparison_summary(report):
+    """Count identities separately from fixture rows and reference decisions."""
+    decisions = report["decisions"].values()
+    return {
+        "compiler": report["compiler"],
+        "input_sha256": report["input_sha256"],
+        "upstreams": report["upstreams"],
+        "operations": len(report["operations"]),
+        "suites": len(report["comparisons"]),
+        "rows": sum(meta["cases"] for meta in report["comparisons"].values()),
+        "model_fields": sum(meta["cases"] for meta in report["models"].values()),
+        "differing_rows": len({(item["suite"], item["row"]) for item in decisions}),
+        "decisions": len(decisions),
+        "by_category": dict(Counter(item["category"] for item in decisions)),
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--fingerprint", action="store_true", help="print the comparison inputs digest and exit")
     mode.add_argument("--record", metavar="START_DIGEST", help="called by scripts/compare with the starting input digest")
     mode.add_argument("--require-current", action="store_true", help="reject missing or stale local results")
+    parser.add_argument("--json", action="store_true", help="print a compact summary after --require-current succeeds")
     args = parser.parse_args()
+    if args.json and not args.require_current:
+        parser.error("--json requires --require-current")
     if args.fingerprint:
         print(fingerprint())
         return
     if args.record is not None and not args.record:
         parser.error("--record requires the initial fingerprint")
+    if args.require_current and not OUT.is_file():
+        fail("Missing comparisons. Run scripts/ci --upstreams TS PYTHON.")
     reviews = check_reviews()
     actions, predictions = action_cases(), prediction_cases()
     helpers = helper_cases()
-    print(f"{len(helpers)} native package and Node helpers linked to shared or dedicated cases")
     decisions = checked_decisions()
     standalone = [r["cases"] for r in actions.values() if r["via"] == "standalone"]
-    print(f'{len(actions)} action exports | {len(standalone)} standalone actions across {sum(map(len, standalone))} cases | {len(predictions)} predictions methods')
+    if not args.json:
+        print(f"{len(helpers)} native package and Node helpers linked to shared or dedicated cases")
+        print(f'{len(actions)} action exports | {len(standalone)} standalone actions across {sum(map(len, standalone))} cases | {len(predictions)} predictions methods')
     if args.record or args.require_current:
-        if args.require_current and not OUT.is_file():
-            fail("Missing comparisons. Run scripts/ci --upstreams TS PYTHON.")
         report = comparison_report(reviews, actions, predictions, helpers, decisions)
         if args.record:
             if report["input_sha256"] != args.record or fingerprint() != args.record:
@@ -1638,7 +1659,11 @@ def main():
             staged.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
             staged.replace(OUT)
         else:
-            verify_report(json.loads(OUT.read_text()), report)
+            try:
+                recorded = json.loads(OUT.read_text())
+            except (OSError, ValueError):
+                fail("Unreadable comparison report. Run scripts/ci --upstreams TS PYTHON.")
+            verify_report(recorded, report)
     else:
         direct = Counter(item[3] for item in direct_cases())
         check_inventory(direct)
@@ -1647,12 +1672,12 @@ def main():
         leaves = sum(r["result_leaves"] for r in reviews.values())
         print(f"Reviewed fixture inventory: {params} request fields, {leaves} result leaves, {len(reviews)} operations")
         return
-    comparisons = report["comparisons"]
-    total = sum(v["cases"] for v in comparisons.values())
-    different = sum(len(v["differences"]) for v in comparisons.values())
-    count = len(report["operations"])
-    models = sum(v["cases"] for v in report["models"].values())
-    print(f"{models} populated model fields | {total} compared output rows | {different} documented differences | {count} operations exercised directly")
+    result = comparison_summary(report)
+    if args.json:
+        print(json.dumps(result, sort_keys=True))
+        return
+    print(f"{result['model_fields']} populated model fields | {result['rows']} compared output rows | "
+          f"{result['decisions']} documented differences | {result['operations']} operations exercised directly")
 
 
 if __name__ == "__main__":

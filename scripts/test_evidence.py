@@ -1,8 +1,13 @@
 #!/usr/bin/env python3
 """The local comparison report must refer to this checkout and these outputs."""
+from collections import Counter
 from copy import deepcopy
+import csv
+import json
 from pathlib import Path
 import runpy
+import shutil
+import subprocess
 import tempfile
 import unittest
 
@@ -48,6 +53,75 @@ class EvidenceTests(unittest.TestCase):
             verify(other, current)
         with self.assertRaisesRegex(SystemExit, "unexpected"):
             verify(dict(current, unexpected=None), current)
+
+    def test_count_one_difference_per_row_and_one_decision_per_reference(self):
+        sample = {
+            "compiler": "blood test", "input_sha256": "a" * 64, "upstreams": {"python": "2", "typescript": "1"},
+            "operations": {"data/read": ["wire:1", "limits:1"]},
+            "comparisons": {"wire": {"cases": 5}, "limits": {"cases": 2}},
+            "models": {"details": {"cases": 8}},
+            "decisions": {
+                "wire:1:ts": {"suite": "wire", "row": 1, "category": "compatibility"},
+                "wire:1:py": {"suite": "wire", "row": 1, "category": "compatibility"},
+                "limits:1:py": {"suite": "limits", "row": 1, "category": "request"},
+            },
+        }
+        stats = EVIDENCE["comparison_summary"](sample)
+        self.assertEqual(stats, {
+            "compiler": "blood test", "input_sha256": "a" * 64, "upstreams": sample["upstreams"],
+            "operations": 1, "suites": 2, "rows": 7, "model_fields": 8, "differing_rows": 2,
+            "decisions": 3, "by_category": {"compatibility": 2, "request": 1},
+        })
+
+    def test_inventory_has_no_claim_of_current_comparisons(self):
+        root = Path(__file__).resolve().parents[1]
+        payload = json.loads(subprocess.check_output([root / "scripts/parity", "--json"], text=True))
+        with (root / "docs/methods.csv").open() as stream:
+            rows = list(csv.DictReader(stream))
+        self.assertEqual(payload["mode"], "inventory")
+        self.assertIsNone(payload["comparisons"])
+        inventory = payload["inventory"]
+        self.assertFalse(inventory["upstreams_checked"])
+        self.assertEqual(inventory["operations"], len(rows))
+        self.assertEqual(inventory["declared"], Counter(row["status"] for row in rows))
+        for name in ("python", "typescript"):
+            self.assertEqual(inventory[name], sum(bool(row[name]) for row in rows))
+            self.assertRegex(inventory["pins"][name], r"^[0-9a-f]{40}$")
+
+    def test_broken_inventory_does_not_produce_a_success_summary(self):
+        columns = "group,typescript,python,blood,status,evidence\n"
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            (root / "docs").mkdir()
+            (root / "scripts").mkdir()
+            shutil.copy(Path(__file__).with_name("parity"), root / "scripts/parity")
+            for data in ["", columns, columns + "data,method\n", columns + "data,unreviewed,,,open,,extra\n"]:
+                with self.subTest(data=data):
+                    (root / "docs/methods.csv").write_text(data)
+                    run = subprocess.run(["scripts/parity", "--json"], cwd=root, capture_output=True, text=True)
+                    self.assertNotEqual(run.returncode, 0)
+                    self.assertEqual(run.stdout, "")
+                    self.assertNotIn("Traceback", run.stderr)
+
+    def test_strict_failure_does_not_leave_parseable_success_on_stdout(self):
+        repo = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            for folder in ("docs", "examples", "sdk", "native", "frames"):
+                (root / folder).symlink_to(repo / folder, target_is_directory=True)
+            (root / "scripts").mkdir()
+            for script in ("parity", "evidence", "differences"):
+                shutil.copy(repo / "scripts" / script, root / "scripts" / script)
+            for command in (["scripts/parity", "--require-complete"], ["scripts/evidence", "--require-current"]):
+                with self.subTest(command=command):
+                    run = subprocess.run(command + ["--json"], cwd=root, capture_output=True, text=True)
+                    self.assertNotEqual(run.returncode, 0)
+                    self.assertEqual(run.stdout, "")
+                    self.assertIn("Missing comparisons", run.stderr)
+            run = subprocess.run(["scripts/evidence", "--json"], cwd=root, capture_output=True, text=True)
+            self.assertNotEqual(run.returncode, 0)
+            self.assertEqual(run.stdout, "")
+            self.assertIn("--json requires --require-current", run.stderr)
 
 
 if __name__ == "__main__":

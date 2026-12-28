@@ -171,6 +171,23 @@ Run `scripts/ci --upstreams ../ts-sdk ../py-sdk` after the setup in [CONTRIBUTIN
 
 Each comparison checks selected behavior. A row may exercise a binding, a public method, a wire payload or a protocol driver. Some controls exist in only one SDK. For example, Python exposes the unread count on the notifications page and TypeScript also has a dedicated method. Counts of fixtures, methods and instrumented functions measure different things.
 
+### Use a parity report from an agent
+
+```bash
+scripts/parity --json
+scripts/parity --require-complete --json
+```
+
+Check the exit status first. Each successful command writes one JSON object. In `inventory` mode, `inventory.declared` counts the states in [the method list](methods.csv) and `comparisons` is null, even if a previous build left a report. Pass `--upstreams TS PYTHON` to inspect actual method inventories at both pins. Only this option sets `inventory.upstreams_checked` to true.
+
+In `offline_comparisons` mode the strict check also requires a current local comparison run and the verified state on every operation. A missing, changed or incomplete result gives a nonzero exit and empty stdout. It never falls back to inventory mode. Run the [local upstream check](../CONTRIBUTING.md#compare-against-upstream) first. Use `scripts/evidence --require-current --json` for just the comparison summary.
+
+- `comparisons.rows` counts fixture rows across the replay suites. Nested model comparisons are counted separately in `model_fields`.
+- `differing_rows` counts each affected suite and row once. `decisions` and `by_category` count one reviewed decision per reference. A single row can differ from both clients. Inspect `scripts/differences sports_stream:29 --json` for an example.
+- Compare `input_sha256`, `compiler` and `upstreams` before reusing a result. The digest covers source and fixture inputs, including the comparison scripts. Keep `build/comparisons.json` locally for row links. The strict check does not place orders or test a funded account.
+
+### Review specific differences
+
 | Boundary | Observed behavior and decision |
 | --- | --- |
 | Marginal buy at `0.300000000000000001` | On the [depth fixture](../fixtures/depth.json), the first level covers exactly `0.3`. TypeScript accepts that level at `0.1` after binary rounding. Python and Blood reach the next level at `0.2`. Blood uses checked integer coefficients and fails on unrepresentable scales. |

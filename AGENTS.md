@@ -7,6 +7,7 @@ Use this file for code changes. For an integration, start with [README.md](READM
 Run these commands from a checkout with the pinned compiler and packages installed. All of them are read-only.
 
 ```bash
+scripts/parity --json
 scripts/lookup get_order_book --context
 scripts/lookup --symbol polymarket.AssetId.parse --one --json
 scripts/lookup trading/cancelOrder
@@ -25,6 +26,7 @@ scripts/lookup --python-export RfqStatusResult --one --json
 scripts/differences market_failures:66 --json
 ```
 
+- `scripts/parity --json` checks the inventory and returns `comparisons: null`. For current evidence run `scripts/parity --require-complete --json` after the [local comparison](CONTRIBUTING.md#compare-against-upstream). Require a successful exit and `mode` equal to `offline_comparisons`. A declared status does not prove a run happened. See [counts and failure behavior](docs/parity.md#use-a-parity-report-from-an-agent).
 - `scripts/lookup` returns the compiler signature, direct effects, file and line, test, guide and one-based fixture references. Select by TypeScript, Python or Blood name. A JSON query always returns an array. Resolve an empty array or multiple matches before generating a call. For instance, `cancelOrder` names both a CLOB operation and a perpetuals session operation.
 - Start with `scripts/lookup NAME --context` when generating a call. It requires one exact operation and prints a one-element JSON array. `context.types` includes the SDK types named directly in the signatures, their source declarations and member names. For a service, `layers` lists matching SDK providers and their own requirements. An empty list means the application supplies it. Resolve additional payload fields through `--symbol`. External types such as `std.sys.Clock` stay in the signature.
 - `context.argv.test` is an argument vector for the named offline test. `context.argv.fields` and `context.argv.parameters` exist when the operation has TypeScript fields or a Python spelling. Pass these vectors directly to a process in a trusted checkout. Inspect the records before deciding which call to generate.
