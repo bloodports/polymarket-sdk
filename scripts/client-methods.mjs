@@ -16,6 +16,7 @@ const checker = program.getTypeChecker()
 // Keep page metadata separate and unwrap promises and paginator results.
 const inspect = process.argv[3] === "--fields"
 const contracts = {}
+const paginators = new Set()
 const leaf = ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike |
   ts.TypeFlags.BigIntLike | ts.TypeFlags.EnumLike | ts.TypeFlags.Void | ts.TypeFlags.Undefined |
   ts.TypeFlags.Null | ts.TypeFlags.Never | ts.TypeFlags.Any | ts.TypeFlags.Unknown
@@ -86,12 +87,17 @@ for (const path of ["clients.ts", "websockets/perps/session.ts", "websockets/rfq
       const group = name === "PerpsSession" ? "perps-session" : name === "RfqWebSocketSession" ? "rfq-session" :
         source.includes("/decorators/") ? basename(source, ".ts") : "base"
       methods[p.name] = group
+      if (process.argv[3] === "--paginators" && signatures.some(sig => {
+        const result = sig.getReturnType()
+        return ["from", "firstPage"].every(key => result.getProperty(key))
+      })) paginators.add(group + "/" + p.name)
       if (inspect) collect(group + "/" + p.name, signatures, node)
     }
     actions[name] = methods
   }
 }
-console.log(JSON.stringify(process.argv[3] === "--exports" ? await packageExports() : inspect ? contracts : actions))
+console.log(JSON.stringify(process.argv[3] === "--exports" ? await packageExports() :
+  process.argv[3] === "--paginators" ? [...paginators].sort() : inspect ? contracts : actions))
 
 // esbuild removes type-only star re-exports. The compiler checker alone
 // reports hundreds of runtime symbols that cannot be imported by consumers.

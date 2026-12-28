@@ -10,6 +10,7 @@ Run these commands from a checkout with the pinned compiler and packages install
 scripts/lookup get_order_book --exact --json
 scripts/lookup trading/cancelOrder
 scripts/lookup --group data --needs Http
+scripts/lookup list_events --paginators --exact --json
 scripts/lookup --symbol LiveBook.apply --exact --json
 scripts/lookup --symbol TagQuery --source
 scripts/lookup --symbol Error --package polymarket_frames --json
@@ -19,6 +20,7 @@ scripts/differences market_failures:66 --json
 ```
 
 - `scripts/lookup` returns the compiler signature, direct effects, file and line, test, guide and one-based fixture references. Select by TypeScript, Python or Blood name. A JSON query always returns an array. Resolve an empty array or multiple matches before generating a call. For instance, `cancelOrder` names both a CLOB operation and a perpetuals session operation.
+- Use the `pagination` object for the walk constructor, checkpoint format, resume method and optional collector. It is `null` on operations without a paginator. See [checkpoints](docs/checkpoints.md) before transferring state across clients.
 - Search every library declaration with `--symbol`. A symbol record has a qualified `name`, `kind`, `signature`, `needs`, `fails`, `members`, source location and a list of linked `operations`. The latter can be empty for native utilities. Pass `--source` to see the compiler's declaration, including defaults, fields or enum variants. Respect private fields. Use `--package` to resolve `Error` or another shared short name.
 - Add `--exact` for automated use. It prevents partial matches from selecting the wrong method. Check the array length even on a successful exit. Chain `operations` back into ordinary lookup to see the associated test and known differences. For a service, inspect `--source` for the signatures of its operations.
 - `needs` lists only direct providers. Inspect the provider layers too. `AccountCommands`, `RelayCommands` and wallet execution are distinct capabilities. A signed GET may have side effects. Keep private workflows offline during development.

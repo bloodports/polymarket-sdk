@@ -13,6 +13,16 @@ blood --frozen run discover.checkpoint.main
 
 The example keeps the price scale and Unix seconds intact. Its second read rebuilds the request and imports a Python-compatible cursor. The test switches the asset and verifies rejection before any HTTP call.
 
+## Find a continuation by SDK name
+
+```bash
+scripts/lookup --paginators
+scripts/lookup listPriceHistory --exact --json
+scripts/lookup --symbol HistoryPages.resume --exact --source
+```
+
+All 41 [paginated operations](paginators.csv) resolve to compiler-checked Blood declarations. The optional upstream check reads TypeScript return types and Python return annotations to detect changes. In JSON, inspect `pagination.kind`, `pagination.methods`, `pagination.variant` and the format notes in `pagination.typescript` and `pagination.python`.
+
 ## The handoff
 
 1. Build the typed query. Use an explicit time range for a backfill. Pin the account, environment and filters in your own job record.

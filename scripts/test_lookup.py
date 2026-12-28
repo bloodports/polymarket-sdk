@@ -97,6 +97,34 @@ class LookupTests(unittest.TestCase):
         search, = self.find("discovery/search")
         self.assertIn("discovery_walks:14:py", search["differences"])
 
+    def test_paginated_operations_resolve_to_their_own_walk_and_methods(self):
+        rows = [r for r in self.rows if r["pagination"]]
+        self.assertEqual(len(rows), 41)
+        for row in rows:
+            with self.subTest(operation=row["id"]):
+                details = row["pagination"]
+                methods = details["methods"]
+                self.assertEqual(methods["open"]["kind"], "fn")
+                if details["kind"] not in {"perps", "fills", "earnings"}:
+                    for action in ("next", "checkpoint", "resume", "collect"):
+                        self.assertEqual(methods[action]["name"], f'{details["owner"]}.{action}')
+                    self.assertFalse(methods["resume"]["needs"])
+        trades, = self.find("list_perps_trades")
+        self.assertEqual(trades["pagination"]["variant"], "Trades")
+        self.assertEqual(trades["pagination"]["methods"]["resume"]["name"], "polymarket.PerpsCursor.parse")
+        book, = self.find("fetchOrderBook")
+        self.assertIsNone(book["pagination"])
+
+    def test_checkpoint_helpers_lead_back_to_each_related_operation(self):
+        pick = LOOKUP["select_symbols"]
+        fn, = pick(self.public, "CommentPages.resume", exact=True)
+        self.assertEqual(fn["operations"], ["discovery/listComments", "discovery/listCommentsByUserAddress"])
+        scope, = pick(self.public, "PerpsCursor", exact=True)
+        self.assertEqual(len(scope["operations"]), 10)
+        wallet, = self.find("listWalletOpenOrders")
+        ordinary, = self.find("listOpenOrders")
+        self.assertNotEqual(wallet["pagination"]["python"], ordinary["pagination"]["python"])
+
     def test_unknown_method(self):
         self.assertEqual(self.find("does-not-exist"), [])
 

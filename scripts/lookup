@@ -105,8 +105,63 @@ def cases():
     return refs, differences
 
 
+PAGE_TYPES = {
+    "service": ("server key", "bound keyset"),
+    "keyset": ("query-bound keyset", "bound keyset"),
+    "thread": ("query-bound keyset or offset", "bound keyset or offset"),
+    "offset": ("offset and size", "bound offset and size"),
+    "search": ("one-based page and size", "bound page and size"),
+    "clob": ("raw key, LTE= ends",) * 2,
+    "wallet": ("raw key, empty ends",) * 2,
+    "perps": ("camelCase state", "snake_case state"),
+    "fills": ("page.next into the original query cursor",) * 2,
+    "earnings": ("page.next as cursor only",) * 2,
+}
+
+
+def paginators(public):
+    result = {}
+    for row in table("paginators.csv"):
+        key, kind, owner, variant = (row[k] for k in ("operation", "kind", "walk", "variant"))
+        if key in result or kind not in PAGE_TYPES or bool(variant) != (kind == "perps"):
+            raise SystemExit(f"invalid pagination entry for {key}")
+        owner_decl = declaration(public, owner)
+        if variant:
+            variants = "\n".join(source(owner_decl["file"])[owner_decl["line"] - 1:]).split("\n}", 1)[0]
+            if not re.search(r"\b" + re.escape(variant) + r"\(", variants):
+                raise SystemExit(f"invalid pagination variant for {key}")
+        methods = {"open": declaration(public, row["open"])}
+        if kind == "perps":
+            methods["checkpoint"] = declaration(public, "PerpsCursor.encode")
+            methods["resume"] = declaration(public, "PerpsCursor.parse")
+        elif kind not in {"fills", "earnings"}:
+            for method in ("next", "checkpoint", "resume", "collect"):
+                methods[method] = declaration(public, f"{owner}.{method}")
+        ts, py = PAGE_TYPES[kind]
+        result[key] = {"owner": owner_decl["name"], "kind": kind, "variant": variant or None,
+                       "typescript": ts, "python": py, "methods": methods, "guide": "docs/checkpoints.md"}
+    return result
+
+
+def compare_paginators(rows, ts, py):
+    inventory = {row["id"] for row in rows if row["pagination"]}
+    pin = runpy.run_path(str(ROOT / "scripts/parity"))["TS"]
+    if subprocess.check_output(["git", "-C", ts, "rev-parse", "HEAD"], text=True).strip() != pin:
+        raise SystemExit(f"Use TypeScript revision {pin}")
+    signatures = runpy.run_path(str(ROOT / "scripts/parameters"))
+    python = set()
+    signatures["snapshot"](py, signatures["inventory"](), python)
+    typescript = set(json.loads(subprocess.check_output(
+        ["node", ROOT / "scripts/client-methods.mjs", ts, "--paginators"], text=True)))
+    for language, actual in [("Python", python), ("TypeScript", typescript)]:
+        if actual != inventory:
+            raise SystemExit(f"{language} paginator drift: {sorted(actual ^ inventory)}")
+    return len(inventory)
+
+
 def catalog():
     public, tests = symbols()
+    pagination = paginators(public)
     refs, differences = cases()
     fields = json.loads((ROOT / "docs/typescript-fields.json").read_text())
     seen = set()
@@ -122,13 +177,14 @@ def catalog():
             raise SystemExit(f"missing guide {guide}")
         yield {
             "id": key, "group": group, "typescript": row["typescript"], "python": row.get("python", ""),
+            "pagination": pagination.get(key),
             "blood": [declaration(public, symbol) for symbol in row["blood"].split()],
             "status": row.get("status", row.get("coverage")),
             "guide": guide, "test": evidence(tests, row["evidence"]), "cases": refs.get(key, []),
             "differences": [item for ref in refs.get(key, []) for item in differences[ref]],
             "field_count": sum(len(values.split()) for values in fields.get(key, {}).values()),
         }
-    unknown = (refs.keys() | fields.keys()) - seen
+    unknown = (refs.keys() | fields.keys() | pagination.keys()) - seen
     if unknown:
         raise SystemExit(f"unresolved inventory keys: {sorted(unknown)}")
 
@@ -138,7 +194,11 @@ def declarations(operations):
     public, _ = symbols()
     uses, methods = defaultdict(set), defaultdict(list)
     for row in operations:
-        for entry in row["blood"]:
+        entries = list(row["blood"])
+        if row["pagination"]:
+            entries.extend(row["pagination"]["methods"].values())
+            uses[row["pagination"]["owner"]].add(row["id"])
+        for entry in entries:
             uses[entry["name"]].add(row["id"])
     for name in sorted(public):
         owner = name.rsplit(".", 1)[0]
@@ -214,6 +274,13 @@ def describe(row):
         print(f'  {entry["file"]}:{entry["line"]}  {entry["signature"]}')
         if entry["doc"]:
             print("  " + entry["doc"].replace("\n", "\n  "))
+    if page := row["pagination"]:
+        print(f'  Pagination  {page["guide"]}  {page["owner"]}' +
+              (f'.{page["variant"]}' if page["variant"] else ""))
+        print(f'  TypeScript  {page["typescript"]}    Python  {page["python"]}')
+        for method in page["methods"].values():
+            if method not in row["blood"]:
+                print(f'  {method["file"]}:{method["line"]}  {method["signature"]}')
     t = row["test"]
     print(f'  {t["file"]}:{t["line"]}  {t["name"]}')
     if row["field_count"]:
@@ -230,6 +297,9 @@ def main():
     parser.add_argument("name", nargs="?", help="upstream spelling, Blood symbol, qualified ID or substring")
     parser.add_argument("--group", help="e.g. data, trading, perps-session or ./actions")
     parser.add_argument("--needs", help="filter by a direct provider in the public signature")
+    parser.add_argument("--paginators", action="store_true", help="limit results to paginated operations")
+    parser.add_argument("--upstreams", nargs=2, type=Path, metavar=("TS", "PY"),
+                        help="with --check, verify paginators against pinned client return types")
     parser.add_argument("--exact", action="store_true", help="disable substring fallback")
     parser.add_argument("--symbol", action="store_true", help="search the entire public Blood surface")
     parser.add_argument("--package", choices=("polymarket", "polymarket_native", "polymarket_frames"),
@@ -240,6 +310,10 @@ def main():
     output.add_argument("--json", action="store_true", help="machine-readable array with all matching records")
     output.add_argument("--check", action="store_true", help="resolve the complete catalog and its source locations")
     args = parser.parse_args()
+    if args.upstreams and not args.check:
+        parser.error("--upstreams requires --check")
+    if args.symbol and args.paginators:
+        parser.error("--paginators filters operations. Omit --symbol.")
     if args.symbol and args.group:
         parser.error("--group filters operations. Use --package with --symbol.")
     if not args.symbol and (args.package or args.kind or args.source):
@@ -247,6 +321,9 @@ def main():
     rows = list(catalog())
     if args.check:
         count = len(list(declarations(rows)))
+        if args.upstreams:
+            total = compare_paginators(rows, *args.upstreams)
+            print(f"{total} shared paginators verified against TypeScript and Python return types")
         print(f'{len(rows)} SDK mappings | {sum(r["field_count"] for r in rows)} field paths | {count} public declarations | all signatures and tests resolved')
         return
     if args.symbol:
@@ -254,6 +331,8 @@ def main():
         if args.source:
             matches = with_source(matches)
     else:
+        if args.paginators:
+            rows = [r for r in rows if r["pagination"]]
         matches = select(rows, args.name, args.group, args.needs, args.exact)
     if args.json:
         print(json.dumps(matches, indent=2))
