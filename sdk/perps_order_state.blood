@@ -1,0 +1,104 @@
+namespace polymarket
+
+/// Lifecycle state from an order record or a private stream update.
+@derive(Eq, Show)
+pub enum PerpsOrderStatus {
+    Accepted, Open, Partial, Filled, Cancelled, AutoCancelled,
+    PostOnlyRejected, FokUnfilled, IocNoFill, IocExpired, StpCancelled, ZeroQuantity,
+    DuplicateOrder, OrderNotFound, OrderAlreadyTerminal, ReduceOnlyInvalid, ReduceOnlyExpired, OrderExpired,
+    SweepCapExceeded, RestingOrderLimitExceeded, BelowMinNotional, InstrumentDisabled, InstrumentCloseOnly,
+    InstrumentSettled, InsufficientMarginAtFill, MarkPriceUnavailable, Untriggered, Armed, Triggered,
+    ParentCancelled, PositionClosed, PositionFlipped, ReduceOnlyInvalidAtTrigger, Expired, Unknown(str),
+}
+pub fn PerpsOrderStatus.parse(raw: str) -> PerpsOrderStatus {
+    match raw {
+        "accepted" => .Accepted, "open" => .Open,
+        "partial" => .Partial, "filled" => .Filled,
+        "cancelled" => .Cancelled, "auto_cancelled" => .AutoCancelled,
+        "post_only_rejected" => .PostOnlyRejected, "fok_unfilled" => .FokUnfilled,
+        "ioc_no_fill" => .IocNoFill, "ioc_expired" => .IocExpired,
+        "stp_cancelled" => .StpCancelled, "zero_quantity" => .ZeroQuantity,
+        "duplicate_order" => .DuplicateOrder, "order_not_found" => .OrderNotFound,
+        "order_already_terminal" => .OrderAlreadyTerminal, "reduce_only_invalid" => .ReduceOnlyInvalid,
+        "reduce_only_expired" => .ReduceOnlyExpired, "order_expired" => .OrderExpired,
+        "sweep_cap_exceeded" => .SweepCapExceeded,
+        "resting_order_limit_exceeded" => .RestingOrderLimitExceeded,
+        "below_min_notional" => .BelowMinNotional, "instrument_disabled" => .InstrumentDisabled,
+        "instrument_close_only" => .InstrumentCloseOnly, "instrument_settled" => .InstrumentSettled,
+        "insufficient_margin_at_fill" => .InsufficientMarginAtFill,
+        "mark_price_unavailable" => .MarkPriceUnavailable, "untriggered" => .Untriggered,
+        "armed" => .Armed, "triggered" => .Triggered,
+        "parent_cancelled" => .ParentCancelled, "position_closed" => .PositionClosed,
+        "position_flipped" => .PositionFlipped,
+        "reduce_only_invalid_at_trigger" => .ReduceOnlyInvalidAtTrigger, "expired" => .Expired,
+        _ => .Unknown(raw.clone()),
+    }
+}
+pub fn PerpsOrderStatus.wire(value: PerpsOrderStatus) -> str {
+    match value {
+        .Accepted => "accepted", .Open => "open", .Partial => "partial",
+        .Filled => "filled", .Cancelled => "cancelled", .AutoCancelled => "auto_cancelled",
+        .PostOnlyRejected => "post_only_rejected", .FokUnfilled => "fok_unfilled", .IocNoFill => "ioc_no_fill",
+        .IocExpired => "ioc_expired", .StpCancelled => "stp_cancelled", .ZeroQuantity => "zero_quantity",
+        .DuplicateOrder => "duplicate_order", .OrderNotFound => "order_not_found",
+        .OrderAlreadyTerminal => "order_already_terminal", .ReduceOnlyInvalid => "reduce_only_invalid",
+        .ReduceOnlyExpired => "reduce_only_expired", .OrderExpired => "order_expired",
+        .SweepCapExceeded => "sweep_cap_exceeded", .RestingOrderLimitExceeded => "resting_order_limit_exceeded",
+        .BelowMinNotional => "below_min_notional", .InstrumentDisabled => "instrument_disabled",
+        .InstrumentCloseOnly => "instrument_close_only", .InstrumentSettled => "instrument_settled",
+        .InsufficientMarginAtFill => "insufficient_margin_at_fill",
+        .MarkPriceUnavailable => "mark_price_unavailable", .Untriggered => "untriggered", .Armed => "armed",
+        .Triggered => "triggered", .ParentCancelled => "parent_cancelled", .PositionClosed => "position_closed",
+        .PositionFlipped => "position_flipped", .ReduceOnlyInvalidAtTrigger => "reduce_only_invalid_at_trigger",
+        .Expired => "expired",
+        .Unknown(s) => s.clone(),
+    }
+}
+
+/// Read-side policy tag. PerpsPolicy also contains the parameters needed to submit.
+@derive(Eq, Show)
+pub enum PerpsTimeInForce {
+    Gtc, Gtd, Ioc, Fok, Unknown(str),
+}
+pub fn PerpsTimeInForce.parse(raw: str) -> PerpsTimeInForce {
+    match raw {
+        "gtc" => .Gtc, "gtd" => .Gtd,
+        "ioc" => .Ioc, "fok" => .Fok,
+        _ => .Unknown(raw.clone()),
+    }
+}
+pub fn PerpsTimeInForce.wire(value: PerpsTimeInForce) -> str {
+    match value {
+        .Gtc => "gtc", .Gtd => "gtd", .Ioc => "ioc",
+        .Fok => "fok",
+        .Unknown(s) => s.clone(),
+    }
+}
+
+/// Lifecycle of a time-weighted average price schedule.
+@derive(Eq, Show)
+pub enum PerpsTwapStatus {
+    Running, Paused, Unknown(str),
+}
+pub fn PerpsTwapStatus.parse(raw: str) -> PerpsTwapStatus {
+    match raw {
+        "running" => .Running, "paused" => .Paused,
+        _ => .Unknown(raw.clone()),
+    }
+}
+pub fn PerpsTwapStatus.wire(value: PerpsTwapStatus) -> str {
+    match value {
+        .Running => "running", .Paused => "paused",
+        .Unknown(s) => s.clone(),
+    }
+}
+
+pub fn PerpsOrder.state(order: PerpsOrder) -> PerpsOrderStatus {
+    PerpsOrderStatus.parse(order.status)
+}
+pub fn PerpsOrder.time_in_force(order: PerpsOrder) -> PerpsTimeInForce {
+    PerpsTimeInForce.parse(order.tif)
+}
+pub fn PerpsTwap.state(schedule: PerpsTwap) -> PerpsTwapStatus {
+    PerpsTwapStatus.parse(schedule.status)
+}

@@ -99,3 +99,43 @@ test "socket codes preserve unknown reasons and keep cancellation retries explic
     a.error = .Some("order_in_flight_again")
     assert a.cancel_code().is_none() && a.status() == "err"
 }
+
+priv fn account_sample(op: str) -> discover.session_reads.Sample needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let source = discover.replay.parse(std.sys.Fs.read_text("fixtures/session_reads.json")?)?
+    let rows = source.root()
+    let it = rows.elems()
+    while it.next(rows) is .Some(row) {
+        if discover.replay.read(row, "operation")? == op { return discover.session_reads.sample(row)? }
+    }
+    fail .Schema("missing account sample")
+}
+
+test "perpetual order states and schedules retain future values" {
+    provide { std.sys.Host } {
+        assert strings("PerpsOrderStatus", { raw =>
+            let value = polymarket.PerpsOrderStatus.parse(raw)
+            if value is .Unknown(_) { return false }
+            value.wire() == raw
+        })? == 34
+        assert strings("PerpsTimeInForce", { raw =>
+            let value = polymarket.PerpsTimeInForce.parse(raw)
+            if value is .Unknown(_) { return false }
+            value.wire() == raw
+        })? == 4
+        assert strings("PerpsTwapStatus", { raw =>
+            let value = polymarket.PerpsTwapStatus.parse(raw)
+            if value is .Unknown(_) { return false }
+            value.wire() == raw
+        })? == 2
+        let .PerpsOrder(order) = account_sample("fetchOrders")? else { fail polymarket.Error.Schema("order") }
+        assert order.state() == .Partial && order.time_in_force() == .Gtc
+        order.status = "future_fill"
+        order.tif = "next_policy"
+        assert order.state() == .Unknown("future_fill") && order.state().wire() == order.status
+        assert order.time_in_force().wire() == order.tif
+        let .PerpsTwap(schedule) = account_sample("fetchTwaps")? else { fail polymarket.Error.Schema("TWAP") }
+        assert schedule.state() == .Running
+        schedule.status = "draining"
+        assert schedule.state().wire() == "draining"
+    }
+}
