@@ -29,6 +29,19 @@ priv fn next_socket_id(last: u64) -> u64 fails { polymarket.Error } {
     if last == std.u64.MAX { fail .Transport("session identifier space exhausted") }
     last + 1
 }
+// A single read can finish the upgrade (or yield a message) and also
+// complete a peer Close. WsConn then reports Closed, but its numeric
+// reason is still waiting in the finite queue returned by next_event.
+// Only use this when retiring a closed socket. No frame can be sent.
+priv fn closed_session_error(move socket: http.WsConn) -> polymarket.Error needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    defer socket.close(http.WsClose.normal(), 1000)
+    loop {
+        match try read_stream_frame(mut socket) {
+            .Err(reason) => return reason.clone(),
+            .Ok(_) => (),
+        }
+    }
+}
 priv fn session_open(mut state: Connections, net: SessionNetwork, channel: polymarket.Channel) -> u64 needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } fails { polymarket.Error } {
     if !(channel is .Quoter | .Perps) { fail .Invalid("expected a private session channel") }
     let next = next_socket_id(state.last)?
@@ -38,6 +51,7 @@ priv fn session_open(mut state: Connections, net: SessionNetwork, channel: polym
         http.WsConnError.Transport(http.FetchError.Cancelled {}) => fail .Cancelled,
         _ => fail .Transport("private socket handshake failed"),
     }
+    if socket.phase() is .Closed { fail closed_session_error(move socket) }
     state.last = next
     state.entries.push_linear(Entry { id: state.last, socket: move socket })
     state.last
@@ -54,6 +68,10 @@ priv fn take_entry(mut state: Connections, id: u64) -> Entry fails { polymarket.
 
 priv fn session_send(mut state: Connections, id: u64, payload: std.Redacted<str>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { polymarket.Error } {
     let entry = take_entry(mut state, id)?
+    if entry.socket.phase() is .Closed {
+        let Entry { socket, id: _ } = move entry
+        fail closed_session_error(move socket)
+    }
     let result = try entry.socket.send_text(payload.expose(), http.read_deadline(std.sys.Clock.now(), 5000))
     if result is .Err(err) {
         finish_entry(move entry)

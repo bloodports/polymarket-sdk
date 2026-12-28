@@ -36,7 +36,7 @@ test "native market retains a policy close in the upgrade read" {
 
 // Write both pieces in one small buffer. A split read may allow the
 // subscription through, but never changes the final numeric close code.
-priv fn upgrade_policy(listener: std.os.Fd) -> bool needs { std.sys.Net } fails { std.sys.IoError, std.Malformed } {
+priv fn upgrade_policy(listener: std.os.Fd, after_read: bool = false) -> bool needs { std.sys.Net } fails { std.sys.IoError, std.Malformed } {
     let fd = std.sys.Net.accept(listener)?
     defer std.sys.Net.close_quiet(move fd)
     let bytes = std.bytes.Bytes.new()
@@ -51,6 +51,22 @@ priv fn upgrade_policy(listener: std.os.Fd) -> bool needs { std.sys.Net } fails 
     let accept = http.websocket_accept_key(key)
     bytes.clear()
     bytes.push_str("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: $accept\r\n\r\n")
+    if after_read {
+        std.sys.Net.send(fd, bytes.view_of())?
+        bytes.clear()
+        loop {
+            match http.ws_decode_frame(bytes.view_of(), 8192) {
+                .Frame { frame, .. } => {
+                    if !frame.masked || frame.opcode != 1 || frame.payload.to_str()? != "fixture" { return false }
+                    break
+                },
+                .Incomplete => { if std.sys.Net.recv(fd, mut bytes)? == 0 { return false } },
+                _ => return false,
+            }
+        }
+        bytes.clear()
+        packet(mut bytes, 1, "ready")
+    }
     packet(mut bytes, 8, [3u8, 240u8])
     std.sys.Net.send(fd, bytes.view_of())?
     bytes.clear()
@@ -64,6 +80,45 @@ priv fn upgrade_policy(listener: std.os.Fd) -> bool needs { std.sys.Net } fails 
             },
             .Incomplete => { if std.sys.Net.recv(fd, mut bytes)? == 0 { return false } },
             _ => return false,
+        }
+    }
+}
+
+priv fn private_policy(channel: polymarket.Channel, after_read: bool) needs { polymarket.SessionSocket } fails { polymarket.Error } {
+    let id = polymarket.SessionSocket.open(channel)?
+    defer polymarket.SessionSocket.close(id)
+    polymarket.SessionSocket.send(id, std.Redacted.new("fixture"))?
+    if after_read {
+        if polymarket.SessionSocket.receive(id, 2000)? != .Some("ready") { fail .Schema("preceding message") }
+        polymarket.SessionSocket.send(id, std.Redacted.new("second"))?
+    }
+    let _ = polymarket.SessionSocket.receive(id, 2000)?
+    fail .Schema("expected private socket policy close")
+}
+
+@timeout(ms: 15000)
+test "private sessions retain coalesced policy closes at open and before the next send" {
+    provide { std.sys.Host, http.LiteralLookup, std.tasks.PoolTasks } {
+        for channel in [polymarket.Channel.Perps, .Quoter] {
+            for after_read in [false, true] {
+                let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
+                defer std.sys.Net.close_quiet(move listener)
+                let port = std.sys.Net.local_port(listener)?
+                let env = polymarket.Environment.production()?
+                env.perps_socket = "ws://127.0.0.1:$port/v1/ws"
+                env.quoter_socket = "ws://127.0.0.1:$port/ws/rfq"
+                let network = SessionNetwork.trusted(env)
+                network.config = http.WsDialConfig { allow_insecure: true, allow_private_ips: true }
+                scope {
+                    let peer = fork { upgrade_policy(listener, after_read) ?? false }
+                    provide { PrivateSessions(network) } {
+                        let reason = try private_policy(channel, after_read)
+                        let echoed = std.tasks.Task.join_ok(move peer)
+                        assert echoed
+                        assert reason is .Err(.SocketClosed(1008))
+                    }
+                }
+            }
         }
     }
 }

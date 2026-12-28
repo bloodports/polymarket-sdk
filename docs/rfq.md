@@ -73,6 +73,9 @@ complete commands. Business events received while waiting are queued in arrival
 order. A full queue (1,024 by default), cancellation or connection failure closes
 the socket. An idle read returns `.None`. A peer close on the native transport
 returns `Error.SocketClosed(code)`. Only the status travels with the error.
+This includes a Close delivered with the upgrade response or a message
+immediately before another write. The adapter retires that socket ID.
+Reconcile an earlier request before resending it.
 After a disconnect, reconcile pending
 requests, then explicitly reconnect. The library never automatically resends
 maker commands.

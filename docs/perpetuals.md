@@ -245,6 +245,13 @@ or heartbeat encountered the close. Review the cause and call
 `session.connect()` explicitly to resume. The TypeScript session schedules
 reconnects whenever its own close operation has not begun.
 
+The native session adapter checks for a queued Close before exposing a new
+socket ID or writing to an already closed connection. This also applies
+when one read contains a text message followed by the policy close. The
+[loopback tests](../native/close_tests.blood) exercise both timings with
+synthetic messages and no account. A disconnect cannot establish the
+outcome of any previously sent command.
+
 [Session cases](../fixtures/session_lifecycle.json) use a synthetic transport
 and compare handshake traffic, iterator delivery and teardown. The
 [overflow cases](../fixtures/perps_overflow.json) also run through Python's
