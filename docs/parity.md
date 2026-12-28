@@ -25,6 +25,28 @@ Run `scripts/exports` offline to check the table against the [pinned runtime exp
 
 The export check measures inventory drift. It does not certify constant-by-constant model parity, runtime equivalence of every TypeScript guard or support for platform-specific host integrations. The `@internal` group includes runtime symbols stripped from the public declarations. Group annotations for experimental and deprecated APIs may overlap other groups.
 
+### Trace a standalone action
+
+`scripts/evidence` requires at least one TypeScript comparison for each of the 172 public functions on `./actions`. The 127 shared names use client comparisons. The other 45 actions run directly in 352 cases. The counts overlap the client ledger where Python exposes a method for a standalone TypeScript function. After `scripts/ci --upstreams ../ts-sdk ../py-sdk`, look up the exact fixture rows in `build/comparisons.json`. Indices start at one.
+
+```bash
+python3 -c 'import json; d=json.load(open("build/comparisons.json")); print(d["actions"]["prepareLimitOrderPosting"])'
+```
+
+| Standalone group | Functions | Cases | What the comparison checks |
+| --- | ---: | ---: | --- |
+| [Market metadata](../fixtures/metadata.json) | 5 | 30 | Token routing, ticks, fee ratios and malformed responses |
+| [Wallet preparation](../fixtures/wallet_review.json) | 19 | 93 | Reviewed calls and deprecated position aliases |
+| [Key exchange](../fixtures/key_exchange.json) | 3 | 16 | Owner attestations, creation, derivation and fallback |
+| [Key management](../fixtures/client_auth.json) | 5 | 20 | Signed listing, creation, deletion and revocation |
+| [RFQ status](../fixtures/rfq_requests.json) | 1 | 16 | Status, error and terminal response handling |
+| [Relay inspection](../fixtures/relay_inspection.json) | 4 | 32 | All five parameter types, deployment, transaction status and handles |
+| [Balances](../fixtures/balance_refresh.json) | 2 | 36 | L2 signatures, aliases, optional identifiers, refresh failures and follow-up reads |
+| [Gasless workflows](../fixtures/relay_preparation.json) | 2 | 26 | Prepared calls, stored plans, nonce correction and wallet mismatch before signing |
+| [Order workflows](../fixtures/order_preparation.json) | 4 | 83 | Signed records, postings, two zero-quantity refusals and exchange errors |
+
+Preparation fixtures reference the original input rows in the named source suite. The two order refusals reference [trading](../fixtures/trading.json) rows 90–91. Gasless plan rows 34 and 37 in [wallet_plans](../fixtures/wallet_plans.json) exercise the public decoder and then `prepare_plan_execution` with a stored plan. The input errors agree with TypeScript at that boundary. Fetching through the Blood planning client rejects the same wallet mismatch earlier.
+
 ## Find a field
 
 Use the offline map for any of the pinned TypeScript operations. Output includes the original request or result path, its Blood name and the declared type.

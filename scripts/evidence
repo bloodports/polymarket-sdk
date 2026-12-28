@@ -52,7 +52,9 @@ def fingerprint():
         for path in sorted((ROOT / folder).rglob("*")):
             if not path.is_file() or "__pycache__" in path.parts or path.suffix == ".pyc":
                 continue
-            if folder == "docs" and path.name not in ("methods.csv", "field-map.json", "typescript-fields.json"):
+            if folder == "docs" and path.name not in (
+                "methods.csv", "field-map.json", "typescript-fields.json", "standalone.csv", "typescript-exports.json",
+            ):
                 continue
             digest.update(str(path.relative_to(ROOT)).encode() + b"\0")
             digest.update(sha256(path.read_bytes()).digest())
@@ -110,6 +112,71 @@ def direct_cases():
             if key not in keys:
                 fail(f"{suite} fixture {i} has unknown or ambiguous action {key}")
             yield suite, i, name, keys[key]
+
+
+# Six standalone actions are already exercised under the spelling of
+# the corresponding Python method. Keep the existing comparisons in place.
+ACTION_ALIASES = {
+    "client_auth": {
+        "fetch_api_keys": "fetchApiKeys", "delete_api_key": "deleteApiKey",
+        "create_builder_api_key": "createBuilderApiKey", "fetch_builder_api_keys": "fetchBuilderApiKeys",
+        "revoke_builder_api_key": "revokeBuilderApiKey",
+    },
+    "rfq_requests": {"fetch_rfq_status": "fetchRfqStatus"},
+}
+
+
+def action_cases():
+    """Index the whole ./actions entry point without counting session namesakes."""
+    exports = json.loads((ROOT / "docs/typescript-exports.json").read_text())
+    names = set(exports["./actions"]["functions"].split())
+    with (ROOT / "docs/standalone.csv").open(newline="") as source:
+        standalone = {r["typescript"] for r in csv.DictReader(source) if r["surface"] == "./actions"}
+    by_method = {}
+    with (ROOT / "docs/methods.csv").open(newline="") as source:
+        for row in csv.DictReader(source):
+            name = row["typescript"]
+            if name in names and not row["group"].endswith("-session"):
+                if name in by_method.values() or name in standalone:
+                    fail(f"ambiguous client mapping for ./actions/{name}")
+                by_method[row["group"] + "/" + name] = name
+    result = {name: {"via": "standalone" if name in standalone else "client", "cases": []}
+              for name in sorted(names)}
+
+    def add(name, suite, i, via):
+        if name not in result or result[name]["via"] != via:
+            fail(f"invalid ./actions/{name} mapping for {suite}:{i}")
+        if "ts" not in LANGUAGES_BY_SUITE.get(suite, LANGUAGES):
+            fail(f"missing TypeScript oracle for {suite}:{i}")
+        result[name]["cases"].append(f"{suite}:{i}")
+
+    for suite, i, spelling, key in direct_cases():
+        if key in by_method and "ts" in LANGUAGES_BY_SUITE.get(suite, LANGUAGES):
+            add(by_method[key], suite, i, "client")
+        alias = ACTION_ALIASES.get(suite, {}).get(spelling)
+        if alias:
+            add(alias, suite, i, "standalone")
+    for suite in SUPPLEMENTS:
+        for i, row in enumerate(read_cases(suite), 1):
+            add(row["operation"], suite, i, "standalone")
+    missing = [name for name, info in result.items() if not info["cases"]]
+    if missing or (standalone - names):
+        fail(f"missing ./actions comparisons {missing}, unexpected {sorted(standalone - names)}")
+    return result
+
+
+def prediction_cases():
+    verbs = {"DELETE": "del", "GET": "get", "PATCH": "patch", "POST": "post"}
+    expected = json.loads((ROOT / "docs/typescript-exports.json").read_text())["predictions"]
+    index = {name: [] for name in expected["functions"].split()}
+    for i, row in enumerate(read_cases("predictions"), 1):
+        method = verbs.get(row["method"])
+        if method not in index:
+            fail(f"unknown predictions method at {i}")
+        index[method].append(f"predictions:{i}")
+    if not all(index.values()):
+        fail("missing predictions verb fixture")
+    return index
 
 
 def discovery_review():
@@ -1372,8 +1439,11 @@ def results(suite):
     lines = {lang: raw.decode().splitlines() for lang, raw in payloads.items()}
     if not lines["blood"] or len(set(map(len, lines.values()))) != 1:
         fail(f"missing or unequal output lengths for {suite}")
-    if suite == "predictions" and len(lines["blood"]) != len(read_cases(suite)):
-        fail("missing predictions response mode comparisons")
+    if suite == "predictions":
+        verbs = [r["method"] for r in read_cases(suite)]
+        for lang, output in lines.items():
+            if [r.split(" ", 1)[0] for r in output] != verbs:
+                fail(f"{lang} skipped or reordered predictions responses")
     if suite in SUPPLEMENTS:
         names = [r["operation"] for r in read_cases(suite)]
         for lang, output in lines.items():
@@ -1397,7 +1467,7 @@ def results(suite):
     }, lines
 
 
-def record(reviews):
+def record(reviews, actions, predictions):
     report = {"input_sha256": fingerprint(), "comparisons": {}, "operations": defaultdict(list)}
     cases = defaultdict(list)
     for suite, i, name, key in direct_cases():
@@ -1415,6 +1485,8 @@ def record(reviews):
             report["operations"][key].append(f"{suite}:{i}")
     check_inventory(report["operations"])
     report["models"] = {name: results(name)[0] for name in MODEL_SUITES}
+    report["actions"] = actions
+    report["predictions"] = predictions
     report["reviews"] = reviews
     report["compiler"] = subprocess.check_output(["blood", "--version"], text=True).strip()
     OUT.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
@@ -1428,14 +1500,19 @@ def main():
     mode.add_argument("--require-current", action="store_true", help="reject missing or stale local results")
     args = parser.parse_args()
     reviews = check_reviews()
+    actions, predictions = action_cases(), prediction_cases()
+    standalone = [r["cases"] for r in actions.values() if r["via"] == "standalone"]
+    print(f'{len(actions)} action exports | {len(standalone)} standalone actions across {sum(map(len, standalone))} cases | {len(predictions)} predictions methods')
     if args.record:
         check_model_evidence()
-        report = record(reviews)
+        report = record(reviews, actions, predictions)
     elif args.require_current:
         if not OUT.exists():
             fail("Missing comparisons. Run scripts/ci --upstreams TS PYTHON.")
         report = json.loads(OUT.read_text())
         check_inventory(report["operations"])
+        if report.get("actions") != actions or report.get("predictions") != predictions:
+            fail("Action evidence changed. Run scripts/ci --upstreams TS PYTHON.")
         if report.get("reviews") != reviews or report["input_sha256"] != fingerprint():
             fail("Comparison inputs changed. Run scripts/ci --upstreams TS PYTHON.")
         for suite in (*SUITES, *AUXILIARY):
