@@ -16,10 +16,11 @@
   <a href="llms.txt">Agent index</a>
 </p>
 
-Discover a prediction market, stream both outcomes and compute an exact midpoint in [Blood](https://github.com/anomalyco/blood). A book that misses an update stops quoting until it recovers. Typed effects let the same code run against a live feed, a recorded response or a deterministic test.
+Discover a prediction market, stream both outcomes and compute an exact midpoint in [Blood](https://github.com/anomalyco/blood). Once a reader detects a sequence gap, it clears both sides and waits for a new snapshot. Typed effects let the same code run against a live feed, a recorded response or a deterministic test.
 
 > [!WARNING]
 > **Independent · pre-alpha · Blood 0.0.26**
+>
 > Built by [bloodports](https://bloodports.org). Unaffiliated with Polymarket and the Blood language project. Blood's TLS and cryptography are unaudited. Keep keys in the host, use synthetic account fixtures and never use this build with funds. [Security policy](SECURITY.md)
 
 ## Run an offline replay

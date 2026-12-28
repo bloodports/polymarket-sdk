@@ -107,6 +107,20 @@ Use `book.info()` for snapshot metadata. Tick and last-trade changes update it w
 
 Use `book.estimate(.Buy(collateral))?` or `book.estimate(.Sell(shares), .Partial)?` to price directly against the live depth. The exact marginal-price calculation and fill policies are shared with `Book.estimate`. A missing tick requires the caller to provide one, for example `book.estimate(depth, .Full, .Some(.Cent))?`. A supplied tick conflicting with a feed update fails. Both sequenced and unsequenced snapshots support estimation. Run your own freshness check before using an estimate.
 
+#### When a missing update becomes visible
+
+Suppose the last snapshot for one outcome has sequence 41. A change at 42 never reaches the reader. Without a loss notification, the reader learns about the gap only when it sees a higher sequence.
+
+| What arrives | State | Can the consumer use the depth? |
+| --- | --- | --- |
+| Snapshot 41 | `.Tracking` | Only while the snapshot is fresh. |
+| Nothing, or just a heartbeat | `.Tracking` | The original timestamp still applies. Once it ages out, stop using the book. |
+| Change 43 | `.Gap` | No. The SDK clears both sides. |
+| Delayed change 42 or snapshot 41 | `.Gap` | No. These cannot establish a complete book at 43. |
+| Snapshot 43 | `.Tracking` | Check freshness again. The other outcome can still be missing. |
+
+Use a clock in UTC milliseconds. Evaluate freshness when **using** a quote, including after an idle read. A heartbeat proves nothing about the age of a book. After a loss on one leg, use [the paired checks](#find-out-why-a-pair-is-unavailable) before combining outcomes. The [seeded replay](../benchmarks/README.md#replay-missing-and-duplicate-updates) exercises this sequence, duplicates and one-sided recovery without a network.
+
 ### Follow both outcomes on one watch
 
 Build a `LiveBooks` set from the condition and asset pairs returned by discovery. Each asset ID must be unique. For a running pool, pass `[.Market(books.subscription())]` to `pool.subscribe_ready`. The subscription keeps the registration order and enables the extra market events. Use `books.subscription(false)` for the basic stream. Close the watch on every exit path.

@@ -4,6 +4,9 @@ import copy
 from decimal import Decimal
 import json
 from pathlib import Path
+from random import Random
+from runpy import run_path
+from tempfile import TemporaryDirectory
 import unittest
 
 from inputs import BATCH, KINDS, ROWS, frames, projection
@@ -147,6 +150,68 @@ class CampaignTests(unittest.TestCase):
             changed["inputs_sha256"]["decode.rs"] = "0" * 64
             with self.assertRaisesRegex(ValueError, "source digests"):
                 verify_report(changed)
+
+
+class ReplayTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.replay = run_path(str(HERE / "verify-books.py"))
+
+    def test_complementary_wire_order(self):
+        model = self.replay["Market"](1, Random(42))
+        yes, no = model.snapshots()
+        self.assertNotEqual(yes["asset_id"], no["asset_id"])
+        for side, opposite in [("bids", "asks"), ("asks", "bids")]:
+            prices = [Decimal(row["price"]) for row in yes[side]]
+            self.assertEqual(prices, sorted(set(prices), reverse=side == "asks"))
+            self.assertEqual(len(prices), 64)
+            self.assertEqual([1 - p for p in prices], [Decimal(row["price"]) for row in no[opposite]])
+            self.assertEqual([v["size"] for v in yes[side]], [v["size"] for v in no[opposite]])
+
+    def test_retimed_changes_and_independent_recovery(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            counts = self.replay["scenario"](path, 42, 1)
+            frames = (path / "frames.ndjson").read_text().splitlines()
+            rows = (path / "expected.txt").read_text().splitlines()
+        pairs = [rows[3 * i + 1 : 3 * i + 3] for i in range(len(frames))]
+        self.assertEqual(len(rows), len(frames) * 3 + 5)
+        self.assertEqual(rows[-1], "cleared")
+        self.assertEqual(counts["lost"], 1)
+        gap = self.replay["GAP"]
+        start = pairs.index([gap, gap])
+        flags = [[row == gap for row in pair] for pair in pairs[start : start + 7]]
+        self.assertEqual(flags, [[True, True]] * 3 + [[False, True]] * 2 + [[False, False]] * 2)
+        self.assertEqual(pairs[start + 5], pairs[start + 6])
+        repeated = 0
+        for i in range(1, len(frames)):
+            if frames[i] == "PONG":
+                self.assertEqual(pairs[i], pairs[i - 1])
+                continue
+            if frames[i - 1] == "PONG":
+                continue
+            a, b = (json.loads(frame) for frame in frames[i - 1 : i + 1])
+            if not all(isinstance(v, dict) and "price_changes" in v for v in (a, b)):
+                continue
+            if a["price_changes"] == b["price_changes"] and a["timestamp"] != b["timestamp"]:
+                self.assertEqual(int(b["timestamp"]) - int(a["timestamp"]), 60_000)
+                self.assertEqual(pairs[i - 1], pairs[i])
+                repeated += 1
+        self.assertGreater(repeated, 0)
+        self.assertEqual(repeated, counts["retimed"])
+
+    def test_reject_wrong_depth_and_truncated_or_extra_observations(self):
+        check = self.replay["check_observations"]
+        prefix = "levels 0" + " 0.400 8.000000" * 32
+        expected = ["frame 0 2 0", "T left", "T right", prefix + " 0.300 17.005400", "cleared"]
+        check(expected, list(expected), 42, 1, 1)
+        with self.assertRaisesRegex(SystemExit, r"Seed 42, frame 0, slot 1"):
+            check(expected, [expected[0], "G"] + expected[2:], 42, 1, 1)
+        with self.assertRaisesRegex(SystemExit, r"final depth.*17\.005400.*17\.005401"):
+            check(expected, expected[:3] + [prefix + " 0.300 17.005401", "cleared"], 42, 1, 1)
+        for changed in (expected[:-1], expected + ["extra"]):
+            with self.assertRaisesRegex(SystemExit, "final depth or disconnect"):
+                check(expected, changed, 42, 1, 1)
 
 
 if __name__ == "__main__":

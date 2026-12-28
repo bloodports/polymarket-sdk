@@ -1,0 +1,74 @@
+namespace measure
+
+// One independent observer line per asset. Use only the public SDK types.
+priv fn top_level(level: Option<polymarket.Level>) -> str {
+    let .Some(value) = level else { return "- -" }
+    "${value.price.text()} ${value.size.text()}"
+}
+
+priv fn timestamp(book: polymarket.LiveBook) -> str fails { polymarket.Error } {
+    let .Some(t) = book.timestamp_ms() else { return "-" }
+    if !book.fresh(t + 30_000, 30_000) || book.fresh(t + 30_001, 30_000) || book.fresh(t - 1, 30_000) {
+        fail .Schema("book age boundary")
+    }
+    "$t"
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } {
+        let lines = std.text.split(std.sys.Fs.read_text("assets.txt")?, "\n")
+        let ids: Vec<polymarket.AssetId> = []
+        let inputs: Vec<(polymarket.ConditionId, polymarket.AssetId)> = []
+        for line in lines {
+            let items = std.text.split(line, " ")
+            let market = polymarket.ConditionId.parse(items[0])?
+            let id = polymarket.AssetId.parse(items[1])?
+            ids.push(id.clone())
+            inputs.push((market, id))
+        }
+        let state = polymarket.LiveBooks.new(inputs)?
+        let decoder = polymarket.MarketDecoder.new()
+        let frames = std.text.split(std.sys.Fs.read_text("frames.ndjson")?, "\n")
+        for i in 0..frames.len() {
+            let stats = state.ingest(frames[i], mut decoder) catch {
+                e => {
+                    std.sys.Stdio.eprintln("Market frame $i failed with $e")
+                    fail e
+                },
+            }
+            let text = "frame $i ${stats.decoded} ${stats.dropped}\n"
+            for index in 0..ids.len() {
+                let .Some(book) = state.get_view(ids[index]) else { fail .Schema("unknown asset") }
+                let status = match book.state() {
+                    .Missing => "M", .Unsequenced => "U", .Tracking => "T", .Gap => "G", .Resolved => "R",
+                }
+                let seq = match book.sequence() { .Some(v) => "${v.epoch} ${v.value}", .None => "- -" }
+                let time = timestamp(book)?
+                let bid = top_level(book.best_bid())
+                let ask = top_level(book.best_ask())
+                text.push("$status $seq $time ${book.level_count(.Buy)} ${book.level_count(.Sell)} $bid $ask\n")
+            }
+            std.sys.Stdio.write_out(text)?
+        }
+        for index in 0..ids.len() {
+            let .Some(book) = state.get_view(ids[index]) else { fail .Schema("unknown asset") }
+            for side in [polymarket.Side.Buy, polymarket.Side.Sell] {
+                let text = "levels $index"
+                for rank in 0..book.level_count(side) {
+                    text.push(" ${top_level(book.level(side, rank))}")
+                }
+                std.sys.Stdio.write_out("$text\n")?
+            }
+        }
+        state.disconnected()
+        for id in ids {
+            let .Some(book) = state.get_view(id) else { fail .Schema("lost watch") }
+            if book.state() != .Missing || book.timestamp_ms().is_some() || book.sequence().is_some() ||
+                book.level_count(.Buy) != 0 || book.level_count(.Sell) != 0 ||
+                book.best_bid().is_some() || book.best_ask().is_some() {
+                fail .Schema("stale book after disconnect")
+            }
+        }
+        std.sys.Stdio.write_out("cleared\n")?
+    }
+}
