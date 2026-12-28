@@ -87,7 +87,6 @@ for row in json.loads(Path("fixtures/community.json").read_text()):
     else:
         raise AssertionError(f"{op} accepted malformed data")
     if "--fields" in sys.argv:
-        if row["api"] in ("gamma", "rfq"):
-            print(json.dumps({"operation": op, "value": result[0].model_dump(mode="json")}))
+        print(json.dumps({"operation": op, "value": result[0].model_dump(mode="json")}))
     else:
         print(op, fields)

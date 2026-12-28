@@ -50,6 +50,6 @@ for (const row of JSON.parse(readFileSync("fixtures/community.json"))) {
   assert.equal(fields, row.expected, op)
   await assert.rejects(() => invoke(false), error => error.name === "ZodError")
   if (process.argv.includes("--fields")) {
-    if (api === "gamma" || api === "rfq") console.log(JSON.stringify({ operation: op, value: item }))
+    console.log(JSON.stringify({ operation: op, value: item }))
   } else console.log(op, fields)
 }

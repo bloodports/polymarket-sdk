@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 import json
 from pathlib import Path
+import re
 import runpy
 import shutil
 import subprocess
@@ -30,7 +31,7 @@ def render(typ, var, queue):
         return f"{TOOLS['snake'](typ)}({var})"
     if typ == "Tick":
         return f"std.json.encode({var}.micros())"
-    if typ in ("Price", "Decimal", "SignedAmount", "ConditionId", "Address", "AssetId", "BuilderCode"):
+    if typ in ("Price", "Decimal", "SignedAmount", "ConditionId", "Address", "AssetId", "BuilderCode", "ComboId"):
         return f"std.json.encode({var}.text())"
     if typ.startswith("Option<"):
         inner = render(typ[7:-1], "item", queue)
@@ -48,7 +49,8 @@ def render(typ, var, queue):
 def program():
     # Build projections from declared public fields only, independently of
     # the path aliases being checked. No source modifications in the SDK.
-    queue = [*SAMPLES, *data_fields.SAMPLES, *data_fields.EXTRA, 'Comment', 'ComboMarket']
+    queue = [*SAMPLES, *data_fields.SAMPLES, *data_fields.EXTRA, 'Comment', 'ComboMarket',
+             'BuilderTrade', 'ComboPosition', 'ComboActivity']
     functions = {}
     while queue:
         name = queue.pop()
@@ -73,14 +75,14 @@ priv fn community() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError,
     let rows = doc.root()
     let it = rows.elems()
     while it.next(rows) is .Some(row) {
-        let api = discover.replay.read(row, "api")?
-        if api != "gamma" && api != "rfq" { continue }
         let op = discover.replay.read(row, "operation")?
         let body = discover.replay.raw(row, "response")?
         let item = match discover.community.sample(row, body)? {
             .Comment(x) => encode_Comment(x),
             .ComboMarket(x) => encode_ComboMarket(x),
-            _ => fail polymarket.Error.Schema("unexpected discovery item"),
+            .BuilderTrade(x) => encode_BuilderTrade(x),
+            .ComboPosition(x) => encode_ComboPosition(x),
+            .ComboActivity(x) => encode_ComboActivity(x),
         }
         std.sys.Stdio.write_out("{\"operation\":\"$op\",\"value\":$item}\n")?
     }
@@ -271,6 +273,17 @@ def compare(samples, paths):
 
 
 def normalized_data(value, route, kind, lang):
+    if kind == "std.time.Timestamp":
+        def timestamp(x):
+            if isinstance(x, Decimal):
+                return x / 1000
+            # Keep all fractional digits, including sub-microsecond precision.
+            fraction = re.search(r"\.([0-9]+)", x)
+            moment = datetime.fromisoformat(x.replace("Z", "+00:00"))
+            delta = moment - datetime(1970, 1, 1, tzinfo=timezone.utc)
+            return delta.days * 86400 + delta.seconds + (Decimal(fraction[0]) if fraction else Decimal(0))
+
+        return nested(value, timestamp)
     if route.endswith("_s") or route.endswith("_ms"):
         def epoch(x):
             if lang == "py":
@@ -288,7 +301,7 @@ def normalized_data(value, route, kind, lang):
     return value
 
 
-def compare_data(samples, paths):
+def compare_data(samples, paths, suite="data-fields"):
     # A tag-specific projection may be absent from an individual response.
     # Require witness values for every result leaf across all such responses.
     if len(set(map(len, samples.values()))) != 1 or not samples["blood"]:
@@ -330,6 +343,8 @@ def compare_data(samples, paths):
                 if trade is None and field == "shares":
                     continue
             routes = dict(ts=fields, py=[python_key(f) for f in fields], blood=dest)
+            if op == "listBuilderTrades" and field == "errMsg":
+                routes["py"] = ["error_msg"]
             for lang, item in zip(languages, group):
                 raw = read(item["value"], routes[lang])
                 data = canonical(raw, row["type"], field, lang)
@@ -349,7 +364,7 @@ def compare_data(samples, paths):
         raise SystemExit(f"No populated fixture for {sorted(pending)}")
     if len(languages) > 1:
         for lang, values in lines.items():
-            (ROOT / "build" / f"{lang}-data-fields.txt").write_text("\n".join(values) + "\n")
+            (ROOT / "build" / f"{lang}-{suite}.txt").write_text("\n".join(values) + "\n")
     print(f"{total} distinct result leaves populated in {len(samples['blood'])} Data responses")
 
 
@@ -367,7 +382,14 @@ def prepare(work):
     community = work / "fixtures/community.json"
     cases = json.loads(community.read_text())
     comment = json.loads((work / "fixtures/comment.json").read_text())
+    portfolio = json.loads((work / "fixtures/portfolio-models.json").read_text())
     for row in cases:
+        op = row["operation"]
+        if op in portfolio:
+            first = row["response"]["data"][0]
+            first.update(portfolio[op])
+            if "legs" in first:
+                first["legs"][0].update(portfolio["leg"])
         if row["api"] == "gamma":
             body = row["response"]
             items = body["comments"] if row["page"] == "keyset" else body
@@ -404,6 +426,9 @@ def main():
                 "py": [py / ".venv/bin/python", "-B", ROOT / "scripts/community.py", "--fields"],
             }.items():
                 samples[lang].extend(load_records(subprocess.check_output(cmd, cwd=work, text=True)))
+        ops = {"listComboActivity", "listComboPositions", "listBuilderTrades"}
+        portfolio = {k: [r for r in v if r["operation"] in ops] for k, v in samples.items()}
+        samples = {k: [r for r in v if r["operation"] not in ops] for k, v in samples.items()}
         names = {r["operation"] for r in json.loads((work / "fixtures/data.json").read_text())}
         names.update(("fetchLastTradePrice", "fetchLastTradePrices", "fetchOrderBook", "fetchOrderBooks"))
         data = {"blood": [r for r in samples["blood"] if r["operation"] in names]}
@@ -416,6 +441,7 @@ def main():
                 data[lang] = load_records(subprocess.check_output(cmd, cwd=work, text=True))
                 cmd[1] = ROOT / f"scripts/wire.{'mjs' if lang == 'ts' else 'py'}"
                 data[lang].extend(load_records(subprocess.check_output(cmd, cwd=work, text=True)))
+        compare_data(portfolio, paths, "portfolio-fields")
         compare_data(data, paths)
         compare(samples, paths)
         compare_python(samples, paths)

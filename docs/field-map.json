@@ -24,6 +24,14 @@
       "request": "ActivityQuery",
       "result": "Activity"
     },
+    "account/listComboActivity": {
+      "request": "ComboUser",
+      "result": "ComboActivity"
+    },
+    "account/listComboPositions": {
+      "request": "@combo_positions",
+      "result": "ComboPosition"
+    },
     "account/listPositions": {
       "request": "PositionQuery",
       "result": "Position"
@@ -39,6 +47,10 @@
     "analytics/listBuilderLeaderboard": {
       "request": "@builder_standings",
       "result": "Builder"
+    },
+    "analytics/listBuilderTrades": {
+      "request": "BuilderTrades",
+      "result": "BuilderTrade"
     },
     "analytics/listTraderLeaderboard": {
       "request": "@Board.traders",
@@ -224,6 +236,17 @@
       "cursor": "page.cursor",
       "pageSize": "page.limit"
     },
+    "@combo_positions": {
+      "conditionId": "user.conditions",
+      "cursor": "user.page.cursor",
+      "pageSize": "user.page.limit",
+      "sortBy": "filter.sort",
+      "sortDirection": "filter.direction",
+      "status": "filter.statuses",
+      "updatedAfter": "filter.updated_after_s",
+      "updatedBefore": "filter.updated_before_s",
+      "user": "user.user"
+    },
     "@comments": {
       "ascending": "q.ascending",
       "cursor": "q.cursor",
@@ -379,6 +402,17 @@
     "BuilderHistory": {
       "bucketLimit": "buckets"
     },
+    "BuilderTrade": {
+      "bucketIndex": "bucket",
+      "errMsg": "message",
+      "sizeUsdc": "usdc_size",
+      "tokenId": "asset_id"
+    },
+    "BuilderTrades": {
+      "builderCode": "code",
+      "market": "condition_id",
+      "tokenId": "asset_id"
+    },
     "BuilderVolume": {
       "activeUsers": "builder.active_users",
       "bucketDate": "date",
@@ -407,11 +441,48 @@
       "new": "is_new",
       "templateVariables": "variables"
     },
+    "ComboActivity": {
+      "blockNumber": "block",
+      "conditionId": "holding.condition_id",
+      "legs": "holding.legs",
+      "positionId": "holding.position_id",
+      "timestamp": "timestamp_s",
+      "type": "kind",
+      "wallet": "holding.wallet"
+    },
+    "ComboLeg": {
+      "legConditionId": "condition_id",
+      "legCurrentPrice": "current_price",
+      "legIndex": "index",
+      "legOutcomeIndex": "outcome_index",
+      "legOutcomeLabel": "label",
+      "legPositionId": "position_id",
+      "legResolvedAt": "resolved_at",
+      "legStatus": "status"
+    },
     "ComboMarket": {
       "outcomes": "~"
     },
     "ComboMarkets": {
       "pageSize": "limit"
+    },
+    "ComboPosition": {
+      "conditionId": "holding.condition_id",
+      "currentSize": "size",
+      "entryAvgPriceUsdc": "average_price",
+      "entryCostUsdc": "cost",
+      "entryFeesUsdc": "fees",
+      "grossEntryCostUsdc": "gross_cost",
+      "legs": "holding.legs",
+      "outcomeLabel": "outcome",
+      "positionId": "holding.position_id",
+      "realizedPayoutUsdc": "realized_payout",
+      "wallet": "holding.wallet"
+    },
+    "ComboUser": {
+      "conditionId": "conditions",
+      "cursor": "page.cursor",
+      "pageSize": "page.limit"
     },
     "Comment": {
       "parentCommentID": "parent_comment",
@@ -520,6 +591,19 @@
     "Incentive": {
       "rewardsAmount": "amount",
       "rewardsDailyRate": "daily_rate"
+    },
+    "LegEvent": {
+      "eventId": "id",
+      "eventImage": "image",
+      "eventSlug": "slug",
+      "eventTitle": "title"
+    },
+    "LegMarket": {
+      "groupItemTitle": "group_item",
+      "iconUrl": "icon",
+      "imageUrl": "image",
+      "marketId": "id",
+      "sportsMarketType": "sports_type"
     },
     "Market": {
       "outcomes": "~",
