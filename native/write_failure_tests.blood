@@ -1,0 +1,67 @@
+namespace polymarket_native
+
+// Feed a valid nonce to the actual dialer, fail only the first frame
+// mask, and leave the close handshake usable. The peer must observe no
+// application payload at all.
+priv layer MissingFirstMask: std.sys.Random {
+    let calls: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn bytes(length: u64) -> Vec<u8> {
+        if length == 4 && calls.fetch_add(1, .SeqCst) == 0 { return [] }
+        let output: Vec<u8> = []
+        for _ in 0..length { output.push(7) }
+        output
+    }
+}
+
+priv fn failed_session_write() needs { polymarket.SessionSocket } fails { polymarket.Error } {
+    let id = polymarket.SessionSocket.open(.Perps)?
+    let payload = std.Redacted.new("local probe")
+    assert (try polymarket.SessionSocket.send(id, payload)) is .Err(.Transport("private socket write failed"))
+    assert (try polymarket.SessionSocket.send(id, payload)) is .Err(.Transport("session is closed"))
+    assert (try polymarket.SessionSocket.receive(id, 1)) is .Err(.Transport("session is closed"))
+    polymarket.SessionSocket.close(id)
+}
+
+@timeout(ms: 15000)
+test "native private WebSocket retires a failed write without emitting unmasked data or replaying it" {
+    provide { std.sys.Host, http.LiteralLookup, std.tasks.PoolTasks } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let env = polymarket.Environment.production()?
+        env.perps_socket = "ws://127.0.0.1:$port/v1/ws"
+        let network = SessionNetwork.trusted(env)
+        network.config = http.WsDialConfig { allow_insecure: true, allow_private_ips: true }
+        scope {
+            let peer = fork { serve_frames(listener, [], "") ?? false }
+            let result = provide { MissingFirstMask, PrivateSessions(network) } { try failed_session_write() }
+            let closed = std.tasks.Task.join_ok(move peer)
+            assert result.is_ok()
+            assert closed
+        }
+    }
+}
+
+priv layer AlreadyStopped: polymarket.Observer {
+    fn disconnected() {}
+    fn cancelled() -> bool { true }
+    fn on_event(event: polymarket.MarketEvent) -> bool { false }
+}
+
+@timeout(ms: 15000)
+test "native market observer cancellation interrupts the read loop after the subscription" {
+    provide { std.sys.Host, http.LiteralLookup, std.tasks.PoolTasks, AlreadyStopped } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let sub = polymarket.Subscription.new([polymarket.AssetId.parse("1")?], false)?
+        let expected = sub.initial()
+        scope {
+            let peer = fork { serve(listener, expected, "") ?? false }
+            let result = try drive(sub, "ws://127.0.0.1:$port/ws/market", allow_private_ips: true, allow_insecure: true)
+            let closed = std.tasks.Task.join_ok(move peer)
+            assert result is .Err(.Cancelled)
+            assert closed
+        }
+    }
+}
