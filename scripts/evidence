@@ -18,7 +18,7 @@ ALIASES = {
 # One output row per case. Low-level ABI, typed-data and stream fixtures
 # support multiple workflows and are counted separately from named actions.
 SUITES = ("wire", "gamma", "data", "account", "depth", "community", "clob_stream", "perps_info", "session_reads", "session_rest", "session_ws", "session_consent", "client_auth", "extensions", "perps_overflow", "trading", "rfq_requests", "rfq_ws", "owner_keys", "owner_transfer", "wallet_calls", "wallet_batch", "negative_risk", "wallet_approvals", "wallet_positions", "wallet_merges", "session_keys", "wallet_ready", "wallet_plans", "wallet_relay", "builder_auth", "user_stream", "sports_stream", "price_stream", "price_socket", "perps_stream", "gamma_queries", "gamma_failures", "read_policy", "market_failures", "data_queries", "activity", "portfolio_queries", "reward_queries", "account_queries", "cancellations", "settlement", "order_records", "allowance", "mixed_feeds", "account_limits", "perps_failures", "session_pages", "session_lifecycle", "session_events", "session_risk", "session_cancel", "session_orders")
-AUXILIARY = ("", "order", "abi", "perps", "streams")
+AUXILIARY = ("", "order", "abi", "perps", "streams", "predictions")
 MODEL_SUITES = ("gamma-fields", "gamma-extras", "combo-pending", "data-fields", "portfolio-fields", "reward-fields", "account-fields", "perps-fields", "session-fields", "event-fields", "risk-fields", "perps-cancel-fields", "perps-order-fields")
 LANGUAGES = ("ts", "py", "blood")
 # Only compare a platform-specific API to an SDK that exposes it.
@@ -34,6 +34,7 @@ LANGUAGES_BY_SUITE = {
     "owner_transfer": ("ts", "blood"),
     "perps_overflow": ("py", "blood"),
     "extensions": ("ts", "blood"),
+    "predictions": ("ts", "blood"),
 }
 
 
@@ -1349,6 +1350,8 @@ def results(suite):
     lines = {lang: raw.decode().splitlines() for lang, raw in payloads.items()}
     if not lines["blood"] or len(set(map(len, lines.values()))) != 1:
         fail(f"missing or unequal output lengths for {suite}")
+    if suite == "predictions" and len(lines["blood"]) != len(read_cases(suite)):
+        fail("missing predictions response mode comparisons")
     differences = []
     for i, row in enumerate(zip(*lines.values()), 1):
         if len(set(row)) == 1:

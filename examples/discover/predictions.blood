@@ -1,0 +1,99 @@
+namespace discover.predictions
+
+priv layer NoReplay: polymarket.ReadDelay {
+    fn wait_ms(ms: u64) fails { polymarket.Error } { fail .Schema("unexpected retry") }
+}
+
+priv fn octets(bytes: Vec<u8>) -> str {
+    let parts: Vec<str> = []
+    for value in bytes { parts.push("$value") }
+    std.text.join(parts, ",")
+}
+priv fn outcome(value: Result<polymarket.PredictionData, polymarket.Error>) -> str fails { polymarket.Error } {
+    match value {
+        .Ok(.Json(text)) | .Ok(.Text(text)) => text.clone(),
+        .Ok(.Bytes(bytes)) => octets(bytes),
+        .Ok(.Blob { media_type, data }) => "$media_type:${octets(data)}",
+        .Ok(.Empty) => "empty",
+        .Ok(.Raw(reply)) => {
+            let text = reply.body.to_str() catch { _ => fail .Schema("raw bytes") }
+            "${reply.status}:$text"
+        },
+        .Err(.Schema(_)) => "schema",
+        .Err(.RateLimited { retry_after_s: .Some(delay), .. }) => "limit:$delay",
+        .Err(.Api { status, problem, .. }) => "rejected:$status:${problem.code ?? "-"}",
+        .Err(e) => fail e.clone(),
+    }
+}
+priv fn replay(row: std.json.DocNode, s: polymarket.Predictions) -> str needs { polymarket.ReadDelay, polymarket.RateUpdates, polymarket.PredictionReads, polymarket.PredictionWrites, http.ClientStubCtrl } fails { polymarket.Error } {
+    let method = discover.replay.read(row, "method")?
+    let mode = discover.replay.read(row, "mode")?
+    let response: polymarket.PredictionMode = match mode {
+        "json" => .Json, "text" => .Text, "empty" => .Empty,
+        "raw" => .Raw, "arrayBuffer" => .Bytes, "blob" => .Blob,
+        _ => fail .Schema("prediction mode"),
+    }
+    let status = discover.replay.number(row, "status")?
+    let reply = discover.replay.read(row, "reply")?
+    let json: Option<str> = .None
+    if row.get("json") is .Some(body) { json = body.as_str() }
+    let options = polymarket.PredictionOptions { response, headers: [("x-scope", std.Redacted.new("case"))] }
+    let params: Vec<(str,str)> = [("id","a +~*"), ("id","é")]
+    let verb: http.Method = match method {
+        "GET" => .Get, "POST" => .Post, "PATCH" => .Patch, "DELETE" => .Delete,
+        _ => fail .Schema("prediction verb"),
+    }
+    let h = http.ClientHeaders.new()
+    h.append("Content-Type", "application/json") catch { _ => fail .Schema("type") }
+    h.append("Retry-After", "2") catch { _ => fail .Schema("delay") }
+    let route = http.StubRoute.ok(verb, .Any, status.to_u16(), move h, std.bytes.of_str(reply))
+    http.ClientStubCtrl.clear_routes()
+    http.ClientStubCtrl.clear_requests()
+    http.ClientStubCtrl.add_route(route)
+    let path = "/v1/example"
+    let result = match verb {
+        .Get => try s.get(path, params, options, 0),
+        .Post => try s.post(path, json, options),
+        .Patch => try s.patch(path, json, options),
+        .Delete => try s.delete(path, json, params, options),
+        _ => fail .Schema("unsupported fixture"),
+    }
+    let out = outcome(result)?
+    if out != discover.replay.read(row, "out")? { fail .Schema("prediction result") }
+    let sent = http.ClientStubCtrl.requests()
+    if sent.len() != 1 || sent[0].method != verb || sent[0].headers.get("x-scope") != .Some("case") ||
+        !sent[0].headers.contains("polymarket_client") || sent[0].headers.contains("poly_api_key") {
+        fail .Schema("prediction request")
+    }
+    let content = sent[0].headers.get("content-type") ?? "-"
+    let payload = match sent[0].body { .Json { data } => data.clone(), _ => "-" }
+    "$method ${sent[0].url} $content $payload $mode $out"
+}
+pub fn cases() -> str needs { std.sys.Fs, polymarket.ReadDelay, polymarket.RateUpdates, polymarket.PredictionReads, polymarket.PredictionWrites, http.ClientStubCtrl } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let env = polymarket.Environment.production()?
+    env.predictions = "https://fixture.invalid/ui/"
+    env.set_header(.Rest(.Predictions), "X-Scope", std.Redacted.new("base"))?
+    let service = polymarket.Client.new(env).predictions()
+    let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/predictions.json")?)?
+    let rows = doc.root()
+    let it = rows.elems()
+    let lines = ""
+    while it.next(rows) is .Some(row) { lines.push("${replay(row, service)?}\n") }
+    lines
+}
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let config = http.ClientStubConfig.empty()
+    provide {
+        std.sys.Host, http.Client.Stub(move config),
+        NoReplay, polymarket.RateUpdates.Ignore,
+        polymarket_native.PredictionReader, polymarket_native.PredictionWriter,
+    } { std.sys.Stdio.write_out(cases()?)? }
+}
+test "experimental predictions match the unified client for every response type and method" {
+    let config = http.ClientStubConfig.empty()
+    provide {
+        std.sys.Host, http.Client.Stub(move config),
+        NoReplay, polymarket.RateUpdates.Ignore,
+        polymarket_native.PredictionReader, polymarket_native.PredictionWriter,
+    } { assert !cases()?.is_empty() }
+}

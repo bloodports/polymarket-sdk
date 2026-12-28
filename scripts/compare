@@ -277,6 +277,10 @@ node scripts/extensions.mjs "$ts" > build/ts-extensions.txt
 blood --frozen run discover.extensions.main > build/blood-extensions.txt
 diff -u build/ts-extensions.txt build/blood-extensions.txt
 
+node scripts/predictions.mjs "$ts" > build/ts-predictions.txt
+blood --frozen run discover.predictions.main > build/blood-predictions.txt
+diff -u build/ts-predictions.txt build/blood-predictions.txt
+
 "$py/.venv/bin/python" -B scripts/perps_overflow.py > build/py-perps_overflow.txt
 blood --frozen run discover.perps_overflow.main > build/blood-perps_overflow.txt
 diff -u build/py-perps_overflow.txt build/blood-perps_overflow.txt
