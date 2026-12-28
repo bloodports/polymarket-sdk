@@ -36,6 +36,9 @@ jobs:
           echo "$RUNNER_TEMP/toolchain" >> "$GITHUB_PATH"
       - name: Fetch locked dependencies
         run: blood pkg fetch
+      - name: Verify recorded benchmark data offline
+        if: matrix.os == 'ubuntu-24.04'
+        run: python3 -B benchmarks/test_reports.py
       - name: Check the SDK, examples, type contracts and coverage
         if: matrix.os == 'ubuntu-24.04'
         run: scripts/ci
