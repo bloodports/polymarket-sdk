@@ -14,13 +14,13 @@
 Run these commands from the repository root after installing the compiler and dependencies.
 
 ```bash
-scripts/lookup get_order_book --exact --json
-scripts/lookup --symbol Book --package polymarket --exact --source --json
+scripts/lookup get_order_book --context
+scripts/lookup --symbol Book --package polymarket --one --source --json
 scripts/fields data/fetchOrderBook --json
 scripts/lookup market_failures:66:ts --exact --json
 ```
 
-Read one unambiguous record before generating code. Use the group-qualified ID for shared names. Verify the direct providers in `needs`, the recoverable errors in `fails` and the capabilities of each provider. Keep identifiers as strings, money exact and timestamps in their declared units. Use `blood --frozen check` and run the named test with `blood --frozen test -k`.
+`--context` requires one exact operation and returns a one-element JSON array. Read `context.types` for direct model fields and provider choices. `context.argv` contains the offline test command and any mapping lookups. Use a group-qualified ID for shared names. Verify the direct providers in `needs`, the recoverable errors in `fails` and the capabilities of each provider. Keep identifiers as strings, money exact and timestamps in their declared units. Use `blood --frozen check` and run the named test with `blood --frozen test -k`.
 
 ## Public data
 

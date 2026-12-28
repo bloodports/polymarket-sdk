@@ -1,13 +1,14 @@
 # Working in this repository
 
-Use this file for code changes. For an integration, start with [README.md](README.md) and [docs/methods.csv](docs/methods.csv).
+Use this file for code changes. For an integration, start with [README.md](README.md) and the [short agent index](llms.txt).
 
 ## Query the SDK offline
 
 Run these commands from a checkout with the pinned compiler and packages installed. All of them are read-only.
 
 ```bash
-scripts/lookup get_order_book --exact --json
+scripts/lookup get_order_book --context
+scripts/lookup --symbol polymarket.AssetId.parse --one --json
 scripts/lookup trading/cancelOrder
 scripts/lookup market_failures:66:ts --exact --json
 scripts/lookup --group data --needs Http
@@ -22,11 +23,13 @@ scripts/differences market_failures:66 --json
 ```
 
 - `scripts/lookup` returns the compiler signature, direct effects, file and line, test, guide and one-based fixture references. Select by TypeScript, Python or Blood name. A JSON query always returns an array. Resolve an empty array or multiple matches before generating a call. For instance, `cancelOrder` names both a CLOB operation and a perpetuals session operation.
+- Start with `scripts/lookup NAME --context` when generating a call. It requires one exact operation and prints a one-element JSON array. `context.types` includes the SDK types named directly in the signatures, their source declarations and member names. For a service, `layers` lists matching SDK providers and their own requirements. An empty list means the application supplies it. Resolve additional payload fields through `--symbol`. External types such as `std.sys.Clock` stay in the signature.
+- `context.argv.test` is an argument vector for the named offline test. `context.argv.fields` and `context.argv.parameters` exist when the operation has TypeScript fields or a Python spelling. Pass these vectors directly to a process in a trusted checkout. Inspect the records before deciding which call to generate.
 - Use the `pagination` object for the walk constructor, checkpoint format, resume method and optional collector. It is `null` on operations without a paginator. See [checkpoints](docs/checkpoints.md) before transferring state across clients.
 - Find an offline Arrow example under `pagination.projection`. Its `call` returns an Arrow batch. Its `ipc_call` returns IPC bytes and supports 76 decimal digits with compatible readers. Both expect materialized `rows` and the collection `end`. Run `build/frames` with its `example` argument after building the [IPC example](docs/frames.md). Keep the [projection index](docs/frame-models.csv) aligned with the compiler and the reader checks.
 - Search every library declaration with `--symbol`. A symbol record has a qualified `name`, `kind`, `signature`, `needs`, `fails`, `members`, source location and a list of linked `operations`. The latter can be empty for native utilities. Pass `--source` to see the compiler's declaration, including defaults, fields or enum variants. Respect private fields. Use `--package` to resolve `Error` or another shared short name.
 - Search [wire values](docs/values.md) with `--values`. Inspect `wire`, `variants`, `note`, `encoder` and `parser`. A constant alone cannot establish that an input schema permits it. Treat `Error.CommandUncertain` as requiring reconciliation before replay.
-- Add `--exact` for automated use. It prevents partial matches from selecting the wrong method. Check the array length even on a successful exit. Chain `operations` back into ordinary lookup to see the associated test and known differences. For a service, inspect `--source` for the signatures of its operations.
+- Pass `--one` to require one exact result in any lookup mode. On a missing or ambiguous match it exits nonzero and leaves stdout empty. Use `--exact` to inspect all exact matches. Chain `operations` back into ordinary lookup to see the associated test and known differences. For a service, inspect `--source` for the signatures of its operations.
 - `needs` lists only direct providers. Inspect the provider layers too. `AccountCommands`, `RelayCommands` and wallet execution are distinct capabilities. A signed GET may have side effects. Keep private workflows offline during development.
 - For Python migrations, use `scripts/parameters METHOD --json`. A parameter can select a different function, a typed service, or a variant within a query. Check time units on the target. An empty parameter map is valid for a method with no explicit input.
 - Use `scripts/fields GROUP/METHOD` for operations with a nonzero `field_count`. Look up `SUITE:ROW` in `scripts/differences` to see why a reference behaves differently. Fixture links represent test coverage. Only `scripts/evidence --require-current` checks for a completed run against this checkout.
