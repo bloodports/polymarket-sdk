@@ -49,7 +49,7 @@ test "mixed watch readiness waits for every write and replays cached price confi
 }
 
 test "a rejected price key can be registered again without replaying another listener's denial" {
-    provide { std.sys.Clock.Test } {
+    provide { std.sys.Clock.Test, std.tasks.Tasks.Deterministic } {
         let pool = feed_client()?.stream_pool()?
         defer pool.close()
         let first = pool.subscribe([one_symbol("btcusd")])?
@@ -66,6 +66,7 @@ test "a rejected price key can be registered again without replaying another lis
         price.written()
         let _ = price.receive(r#"{"op":"error","rid":"2","channel":"price.crypto","code":"denied","status":4012}"#)?
         assert (try first.ready()) is .Err(.RealtimeRejected(_))
+        assert (try first.wait_ready(0)) is .Err(.RealtimeRejected(error)) && error.code == "denied"
         let retry = pool.subscribe([one_symbol("btcusd")])?
         defer retry.close()
         let _ = price.receive(r#"{"op":"subscribed","rid":"2","channel":"price.crypto","provider":"pyth"}"#)?

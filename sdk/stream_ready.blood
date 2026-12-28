@@ -28,29 +28,48 @@ priv fn acknowledged(state: StreamState, socket: u64, owner: Audience) -> bool {
     }
     false
 }
-/// True after the transport has applied the watch on every socket and each
-/// Polybolt filter has been positively acknowledged. False during reconnects.
-pub fn StreamWatch.ready(w: StreamWatch) -> bool fails { Error } {
-    if !watch_status(w)? { return false }
+@derive(Copy)
+priv enum WatchReadiness { Pending, Ready, Closed }
+
+// Resolve the terminal fault and progress under one lock. A refusal may
+// otherwise close the inbox between a status check and the route scan.
+priv fn watch_readiness(w: StreamWatch) -> WatchReadiness fails { Error } {
+    if std.tasks.scope_cancelled() { fail .Cancelled }
     let id = w.id
-    std.sync.Shared.with_mutex<StreamState, bool>(w.state, |mut s: StreamState| -> bool {
+    let snapshot = std.sync.Shared.with_mutex<StreamState, Result<WatchReadiness, Error>>(w.state, |mut s: StreamState| -> Result<WatchReadiness, Error> {
+        for i in 0..s.outputs.len() {
+            if s.outputs[i].id != id { continue }
+            if s.outputs[i].fault is .Some(err) { return .Err(err.clone()) }
+            if s.outputs[i].ended { return .Ok(.Closed) }
+            break
+        }
         let found = false
         for route in s.list.routes {
             for owner in route.owners {
                 if owner.watch != id { continue }
-                if !acknowledged(s, route.id, owner) { return false }
+                if !acknowledged(s, route.id, owner) { return .Ok(.Pending) }
                 found = true
             }
         }
-        found
+        if found { .Ok(.Ready) } else { .Ok(.Pending) }
     })
+    snapshot?
+}
+/// True after the transport has applied the watch on every socket and each
+/// Polybolt filter has been positively acknowledged. False during reconnects.
+pub fn StreamWatch.ready(w: StreamWatch) -> bool fails { Error } {
+    watch_readiness(w)? is .Ready
 }
 /// Optional subscription barrier. A timeout does not terminate the watch.
 pub fn StreamWatch.wait_ready(w: StreamWatch, timeout_ms: u64 = 10000) needs { std.sys.Clock, std.tasks.Tasks } fails { Error } {
     let start = std.sys.Clock.now()
     scope {
-        while !w.ready()? {
-            if w.closed() { fail .Cancelled }
+        loop {
+            match watch_readiness(w)? {
+                .Ready => return,
+                .Closed => fail .Cancelled,
+                .Pending => (),
+            }
             let now = std.sys.Clock.now()
             if now < start || (now - start) / 1000000 >= timeout_ms { fail .Timeout("stream readiness") }
             std.tasks.sleep(std.time.millis(1)) catch { _ => fail .Cancelled }
