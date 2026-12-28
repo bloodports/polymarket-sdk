@@ -47,6 +47,10 @@ test "transport and rate limit failures consume one budget per request" {
         assert ReadCounts.calls() == 6 && ReadCounts.waits() == 6300 && ReadCounts.updates() == 3
     }
     provide { ReadSequence("batch"), RetryingReads(ReadPolicy {}) } {
+        assert (try fetch_midpoints([id.clone()])) is .Err(.Api { status: 503, .. })
+        assert ReadCounts.calls() == 1 && ReadCounts.waits() == 0
+    }
+    provide { ReadSequence("batch"), RetryingReads(ReadPolicy { retry_transient_status: true }) } {
         assert fetch_midpoints([id])?.len() == 1
         assert ReadCounts.calls() == 2 && ReadCounts.waits() == 300
     }
