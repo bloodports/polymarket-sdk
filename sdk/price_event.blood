@@ -68,14 +68,15 @@ pub fn PriceEvent.decode(text: str) -> Option<PriceEvent> fails { Error } {
         window_seconds: window, data,
     })
 }
-pub fn PriceGroup.matches(g: PriceGroup, event: PriceEvent) -> bool {
-    for k in g.keys {
-        if k.channel != event.channel || k.symbol != std.text.lower(event.symbol) { continue }
-        return match k.events {
-            .All => true, .None => false,
-            .Snapshots => event.data is .Snapshot(_), .Updates => event.data is .Update { .. },
-        }
+priv fn accepts_price(k: PriceKey, event: PriceEvent) -> bool {
+    if k.channel != event.channel || k.symbol != std.text.lower(event.symbol) { return false }
+    match k.events {
+        .All => true, .None => false,
+        .Snapshots => event.data is .Snapshot(_), .Updates => event.data is .Update { .. },
     }
+}
+pub fn PriceGroup.matches(g: PriceGroup, event: PriceEvent) -> bool {
+    for k in g.keys { if accepts_price(k, event) { return true } }
     false
 }
 /// Cache the most recent 120 seconds for listeners that join an existing

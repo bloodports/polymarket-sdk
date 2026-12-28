@@ -1,0 +1,91 @@
+namespace polymarket
+
+priv shareable service LastTopic { fn trace() -> u64 }
+priv layer TestListeners: TopicObserver, RealtimeObserver, LastTopic {
+    let calls: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn on_event(event: RealtimeEvent) -> bool { !(event is .SportsPatch(_)) }
+    fn disconnected(channel: Channel, attempt: u64) {}
+    fn on_topic(index: u64, event: RealtimeEvent) -> bool {
+        let _ = calls.fetch_add(index + 1, .SeqCst)
+        index != 2
+    }
+    fn trace() -> u64 { calls.load(.SeqCst) }
+}
+
+test "topic routing retains overlapping market and user interests in caller order" {
+    let one = AssetId.parse("1")?
+    let market = Subscription.new([one.clone()], true)?
+    let regular = Subscription.new([one.clone()], false)?
+    let h = feed_client()?.subscribe([
+        .Market(market.clone()), .User(UserSubscription.new()), .Market(market.clone()),
+        .Sports, .Market(regular), .User(UserSubscription.new([ConditionId.parse(BUILDER_A)?])), .Sports,
+    ])?
+    defer h.close()
+    provide { std.sys.Clock.Test } {
+        let d = h.driver(0)?
+        let quote = r#"{"event_type":"best_bid_ask","market":"test","asset_id":"1","best_bid":"0.13","best_ask":"0.15"}"#
+        let batch = d.receive(quote)?
+        assert batch.events.len() == 1
+        let e = batch.events[0]
+        let feed = d.feed()
+        assert feed.recipients(e) == [0u64, 2u64]
+        let sports = h.driver(1)?
+        let game = sports.receive(r#"{"slug":"fixture"}"#)?
+        assert sports.feed().recipients(game.events[0]) == [3u64, 6u64]
+        let user = h.driver(2)?
+        let orders = user.receive(r#"{"asset_id":"1","market":"0xAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","id":"opaque","side":"buy","price":"0.51","owner":"test","timestamp":"1700000000123","event_type":"order","type":"CANCELLATION","status":"CANCELED_CUSTOM_REASON","original_size":"10","size_matched":"1.30000","expiration":"0","created_at":"1700000000","associate_trades":["t1"]}"#)?
+        assert user.feed().recipients(orders.events[0]) == [1u64, 5u64]
+        provide { TestListeners, TopicDispatch(feed) } {
+            assert !RealtimeObserver.on_event(e)
+            assert LastTopic.trace() == 4
+            assert !RealtimeObserver.on_event(game.events[0]) && LastTopic.trace() == 4
+        }
+    }
+}
+
+test "perpetual all-instrument channels still honor each original instrument" {
+    let h = Client.production()?.subscribe([
+        .Perps(.Tickers(.None)), .Perps(.Tickers(.Some(4))), .Perps(.Tickers(.Some(7))),
+        .Perps(.Statistics(.None)), .Perps(.Statistics(.Some(2))), .Perps(.BestBidAsk(7)),
+    ])?
+    defer h.close()
+    provide { std.sys.Clock.Test } {
+        let d = h.driver(0)?
+        let f = d.feed()
+        let ticker = r#"{"iid":7,"idx":"10","mark":"11","last":"10","mid":"10.5","oi":"101","fr":"-0.01","nxf":4000}"#
+        let stat = r#"{"iid":2,"vol":"100","open":"99","klines":[]}"#
+        let quote = r#"{"iid":7,"bp":"50.0001","bq":"2.1","ap":"51","aq":"1.5"}"#
+        let ticks = d.receive(event_frame("tickers::all", 4, ticker))?
+        let stats = d.receive(event_frame("statistics::all", 1, stat))?
+        let bbo = d.receive(event_frame("bbo::7", 1, quote))?
+        assert f.recipients(ticks.events[0]) == [0u64, 2u64]
+        assert f.recipients(stats.events[0]) == [3u64, 4u64]
+        assert f.recipients(bbo.events[0]) == [5u64]
+        let gap = d.receive(event_frame("bbo::7", 3, quote))?
+        assert f.recipients(gap.events[0]).is_empty() && f.recipients(gap.events[1]) == [5u64]
+    }
+}
+
+test "price routing splits snapshots, live updates and provider scopes across sockets" {
+    let a = PriceSubscription { query: .Equity { symbol: "aapl", events: .Updates }, provider: .Pyth }
+    let b = PriceSubscription { query: .Equity { symbol: "AAPL", events: .Snapshots }, provider: .Pyth }
+    let c = PriceSubscription { query: .Equity { symbol: "aapl", events: .All }, provider: .Chainlink, provider_api_key: .Some(std.Redacted.new("local")) }
+    let h = feed_client()?.subscribe([.Prices(a), .Prices(b), .Prices(c), .Prices(crypto_watch(["btcusd", "ethusd"]))], 1)?
+    defer h.close()
+    provide { std.sys.Clock.Test } {
+        assert h.connections() == 4
+        let d = h.driver(0)?
+        let f = d.feed()
+        let snapshot = d.receive(r#"{"v":1,"seq":1,"ts":9,"channel":"price.equity","snapshot":true,"payload":{"symbol":"AAPL","source":"pyth","data":[]}}"#)?
+        let update = d.receive(r#"{"v":1,"seq":2,"ts":12,"channel":"price.equity","payload":{"symbol":"AAPL","timestamp":11,"source":"pyth","value":2,"full_accuracy_value":"2.00"}}"#)?
+        assert f.recipients(snapshot.events[0]) == [1u64] && f.recipients(update.events[0]) == [0u64]
+        let other = h.driver(1)?.feed()
+        assert other.recipients(snapshot.events[0]) == [2u64] && other.recipients(update.events[0]) == [2u64]
+        let accepted = RealtimeEvent.PriceSubscribed(PriceConfirmation { channel: .Equity, symbol: "aapl", provider: .Some("pyth") })
+        assert f.recipients(accepted) == [0u64, 1u64] && other.recipients(accepted) == [2u64]
+        let key = PriceKey { channel: .Crypto, symbol: "ethusd", events: .All }
+        let refused = RealtimeEvent.PriceRejected(RejectedPrice { key, reason: PriceRefusal { code: "bad_filter", status: .None } })
+        assert h.driver(2)?.feed().recipients(refused).is_empty()
+        assert h.driver(3)?.feed().recipients(refused) == [3u64]
+    }
+}

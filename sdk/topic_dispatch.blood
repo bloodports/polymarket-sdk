@@ -1,0 +1,100 @@
+namespace polymarket
+
+// Keep the logical interests separate from the coalesced wire subscriptions.
+// A callback index can be shared by multiple price sockets. Only the matching
+// filters are stored on each, without copying the provider's API key.
+priv enum Interest {
+    Market(Subscription), User(UserSubscription), Sports, Perps(PerpsTopic), Prices(Vec<PriceKey>),
+}
+priv struct Listener { index: u64, interest: Interest }
+priv fn interest_for(feed: Feed, topic: Topic) -> Option<Interest> fails { Error } {
+    let channel = feed.channel()
+    match topic {
+        .Market(q) => if channel == .Market { .Some(.Market(q.clone())) } else { .None },
+        .Sports => if channel == .Sports { .Some(.Sports) } else { .None },
+        .User(q) => if channel == .User { .Some(.User(q.clone())) } else { .None },
+        .Perps(q) => if channel == .Perps { .Some(.Perps(q)) } else { .None },
+        .Prices(spec) => {
+            let .Prices(group, _) = feed.route else { return .None }
+            if group.provider != spec.provider { return .None }
+            if spec.provider == .Chainlink && !same_provider_key(spec.provider_api_key, group.api_key) { return .None }
+            let keys: Vec<PriceKey> = []
+            for key in price_keys(spec.query)? {
+                if has_price_key(group.keys, key) { keys.push(key.clone()) }
+            }
+            if keys.is_empty() { return .None }
+            .Some(.Prices(keys))
+        },
+    }
+}
+priv fn index_interests(feed: Feed, topics: Vec<Topic>) -> Vec<Listener> fails { Error } {
+    let result: Vec<Listener> = []
+    for i in 0..topics.len() {
+        if interest_for(feed, topics[i])? is .Some(q) { result.push(Listener { index: i, interest: q.clone() }) }
+    }
+    result
+}
+priv fn matches_perps(topic: PerpsTopic, event: PerpsMarketEvent) -> bool {
+    match topic {
+        .Statistics(id) => {
+            let .Statistics(item) = event.data else { return false }
+            id.is_none() || id == .Some(item.instrument_id)
+        },
+        .Tickers(id) => {
+            let .Ticker(item) = event.data else { return false }
+            id.is_none() || id == .Some(item.instrument_id)
+        },
+        _ => {
+            let .Ok(channel) = try topic.channel() else { return false }
+            event.info.channel == channel
+        },
+    }
+}
+priv fn accepts_event(q: Interest, e: RealtimeEvent) -> bool {
+    match e {
+        .Market(item) => q is .Market(market) && market.matches(item),
+        .User(item) => q is .User(user) && user.matches(item),
+        .Sports(_) | .SportsPatch(_) => q is .Sports,
+        .Perps(item) => q is .Perps(scope) && matches_perps(scope, item),
+        .SequenceGap { .. } => false,
+        _ => {
+            let .Prices(keys) = q else { return false }
+            for k in keys {
+                match e {
+                    .Price(item) => if accepts_price(k, item) { return true },
+                    .PriceSubscribed(info) => if k.channel == info.channel && k.symbol == info.symbol { return true },
+                    .PriceRejected(item) => if k.channel == item.key.channel && k.symbol == item.key.symbol { return true },
+                    _ => return false,
+                }
+            }
+            false
+        },
+    }
+}
+
+/// Zero-based positions from the original Client.subscribe topic list. The
+/// wire event stays intact. A multi-asset change can match multiple entries.
+/// Sequence gaps describe a physical channel and have no logical recipient.
+pub fn Feed.recipients(feed: Feed, event: RealtimeEvent) -> Vec<u64> {
+    let found: Vec<u64> = []
+    for listener in feed.listeners {
+        if accepts_event(listener.interest, event) { found.push(listener.index) }
+    }
+    found
+}
+/// Return false to stop this subscription and all of its sibling feeds.
+pub shareable service TopicObserver {
+    fn on_topic(index: u64, event: RealtimeEvent) -> bool
+}
+/// Deliver the physical event to the connection observer first. Fan out only
+/// if it accepts the event. Listener order is the original topic order.
+pub layer TopicDispatch(feed: Feed): RealtimeObserver needs { RealtimeObserver, TopicObserver } {
+    fn on_event(event: RealtimeEvent) -> bool {
+        if !RealtimeObserver.on_event(event) { return false }
+        for index in feed.recipients(event) {
+            if !TopicObserver.on_topic(index, event) { return false }
+        }
+        true
+    }
+    ..
+}

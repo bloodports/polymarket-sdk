@@ -14,7 +14,10 @@ priv enum Route {
     Market(Subscription, Vec<Subscription>), User(UserSubscription, Credentials), Sports,
     Perps(PerpsSubscription), Prices(PriceGroup, Credentials),
 }
-pub struct Feed { priv route: Route, priv endpoint: str, priv defaults: Vec<EndpointHeader> = [] }
+pub struct Feed {
+    priv route: Route, priv endpoint: str, priv defaults: Vec<EndpointHeader> = [],
+    priv listeners: Vec<Listener> = [],
+}
 pub fn Feed.headers(feed: Feed) -> Vec<EndpointHeader> { feed.defaults.clone() }
 pub fn Feed.url(feed: Feed) -> str { feed.endpoint.clone() }
 pub fn Feed.channel(feed: Feed) -> Channel {
@@ -95,6 +98,10 @@ priv fn plan_feeds(client: Client, topics: Vec<Topic>, price_limit: u64 = 64) ->
 }
 pub fn Client.subscribe(client: Client, topics: Vec<Topic>, price_limit: u64 = 64) -> Subscriptions fails { Error } {
     let feeds = plan_feeds(client, topics, price_limit)?
+    for i in 0..feeds.len() {
+        let listeners = index_interests(feeds[i], topics)?
+        feeds[i].listeners = move listeners
+    }
     Subscriptions { feeds, stop: std.tasks.CancelSource.new() }
 }
 
