@@ -143,3 +143,24 @@ test "perps cancel accepts client ids and respects retry budget, expiry and malf
         assert SocketStats.sends() == 7
     }
 }
+
+test "perps distinguishes request-wide refusals and validates every leverage result" {
+    let q = Leverage { instrument_id: 0, value: 1, cross: false }
+    let missing = document(r#"[{"status":"err","error":"not_available"}]"#)?
+    assert (try leverage_batch(missing.root(), [q])) is .Err(.PerpsRejected(.Other))
+    let max = document(r#"[{"status":"ok","instrument_id":0,"leverage":4294967295,"cross":false}]"#)?
+    assert leverage_batch(max.root(), [q])?[0].status() == "ok"
+    let rejected = document(r#"[{"status":"err","instrument_id":0,"error":"limit"}]"#)?
+    assert leverage_batch(rejected.root(), [q])?[0].status() == "err"
+    for body in [
+        r#"[{"status":"err","instrument_id":"0","error":"limit"}]"#,
+        r#"[{"status":"ok","instrument_id":0,"leverage":4294967296,"cross":false}]"#,
+        r#"[{"status":"ok","instrument_id":0,"leverage":0,"cross":false}]"#,
+        r#"[{"status":"ok","instrument_id":0,"leverage":2,"cross":0}]"#,
+        r#"[{"status":"ok","instrument_id":0,"leverage":2,"cross":false},{"status":"ok"}]"#,
+        r#"[{"status":"ok"}]"#, "[]",
+    ] {
+        let doc = document(body)?
+        assert (try leverage_batch(doc.root(), [q])) is .Err(.Schema(_))
+    }
+}

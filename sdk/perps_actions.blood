@@ -4,6 +4,10 @@ pub enum PerpsOrderKey { Exchange(u64), Client(ClientOrderId) }
 @derive(Copy)
 pub struct Leverage { pub instrument_id: u64, pub value: u64, pub cross: bool }
 pub enum LeverageUpdate { Applied(Leverage), Rejected { instrument_id: u64, reason: str } }
+/// A batch can succeed at the request level and still contain rejected updates.
+pub fn LeverageUpdate.status(update: LeverageUpdate) -> str {
+    match update { .Applied(_) => "ok", .Rejected { .. } => "err" }
+}
 
 pub fn PerpsOp.cancel_orders(keys: Vec<PerpsOrderKey>) -> PerpsOp fails { Error } {
     if keys.is_empty() { fail .Invalid("empty cancel batch") }

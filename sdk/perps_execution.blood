@@ -102,7 +102,7 @@ pub fn PerpsSession.place_position_tp_sl(mut s: PerpsSession, instrument_id: u64
 }
 
 priv fn leverage_result(n: std.json.DocNode, expected: u64) -> LeverageUpdate fails { Error } {
-    let instrument_id = integer(n, "instrument_id")?
+    let instrument_id = wire_uint(n, "instrument_id")?
     if instrument_id != expected { fail .Schema("leverage instrument mismatch") }
     if ack_error(n)? is .Some(code) { return .Rejected { instrument_id, reason: code.clone() } }
     let row = perps_config(n)?
@@ -112,9 +112,16 @@ priv fn leverage_batch(n: std.json.DocNode, updates: Vec<Leverage>) -> Vec<Lever
     let results: Vec<LeverageUpdate> = []
     let rows = array(n)?
     while rows.next(n) is .Some(row) {
+        if results.is_empty() && row.get("instrument_id").is_none() {
+            if ack_error(row)? is .Some(code) { fail perps_rejection(code) }
+        }
         if results.len() == updates.len() { fail .Schema("excess leverage results") }
         let expected = updates[results.len()].instrument_id
-        results.push(leverage_result(row, expected)?)
+        let update = leverage_result(row, expected)?
+        if update is .Applied(q) {
+            if q.value > 4294967295 { fail .Schema("batch leverage range") }
+        }
+        results.push(update)
     }
     if results.len() != updates.len() { fail .Schema("missing leverage results") }
     results
