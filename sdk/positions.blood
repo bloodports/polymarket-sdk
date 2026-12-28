@@ -33,13 +33,15 @@ priv fn resolve_positions(c: Contracts, key: MarketRef, closed: bool) -> Positio
     let .Some(condition) = m.condition_id else { fail .Schema("missing market condition") }
     match key {
         .Condition(expected) => {
-            if std.text.lower(condition.value) != std.text.lower(expected.value) { fail .Schema("condition mismatch") }
+            if !condition.same_bytes(expected) { fail .Schema("condition mismatch") }
         },
         .Id(n) => if m.id != "$n" { fail .Schema("market mismatch") },
     }
     let .Some(yes) = m.book_asset(true) else { fail .Schema("missing YES asset") }
     let .Some(no) = m.book_asset(false) else { fail .Schema("missing NO asset") }
-    if yes == no { fail .Schema("duplicate market asset") }
+    // The positions contract reads uint256 IDs. A decimal ID and its
+    // bytes32 encoding refer to the same balance despite different wire text.
+    if asset_number(yes)? == asset_number(no)? { fail .Schema("duplicate market asset") }
     let label = "market ${m.id} (condition ${condition.value})"
     match m.version {
         .Some("v2") => PositionContext {

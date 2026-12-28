@@ -1,0 +1,45 @@
+namespace polymarket
+
+// Gamma returns the same condition with new labels in these fixtures.
+// A malformed listing must stop before any on-chain operation, even a read.
+priv layer MalformedListing(row: str): Http, ChainReader {
+    fn get(api: Api, path: str) -> Response fails { Error } {
+        if api != .Gamma { fail .Transport("unexpected service") }
+        Response { status: 200, body: "{\"markets\":[{$row}]}" }
+    }
+    fn batch(chain_id: u64, calls: Vec<Call>) -> Vec<str> fails { Error } {
+        fail .Transport("unexpected chain request")
+    }
+}
+
+priv fn refused_listing(key: MarketRef, row: str, reason: str) fails { Error } {
+    provide { MalformedListing(row.clone()), TxStub, BloodKeccak } {
+        let c = Contracts.polygon()?
+        let w = demo_wallet()?
+        let q = PositionChange { positions: .Market(key.clone()), amount: .Exact(Units.parse("1")?) }
+        assert (try split_position(c, w, q)) is .Err(.Schema(s)) && s == reason
+        assert (try merge_positions(c, w, q)) is .Err(.Schema(s)) && s == reason
+        assert (try redeem_positions(c, w, .Market(key.clone()))) is .Err(.Schema(s)) && s == reason
+        assert WalletStats.submitted() == 0
+    }
+}
+
+test "position planning rejects mismatched or incomplete market records before requesting balances" {
+    let base = "\"id\":\"7\",\"conditionId\":\"$BUILDER_A\",\"outcomes\":[\"Y\",\"N\"]"
+    let both = "\"clobTokenIds\":[\"1\",\"2\"]"
+    let v1 = "$base,\"version\":\"v1\""
+    refused_listing(.Id(8), "$v1,$both", "market mismatch")?
+    refused_listing(.Condition(ConditionId.parse(ZERO_WORD)?), "$v1,$both", "condition mismatch")?
+    refused_listing(.Id(7), "$v1,$both", "missing negative risk flag")?
+    refused_listing(.Id(7), "$base,$both", "market protocol version")?
+    refused_listing(.Id(7), "$base,\"version\":\"v2\",$both", "missing YES asset")?
+    refused_listing(.Id(7), "$v1,\"clobTokenIds\":[\"1\"]", "missing NO asset")?
+    refused_listing(.Id(7), "$v1,\"clobTokenIds\":[\"1\",\"1\"]", "duplicate market asset")?
+}
+
+test "position planning treats decimal and hexadecimal names of the same uint256 as one outcome" (seed: u64) {
+    let hex = "0x${word_u64(seed)}"
+    let base = "\"id\":\"7\",\"conditionId\":\"$BUILDER_A\",\"outcomes\":[\"Y\",\"N\"]"
+    let both = "\"clobTokenIds\":[\"$seed\",\"$hex\"]"
+    refused_listing(.Id(7), "$base,\"version\":\"v1\",\"negRisk\":false,$both", "duplicate market asset")?
+}
