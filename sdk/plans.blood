@@ -17,8 +17,9 @@ pub fn PlanReport.decode(body: str, expected: PlanScope) -> PlanReport fails { E
         if wire_string(n, "scope")? != name { fail .Schema("plan scope") }
     }
     let calls: Vec<Call> = if combo { [plan_call(field(n, "router_call")?)?] } else { collect(field(n, "router_calls")?, { r => try plan_call(r) })? }
+    if !field(n, "estimated_cost")?.is_number() { fail .Schema("estimated cost") }
     let plan = Plan {
-        scope: expected, hash, chain_id: integer(n, "chain_id")?, wallet: address_field(n, "wallet")?, router_calls: calls,
+        scope: expected, hash, chain_id: wire_uint(n, "chain_id")?, wallet: address_field(n, "wallet")?, router_calls: calls,
     }
     let operations = field(n, "operations")?
     let consumed: Vec<PlanPosition> = []
@@ -31,7 +32,7 @@ pub fn PlanReport.decode(body: str, expected: PlanScope) -> PlanReport fails { E
         plan, block: wire_units(n, "block_number")?, starting_pusd: amount(wire_string(n, "starting_pusd")?)?,
         net_pusd_out: signed(wire_string(n, "net_pusd_out")?)?, final_pusd: amount(wire_string(n, "final_pusd")?)?,
         operations: if combo { collect(operations, { r => try combo_operation(r) })? } else { collect(operations, { r => try directional_operation(r) })? },
-        operation_count: integer(n, "operation_count")?, truncated: boolean(n, "truncated")?,
+        operation_count: wire_uint(n, "operation_count")?, truncated: boolean(n, "truncated")?,
         estimated_cost: amount(required(n, "estimated_cost")?)?,
         required_pusd_input: amount(wire_string(n, "required_pusd_input")?)?,
         required_positions: collect(field(n, "required_positions")?, { r => try plan_position(r) })?, consumed, created,
@@ -74,7 +75,7 @@ pub fn execute_plan(c: Contracts, w: Wallet, plan: Plan, policy: RelayPolicy = R
     if plan.scope == .Combo && plan.router_calls.len() != 1 { fail .Invalid("combo router call") }
     for call in plan.router_calls {
         if !call.value.is_zero() { fail .Invalid("plan call value") }
-        if plan.scope != .Combo && !same_address(call.to, c.protocol_v2_router) { fail .Invalid("directional router") }
+        if plan.scope != .Combo && !same_address(call.to, c.protocol_v2_router) { fail .Schema("directional router") }
     }
     let route: RelayRoute = match plan.scope {
         .Combo => .Combo(plan.hash.clone()),

@@ -76,11 +76,58 @@ test "execute plan routes combo and directional envelopes after validating walle
         assert (try execute_plan(c, w, plan)) is .Err(.Invalid(_))
         w.session_key = false
         plan.router_calls[1].to = demo_account(7)?
-        assert (try execute_plan(c, w, plan)) is .Err(.Invalid(_))
+        assert (try execute_plan(c, w, plan)) is .Err(.Schema(_))
         combo.chain_id = 1
         assert (try execute_plan(c, w, combo)) is .Err(.Invalid(_))
         combo.chain_id = 137
         combo.wallet = demo_account(10)?
         assert (try execute_plan(c, w, combo)) is .Err(.Invalid(_))
+    }
+}
+test "plan operations expose known kinds and retain unknowns and numeric event IDs" {
+    let body = document(r#"{"kind":"future","amount":"1","event_id":902,"position_id":"42"}"#)?
+    let op = combo_operation(body.root())?
+    assert op.event_id == .Some("902") && op.amount.text() == "0.000001"
+    assert op.operation_kind() == .Other("future")
+    op.kind = "split"
+    assert op.operation_kind() == .Split
+    op.kind = "merge"
+    assert op.operation_kind() == .Merge
+    op.kind = "redeem"
+    assert op.operation_kind() == .Redeem
+    op.kind = "split_on_condition"
+    assert op.operation_kind() == .SplitOnCondition
+    op.kind = "merge_on_condition"
+    assert op.operation_kind() == .MergeOnCondition
+    op.kind = "split_on_event"
+    assert op.operation_kind() == .SplitOnEvent
+    op.kind = "merge_on_event"
+    assert op.operation_kind() == .MergeOnEvent
+    op.kind = "convert_on_event"
+    assert op.operation_kind() == .ConvertOnEvent
+    op.kind = "extract"
+    assert op.operation_kind() == .Extract
+    op.kind = "inject"
+    assert op.operation_kind() == .Inject
+    op.kind = "convert_to_yes_basket"
+    assert op.operation_kind() == .ConvertToYesBasket
+    op.kind = "merge_from_yes_basket"
+    assert op.operation_kind() == .MergeFromYesBasket
+    op.kind = "compress"
+    assert op.operation_kind() == .Compress
+    op.kind = "merge_directional"
+    assert op.operation_kind() == .MergeDirectional
+    op.kind = "horizontal_merge"
+    assert op.operation_kind() == .HorizontalMerge
+    op.kind = "split_directional"
+    assert op.operation_kind() == .SplitDirectional
+    for bad in [
+        r#"{"kind":"merge","amount":"123","event_id":false}"#,
+        r#"{"kind":"merge","amount":"123","position_id":2}"#,
+        r#"{"kind":"merge","amount":"123","condition_id":null}"#,
+        r#"{"kind":"merge","amount":"123","condition_index":"2"}"#,
+    ] {
+        let doc = document(bad)?
+        assert (try combo_operation(doc.root())) is .Err(.Schema(_))
     }
 }

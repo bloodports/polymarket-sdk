@@ -88,3 +88,18 @@ priv fn children<T>(node: std.json.DocNode, key: str, parse: std.json.DocNode ->
     if rows.is_null() { return [] }
     collect(rows, parse)?
 }
+
+// Distinguish JSON numbers and booleans from number-like strings
+// accepted on certain CLOB endpoints.
+priv fn wire_uint(n: std.json.DocNode, key: str) -> u64 fails { Error } {
+    if !field(n, key)?.is_number() { fail .Schema(key.clone()) }
+    integer(n, key)?
+}
+priv fn wire_optional_uint(n: std.json.DocNode, key: str) -> Option<u64> fails { Error } {
+    if n.get(key).is_none() { return .None }
+    .Some(wire_uint(n, key)?)
+}
+priv fn wire_optional_flag(n: std.json.DocNode, key: str) -> Option<bool> fails { Error } {
+    if n.get(key).is_none() { return .None }
+    .Some(boolean(n, key)?)
+}

@@ -13,20 +13,6 @@ pub struct PriceEvent {
     pub symbol: str, pub source: str, pub market_status: Option<EquityStatus>,
     pub window_seconds: Option<u64>, pub data: PriceData,
 }
-// Polybolt uses actual JSON integers, distinct from the number-like
-// strings accepted by some CLOB endpoints.
-priv fn wire_uint(n: std.json.DocNode, key: str) -> u64 fails { Error } {
-    if !field(n, key)?.is_number() { fail .Schema(key.clone()) }
-    integer(n, key)?
-}
-priv fn wire_optional_uint(n: std.json.DocNode, key: str) -> Option<u64> fails { Error } {
-    if n.get(key).is_none() { return .None }
-    .Some(wire_uint(n, key)?)
-}
-priv fn wire_optional_flag(n: std.json.DocNode, key: str) -> Option<bool> fails { Error } {
-    if n.get(key).is_none() { return .None }
-    .Some(boolean(n, key)?)
-}
 priv fn price_point(n: std.json.DocNode) -> PricePoint fails { Error } {
     let _ = signed(required(n, "value")?)?
     PricePoint { timestamp_ms: wire_uint(n, "timestamp")?, value: signed(wire_string(n, "full_accuracy_value")?)? }
