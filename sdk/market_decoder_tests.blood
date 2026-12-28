@@ -35,7 +35,7 @@ test "market decoder preserves escaped fields and rejects ambiguous asset aliase
     let row = "\"epoch\":\"g\",\"seq\":\"$seq\",\"extra\":[{},false],\"token_id\":\"3\""
     let fields = r#""asset\u005fid":"3","s\u0069de":"sELL","price":1.5250e-1,"size":"42","best_bid":null,"best_ask":"0.19""#
     for body in ["{$row,$fields}", "{$fields,$row}"] {
-        let wire = "{\"event_type\":\"price_change\",\"market\":\"m\",\"price_changes\":[$body]}"
+        let wire = "{\"event_type\":\"price_change\",\"market\":\"0xabababababababababababababababababababababababababababababababab\",\"price_changes\":[$body]}"
         let batch = decoder.decode(wire)?
         assert batch.dropped == 0 && batch.events.len() == 1
         if batch.events[0].update is .Changes(cs) {
@@ -46,7 +46,7 @@ test "market decoder preserves escaped fields and rejects ambiguous asset aliase
         } else { assert false }
     }
     for conflict in ["\"token_id\":\"4\",$fields", "$fields,\"token_id\":\"4\""] {
-        let wire = "{\"event_type\":\"price_change\",\"market\":\"m\",\"price_changes\":[{$conflict}]}"
+        let wire = "{\"event_type\":\"price_change\",\"market\":\"0xabababababababababababababababababababababababababababababababab\",\"price_changes\":[{$conflict}]}"
         let batch = decoder.decode(wire)?
         assert batch.events.is_empty() && batch.dropped == 1
     }

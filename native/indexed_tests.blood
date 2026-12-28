@@ -35,7 +35,7 @@ test "one incoming market message reaches overlapping indexed listeners and clos
         let sub = polymarket.Subscription.new([id.clone()], true)?
         let plain = polymarket.Subscription.new([id.clone()], false)?
         let expected = sub.initial()
-        let payload = r#"{"event_type":"best_bid_ask","market":"test","asset_id":"1","best_bid":"0.13","best_ask":"0.15"}"#
+        let payload = r#"{"event_type":"best_bid_ask","market":"0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd","asset_id":"1","best_bid":"0.13","best_ask":"0.15"}"#
         let handles = polymarket.Client.production()?.subscribe([.Market(sub.clone()), .Market(plain), .Market(sub.clone())])?
         defer handles.close()
         provide { LocalIndex("ws://127.0.0.1:$port/ws/market") } {

@@ -3,8 +3,8 @@ namespace polymarket
 priv fn market_interest(id: str, custom: bool = true) -> Topic fails { Error } {
     .Market(Subscription.new([AssetId.parse(id)?], custom)?)
 }
-priv const BEST_ONE: str = r#"{"event_type":"best_bid_ask","market":"m","asset_id":"1","best_bid":"0.4"}"#
-priv const BEST_TWO: str = r#"{"event_type":"best_bid_ask","market":"m","asset_id":"2","best_bid":"0.5"}"#
+priv const BEST_ONE: str = r#"{"event_type":"best_bid_ask","market":"0xabababababababababababababababababababababababababababababababab","asset_id":"1","best_bid":"0.4"}"#
+priv const BEST_TWO: str = r#"{"event_type":"best_bid_ask","market":"0xabababababababababababababababababababababababababababababababab","asset_id":"2","best_bid":"0.5"}"#
 
 test "shared market wire coalesces overlap and delivers to the original topic indices" {
     provide { std.sys.Clock.Test } {
@@ -143,7 +143,7 @@ test "overlapping market listeners keep independent payloads after an earlier qu
         defer release_shared_feed(move conn)
         let _ = conn.initial()?
         conn.written()
-        let snap = r#"{"event_type":"book","market":"m","asset_id":"1","bids":[{"price":"0.4100","size":"123456789012345678901234.56789"}],"asks":[]}"#
+        let snap = r#"{"event_type":"book","market":"0xabababababababababababababababababababababababababababababababab","asset_id":"1","bids":[{"price":"0.4100","size":"123456789012345678901234.56789"}],"asks":[]}"#
         assert conn.receive("[$snap,$BEST_TWO]")?.is_none()
         assert conn.receive(BEST_ONE)?.is_none()
         assert slow.closed() && (try slow.next()) is .Err(.StreamOverflow(1))

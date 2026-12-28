@@ -25,8 +25,11 @@ pub fn AssetId.text(a: AssetId) -> str { a.value.clone() }
 
 @derive(Eq, Show)
 pub struct ConditionId { priv value: str }
+priv fn valid_condition_id(s: str) -> bool {
+    (s.len() == 64 || s.len() == 66) && valid_hex(s)
+}
 pub fn ConditionId.parse(s: str) -> ConditionId fails { Error } {
-    if (s.len() != 64 && s.len() != 66) || !valid_hex(s) { fail .Invalid("condition id") }
+    if !valid_condition_id(s) { fail .Invalid("condition id") }
     ConditionId { value: s.clone() }
 }
 pub fn ConditionId.text(c: ConditionId) -> str { c.value.clone() }

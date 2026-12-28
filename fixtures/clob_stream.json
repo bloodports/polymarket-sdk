@@ -225,5 +225,384 @@
       "customFeatureEnabled": false
     },
     "expected": "[]"
+  },
+  {
+    "operation": "subscribe",
+    "frame": {
+      "market": "0xAGAGAGAGAGAGAGAGAGAGAGAGAGAGAGAGAGAGAGAGAGAGAGAGAGAGAGAGAGAGAGAG",
+      "timestamp": "1792117345123",
+      "event_type": "book",
+      "asset_id": "1",
+      "bids": [
+        {
+          "price": "0.33",
+          "size": "9007199254740993.25"
+        }
+      ],
+      "asks": [],
+      "hash": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+      "min_order_size": "5.0",
+      "tick_size": "0.01",
+      "neg_risk": false,
+      "last_trade_price": "0.30",
+      "epoch": "alpha",
+      "seq": 0
+    },
+    "expected": "dropped",
+    "python_expected": "book 1 0.33 9007199254740993.25 alpha/0 b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1 0.01 true true"
+  },
+  {
+    "operation": "subscribe",
+    "frame": {
+      "market": "0x010101010101010101010101010101010101010101010101010101010101",
+      "timestamp": "1792117345123",
+      "event_type": "price_change",
+      "price_changes": [
+        {
+          "asset_id": "2",
+          "price": "0.4",
+          "size": "0",
+          "side": "sell",
+          "epoch": "beta",
+          "seq": "4"
+        },
+        {
+          "asset_id": "1",
+          "price": "0.6",
+          "size": "5",
+          "side": "buy",
+          "epoch": "beta",
+          "seq": "4",
+          "best_bid": "0.6"
+        }
+      ]
+    },
+    "expected": "dropped",
+    "python_expected": "price_change 1 BUY 0.6 5 beta/4 true true"
+  },
+  {
+    "operation": "subscribe",
+    "frame": {
+      "market": "",
+      "timestamp": "1792117345123",
+      "event_type": "last_trade_price",
+      "asset_id": "1",
+      "price": "0.203",
+      "size": "",
+      "fee_rate_bps": "0.15",
+      "side": "sell",
+      "transaction_hash": "0x00"
+    },
+    "expected": "dropped",
+    "python_expected": "last_trade_price 1 SELL 0.203 - 0.15 0x00 true true"
+  },
+  {
+    "operation": "subscribe",
+    "frame": {
+      "market": "0x121212121212121212121212121212121212121212121212121212121212121212",
+      "timestamp": "1792117345123",
+      "event_type": "tick_size_change",
+      "asset_id": "2",
+      "old_tick_size": "0.1",
+      "new_tick_size": "0.01"
+    },
+    "expected": "dropped",
+    "python_expected": "tick_size_change 2 0.1 0.01 false false"
+  },
+  {
+    "operation": "subscribe",
+    "frame": {
+      "market": "m",
+      "timestamp": "1792117345123",
+      "event_type": "best_bid_ask",
+      "asset_id": "1",
+      "best_ask": "0.4",
+      "best_bid": "0.31",
+      "spread": "0.09"
+    },
+    "expected": "dropped",
+    "python_expected": "best_bid_ask 1 0.31 0.4 0.09 false true"
+  },
+  {
+    "operation": "subscribe",
+    "frame": {
+      "market": "future-market-id",
+      "timestamp": "1792117345123",
+      "event_type": "new_market",
+      "id": "91",
+      "condition_id": "0xabababababababababababababababababababababababababababababababab",
+      "assets_ids": [
+        "4",
+        "5"
+      ],
+      "outcomes": [
+        "Up",
+        "Down"
+      ],
+      "tags": [
+        "match"
+      ],
+      "event_message": {
+        "id": "80",
+        "title": "Match"
+      },
+      "line": "2.5",
+      "game_start_time": "2026-10-17 23:30:00+00",
+      "fees_enabled": true
+    },
+    "expected": "new_market 91 5 80 2.5 true false true"
+  },
+  {
+    "operation": "subscribe",
+    "frame": {
+      "market": "0x00000000000000000000000000000000000000000000000000000000000000e",
+      "timestamp": "1792117345123",
+      "event_type": "market_resolved",
+      "id": "90",
+      "assets_ids": [
+        "1",
+        "2"
+      ],
+      "winning_asset_id": "2",
+      "winning_outcome": "Down",
+      "tags": [
+        "match"
+      ]
+    },
+    "expected": "dropped",
+    "python_expected": "market_resolved 90 2 Down match false true"
+  },
+  {
+    "operation": "subscribe",
+    "frame": {
+      "market": "0xFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFf",
+      "timestamp": "1792117345123",
+      "event_type": "book",
+      "asset_id": "1",
+      "bids": [
+        {
+          "price": "0.33",
+          "size": "9007199254740993.25"
+        }
+      ],
+      "asks": [],
+      "hash": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+      "min_order_size": "5.0",
+      "tick_size": "0.01",
+      "neg_risk": false,
+      "last_trade_price": "0.30",
+      "epoch": "alpha",
+      "seq": 0
+    },
+    "expected": "book 1 0.33 9007199254740993.25 alpha/0 b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1 0.01 true true"
+  },
+  {
+    "operation": "subscribe",
+    "frame": {
+      "market": "0xFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFf",
+      "timestamp": "1792117345123",
+      "event_type": "price_change",
+      "price_changes": [
+        {
+          "asset_id": "2",
+          "price": "0.4",
+          "size": "0",
+          "side": "sell",
+          "epoch": "beta",
+          "seq": "4"
+        },
+        {
+          "asset_id": "1",
+          "price": "0.6",
+          "size": "5",
+          "side": "buy",
+          "epoch": "beta",
+          "seq": "4",
+          "best_bid": "0.6"
+        }
+      ]
+    },
+    "expected": "price_change 1 BUY 0.6 5 beta/4 true true"
+  },
+  {
+    "operation": "subscribe",
+    "frame": {
+      "market": "0xFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFf",
+      "timestamp": "1792117345123",
+      "event_type": "last_trade_price",
+      "asset_id": "1",
+      "price": "0.203",
+      "size": "",
+      "fee_rate_bps": "0.15",
+      "side": "sell",
+      "transaction_hash": "0x00"
+    },
+    "expected": "last_trade_price 1 SELL 0.203 - 0.15 0x00 true true"
+  },
+  {
+    "operation": "subscribe",
+    "frame": {
+      "market": "0xFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFf",
+      "timestamp": "1792117345123",
+      "event_type": "tick_size_change",
+      "asset_id": "2",
+      "old_tick_size": "0.1",
+      "new_tick_size": "0.01"
+    },
+    "expected": "tick_size_change 2 0.1 0.01 false false"
+  },
+  {
+    "operation": "subscribe",
+    "frame": {
+      "market": "0xFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFf",
+      "timestamp": "1792117345123",
+      "event_type": "best_bid_ask",
+      "asset_id": "1",
+      "best_ask": "0.4",
+      "best_bid": "0.31",
+      "spread": "0.09"
+    },
+    "expected": "best_bid_ask 1 0.31 0.4 0.09 false true"
+  },
+  {
+    "operation": "subscribe",
+    "frame": {
+      "market": "0xFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFf",
+      "timestamp": "1792117345123",
+      "event_type": "new_market",
+      "id": "91",
+      "condition_id": "0xabababababababababababababababababababababababababababababababab",
+      "assets_ids": [
+        "4",
+        "5"
+      ],
+      "outcomes": [
+        "Up",
+        "Down"
+      ],
+      "tags": [
+        "match"
+      ],
+      "event_message": {
+        "id": "80",
+        "title": "Match"
+      },
+      "line": "2.5",
+      "game_start_time": "2026-10-17 23:30:00+00",
+      "fees_enabled": true
+    },
+    "expected": "new_market 91 5 80 2.5 true false true"
+  },
+  {
+    "operation": "subscribe",
+    "frame": {
+      "market": "0xFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFfFf",
+      "timestamp": "1792117345123",
+      "event_type": "market_resolved",
+      "id": "90",
+      "assets_ids": [
+        "1",
+        "2"
+      ],
+      "winning_asset_id": "2",
+      "winning_outcome": "Down",
+      "tags": [
+        "match"
+      ]
+    },
+    "expected": "market_resolved 90 2 Down match false true"
+  },
+  {
+    "operation": "subscribe",
+    "frame": {
+      "market": 17,
+      "timestamp": "1792117345123",
+      "event_type": "new_market",
+      "id": "91",
+      "condition_id": "0xabababababababababababababababababababababababababababababababab",
+      "assets_ids": [
+        "4",
+        "5"
+      ],
+      "outcomes": [
+        "Up",
+        "Down"
+      ],
+      "tags": [
+        "match"
+      ],
+      "event_message": {
+        "id": "80",
+        "title": "Match"
+      },
+      "line": "2.5",
+      "game_start_time": "2026-10-17 23:30:00+00",
+      "fees_enabled": true
+    },
+    "expected": "dropped"
+  },
+  {
+    "operation": "subscribe",
+    "frame": {
+      "timestamp": "1792117345123",
+      "event_type": "book",
+      "asset_id": "1",
+      "bids": [
+        {
+          "price": "0.33",
+          "size": "9007199254740993.25"
+        }
+      ],
+      "asks": [],
+      "hash": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+      "min_order_size": "5.0",
+      "tick_size": "0.01",
+      "neg_risk": false,
+      "last_trade_price": "0.30",
+      "epoch": "alpha",
+      "seq": 0
+    },
+    "expected": "dropped"
+  },
+  {
+    "operation": "subscribe",
+    "frame": {
+      "market": null,
+      "timestamp": "1792117345123",
+      "event_type": "price_change",
+      "price_changes": [
+        {
+          "asset_id": "2",
+          "price": "0.4",
+          "size": "0",
+          "side": "sell",
+          "epoch": "beta",
+          "seq": "4"
+        },
+        {
+          "asset_id": "1",
+          "price": "0.6",
+          "size": "5",
+          "side": "buy",
+          "epoch": "beta",
+          "seq": "4",
+          "best_bid": "0.6"
+        }
+      ]
+    },
+    "expected": "dropped"
+  },
+  {
+    "operation": "subscribe",
+    "frame": {
+      "market": 137,
+      "timestamp": "1792117345123",
+      "event_type": "best_bid_ask",
+      "asset_id": "1",
+      "best_ask": "0.4",
+      "best_bid": "0.31",
+      "spread": "0.09"
+    },
+    "expected": "dropped"
   }
 ]

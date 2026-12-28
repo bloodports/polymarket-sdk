@@ -37,8 +37,8 @@ test "controlled native feeds report damage at its exact position and close a st
         let initial = polymarket.Subscription.new([polymarket.AssetId.parse("1")?], true)?
         let handles = polymarket.Client.production()?.subscribe([.Market(initial.clone())])?
         defer handles.close()
-        let good = r#"{"event_type":"best_bid_ask","market":"m","asset_id":"1","best_bid":"0.13","best_ask":"0.15"}"#
-        let other = r#"{"event_type":"best_bid_ask","market":"m","asset_id":"2","best_bid":"0.13","best_ask":"0.15"}"#
+        let good = r#"{"event_type":"best_bid_ask","market":"0xabababababababababababababababababababababababababababababababab","asset_id":"1","best_bid":"0.13","best_ask":"0.15"}"#
+        let other = r#"{"event_type":"best_bid_ask","market":"0xabababababababababababababababababababababababababababababababab","asset_id":"2","best_bid":"0.13","best_ask":"0.15"}"#
         let bad = r#"{"event_type":"book"}"#
         let payload = "[$bad,$good,$bad,$other,$bad,$good,$bad]"
         let expected = initial.initial()

@@ -19,9 +19,9 @@ test "mixed feeds share connections, merge user scopes and preserve per-market c
         let market = FeedDriver.start(handles.feeds[0])
         let .Some(msg) = market.initial()? else { fail Error.Schema("market subscription") }
         assert msg.expose().contains(r#""assets_ids":["1","2"]"#)
-        let best = r#"[{"event_type":"best_bid_ask","market":"book-market","asset_id":"1","best_bid":"0.11"},{"event_type":"best_bid_ask","market":"book-market","asset_id":"2","best_bid":"0.21"}]"#
+        let best = r#"[{"event_type":"best_bid_ask","market":"0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd","asset_id":"1","best_bid":"0.11"},{"event_type":"best_bid_ask","market":"0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd","asset_id":"2","best_bid":"0.21"}]"#
         assert market.receive(best)?.events.len() == 1
-        let resolved = r#"{"event_type":"market_resolved","market":"book-market","id":"7","assets_ids":["2","3"]}"#
+        let resolved = r#"{"event_type":"market_resolved","market":"0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd","id":"7","assets_ids":["2","3"]}"#
         assert market.receive(resolved)?.events.len() == 1
         let user = FeedDriver.start(handles.feeds[3])
         let .Some(auth) = user.initial()? else { fail Error.Schema("user subscription") }

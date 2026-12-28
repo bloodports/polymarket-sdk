@@ -43,7 +43,7 @@ test "real time controls replace initial interests on every reconnect and stop s
     }
 }
 test "market events also read token aliases and mixed case sides" {
-    let frame = r#"{"event_type":"price_change","market":"m","price_changes":[{"token_id":"1","price":"0.2","size":"2","side":"Buy"}]}"#
+    let frame = r#"{"event_type":"price_change","market":"0xabababababababababababababababababababababababababababababababab","price_changes":[{"token_id":"1","price":"0.2","size":"2","side":"Buy"}]}"#
     let event = parse_frame(frame)?[0]
     assert event.update is .Changes(rows) && rows[0].side == .Buy && rows[0].asset_id.text() == "1"
 }

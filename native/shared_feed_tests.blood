@@ -33,7 +33,7 @@ test "shared socket receives masked deltas and closes on last watch after a part
         let a = polymarket.Subscription.new([polymarket.AssetId.parse("1")?], true)?
         let b = polymarket.Subscription.new([polymarket.AssetId.parse("2")?], true)?
         let expected: Vec<str> = [a.initial(), b.update(true), a.update(false)]
-        let message = r#"{"event_type":"best_bid_ask","market":"m","asset_id":"2","best_bid":"0.51"}"#
+        let message = r#"{"event_type":"best_bid_ask","market":"0xabababababababababababababababababababababababababababababababab","asset_id":"2","best_bid":"0.51"}"#
         let pool = polymarket.Client.production()?.stream_pool()?
         defer pool.close()
         let first = pool.subscribe([.Market(a)])?

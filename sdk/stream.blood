@@ -78,7 +78,7 @@ pub struct MarketEvent {
 
 priv fn market_event(n: std.json.DocNode) -> MarketEvent fails { Error } {
     let name = required(n, "event_type")?
-    let market = optional(n, "market")?
+    let market = optional_string(n, "market")?
     let timestamp_ms = optional_uint(n, "timestamp")?
     let update: Update = match name {
         "book" => .Snapshot {
@@ -101,7 +101,12 @@ priv fn market_event(n: std.json.DocNode) -> MarketEvent fails { Error } {
         "market_resolved" => .Resolved { id: required(n, "id")?, winner: optional(n, "winning_asset_id")?, outcome: optional(n, "winning_outcome")?, announcement: announcement(n)? },
         _ => .Unknown { name: name.clone(), raw: std.bytes.to_str(n.raw_bytes()) catch { _ => fail .Schema("frame") } },
     }
-    if !(update is .Unknown { .. }) && market.is_none() { fail .Schema("market") }
+    // New listings have an opaque market string and an independent
+    // condition_id. The six other known updates require a condition ID.
+    if !(update is .Unknown { .. }) {
+        let .Some(id) = market else { fail .Schema("market") }
+        if !(update is .Listed { .. }) && !valid_condition_id(id) { fail .Schema("market") }
+    }
     MarketEvent { market, timestamp_ms, update }
 }
 pub fn parse_frame(text: str) -> Vec<MarketEvent> fails { Error } {

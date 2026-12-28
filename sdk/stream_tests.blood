@@ -14,7 +14,7 @@ test "CLOB subscription keeps assets_ids spelling and deduplicates" {
 
 // Adapted from @polymarket/bindings subscriptions/clob.test.ts.
 test "book cursor is epoch and seq per asset, never top-level sequence" {
-    let batch = parse_frame(r#"[{"market":"m","event_type":"book","asset_id":"1","epoch":"e","seq":"7","sequence":99,"bids":[],"asks":[]},{"event_type":"price_change","market":"m","price_changes":[{"asset_id":"1","epoch":"e","seq":8,"side":"buy","size":"0","price":"0.5","best_ask":""}]}]"#)?
+    let batch = parse_frame(r#"[{"market":"0xabababababababababababababababababababababababababababababababab","event_type":"book","asset_id":"1","epoch":"e","seq":"7","sequence":99,"bids":[],"asks":[]},{"event_type":"price_change","market":"0xabababababababababababababababababababababababababababababababab","price_changes":[{"asset_id":"1","epoch":"e","seq":8,"side":"buy","size":"0","price":"0.5","best_ask":""}]}]"#)?
     assert batch.len() == 2
     if batch[0].update is .Snapshot { sequence: .Some(seq), .. } && batch[1].update is .Changes(cs) {
         assert seq.value == 7
@@ -32,14 +32,14 @@ test "epoch transitions and noncontiguous updates" (seed: u64) {
     }
 }
 test "market lifecycle events, trades, best quotes and unknown frames" {
-    let events = parse_frame(r#"[{"event_type":"new_market","id":"3","market":"m"},{"event_type":"tick_size_change","asset_id":"1","new_tick_size":"0.001","market":"m"},{"event_type":"best_bid_ask","market":"m","asset_id":"1","best_bid":"0.5"},{"event_type":"last_trade_price","market":"m","side":"SELL","price":"0.4","asset_id":"1"},{"event_type":"market_resolved","market":"m","id":"3","winning_outcome":"Yes"},{"event_type":"future"}]"#)?
+    let events = parse_frame(r#"[{"event_type":"new_market","id":"3","market":"0xabababababababababababababababababababababababababababababababab"},{"event_type":"tick_size_change","asset_id":"1","new_tick_size":"0.001","market":"0xabababababababababababababababababababababababababababababababab"},{"event_type":"best_bid_ask","market":"0xabababababababababababababababababababababababababababababababab","asset_id":"1","best_bid":"0.5"},{"event_type":"last_trade_price","market":"0xabababababababababababababababababababababababababababababababab","side":"SELL","price":"0.4","asset_id":"1"},{"event_type":"market_resolved","market":"0xabababababababababababababababababababababababababababababababab","id":"3","winning_outcome":"Yes"},{"event_type":"future"}]"#)?
     assert events[0].update is .Listed { .. }
     assert events[1].update is .Tick { .. }
     assert events[2].update is .Best { .. }
     assert events[3].update is .Trade { .. }
     assert events[4].update is .Resolved { .. }
     assert events[5].update is .Unknown { .. }
-    assert (try parse_frame(r#"{"event_type":"book","market":"m"}"#)).is_err()
+    assert (try parse_frame(r#"{"event_type":"book","market":"0xabababababababababababababababababababababababababababababababab"}"#)).is_err()
 }
 
 priv layer StopAfterOne: Observer {

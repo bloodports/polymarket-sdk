@@ -13,7 +13,7 @@ test "market interests replace additions first and toggle custom frames on a ret
         assert frames.len() == 2
         assert frames[0] == r#"{"assets_ids":["3"],"custom_feature_enabled":true,"operation":"subscribe"}"#
         assert frames[1] == r#"{"assets_ids":["1"],"operation":"unsubscribe"}"#
-        let batch = r#"[{"event_type":"best_bid_ask","market":"m","asset_id":"3","best_bid":"0.40"},{"event_type":"book","market":"m"},{"event_type":"future"},{"event_type":"book","market":"m","asset_id":"1","bids":[],"asks":[]}]"#
+        let batch = r#"[{"event_type":"best_bid_ask","market":"0xabababababababababababababababababababababababababababababababab","asset_id":"3","best_bid":"0.40"},{"event_type":"book","market":"0xabababababababababababababababababababababababababababababababab"},{"event_type":"future"},{"event_type":"book","market":"0xabababababababababababababababababababababababababababababababab","asset_id":"1","bids":[],"asks":[]}]"#
         assert (try parse_frame(batch)) is .Err(.Schema(_))
         let step = d.receive(batch)?
         assert step.dropped == 1 && step.events.len() == 1

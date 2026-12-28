@@ -23,7 +23,7 @@ test "topic routing retains overlapping market and user interests in caller orde
     defer h.close()
     provide { std.sys.Clock.Test } {
         let d = h.driver(0)?
-        let quote = r#"{"event_type":"best_bid_ask","market":"test","asset_id":"1","best_bid":"0.13","best_ask":"0.15"}"#
+        let quote = r#"{"event_type":"best_bid_ask","market":"0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd","asset_id":"1","best_bid":"0.13","best_ask":"0.15"}"#
         let batch = d.receive(quote)?
         assert batch.events.len() == 1
         let e = batch.events[0]

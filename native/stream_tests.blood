@@ -126,7 +126,7 @@ test "structured native feeds send one subscription and end the socket on cancel
         let port = std.sys.Net.local_port(listener)?
         let sub = polymarket.Subscription.new([polymarket.AssetId.parse("1")?], true)?
         let expected = sub.initial()
-        let payload = r#"{"event_type":"best_bid_ask","market":"test","asset_id":"1","best_bid":"0.13","best_ask":"0.15"}"#
+        let payload = r#"{"event_type":"best_bid_ask","market":"0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd","asset_id":"1","best_bid":"0.13","best_ask":"0.15"}"#
         let handles = polymarket.Client.production()?.subscribe([.Market(sub)])?
         defer handles.close()
         provide { LoopbackFeed("ws://127.0.0.1:$port/ws/market") } {
@@ -185,7 +185,7 @@ test "watchlist changes use the same live socket and preserve valid frames in a 
             r#"{"assets_ids":["1"],"custom_feature_enabled":true,"operation":"subscribe"}"#,
             r#"{"assets_ids":["2"],"operation":"unsubscribe"}"#,
         ]
-        let payload = r#"[{"event_type":"book"},{"event_type":"best_bid_ask","market":"m","asset_id":"1","best_bid":"0.13","best_ask":"0.15"}]"#
+        let payload = r#"[{"event_type":"book"},{"event_type":"best_bid_ask","market":"0xabababababababababababababababababababababababababababababababab","asset_id":"1","best_bid":"0.13","best_ask":"0.15"}]"#
         provide { LiveLoopback("ws://127.0.0.1:$port/ws/market") } {
             let results = scope {
                 let task = fork { serve_frames(listener, expected, payload) ?? false }
@@ -215,7 +215,7 @@ test "native reconnect performs a fresh handshake and resends the original marke
         let port = std.sys.Net.local_port(listener)?
         let sub = polymarket.Subscription.new([polymarket.AssetId.parse("1")?], true)?
         let expected = sub.initial()
-        let payload = r#"{"event_type":"best_bid_ask","market":"test","asset_id":"1","best_bid":"0.13","best_ask":"0.15"}"#
+        let payload = r#"{"event_type":"best_bid_ask","market":"0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd","asset_id":"1","best_bid":"0.13","best_ask":"0.15"}"#
         let env = polymarket.Environment.production()?
         env.set_header(.ClobMarket, "X-Feed", std.Redacted.new("market"))?
         env.set_header(.ClobUser, "X-Wrong", std.Redacted.new("user"))?

@@ -79,14 +79,14 @@ impl SecureFeedStream for WirePeer {
             s.delivered = true
             packet(mut out, 1, "{")
             packet(mut out, 2, "unknown")
-            packet(mut out, 1, r#"{"event_type":"best_bid_ask","market":"m","asset_id":"2","best_bid":"0.51"}"#)
+            packet(mut out, 1, r#"{"event_type":"best_bid_ask","market":"0xabababababababababababababababababababababababababababababababab","asset_id":"2","best_bid":"0.51"}"#)
             return .Ok(true)
         }
         if s.ending == .Local && s.steps == 4 {
             packet(mut out, 2, "unknown")
             packet(mut out, 1, r#"{"event_type":"book","asset_id":"7","#, false)
             packet(mut out, 9, "hello")
-            packet(mut out, 0, r#""market":"m","bids":[],"asks":[]}"#)
+            packet(mut out, 0, r#""market":"0xabababababababababababababababababababababababababababababababab","bids":[],"asks":[]}"#)
             return .Ok(true)
         }
         let idle = std.sync.Channel.new<u8>(1)
