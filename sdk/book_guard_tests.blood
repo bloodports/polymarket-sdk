@@ -56,3 +56,87 @@ test "a cursor from a change cannot certify untouched levels of a cached snapsho
     assert b.apply(delta(n + 2, "0.6", "3", "SELL")?)? == .Gap
     assert b.sequence().is_none() && b.best_bid().is_none()
 }
+
+priv fn recovery_snapshot(seq: u64, timestamp: u64, epoch: str = "a") -> MarketEvent fails { Error } {
+    feed_event("\"event_type\":\"book\",\"asset_id\":\"1\",\"epoch\":\"$epoch\",\"seq\":$seq,\"bids\":[{\"price\":\"0.4\",\"size\":\"2\"}],\"asks\":[{\"price\":\"0.6\",\"size\":\"3\"}]", timestamp)?
+}
+
+test "a gap hides the cursor but rejects snapshots behind the highest observed sequence" (seed: u64) {
+    let dropped = 10 + seed % 200
+    let last = dropped + 3
+    let b = local_book()?
+    assert b.apply(snapshot()?)? == .Tracking
+    assert b.apply(delta(dropped, "0.61", "1", "SELL")?)? == .Gap
+    assert b.apply(delta(last, "0.62", "2", "SELL")?)? == .Gap
+    // Reordering, a duplicate and a second loss cannot lower the threshold.
+    assert b.apply(delta(last - 1, "0.63", "4", "SELL")?)? == .Gap
+    assert b.apply(delta(last, "0.62", "2", "SELL")?)? == .Gap
+    assert b.apply_message(.Dropped { channel: .Market, count: 1 })? == .Gap
+    let delayed = recovery_snapshot(last - 1, 500)?
+    assert b.apply(delayed)? == .Gap
+    assert b.best_bid().is_none() && b.best_ask().is_none() && b.sequence().is_none()
+    assert b.fresh_top(500, 0).is_none() && b.timestamp_ms().is_none()
+    let cached = feed_event(r#""event_type":"book","asset_id":"1","bids":[],"asks":[]"#, 501)?
+    assert b.apply(cached)? == .Gap
+    let recovered = last + seed % 2
+    assert b.apply(recovery_snapshot(recovered, 502)?)? == .Tracking
+    assert b.sequence() is .Some(s) && s.value == recovered
+    assert b.fresh_top(502, 0).is_some()
+    assert b.apply(delta(recovered + 1, "0.5", "1", "BUY")?)? == .Tracking
+    assert b.best_bid() is .Some(bid) && bid.price.text() == "0.5"
+}
+
+test "recovery thresholds are independent per asset and reset on new publishers or connections" {
+    let books = LiveBooks.new(book_pairs()?)?
+    let a = AssetId.parse("1")?
+    let b = AssetId.parse("2")?
+    books.apply(snapshot()?)?
+    books.apply(second_snapshot()?)?
+    books.apply(delta(12, "0.3", "4", "BUY")?)?
+    books.apply(delta(13, "0.4", "1", "BUY")?)?
+    books.apply(recovery_snapshot(12, 120)?)?
+    assert books.get_view(a) is .Some(x) && x.state() == .Gap && x.sequence().is_none()
+    assert books.get_view(b) is .Some(y) && y.state() == .Tracking
+    books.apply(recovery_snapshot(1, 121, "new")?)?
+    assert books.get_view(a) is .Some(x) && x.fresh(121, 0)
+    books.apply(delta(18, "0.45", "7", "BUY")?)?
+    books.apply(snapshot()?)?
+    assert books.get_view(a) is .Some(x) && x.state() == .Gap
+    books.disconnected()
+    books.apply(snapshot()?)?
+    assert books.get_view(a) is .Some(x) && x.fresh(100, 0)
+    let single = local_book()?
+    let _ = single.apply(snapshot()?)?
+    assert single.apply(delta(9, "0.3", "3", "BUY")?)? == .Gap
+    single.reset()
+    assert single.apply(snapshot()?)? == .Tracking
+}
+
+test "failed changes and snapshots cannot admit an older recovery book" {
+    let b = local_book()?
+    assert b.apply(snapshot()?)? == .Tracking
+    // The sequence was observable even though the update was unusable.
+    assert (try b.apply(delta(8, "0.3", "1", "UNKNOWN")?)) is .Err(.Schema(_))
+    assert b.apply(snapshot()?)? == .Gap
+    let broken = feed_event(r#""event_type":"book","asset_id":"1","epoch":"a","seq":10,"bids":[{"price":"0.6","size":"1"},{"price":"0.5","size":"1"}],"asks":[]"#, 200)?
+    assert (try b.apply(broken)) is .Err(.Schema(_))
+    assert b.apply(recovery_snapshot(9, 201)?)? == .Gap
+    assert b.apply(recovery_snapshot(10, 202)?)? == .Tracking
+    assert b.fresh(202, 0)
+}
+
+test "one recovery batch honors wire order up to the largest interoperable CLOB cursor" {
+    let b = local_book()?
+    let maximum = 9007199254740991u64
+    let change = feed_event(r#""event_type":"price_change","price_changes":[{"asset_id":"1","epoch":"a","seq":"9007199254740991","price":"0.31","size":"4","side":"BUY"}]"#, 220)?
+    let batch = MarketBatch {
+        events: [snapshot()?, change, recovery_snapshot(maximum - 1, 221)?], dropped: 0,
+    }
+    assert b.apply_batch(batch)? == .Gap
+    assert b.apply(recovery_snapshot(maximum + 1, 222)?)? == .Gap
+    assert b.apply(recovery_snapshot(maximum, 222)?)? == .Tracking
+    assert b.apply(recovery_snapshot(maximum, 223)?)? == .Tracking
+    assert b.timestamp_ms() == .Some(222)
+    assert b.apply(recovery_snapshot(0, 224, "next")?)? == .Tracking
+    assert b.fresh(224, 0)
+}

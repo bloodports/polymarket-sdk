@@ -11,6 +11,8 @@ pub struct LiveBook {
     priv id: AssetId,
     priv market: ConditionId,
     priv state: BookState = .Missing,
+    // During Gap this is only the recovery threshold. No usable levels
+    // or public cursor remain until a sufficiently recent snapshot arrives.
     priv cursor: Option<Sequence> = .None,
     priv bids: Vec<RankedLevel> = [],
     priv asks: Vec<RankedLevel> = [],
@@ -29,7 +31,9 @@ pub fn LiveBook.asset_id(b: LiveBook) -> AssetId { b.id.clone() }
 pub fn LiveBook.state(b: LiveBook) -> BookState { b.state }
 /// Most recent cursor, including one learned from a change after an
 /// unsequenced snapshot. Check fresh before using the whole depth.
-pub fn LiveBook.sequence(b: LiveBook) -> Option<Sequence> { b.cursor.clone() }
+pub fn LiveBook.sequence(b: LiveBook) -> Option<Sequence> {
+    if b.state == .Gap { .None } else { b.cursor.clone() }
+}
 pub fn LiveBook.timestamp_ms(b: LiveBook) -> Option<u64> { b.updated }
 
 priv fn invalidate(mut b: LiveBook, state: BookState) {
@@ -39,7 +43,7 @@ priv fn invalidate(mut b: LiveBook, state: BookState) {
     b.details = empty_book_info()
     b.trade_time = .None
     b.tick_time = .None
-    b.cursor = .None
+    if state != .Gap { b.cursor = .None }
     b.state = state
 }
 pub fn LiveBook.reset(mut b: LiveBook) { invalidate(mut b, .Missing) }
@@ -85,7 +89,17 @@ priv fn replace_level(mut levels: Vec<RankedLevel>, change: Change, bid: bool) f
 }
 
 priv fn apply_change(mut b: LiveBook, c: Change, time: Option<u64>) fails { Error } {
-    if c.asset_id != b.id || !(b.state is .Unsequenced | .Tracking) { return }
+    if c.asset_id != b.id { return }
+    if b.state == .Gap {
+        // A later change can raise the minimum recovery sequence, but
+        // cannot restore levels lost earlier in the same stream.
+        if c.sequence is .Some(next) {
+            if b.cursor is .Some(prev) && prev.compare(next) == .Stale { return }
+            b.cursor = .Some(next.clone())
+        }
+        return
+    }
+    if !b.has_depth() { return }
     if b.cursor is .Some(prev) {
         let .Some(seq) = c.sequence else {
             invalidate(mut b, .Gap)
@@ -95,11 +109,14 @@ priv fn apply_change(mut b: LiveBook, c: Change, time: Option<u64>) fails { Erro
             .Next => (),
             .Stale => return,
             .NewEpoch | .Gap => {
+                b.cursor = c.sequence.clone()
                 invalidate(mut b, .Gap)
                 return
             },
         }
     }
+    // Preserve the observed sequence even if the level fails validation.
+    b.cursor = c.sequence.clone()
     match c.side {
         .Buy => replace_level(mut b.bids, c, true)?,
         .Sell => replace_level(mut b.asks, c, false)?,
@@ -107,7 +124,6 @@ priv fn apply_change(mut b: LiveBook, c: Change, time: Option<u64>) fails { Erro
     }
     b.updated = time
     b.details.hash = c.hash.clone()
-    b.cursor = c.sequence.clone()
     // A sequenced change does not describe the untouched levels on a
     // cached snapshot. Only a sequenced snapshot can establish Tracking.
 }
@@ -164,17 +180,17 @@ pub fn LiveBook.apply(mut b: LiveBook, event: MarketEvent) -> BookState fails { 
             // the cursor explicitly when the transport reconnects.
             if b.cursor is .Some(previous) {
                 let .Some(next) = sequence else { return b.state }
-                // An equal counter on an unsequenced baseline fills in
-                // the missing snapshot anchor. An older one loses updates.
-                let anchor = b.state == .Unsequenced && previous == next
+                // An equal counter fills in missing depth on a cached or
+                // interrupted book. An older one would lose observed changes.
+                let anchor = (b.state == .Unsequenced || b.state == .Gap) && previous == next
                 if !anchor && previous.compare(next) == .Stale { return b.state }
             }
+            b.cursor = sequence.clone()
             b.bids = ranked(bids, true)?
             b.asks = ranked(asks, false)?
             b.details = info.clone()
             b.trade_time = event.timestamp_ms
             b.tick_time = event.timestamp_ms
-            b.cursor = sequence.clone()
             b.updated = event.timestamp_ms
             b.state = if sequence.is_some() { .Tracking } else { .Unsequenced }
         },

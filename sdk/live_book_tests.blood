@@ -31,8 +31,9 @@ test "local depth uses absolute sizes, normalizes price keys and invalidates on 
     assert b.apply(delta(12, "0.5", "1", "BUY")?)? == .Gap
     assert b.best_bid().is_none() && b.best_ask().is_none()
     assert b.apply(delta(13, "0.4", "1", "SELL")?)? == .Gap
-    assert b.apply(snapshot()?)? == .Tracking
-    assert b.sequence() == .Some(Sequence { epoch: "a", value: 7 })
+    assert b.apply(snapshot()?)? == .Gap
+    assert b.apply(recovery_snapshot(13, 119)?)? == .Tracking
+    assert b.sequence() == .Some(Sequence { epoch: "a", value: 13 })
     assert b.apply(feed_event(r#""event_type":"market_resolved","id":"3""#, 200)?)? == .Resolved
     assert b.best_bid().is_none()
     b.reset()
@@ -45,8 +46,12 @@ test "malformed depth clears both sides instead of exposing half an update" {
     assert (try b.apply(delta(8, "0.3", "1", "UNKNOWN")?)).is_err()
     assert b.state() == .Gap && b.best_ask().is_none()
     let broken = feed_event(r#""event_type":"book","asset_id":"1","bids":[{"price":"0.6","size":"1"},{"price":"0.5","size":"1"}],"asks":[]"#, 100)?
-    assert (try b.apply(broken)).is_err()
-    assert !b.fresh(100, 1)
+    // A cursorless snapshot cannot recover a known gap. A fresh
+    // connection still validates both sides before exposing either.
+    assert b.apply(broken)? == .Gap
+    b.reset()
+    assert (try b.apply(broken)) is .Err(.Schema("book ordering"))
+    assert b.state() == .Gap && b.best_bid().is_none() && !b.fresh(100, 1)
 }
 
 test "insert and erase arbitrary prices preserve best bid" (seed: u64) {
@@ -78,7 +83,8 @@ test "the local book consumes pool messages and exposes both sides in best first
     assert b.apply_message(.Dropped { channel: .Market, count: 0 })? == .Tracking
     assert b.apply_message(.Dropped { channel: .Market, count: 1 })? == .Gap
     assert b.level_count(.Buy) == 0 && b.level_count(.Sell) == 0
-    assert b.apply_message(fresh)? == .Tracking
+    assert b.apply_message(fresh)? == .Gap
+    assert b.apply_message(.Event { topic: 0, event: .Market(recovery_snapshot(8, 120)?) })? == .Tracking
     let loss = StreamMessage.Disconnected { channel: .Market, attempt: 1 }
     assert b.apply_message(loss)? == .Missing && b.sequence().is_none()
     assert b.apply_message(fresh)? == .Tracking
