@@ -1,0 +1,728 @@
+[
+  {
+    "operation": "updateMargin",
+    "key": "perps-session/updateMargin",
+    "scenario": "zero",
+    "params": {
+      "instrumentId": 7,
+      "amount": "0"
+    },
+    "wire": "{\"type\":\"updateMargin\",\"args\":{\"iid\":7,\"amt\":\"0\"}}",
+    "response": {
+      "status": "ok"
+    },
+    "hash": "0xa8fa29485caa65235f2c8c694ce2e234d6e361de06c83ce37d4b0253c4e333be",
+    "expected": "ok"
+  },
+  {
+    "operation": "updateMargin",
+    "key": "perps-session/updateMargin",
+    "scenario": "debit",
+    "params": {
+      "instrumentId": 7,
+      "amount": "-1.25"
+    },
+    "wire": "{\"type\":\"updateMargin\",\"args\":{\"iid\":7,\"amt\":\"-1.25\"}}",
+    "response": {
+      "status": "ok"
+    },
+    "hash": "0xcf621031f1f14f403387e3330b76adc32babda03e0377baf5fab3c8000c61380",
+    "expected": "ok"
+  },
+  {
+    "operation": "updateMargin",
+    "key": "perps-session/updateMargin",
+    "scenario": "credit",
+    "params": {
+      "instrumentId": 7,
+      "amount": "10.00"
+    },
+    "wire": "{\"type\":\"updateMargin\",\"args\":{\"iid\":7,\"amt\":\"10.00\"}}",
+    "response": {
+      "status": "ok"
+    },
+    "hash": "0x17d567513612994c72d9fe27bb13fbf6fa78752eda4f3b9af0b65af20a9e01af",
+    "expected": "ok"
+  },
+  {
+    "operation": "updateMargin",
+    "key": "perps-session/updateMargin",
+    "scenario": "precision",
+    "params": {
+      "instrumentId": 7,
+      "amount": "-0.000000000000000001"
+    },
+    "wire": "{\"type\":\"updateMargin\",\"args\":{\"iid\":7,\"amt\":\"-0.000000000000000001\"}}",
+    "response": {
+      "status": "ok"
+    },
+    "hash": "0x498337e345e8618bc82e0167814c4f171bb52a8498262836ecfebff88ef71ad7",
+    "expected": "ok"
+  },
+  {
+    "operation": "updateMargin",
+    "key": "perps-session/updateMargin",
+    "scenario": "beyond IEEE 754",
+    "params": {
+      "instrumentId": 7,
+      "amount": "9007199254740993.125"
+    },
+    "wire": "{\"type\":\"updateMargin\",\"args\":{\"iid\":7,\"amt\":\"9007199254740993.125\"}}",
+    "response": {
+      "status": "ok"
+    },
+    "hash": "0x16aaa3aa6aab9d42430aefd9a4b0abc9a1a18bf82ecc79370c835994351ff91e",
+    "expected": "ok"
+  },
+  {
+    "operation": "updateMargin",
+    "key": "perps-session/updateMargin",
+    "scenario": "refused",
+    "params": {
+      "instrumentId": 7,
+      "amount": "1"
+    },
+    "wire": "{\"type\":\"updateMargin\",\"args\":{\"iid\":7,\"amt\":\"1\"}}",
+    "response": {
+      "status": "err",
+      "error": "denied"
+    },
+    "hash": "0x356a5adc1c1a028bf48a69fc30111555ae9b20308450b8d53f23fb3ecc85de45",
+    "expected": "rejected"
+  },
+  {
+    "operation": "updateMargin",
+    "key": "perps-session/updateMargin",
+    "scenario": "missing status",
+    "params": {
+      "instrumentId": 7,
+      "amount": "1"
+    },
+    "wire": "{\"type\":\"updateMargin\",\"args\":{\"iid\":7,\"amt\":\"1\"}}",
+    "response": {},
+    "hash": "0x356a5adc1c1a028bf48a69fc30111555ae9b20308450b8d53f23fb3ecc85de45",
+    "expected": "schema"
+  },
+  {
+    "operation": "updateMargin",
+    "key": "perps-session/updateMargin",
+    "scenario": "unknown status",
+    "params": {
+      "instrumentId": 7,
+      "amount": "1"
+    },
+    "wire": "{\"type\":\"updateMargin\",\"args\":{\"iid\":7,\"amt\":\"1\"}}",
+    "response": {
+      "status": "pending"
+    },
+    "hash": "0x356a5adc1c1a028bf48a69fc30111555ae9b20308450b8d53f23fb3ecc85de45",
+    "expected": "schema"
+  },
+  {
+    "operation": "updateLeverage",
+    "key": "perps-session/updateLeverage",
+    "scenario": "cross",
+    "params": {
+      "instrumentId": 7,
+      "leverage": 5,
+      "crossMargin": true
+    },
+    "wire": "{\"type\":\"updateLeverage\",\"args\":{\"iid\":7,\"lev\":5,\"cross\":true}}",
+    "response": {
+      "status": "ok",
+      "instrument_id": 7,
+      "leverage": 5,
+      "cross": true
+    },
+    "hash": "0x86bc57b3c86f57c1d882a7269facbe0f5204e4e33501fc956642c1cb511a5a21",
+    "expected": "ok 7 5 true",
+    "compareFields": true
+  },
+  {
+    "operation": "updateLeverage",
+    "key": "perps-session/updateLeverage",
+    "scenario": "isolated",
+    "params": {
+      "instrumentId": 0,
+      "leverage": 1,
+      "crossMargin": false
+    },
+    "wire": "{\"type\":\"updateLeverage\",\"args\":{\"iid\":0,\"lev\":1,\"cross\":false}}",
+    "response": {
+      "status": "ok",
+      "instrument_id": 0,
+      "leverage": 1,
+      "cross": false
+    },
+    "hash": "0x72d979996b29a077d3a1277741d619eb3bd1eb24a74455ee677582a032b5cc39",
+    "expected": "ok 0 1 false",
+    "compareFields": true
+  },
+  {
+    "operation": "updateLeverage",
+    "key": "perps-session/updateLeverage",
+    "scenario": "leverage zero",
+    "params": {
+      "instrumentId": 1,
+      "leverage": 0,
+      "crossMargin": true
+    },
+    "expected": "invalid"
+  },
+  {
+    "operation": "updateLeverage",
+    "key": "perps-session/updateLeverage",
+    "scenario": "refused",
+    "params": {
+      "instrumentId": 7,
+      "leverage": 5,
+      "crossMargin": true
+    },
+    "wire": "{\"type\":\"updateLeverage\",\"args\":{\"iid\":7,\"lev\":5,\"cross\":true}}",
+    "response": {
+      "status": "err",
+      "error": "denied"
+    },
+    "hash": "0x86bc57b3c86f57c1d882a7269facbe0f5204e4e33501fc956642c1cb511a5a21",
+    "expected": "rejected"
+  },
+  {
+    "operation": "updateLeverage",
+    "key": "perps-session/updateLeverage",
+    "scenario": "absent fields",
+    "params": {
+      "instrumentId": 7,
+      "leverage": 5,
+      "crossMargin": true
+    },
+    "wire": "{\"type\":\"updateLeverage\",\"args\":{\"iid\":7,\"lev\":5,\"cross\":true}}",
+    "response": {
+      "status": "ok"
+    },
+    "hash": "0x86bc57b3c86f57c1d882a7269facbe0f5204e4e33501fc956642c1cb511a5a21",
+    "expected": "schema"
+  },
+  {
+    "operation": "updateLeverage",
+    "key": "perps-session/updateLeverage",
+    "scenario": "wrong receipt",
+    "params": {
+      "instrumentId": 7,
+      "leverage": 5,
+      "crossMargin": true
+    },
+    "wire": "{\"type\":\"updateLeverage\",\"args\":{\"iid\":7,\"lev\":5,\"cross\":true}}",
+    "response": {
+      "status": "ok",
+      "instrument_id": 8,
+      "leverage": 3,
+      "cross": false
+    },
+    "hash": "0x86bc57b3c86f57c1d882a7269facbe0f5204e4e33501fc956642c1cb511a5a21",
+    "expected": "schema"
+  },
+  {
+    "operation": "updateLeverage",
+    "key": "perps-session/updateLeverage",
+    "scenario": "invalid flag",
+    "params": {
+      "instrumentId": 7,
+      "leverage": 5,
+      "crossMargin": true
+    },
+    "wire": "{\"type\":\"updateLeverage\",\"args\":{\"iid\":7,\"lev\":5,\"cross\":true}}",
+    "response": {
+      "status": "ok",
+      "instrument_id": 7,
+      "leverage": 5,
+      "cross": 1
+    },
+    "hash": "0x86bc57b3c86f57c1d882a7269facbe0f5204e4e33501fc956642c1cb511a5a21",
+    "expected": "schema"
+  },
+  {
+    "operation": "updateLeverage",
+    "key": "perps-session/updateLeverage",
+    "scenario": "nonpositive result",
+    "params": {
+      "instrumentId": 7,
+      "leverage": 5,
+      "crossMargin": true
+    },
+    "wire": "{\"type\":\"updateLeverage\",\"args\":{\"iid\":7,\"lev\":5,\"cross\":true}}",
+    "response": {
+      "status": "ok",
+      "instrument_id": 7,
+      "leverage": 0,
+      "cross": true
+    },
+    "hash": "0x86bc57b3c86f57c1d882a7269facbe0f5204e4e33501fc956642c1cb511a5a21",
+    "expected": "schema"
+  },
+  {
+    "operation": "updateLeverages",
+    "key": "perps-session/updateLeverages",
+    "scenario": "applied",
+    "params": {
+      "updates": [
+        {
+          "instrumentId": 7,
+          "leverage": 5,
+          "crossMargin": true
+        },
+        {
+          "instrumentId": 8,
+          "leverage": 3,
+          "crossMargin": false
+        }
+      ]
+    },
+    "wire": "{\"type\":\"updateLeverages\",\"args\":[{\"iid\":7,\"lev\":5,\"cross\":true},{\"iid\":8,\"lev\":3,\"cross\":false}]}",
+    "response": [
+      {
+        "status": "ok",
+        "instrument_id": 7,
+        "leverage": 5,
+        "cross": true
+      },
+      {
+        "status": "ok",
+        "instrument_id": 8,
+        "leverage": 3,
+        "cross": false
+      }
+    ],
+    "hash": "0x4993d58bec42d86c2a88cbc93a4cdae2bb7b4ca551d980b6499a5e6730a156f6",
+    "expected": "ok 7 5 true | ok 8 3 false",
+    "compareFields": true
+  },
+  {
+    "operation": "updateLeverages",
+    "key": "perps-session/updateLeverages",
+    "scenario": "max u32",
+    "params": {
+      "updates": [
+        {
+          "instrumentId": 0,
+          "leverage": 1,
+          "crossMargin": false
+        },
+        {
+          "instrumentId": 4294967295,
+          "leverage": 4294967295,
+          "crossMargin": true
+        }
+      ]
+    },
+    "wire": "{\"type\":\"updateLeverages\",\"args\":[{\"iid\":0,\"lev\":1,\"cross\":false},{\"iid\":4294967295,\"lev\":4294967295,\"cross\":true}]}",
+    "response": [
+      {
+        "status": "ok",
+        "instrument_id": 0,
+        "leverage": 1,
+        "cross": false
+      },
+      {
+        "status": "ok",
+        "instrument_id": 4294967295,
+        "leverage": 4294967295,
+        "cross": true
+      }
+    ],
+    "hash": "0x65bc2d80f8bed69265cc075f8713200a5f78f56a0a0ca86da94c186794ddaaac",
+    "expected": "ok 0 1 false | ok 4294967295 4294967295 true",
+    "compareFields": true
+  },
+  {
+    "operation": "updateLeverages",
+    "key": "perps-session/updateLeverages",
+    "scenario": "partial",
+    "params": {
+      "updates": [
+        {
+          "instrumentId": 7,
+          "leverage": 5,
+          "crossMargin": true
+        },
+        {
+          "instrumentId": 8,
+          "leverage": 3,
+          "crossMargin": false
+        }
+      ]
+    },
+    "wire": "{\"type\":\"updateLeverages\",\"args\":[{\"iid\":7,\"lev\":5,\"cross\":true},{\"iid\":8,\"lev\":3,\"cross\":false}]}",
+    "response": [
+      {
+        "status": "ok",
+        "instrument_id": 7,
+        "leverage": 5,
+        "cross": true
+      },
+      {
+        "status": "err",
+        "instrument_id": 8,
+        "error": "limit"
+      }
+    ],
+    "hash": "0x4993d58bec42d86c2a88cbc93a4cdae2bb7b4ca551d980b6499a5e6730a156f6",
+    "expected": "ok 7 5 true | err 8 limit",
+    "compareFields": true
+  },
+  {
+    "operation": "updateLeverages",
+    "key": "perps-session/updateLeverages",
+    "scenario": "indeterminate",
+    "params": {
+      "updates": [
+        {
+          "instrumentId": 8,
+          "leverage": 3,
+          "crossMargin": false
+        }
+      ]
+    },
+    "wire": "{\"type\":\"updateLeverages\",\"args\":[{\"iid\":8,\"lev\":3,\"cross\":false}]}",
+    "response": [
+      {
+        "status": "err",
+        "instrument_id": 8,
+        "error": "internal_error"
+      }
+    ],
+    "hash": "0x5175e50f7230257fb83ff43154b25e34d70e4fcf3538228d5b07afa1f70ec17d",
+    "expected": "err 8 internal_error",
+    "compareFields": true
+  },
+  {
+    "operation": "updateLeverages",
+    "key": "perps-session/updateLeverages",
+    "scenario": "request failure",
+    "params": {
+      "updates": [
+        {
+          "instrumentId": 7,
+          "leverage": 5,
+          "crossMargin": true
+        }
+      ]
+    },
+    "wire": "{\"type\":\"updateLeverages\",\"args\":[{\"iid\":7,\"lev\":5,\"cross\":true}]}",
+    "response": [
+      {
+        "status": "err",
+        "error": "denied"
+      }
+    ],
+    "hash": "0x81296aa0b5953cbab193389a747f3cb254915fbd0788e0645be4a3717aab5acc",
+    "expected": "rejected"
+  },
+  {
+    "operation": "updateLeverages",
+    "key": "perps-session/updateLeverages",
+    "scenario": "request refusal",
+    "params": {
+      "updates": [
+        {
+          "instrumentId": 7,
+          "leverage": 5,
+          "crossMargin": true
+        }
+      ]
+    },
+    "wire": "{\"type\":\"updateLeverages\",\"args\":[{\"iid\":7,\"lev\":5,\"cross\":true}]}",
+    "response": {
+      "status": "err",
+      "error": "denied"
+    },
+    "hash": "0x81296aa0b5953cbab193389a747f3cb254915fbd0788e0645be4a3717aab5acc",
+    "expected": "rejected"
+  },
+  {
+    "operation": "updateLeverages",
+    "key": "perps-session/updateLeverages",
+    "scenario": "empty response",
+    "params": {
+      "updates": [
+        {
+          "instrumentId": 7,
+          "leverage": 5,
+          "crossMargin": true
+        }
+      ]
+    },
+    "wire": "{\"type\":\"updateLeverages\",\"args\":[{\"iid\":7,\"lev\":5,\"cross\":true}]}",
+    "response": [],
+    "hash": "0x81296aa0b5953cbab193389a747f3cb254915fbd0788e0645be4a3717aab5acc",
+    "expected": "schema"
+  },
+  {
+    "operation": "updateLeverages",
+    "key": "perps-session/updateLeverages",
+    "scenario": "reordered",
+    "params": {
+      "updates": [
+        {
+          "instrumentId": 7,
+          "leverage": 5,
+          "crossMargin": true
+        },
+        {
+          "instrumentId": 8,
+          "leverage": 3,
+          "crossMargin": false
+        }
+      ]
+    },
+    "wire": "{\"type\":\"updateLeverages\",\"args\":[{\"iid\":7,\"lev\":5,\"cross\":true},{\"iid\":8,\"lev\":3,\"cross\":false}]}",
+    "response": [
+      {
+        "status": "ok",
+        "instrument_id": 8,
+        "leverage": 3,
+        "cross": false
+      },
+      {
+        "status": "ok",
+        "instrument_id": 7,
+        "leverage": 5,
+        "cross": true
+      }
+    ],
+    "hash": "0x4993d58bec42d86c2a88cbc93a4cdae2bb7b4ca551d980b6499a5e6730a156f6",
+    "expected": "schema"
+  },
+  {
+    "operation": "updateLeverages",
+    "key": "perps-session/updateLeverages",
+    "scenario": "extra",
+    "params": {
+      "updates": [
+        {
+          "instrumentId": 7,
+          "leverage": 5,
+          "crossMargin": true
+        }
+      ]
+    },
+    "wire": "{\"type\":\"updateLeverages\",\"args\":[{\"iid\":7,\"lev\":5,\"cross\":true}]}",
+    "response": [
+      {
+        "status": "ok",
+        "instrument_id": 7,
+        "leverage": 5,
+        "cross": true
+      },
+      {
+        "status": "ok",
+        "instrument_id": 8,
+        "leverage": 3,
+        "cross": false
+      }
+    ],
+    "hash": "0x81296aa0b5953cbab193389a747f3cb254915fbd0788e0645be4a3717aab5acc",
+    "expected": "schema"
+  },
+  {
+    "operation": "updateLeverages",
+    "key": "perps-session/updateLeverages",
+    "scenario": "truncated",
+    "params": {
+      "updates": [
+        {
+          "instrumentId": 7,
+          "leverage": 5,
+          "crossMargin": true
+        },
+        {
+          "instrumentId": 8,
+          "leverage": 3,
+          "crossMargin": false
+        }
+      ]
+    },
+    "wire": "{\"type\":\"updateLeverages\",\"args\":[{\"iid\":7,\"lev\":5,\"cross\":true},{\"iid\":8,\"lev\":3,\"cross\":false}]}",
+    "response": [
+      {
+        "status": "ok",
+        "instrument_id": 7,
+        "leverage": 5,
+        "cross": true
+      }
+    ],
+    "hash": "0x4993d58bec42d86c2a88cbc93a4cdae2bb7b4ca551d980b6499a5e6730a156f6",
+    "expected": "schema"
+  },
+  {
+    "operation": "updateLeverages",
+    "key": "perps-session/updateLeverages",
+    "scenario": "bad mode",
+    "params": {
+      "updates": [
+        {
+          "instrumentId": 7,
+          "leverage": 5,
+          "crossMargin": true
+        }
+      ]
+    },
+    "wire": "{\"type\":\"updateLeverages\",\"args\":[{\"iid\":7,\"lev\":5,\"cross\":true}]}",
+    "response": [
+      {
+        "status": "ok",
+        "instrument_id": 7,
+        "leverage": 5,
+        "cross": 1
+      }
+    ],
+    "hash": "0x81296aa0b5953cbab193389a747f3cb254915fbd0788e0645be4a3717aab5acc",
+    "expected": "schema"
+  },
+  {
+    "operation": "updateLeverages",
+    "key": "perps-session/updateLeverages",
+    "scenario": "result overflow",
+    "params": {
+      "updates": [
+        {
+          "instrumentId": 7,
+          "leverage": 5,
+          "crossMargin": true
+        }
+      ]
+    },
+    "wire": "{\"type\":\"updateLeverages\",\"args\":[{\"iid\":7,\"lev\":5,\"cross\":true}]}",
+    "response": [
+      {
+        "status": "ok",
+        "instrument_id": 7,
+        "leverage": 4294967296,
+        "cross": true
+      }
+    ],
+    "hash": "0x81296aa0b5953cbab193389a747f3cb254915fbd0788e0645be4a3717aab5acc",
+    "expected": "schema"
+  },
+  {
+    "operation": "updateLeverages",
+    "key": "perps-session/updateLeverages",
+    "scenario": "zero result",
+    "params": {
+      "updates": [
+        {
+          "instrumentId": 7,
+          "leverage": 5,
+          "crossMargin": true
+        }
+      ]
+    },
+    "wire": "{\"type\":\"updateLeverages\",\"args\":[{\"iid\":7,\"lev\":5,\"cross\":true}]}",
+    "response": [
+      {
+        "status": "ok",
+        "instrument_id": 7,
+        "leverage": 0,
+        "cross": true
+      }
+    ],
+    "hash": "0x81296aa0b5953cbab193389a747f3cb254915fbd0788e0645be4a3717aab5acc",
+    "expected": "schema"
+  },
+  {
+    "operation": "updateLeverages",
+    "key": "perps-session/updateLeverages",
+    "scenario": "missing rejection reason",
+    "params": {
+      "updates": [
+        {
+          "instrumentId": 7,
+          "leverage": 5,
+          "crossMargin": true
+        }
+      ]
+    },
+    "wire": "{\"type\":\"updateLeverages\",\"args\":[{\"iid\":7,\"lev\":5,\"cross\":true}]}",
+    "response": [
+      {
+        "status": "err",
+        "instrument_id": 7
+      }
+    ],
+    "hash": "0x81296aa0b5953cbab193389a747f3cb254915fbd0788e0645be4a3717aab5acc",
+    "expected": "err 7 Perps command was rejected."
+  },
+  {
+    "operation": "updateLeverages",
+    "key": "perps-session/updateLeverages",
+    "scenario": "empty",
+    "params": {
+      "updates": []
+    },
+    "expected": "invalid"
+  },
+  {
+    "operation": "updateLeverages",
+    "key": "perps-session/updateLeverages",
+    "scenario": "duplicate",
+    "params": {
+      "updates": [
+        {
+          "instrumentId": 7,
+          "leverage": 5,
+          "crossMargin": true
+        },
+        {
+          "instrumentId": 7,
+          "leverage": 5,
+          "crossMargin": true
+        }
+      ]
+    },
+    "expected": "invalid"
+  },
+  {
+    "operation": "updateLeverages",
+    "key": "perps-session/updateLeverages",
+    "scenario": "zero",
+    "params": {
+      "updates": [
+        {
+          "instrumentId": 7,
+          "leverage": 0,
+          "crossMargin": true
+        }
+      ]
+    },
+    "expected": "invalid"
+  },
+  {
+    "operation": "updateLeverages",
+    "key": "perps-session/updateLeverages",
+    "scenario": "instrument overflow",
+    "params": {
+      "updates": [
+        {
+          "instrumentId": 4294967296,
+          "leverage": 5,
+          "crossMargin": true
+        }
+      ]
+    },
+    "expected": "invalid"
+  },
+  {
+    "operation": "updateLeverages",
+    "key": "perps-session/updateLeverages",
+    "scenario": "multiplier overflow",
+    "params": {
+      "updates": [
+        {
+          "instrumentId": 7,
+          "leverage": 4294967296,
+          "crossMargin": true
+        }
+      ]
+    },
+    "expected": "invalid"
+  }
+]

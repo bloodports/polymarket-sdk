@@ -515,4 +515,10 @@ node scripts/session_events.mjs "$ts" > build/ts-session_events.txt
 blood --frozen run discover.session_events.main > build/blood-session_events.txt
 diff -u build/ts-session_events.txt build/py-session_events.txt
 diff -u build/ts-session_events.txt build/blood-session_events.txt
+
+node scripts/session_risk.mjs "$ts" > build/ts-session_risk.txt
+"$py/.venv/bin/python" -B scripts/session_risk.py > build/py-session_risk.txt
+blood --frozen run discover.session_risk.main > build/blood-session_risk.txt
+diff -u fixtures/session_risk-ts.txt build/ts-session_risk.txt
+diff -u fixtures/session_risk-py.txt build/py-session_risk.txt
 scripts/evidence --record

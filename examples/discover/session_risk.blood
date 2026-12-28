@@ -1,0 +1,86 @@
+namespace discover.session_risk
+
+priv fn leverage(p: std.json.DocNode) -> polymarket.Leverage fails { polymarket.Error } {
+    polymarket.Leverage {
+        instrument_id: discover.replay.number(p, "instrumentId")?, value: discover.replay.number(p, "leverage")?,
+        cross: discover.perps_replay.flag(p, "crossMargin")?,
+    }
+}
+priv fn dispatch(mut s: polymarket.PerpsSession, op: str, p: std.json.DocNode) -> Vec<polymarket.LeverageUpdate> needs { polymarket.SessionSocket, polymarket.EthereumHash, polymarket.TypedSigner, std.sys.Clock, std.sys.Random } fails { polymarket.Error } {
+    match op {
+        "updateMargin" => {
+            let value = polymarket.SignedAmount.parse(discover.replay.read(p, "amount")?)?
+            s.update_margin(discover.replay.number(p, "instrumentId")?, value)?
+            []
+        },
+        "updateLeverage" => [.Applied(s.update_leverage(leverage(p)?)?)],
+        "updateLeverages" => {
+            let entries = discover.replay.need(p.get("updates"))?
+            let updates: Vec<polymarket.Leverage> = []
+            let it = entries.elems()
+            while it.next(entries) is .Some(q) { updates.push(leverage(q)?) }
+            s.update_leverages(updates)?
+        },
+        _ => fail .Schema("unknown risk command"),
+    }
+}
+
+pub fn sample(row: std.json.DocNode) -> Vec<polymarket.LeverageUpdate> fails { polymarket.Error } {
+    let steps = discover.session_ws.fixture(row, false)?
+    let p = discover.replay.need(row.get("params"))?
+    provide { discover.perps_replay.Signer(steps.hash, discover.perps_replay.PROXY), polymarket.BloodKeccak, std.sys.Random.Fixed, std.sys.Clock.Test } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        provide { discover.session_ws.Script(steps.clone()) } {
+            let s = polymarket.connect_perps(137, discover.perps_replay.credentials()?)?
+            defer s.close()
+            let result = try dispatch(mut s, steps.op, p)
+            let sent = discover.session_ws.Stats.sent()
+            let signed = discover.perps_replay.Signature.salt() != std.u64.MAX
+            if steps.wire.is_empty() {
+                if sent != 2 || signed { fail .Signing }
+            } else if sent != 3 || !signed { fail .Signing }
+            return result?
+        }
+    }
+}
+
+priv fn run_case(row: std.json.DocNode) -> str fails { polymarket.Error } {
+    let values = sample(row) catch {
+        polymarket.Error.Invalid(_) => return "invalid",
+        polymarket.Error.Schema(_) => return "schema",
+        polymarket.Error.PerpsRejected(_) => return "rejected",
+        _ => ?,
+    }
+    if values.is_empty() { return "ok" }
+    let lines: Vec<str> = []
+    for v in values {
+        let status = v.status()
+        match v {
+            .Applied(q) => lines.push("$status ${q.instrument_id} ${q.value} ${q.cross}"),
+            .Rejected { instrument_id, reason } => lines.push("$status $instrument_id $reason"),
+        }
+    }
+    std.text.join(lines, " | ")
+}
+
+pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/session_risk.json")?)?
+    let rows = doc.root()
+    let it = rows.elems()
+    let lines = ""
+    while it.next(rows) is .Some(row) {
+        let op = discover.replay.read(row, "operation")?
+        let result = run_case(row)?
+        if result != discover.replay.read(row, "expected")? { fail .Schema("command mismatch $op $result") }
+        let digest = if row.get("hash").is_some() { discover.replay.read(row, "hash")? } else { "-" }
+        lines.push("$op $digest $result\n")
+    }
+    lines
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } { std.sys.Stdio.write_out(cases()?)? }
+}
+test "perps margin and leverage requests, validation and typed acknowledgements" {
+    provide { std.sys.Host } { assert !cases()?.is_empty() }
+}
