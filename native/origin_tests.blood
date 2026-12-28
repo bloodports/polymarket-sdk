@@ -1,0 +1,55 @@
+namespace polymarket_native
+
+// The downstream driver must observe a cancellation that arrives between
+// the group check and the transport call. No DNS or socket is needed.
+priv layer StoppedBeforeDial: polymarket.RealtimeConnection needs {
+    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots,
+    http.HostLookup, polymarket.RealtimeObserver, std.tasks.Tasks,
+} {
+    fn listen(feed: polymarket.Feed, stop: std.tasks.CancelSource) fails { polymarket.Error } {
+        stop.cancel()
+        let result = try drive_feed(feed, feed.url(), stop, http.WsDialConfig {})
+        assert result is .Err(.Cancelled)
+    }
+}
+test "market origins require TLS on static and controlled feeds and check cancellation before dialing" {
+    let env = polymarket.Environment.production()?
+    env.market_socket = "ws://localhost"
+    let client = polymarket.Client.new(env)
+    let q = polymarket.Subscription.new([polymarket.AssetId.parse("1")?], false)?
+    provide { std.sys.Host, http.LiteralLookup, std.tasks.PoolTasks, FirstQuote } {
+        provide { Feeds } {
+            let group = client.subscribe([.Market(q.clone())])?
+            defer group.close()
+            assert (try group.run(0)) is .Err(.Invalid(_))
+        }
+        provide { Watch, ControlledFeeds } {
+            let group = client.subscribe([.Market(q.clone())])?
+            defer group.close()
+            assert (try group.run(0)) is .Err(.Invalid(_))
+            assert LossCount.lost() == 0
+        }
+        provide { StoppedBeforeDial } {
+            let group = polymarket.Client.production()?.subscribe([.Market(q)])?
+            defer group.close()
+            group.run(0)?
+            assert group.cancelled()
+        }
+    }
+}
+test "market origins return a sanitized transport error on failed indexed or configured secure dials" {
+    let env = polymarket.Environment.production()?
+    let q = polymarket.Subscription.new([polymarket.AssetId.parse("1")?], false)?
+    provide { std.sys.Host, http.LiteralLookup, std.tasks.PoolTasks } {
+        provide { IndexedObserver, IndexedFeeds } {
+            let group = polymarket.Client.new(env).subscribe([.Market(q.clone())])?
+            defer group.close()
+            assert (try group.run(0)) is .Err(.Transport("WebSocket handshake failed"))
+            let counts = IndexedCount.counts()
+            assert counts.0 == 0 && counts.1 == 0
+        }
+        provide { First, ConfiguredMarkets(env) } {
+            assert (try polymarket.stream(q, 0)) is .Err(.Transport("WebSocket handshake failed"))
+        }
+    }
+}
