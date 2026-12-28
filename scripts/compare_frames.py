@@ -9,6 +9,7 @@ import warnings
 
 import perps_info
 import session_pages
+import session_reads
 import pandas as pd
 import polars as pl
 from polars.testing import assert_frame_equal
@@ -101,9 +102,13 @@ def cases():
         ("payments", "listFundingPayments"), ("transfers", "listInternalTransfers"),
         ("deposits", "listDeposits"), ("withdrawals", "listWithdrawals"),
         ("fills", "listFills"), ("earnings", "listBuilderEarnings"),
+        ("notices", "listNotifications"),
         ("pnl", "listPnlHistory"), ("equity", "listEquityHistory"),
     ):
         yield f"ledger-{label}", asyncio.run(session_pages.run(ledger[method], as_models=True))
+    events = json.loads((ROOT / "fixtures/session_reads.json").read_text())
+    notices = next(row for row in events if row["operation"] == "listNotifications")
+    yield "ledger-all-notices", asyncio.run(session_reads.run(notices))
     yield "traders", [TraderLeaderboardEntry.model_validate(data["listTraderLeaderboard"]["data"][0])]
     yield "builders", [BuilderStanding.model_validate(data["listBuilderLeaderboard"]["data"][0])]
     yield "winners", [MarketBiggestWinner.model_validate(data["listBiggestWinners"]["data"][0])]

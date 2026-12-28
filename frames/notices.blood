@@ -1,0 +1,74 @@
+namespace polymarket_frames
+
+priv fn notice_position(mut r: Row, instrument_id: u64, side: polymarket.PerpsSide) fails { Error } {
+    r.add("instrument_id", .Integer(ordinal(instrument_id)?))?
+    r.add("side", .Text(side.wire()))?
+}
+
+priv fn notice_payload(v: polymarket.PerpsNotification) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("id", .Text(v.id.clone()))?
+    r.add("type", .Text(v.notice.kind()))?
+    match v.notice {
+        .Changed { instrument_id, side, size, average, leverage, order_type, .. } => {
+            notice_position(mut r, instrument_id, side)?
+            r.add("size", .Quantity(size.clone()))?
+            r.add("avg_price", .Quantity(average.clone()))?
+            r.add("leverage", .Integer(ordinal(leverage)?))?
+            r.add("order_type", text_cell(order_type))?
+        },
+        .Closed { instrument_id, side, size, average, pnl, order_type } => {
+            notice_position(mut r, instrument_id, side)?
+            r.add("size", .Quantity(size.clone()))?
+            r.add("avg_price", .Quantity(average.clone()))?
+            r.add("pnl", .Signed(pnl.clone()))?
+            r.add("order_type", text_cell(order_type))?
+        },
+        .Canceled { instrument_id, side, size, price } => {
+            notice_position(mut r, instrument_id, side)?
+            r.add("size", .Quantity(size.clone()))?
+            r.add("price", .Quantity(price.clone()))?
+        },
+        .IsolatedWarning { instrument_id, mark, liquidation_price } => {
+            r.add("margin_type", .Text("isolated"))?
+            r.add("instrument_id", .Integer(ordinal(instrument_id)?))?
+            r.add("mark_price", .Quantity(mark.clone()))?
+            r.add("liquidation_price", .Quantity(liquidation_price.clone()))?
+        },
+        .CrossWarning { mark, affected } => {
+            r.add("margin_type", .Text("cross"))?
+            r.add("mark_price", .Quantity(mark.clone()))?
+            let ids: Vec<Cell> = []
+            for item in affected { ids.push(.Integer(ordinal(item)?)) }
+            r.add("affected_instruments", .List(ids))?
+        },
+        .Liquidated { instrument_id, side, closed, pnl, margin, backstop } => {
+            notice_position(mut r, instrument_id, side)?
+            r.add("size_closed", .Quantity(closed.clone()))?
+            r.add("pnl", signed_cell(pnl))?
+            r.add("margin_type", .Text(margin.clone()))?
+            r.add("via_backstop", .Flag(backstop))?
+        },
+        .Deleveraged { instrument_id, side, closed, price, pnl, margin } => {
+            notice_position(mut r, instrument_id, side)?
+            r.add("size_closed", .Quantity(closed.clone()))?
+            r.add("price", .Quantity(price.clone()))?
+            r.add("pnl", .Signed(pnl.clone()))?
+            r.add("margin_type", .Text(margin.clone()))?
+        },
+    }
+    r
+}
+priv fn notice_row(v: polymarket.NoticeEntry) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("notification", .Struct(notice_payload(v.notification)?))?
+    r.add("read_at", timestamp_cell(v.read_ms))?
+    r.add("timestamp", .EpochMillis(v.timestamp_ms))?
+    r
+}
+
+impl FrameModel for polymarket.NoticeEntry {
+    fn arrow_batch(rows: [polymarket.NoticeEntry], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
+        try project_rows(rows, end, { item => try notice_row(item) })
+    }
+}

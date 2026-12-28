@@ -140,4 +140,5 @@ async def main():
         print(op, " | ".join([text, *row["failures"]]))
 
 
-asyncio.run(main())
+if __name__ == "__main__":
+    asyncio.run(main())
