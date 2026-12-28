@@ -5,10 +5,14 @@ pub fn Call.perps_deposit(c: Contracts, owner: Address, amount: Units) -> Call n
     let args = "${address_word(c.collateral_token)}${word(amount.value)}${address_word(owner)}"
     encode_call(c.perps_deposit_contract, "deposit(address,uint256,address)", args)
 }
-pub fn deposit_to_perps(c: Contracts, wallet: Wallet, amount: Units, metadata: Option<str> = .None) -> TransactionHandle needs { EthereumHash, WalletExecution } fails { Error } {
+/// The deposit beneficiary is the owner, including for a relayed wallet.
+pub fn prepare_perps_deposit(c: Contracts, wallet: Wallet, amount: Units, metadata: Option<str> = .None) -> Transaction needs { EthereumHash } fails { Error } {
     let call = Call.perps_deposit(c, wallet.signer, amount)?
     let label = metadata ?? "Deposit ${amount.text()} of ${c.collateral_token.text()} to Perps"
-    execute_calls(c, wallet, [call], label)?
+    review_call(c, wallet, move call, label)?
+}
+pub fn deposit_to_perps(c: Contracts, wallet: Wallet, amount: Units, metadata: Option<str> = .None) -> TransactionHandle needs { EthereumHash, WalletExecution } fails { Error } {
+    execute_transaction(prepare_perps_deposit(c, wallet, amount, metadata)?)?
 }
 
 pub struct CollateralTransfer { pub recipient: Address, pub amount: Decimal, pub label: Option<str> = .None }

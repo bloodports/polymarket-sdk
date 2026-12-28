@@ -58,14 +58,18 @@ priv fn metadata_length(s: str) -> u64 {
     }
     length
 }
-pub fn execute_transaction(request: Transaction) -> TransactionHandle needs { WalletExecution } fails { Error } {
+priv fn validate_transaction(request: Transaction) fails { Error } {
     if request.chain_id == 0 || request.calls.is_empty() || metadata_length(request.metadata) > 500 {
         fail .Invalid("chain, calls or metadata")
     }
-    if request.wallet.session_key && request.wallet.kind != .Deposit { fail .Invalid("invalid session wallet") }
+    validate_wallet_identity(request.wallet)?
     for call in request.calls {
         validate_call(call)?
     }
+}
+
+pub fn execute_transaction(request: Transaction) -> TransactionHandle needs { WalletExecution } fails { Error } {
+    validate_transaction(request)?
     // EOAs have no batch dispatcher. Confirm each preceding call in order
     // and return the final handle, as in the unified Python client.
     if request.wallet.kind == .Eoa && request.calls.len() > 1 {
@@ -84,6 +88,11 @@ pub fn execute_transaction(request: Transaction) -> TransactionHandle needs { Wa
 priv fn submit_transaction(request: Transaction) -> TransactionHandle needs { WalletExecution } fails { Error } {
     let handle = WalletExecution.submit(request)?
     checked_handle(handle, request.chain_id)?
+}
+priv fn review_call(c: Contracts, wallet: Wallet, move call: Call, metadata: str) -> Transaction fails { Error } {
+    let tx = Transaction { chain_id: c.chain_id, wallet: wallet.clone(), calls: [move call], metadata: metadata.clone() }
+    validate_transaction(tx)?
+    tx
 }
 priv fn execute_calls(c: Contracts, wallet: Wallet, move calls: Vec<Call>, metadata: str) -> TransactionHandle needs { WalletExecution } fails { Error } {
     execute_transaction(Transaction { chain_id: c.chain_id, wallet: wallet.clone(), calls, metadata: metadata.clone() })?
@@ -118,22 +127,34 @@ pub fn Call.approve_all(token: Address, operator: Address, approved: bool) -> Ca
 pub struct Transfer { pub token: Address, pub recipient: Address, pub amount: Units, pub metadata: Option<str> = .None }
 pub struct Approve { pub token: Address, pub spender: Address, pub amount: Units, pub metadata: Option<str> = .None }
 pub struct ApproveAll { pub token: Address, pub operator: Address, pub approved: bool = true, pub metadata: Option<str> = .None }
-pub fn transfer_erc20(c: Contracts, wallet: Wallet, q: Transfer) -> TransactionHandle needs { WalletExecution, EthereumHash } fails { Error } {
+/// Build the complete transaction for review without a signer or a wallet transport.
+pub fn Transfer.prepare(q: Transfer, c: Contracts, wallet: Wallet) -> Transaction needs { EthereumHash } fails { Error } {
     let call = Call.transfer(q.token, q.recipient, q.amount)
     let label = q.metadata ?? "Transfer ${q.amount.text()} of ${q.token.text()} to ${q.recipient.text()}"
-    execute_calls(c, wallet, [call], label)?
+    review_call(c, wallet, move call, label)?
 }
-pub fn approve_erc20(c: Contracts, wallet: Wallet, q: Approve) -> TransactionHandle needs { WalletExecution, EthereumHash } fails { Error } {
+pub fn transfer_erc20(c: Contracts, wallet: Wallet, q: Transfer) -> TransactionHandle needs { WalletExecution, EthereumHash } fails { Error } {
+    execute_transaction(q.prepare(c, wallet)?)?
+}
+/// Build the complete transaction for review without a signer or a wallet transport.
+pub fn Approve.prepare(q: Approve, c: Contracts, wallet: Wallet) -> Transaction needs { EthereumHash } fails { Error } {
     let call = Call.approve(q.token, q.spender, q.amount)
     let amount = if q.amount == Units.maximum() { "max" } else { q.amount.text() }
     let label = q.metadata ?? "Approve $amount of ${q.token.text()} to ${q.spender.text()}"
-    execute_calls(c, wallet, [call], label)?
+    review_call(c, wallet, move call, label)?
 }
-pub fn approve_erc1155_for_all(c: Contracts, wallet: Wallet, q: ApproveAll) -> TransactionHandle needs { WalletExecution, EthereumHash } fails { Error } {
+pub fn approve_erc20(c: Contracts, wallet: Wallet, q: Approve) -> TransactionHandle needs { WalletExecution, EthereumHash } fails { Error } {
+    execute_transaction(q.prepare(c, wallet)?)?
+}
+/// Build the complete transaction for review without a signer or a wallet transport.
+pub fn ApproveAll.prepare(q: ApproveAll, c: Contracts, wallet: Wallet) -> Transaction needs { EthereumHash } fails { Error } {
     let call = Call.approve_all(q.token, q.operator, q.approved)
     let action = if q.approved { "Approve" } else { "Revoke" }
     let label = q.metadata ?? "$action ${q.operator.text()} on ${q.token.text()}"
-    execute_calls(c, wallet, [call], label)?
+    review_call(c, wallet, move call, label)?
+}
+pub fn approve_erc1155_for_all(c: Contracts, wallet: Wallet, q: ApproveAll) -> TransactionHandle needs { WalletExecution, EthereumHash } fails { Error } {
+    execute_transaction(q.prepare(c, wallet)?)?
 }
 
 pub fn Call.authorize_session(wallet: Address, signer: Address, valid_until: u64) -> Call needs { EthereumHash } {

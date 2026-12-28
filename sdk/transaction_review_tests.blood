@@ -1,0 +1,49 @@
+namespace polymarket
+
+test "standalone transfer approval and deposit preparation need no wallet transport" {
+    let c = Contracts.polygon()?
+    let w = perps_owner()?
+    let token = c.collateral_token.clone()
+    let owner = w.signer.clone()
+    let amount = Units.parse("10000000000000000001")?
+    provide { BloodKeccak } {
+        let q = Transfer { token: token.clone(), recipient: owner.clone(), amount }
+        let tx = q.prepare(c, w)?
+        assert tx.chain_id == 137 && tx.wallet.funder == w.funder && tx.calls.len() == 1
+        assert tx.calls[0].to == token && tx.calls[0].data == Call.transfer(token, owner, amount).data
+        assert tx.metadata == "Transfer 10000000000000000001 of ${token.text()} to ${owner.text()}"
+        let spend = Approve { token: token.clone(), spender: owner.clone(), amount: Units.maximum() }
+        let max_tx = spend.prepare(c, w)?
+        assert max_tx.metadata == "Approve max of ${token.text()} to ${owner.text()}"
+        assert max_tx.calls[0].data == Call.approve(token, owner, Units.maximum()).data
+        let all = ApproveAll { token: token.clone(), operator: owner.clone(), approved: false }
+        let revoke = all.prepare(c, w)?
+        assert revoke.metadata == "Revoke ${owner.text()} on ${token.text()}"
+        assert revoke.calls[0].data == Call.approve_all(token, owner, false).data
+        all.approved = true
+        assert all.prepare(c, w)?.metadata.starts_with("Approve ")
+        let deposit = prepare_perps_deposit(c, w, amount, .Some("review"))?
+        assert deposit.metadata == "review" && deposit.calls[0].data == Call.perps_deposit(c, owner, amount)?.data
+        assert (try prepare_perps_deposit(c, w, Units.parse("0")?)) is .Err(.Invalid(_))
+    }
+}
+test "transaction review and execution both reject oversized UTF16 labels or a mismatched EOA" {
+    let c = Contracts.polygon()?
+    let w = demo_wallet()?
+    let label = ""
+    for _ in 0..250 { label.push("🩸") }
+    let q = Transfer { token: c.collateral_token.clone(), recipient: w.funder.clone(), amount: Units.parse("1")?, metadata: .Some(label.clone()) }
+    provide { BloodKeccak, TxStub } {
+        let tx = q.prepare(c, w)?
+        assert tx.metadata == label
+        label.push("a")
+        q.metadata = .Some(label.clone())
+        assert (try q.prepare(c, w)) is .Err(.Invalid(_))
+        tx.metadata = move label
+        assert (try execute_transaction(tx)) is .Err(.Invalid(_))
+        tx.metadata = ""
+        tx.wallet.funder = demo_account(9)?
+        assert (try execute_transaction(tx)) is .Err(.Invalid(_))
+        assert WalletStats.submitted() == 0
+    }
+}
