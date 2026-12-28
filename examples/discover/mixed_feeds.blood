@@ -26,13 +26,14 @@ priv fn topic(n: std.json.DocNode) -> polymarket.Topic fails { polymarket.Error 
     if t == "sports" { return .Sports }
     if t.starts_with("perps.") {
         let id = if n.get("instrumentId").is_some() { discover.replay.number(n, "instrumentId")? } else { 0 }
+        let instrument: Option<u64> = if n.get("instrumentId").is_some() { .Some(id) } else { .None }
         let q: polymarket.PerpsTopic = match t {
             "perps.trades" => .Trades(id), "perps.book" => .Book(id), "perps.bbo" => .BestBidAsk(id),
             "perps.candles" => {
                 if discover.replay.read(n, "interval")? != "1m" { fail .Schema("fixture interval") }
                 .Candles(id, .Minute)
             },
-            "perps.tickers" => .Tickers(.None), "perps.statistics" => .Statistics(.None),
+            "perps.tickers" => .Tickers(instrument), "perps.statistics" => .Statistics(instrument),
             _ => fail .Schema("perps topic"),
         }
         return .Perps(q)
@@ -62,7 +63,7 @@ priv fn auth(n: std.json.DocNode) fails { polymarket.Error } {
     if discover.replay.read(keys, "apiKey")? != "fixture" || discover.replay.read(keys, "passphrase")? != "mock" ||
         discover.replay.read(keys, "secret")? != "dGVzdC1zZWNyZXQ=" { fail .Signing }
 }
-priv fn inspect(mut driver: polymarket.FeedDriver, mut demand: Vec<str>, mut accepted: Vec<str>) needs { std.sys.Clock, std.sys.Clock.TestControl } fails { polymarket.Error } {
+priv fn inspect(mut driver: polymarket.FeedDriver, mut demand: Vec<str>, mut accepted: Vec<str>, refusal: str) needs { std.sys.Clock, std.sys.Clock.TestControl } fails { polymarket.Error } {
     let .Some(open) = driver.initial()? else {
         if driver.feed().channel() != .Sports { fail .Schema("missing initial frame") }
         demand.push("sports")
@@ -100,12 +101,18 @@ priv fn inspect(mut driver: polymarket.FeedDriver, mut demand: Vec<str>, mut acc
                 let pair = discover.replay.read(filter, "symbol")?
                 let provider = discover.replay.read(filter, "provider")?
                 demand.push("$channel:$provider:$pair")
+                if !driver.awaiting_acceptance() { fail .Schema("premature acceptance") }
+                if pair == refusal {
+                    let refused = "{\"op\":\"error\",\"channel\":\"$channel\",\"rid\":\"2\",\"code\":\"bad_filter\",\"status\":4011}"
+                    let _ = driver.receive_checked(refused)?
+                    fail .Schema("accepted refused filter")
+                }
                 let ack = "{\"op\":\"subscribed\",\"channel\":\"$channel\",\"rid\":\"2\",\"provider\":\"$provider\"}"
-                let applied = driver.receive(ack)?
+                let applied = driver.receive_checked(ack)?
                 if applied.events.len() != 1 { fail .Schema("missing acceptance") }
                 let .PriceSubscribed(info) = applied.events[0] else { fail .Schema("price confirmation") }
                 if info.provider != .Some(provider.clone()) || info.channel.wire() != channel { fail .Schema("wrong acceptance") }
-                accepted.push(info.symbol.clone())
+                if !accepted.contains(info.symbol) { accepted.push(info.symbol.clone()) }
             }
         },
         _ => fail .Schema("unexpected socket"),
@@ -126,9 +133,17 @@ priv fn replay(row: std.json.DocNode, op: str) -> str needs { std.sys.Clock, std
     defer group.close()
     let demand: Vec<str> = []
     let accepted: Vec<str> = []
+    let refusal = if row.get("refusal").is_some() { discover.replay.read(row, "refusal")? } else { "" }
+    let deliveries: u64 = 0
     for i in 0..group.connections() {
         let driver = group.driver(i)?
-        inspect(mut driver, mut demand, mut accepted)?
+        inspect(mut driver, mut demand, mut accepted, refusal)?
+        if driver.awaiting_acceptance() { fail .Schema("incomplete acceptance") }
+        if row.get("incoming").is_some() {
+            if group.connections() != 1 { fail .Schema("expected one physical subscription") }
+            let step = driver.receive_checked(discover.replay.raw(row, "incoming")?)?
+            for e in step.events { deliveries += driver.feed().recipients(e).len() }
+        }
     }
     if op == "closeSubscriptions" {
         session.close_subscriptions()
@@ -145,6 +160,7 @@ priv fn replay(row: std.json.DocNode, op: str) -> str needs { std.sys.Clock, std
     for d in demand { out.push(" $d") }
     out.push(" acks")
     for a in accepted { out.push(" $a") }
+    if row.get("incoming").is_some() { out.push(" delivered $deliveries") }
     out
 }
 pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
@@ -155,7 +171,14 @@ pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malforme
     provide { std.sys.Clock.Test } {
         while it.next(rows) is .Some(row) {
             let op = discover.replay.read(row, "operation")?
-            let value = replay(row, op) catch { polymarket.Error.Invalid(_) => "invalid", _ => ? }
+            let value = replay(row, op) catch {
+                polymarket.Error.Invalid(_) => "invalid",
+                polymarket.Error.RealtimeRejected(reason) => {
+                    if reason.code != "bad_filter" { fail .Schema("wrong refusal") }
+                    "rejected"
+                },
+                _ => ?,
+            }
             if value != discover.replay.read(row, "expected")? { fail .Schema("merged watchlist") }
             lines.push("$op $value\n")
         }

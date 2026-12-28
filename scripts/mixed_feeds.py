@@ -11,7 +11,7 @@ import httpx
 from polymarket._internal.ws.connection import ConnectResult
 from polymarket.clients.async_public import AsyncPublicClient
 from polymarket.clients.async_secure import AsyncSecureClient
-from polymarket.errors import UserInputError
+from polymarket.errors import RequestRejectedError, UserInputError
 from polymarket.models.clob.api_key import ApiKeyCreds
 from polymarket.streams import _specs
 
@@ -52,6 +52,10 @@ async def run(row):
             return ConnectResult(reused=reused)
 
         async def send(self, f):
+            if f.get("operation") == "unsubscribe" and "markets" in f:
+                demand.difference_update("u" + s for s in f["markets"])
+                if not any(s.startswith("u") for s in demand):
+                    demand.add("u*")
             if f.get("req") == "unsub" or f.get("operation") == "unsubscribe":
                 return True
             auth = {"apiKey": CREDS.key, "secret": CREDS.secret, "passphrase": CREDS.passphrase}
@@ -78,7 +82,10 @@ async def run(row):
                         demand.add(":".join((channel, filters["provider"], filters["symbol"])))
                         # Python resolves subscribe on acceptance. It has no separate callback.
                         accepted.append(filters["symbol"])
-                    self.receive({"rid": f["rid"], "channel": channel, "op": f["op"] + "d", "provider": filters["provider"]})
+                    if f["op"] == "subscribe" and filters["symbol"] == row.get("refusal"):
+                        self.receive({"rid": f["rid"], "channel": channel, "op": "error", "code": "bad_filter", "status": 4011})
+                    else:
+                        self.receive({"rid": f["rid"], "channel": channel, "op": f["op"] + "d", "provider": filters["provider"]})
             else:
                 raise AssertionError("unexpected socket operation")
             return True
@@ -95,7 +102,24 @@ async def run(row):
         c = await AsyncSecureClient.create(private_key="offline", wallet=ADDRESS, credentials=CREDS) if row["secure"] else AsyncPublicClient()
         try:
             h = await c.subscribe([spec(s) for s in row["subscriptions"]])
-            result = " ".join([str(len(live)), *sorted(demand), "acks", *sorted(accepted)])
+            result = " ".join([str(len(live)), *sorted(demand), "acks", *sorted(set(accepted))])
+            if "incoming" in row:
+                assert len(live) == 1
+                seen = []
+
+                async def consume():
+                    async for event in h:
+                        seen.append(event)
+
+                reader = asyncio.create_task(consume())
+                await asyncio.sleep(0)
+                next(iter(live)).receive(row["incoming"])
+                # Flush the ready tasks for each branch of the merged iterator.
+                for _ in range(8):
+                    await asyncio.sleep(0)
+                await h.close()
+                await reader
+                result += f" delivered {len(seen)}"
             if row["operation"] == "closeSubscriptions":
                 await c.close()
                 await c.close()
@@ -105,6 +129,10 @@ async def run(row):
                 await c.close()
             assert not live
             return result
+        except RequestRejectedError:
+            if row.get("refusal"):
+                return "rejected"
+            raise
         except UserInputError:
             return "invalid"
         except AssertionError as error:

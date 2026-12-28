@@ -11,7 +11,7 @@ const fetch = async input => {
   return Response.json({ apiKeys: [credentials.key] })
 }
 globalThis.fetch = () => { throw Error("offline") }
-let live, demand, confirmed
+let live, demand, confirmed, refusal
 function observe(f, reply) {
   if (f.req === "unsub" || f.operation === "unsubscribe") return
   if (f.type === "market" || f.assets_ids) {
@@ -33,7 +33,8 @@ function observe(f, reply) {
   } else if (["subscribe", "unsubscribe"].includes(f.op)) {
     for (const { channel, filter } of f.subscriptions) {
       if (f.op === "subscribe") demand.add([channel, filter.provider, filter.symbol].join(":"))
-      reply({ op: f.op + "d", channel, provider: filter.provider })
+      if (f.op === "subscribe" && filter.symbol === refusal) reply({ op: "error", channel, code: "bad_filter", status: 4011 })
+      else reply({ op: f.op + "d", channel, provider: filter.provider })
     }
   } else throw Error("unexpected socket operation")
 }
@@ -62,6 +63,7 @@ async function run(row) {
   live = new Set()
   demand = new Set()
   confirmed = []
+  refusal = row.refusal
   const c = row.secure ? await createSecureClient({ fetch, credentials, wallet: address, signer }) : createPublicClient({ fetch })
   const timeout = setTimeout(() => { throw Error("socket transcript timeout") }, 5000)
   let h
@@ -69,7 +71,19 @@ async function run(row) {
     const specs = row.subscriptions.map(spec => spec.onSubscribed ?
       { ...spec, onSubscribed: ({ symbol }) => { confirmed.push(symbol) } } : spec)
     h = await c.subscribe(specs)
-    const result = [live.size, ...[...demand].sort(), "acks", ...confirmed.sort()].join(" ")
+    let result = [live.size, ...[...demand].sort(), "acks", ...[...new Set(confirmed)].sort()].join(" ")
+    if (row.incoming) {
+      assert.equal(live.size, 1)
+      let count = 0
+      const consume = (async () => { for await (const event of h) { assert.ok(event); count++ } })()
+      await new Promise(resolve => setImmediate(resolve))
+      const [socket] = live
+      socket.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(row.incoming) }))
+      await new Promise(resolve => setImmediate(resolve))
+      await h.close()
+      await consume
+      result += " delivered " + count
+    }
     if (row.operation === "closeSubscriptions") {
       await c.closeSubscriptions()
       await c.closeSubscriptions()
@@ -82,6 +96,7 @@ async function run(row) {
     assert.equal(live.size, 0)
     return result
   } catch (e) {
+    if (row.refusal && e.name === "RequestRejectedError") return "rejected"
     if (e.name === "UserInputError" || e.message.includes("requires a secure client")) return "invalid"
     throw e
   } finally {
