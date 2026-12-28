@@ -39,12 +39,18 @@ Use `client.stream_pool()?` with `polymarket_native.SharedFeeds`, `std.sys.Host`
 
 | `StreamMessage` | Action |
 | --- | --- |
-| `.Event { topic, event }` | Use the zero-based topic index in this watch. An event matching two filters reaches both. A new price listener can receive a cached `PriceSubscribed` confirmation on the same connection. No historical prices are replayed. |
+| `.Event { topic, event }` | Use the zero-based topic index in this watch. An event matching two filters reaches both. A new price listener can receive a `PriceSubscribed` confirmation and a price history snapshot from the same connection. |
 | `.Disconnected { channel, attempt }` | Invalidate state from that socket before processing any subsequent data. The runner retries the current interests subject to its retry budget. |
 | `.Gap { channel, previous, current }` | Resynchronize the affected channel before consuming deltas. |
 | `.Dropped { channel, count }` | Treat malformed frames, unsupported binary frames or reported message loss as a possible data gap. |
 
 Each pool belongs to one fixed client and credential scope. Provider and Chainlink key boundaries are preserved. Removing a filter leaves unrelated price keys on their original sockets. Reconnects reset both sequence and acceptance state. The [comparative replay](../examples/discover/shared_feeds.blood) exercises wire changes and listener delivery with a separate registration and removal.
+
+### Join an active Polybolt filter
+
+A new reader on a shared price key receives its current confirmation, then the latest `PriceData.Snapshot` when available. `.Updates` readers skip the snapshot. The SDK maintains the same two-minute history even if earlier readers selected only updates. Equal timestamps replace a point, a new source starts a new history and an older equity quote can still change market status. A new snapshot keeps the data timestamp, never the reader's join time. Check freshness separately.
+
+The replay counts against the reader's queue limit. Allocate at least two slots per active price key plus room for incoming events. A write barrier separates the initial history from subsequent live updates. On a gap the SDK clears the affected channel's history. Unattributed transport loss clears history on the socket. Reconnects and completed unsubscriptions discard confirmations too. Market order books are separate and require a new snapshot after loss.
 
 For a custom `SharedConnection` provider, send the optional `SharedFeed.initial()` frame, then call `written()` even if there was no frame. Repeat for each ordered `poll()` batch and return on `.None`. Feed text to `receive` and immediately send its optional reply. Count binary or malformed transport data with `dropped`. Never acknowledge a failed write. Bound all socket waits, poll during quiet periods, and close on every exit. The native provider checks for changes at least every 100 ms while waiting on an idle, connected socket.
 

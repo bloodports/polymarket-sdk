@@ -43,11 +43,18 @@ priv fn announce(mut state: StreamState, socket: u64, message: StreamMessage) {
 priv struct WatchTarget { id: u64, index: u64 }
 priv fn route_event(mut state: StreamState, socket: u64, event: RealtimeEvent) {
     if event is .SequenceGap { channel, previous, current } {
+        clear_price_history(mut state, socket, .Some(channel.clone()))
         announce(mut state, socket, .Gap { channel: channel.clone(), previous, current })
         return
     }
     let .Some(index) = route_index(state, socket) else { return }
-    let max_watch = if event is .PriceSubscribed(ack) { cache_ack(mut state, socket, ack) } else { 0 }
+    // Apply each new watch at the write barrier. Otherwise a racing update
+    // could reach it both live and inside its initial history snapshot.
+    let max_watch = match event {
+        .PriceSubscribed(ack) => cache_ack(mut state, socket, ack),
+        .Price(item) => cache_price(mut state, socket, item),
+        _ => 0,
+    }
     let recipients: Vec<WatchTarget> = []
     for owner in state.list.routes[index].owners {
         if max_watch != 0 && owner.watch > max_watch { continue }
@@ -125,6 +132,7 @@ pub fn SharedFeed.initial(mut stream: SharedFeed) -> Option<std.Redacted<str>> n
     // request IDs and liveness timers, immediately before sending.
     let latest = stream.driver.feed()
     stream.driver = FeedDriver.start(latest)
+    stream.driver.prices.capture_history = true
     stream.started = true
     stream.driver.initial()?
 }
@@ -146,6 +154,7 @@ pub fn SharedFeed.dropped(stream: SharedFeed, count: u64) {
     let id = stream.socket
     let channel = stream.channel()
     std.sync.Shared.with_mutex<StreamState, ()>(stream.state, |mut s: StreamState| {
+        clear_price_history(mut s, id, .None)
         announce(mut s, id, .Dropped { channel, count })
     })
 }
