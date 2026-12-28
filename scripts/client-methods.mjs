@@ -24,6 +24,9 @@ function fields(t, node, seen = new Set()) {
   if (t.isIntersection() && t.types.some(x => x.flags & leaf)) return []
   if (t.getCallSignatures().length || seen.size > 18) return []
   const symbol = t.getSymbol()?.name
+  // A Zod validator is a callback supplied to the experimental command
+  // executors. Keep the parameter, skip the validator library's own API.
+  if (symbol === "ZodType") return []
   if (["Date", "Map", "ReadonlyMap", "Set", "ReadonlySet", "AbortSignal", "Error", "URL", "Uint8Array"].includes(symbol)) return []
   const parents = new Set(seen).add(t.id)
   if (t.isUnion()) return t.types.flatMap(x => fields(x, node, parents))
