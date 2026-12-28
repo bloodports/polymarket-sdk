@@ -1,0 +1,393 @@
+namespace discover.gamma_queries
+
+// These are consumer calls. The TS and Python adapters build the same
+// requests from the params in fixtures/gamma_queries.json.
+priv fn invoke(scenario: str) needs { polymarket.Http } fails { polymarket.Error } {
+    match scenario {
+        "all market filters" => {
+            let q = polymarket.MarketQuery {}
+            q.common.page.ascending = .Some(false)
+            q.common.any_state = true
+            q.common.cyom = .Some(false)
+            q.common.end_date_max = .Some("2026-03-10T00:00:00Z")
+            q.common.end_date_min = .Some("2026-02-01T04:05:06+01:00")
+            q.common.ids = [19, 6]
+            q.common.locale = .Some("pt-BR")
+            q.common.page.order = .Some("volumeNum,liquidityNum")
+            q.common.page.limit = discover.replay.need(polymarket.PageSize.check(2))?
+            q.common.related_tags = .Some(true)
+            q.common.slugs = ["z", "a"]
+            q.common.start_date_max = .Some("2026-01-30T00:00:00Z")
+            q.common.start_date_min = .Some("2025-01-01T00:00:00Z")
+            q.common.tag_match = .Some(.All)
+            q.common.page.protocol = .Both
+            q.conditions = [polymarket.ConditionId.parse("0xabababababababababababababababababababababababababababababababab")?, polymarket.ConditionId.parse("0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd")?]
+            q.tokens = [polymarket.AssetId.parse("201")?, polymarket.AssetId.parse("202")?]
+            q.positions = [polymarket.AssetId.parse("302")?, polymarket.AssetId.parse("301")?]
+            q.decimalized = .Some(false)
+            q.game_id = .Some("one/two")
+            q.include_tag = .Some(true)
+            q.common.liquidity_max = .Some(polymarket.Decimal.parse("888")?)
+            q.common.liquidity_min = .Some(polymarket.Decimal.parse("0.5")?)
+            q.onchain_event_ids = ["7", "5"]
+            q.question_ids = ["a", "b"]
+            q.request_ids = ["r2", "r1"]
+            q.resolution = .Some(.Resolved)
+            q.rewards_min_size = .Some(polymarket.Decimal.parse("7.25")?)
+            q.rfq_enabled = .Some(true)
+            q.sports_market_types = ["moneyline", "total"]
+            q.common.page.tag_id = .Some(3)
+            q.uma_resolution = .Some("disputed")
+            q.common.volume_max = .Some(polymarket.Decimal.parse("512.5")?)
+            q.common.volume_min = .Some(polymarket.Decimal.parse("0")?)
+            let pages = q.pages()?
+            let _ = discover.replay.need(pages.next()?)?
+            let _ = discover.replay.need(pages.next()?)?
+            if pages.next()?.is_some() { fail .Schema("keyset continuation") }
+        },
+        "all event filters" => {
+            let q = polymarket.EventQuery {}
+            q.common.page.ascending = .Some(false)
+            q.common.any_state = true
+            q.common.cyom = .Some(false)
+            q.common.end_date_max = .Some("2026-03-10T00:00:00Z")
+            q.common.end_date_min = .Some("2026-02-01T04:05:06+01:00")
+            q.common.ids = [19, 6]
+            q.common.locale = .Some("pt-BR")
+            q.common.page.order = .Some("volume")
+            q.common.page.limit = discover.replay.need(polymarket.PageSize.check(2))?
+            q.common.related_tags = .Some(true)
+            q.common.slugs = ["z", "a"]
+            q.common.start_date_max = .Some("2026-01-30T00:00:00Z")
+            q.common.start_date_min = .Some("2025-01-01T00:00:00Z")
+            q.common.tag_match = .Some(.All)
+            q.common.page.protocol = .Both
+            q.ended = .Some(false)
+            let date = std.time.parse_date("2026-03-01") catch { _ => fail .Schema("fixture date") }
+            q.event_date = .Some(date)
+            q.event_week = .Some(6)
+            q.exclude_tag_ids = [8, 5]
+            q.featured = .Some(true)
+            q.featured_order = .Some(false)
+            q.game_ids = [37, 32]
+            q.include_best_lines = .Some(true)
+            q.include_chat = .Some(false)
+            q.include_children = .Some(true)
+            q.include_template = .Some(false)
+            q.common.liquidity_max = .Some(polymarket.Decimal.parse("700")?)
+            q.common.liquidity_min = .Some(polymarket.Decimal.parse("0")?)
+            q.live = .Some(true)
+            q.parent_event_id = .Some(44)
+            q.partner_slug = .Some("a&b")
+            q.recurrence = .Some(.Weekly)
+            q.series_ids = [4, 3]
+            q.start_time_max = .Some("2026-01-30T23:59:59Z")
+            q.start_time_min = .Some("2026-01-29T23:00:00Z")
+            q.tag_ids = [5, 9]
+            q.tag_slug = .Some("sports")
+            q.title_search = .Some("Júnior + winter")
+            q.common.volume_max = .Some(polymarket.Decimal.parse("23.1")?)
+            q.common.volume_min = .Some(polymarket.Decimal.parse("0.1")?)
+            let pages = q.pages()?
+            let _ = discover.replay.need(pages.next()?)?
+            let _ = discover.replay.need(pages.next()?)?
+            if pages.next()?.is_some() { fail .Schema("keyset continuation") }
+        },
+        "no identifier" => {
+            let q = polymarket.MarketQuery {}
+            q.common.any_state = true
+            q.common.page.limit = discover.replay.need(polymarket.PageSize.check(2))?
+            q.common.slugs = []
+            let _ = q.fetch()?
+        },
+        "event identifier" => {
+            let q = polymarket.MarketQuery {}
+            q.common.any_state = true
+            q.common.page.limit = discover.replay.need(polymarket.PageSize.check(2))?
+            q.onchain_event_ids = ["a"]
+            let _ = q.fetch()?
+        },
+        "request identifier" => {
+            let q = polymarket.MarketQuery {}
+            q.common.any_state = true
+            q.common.page.limit = discover.replay.need(polymarket.PageSize.check(2))?
+            q.request_ids = ["r"]
+            let _ = q.fetch()?
+        },
+        "numeric ranking" => {
+            let q = polymarket.MarketQuery {}
+            q.common.page.limit = discover.replay.need(polymarket.PageSize.check(5))?
+            q.common.page.order = .Some("volume, liquidity,id")
+            q.common.page.closed = .Some(false)
+            q.common.page.ascending = .Some(false)
+            let _ = q.fetch()?
+        },
+        "maker addresses" => {
+            let q = polymarket.MarketQuery {}
+            q.common.page.limit = discover.replay.need(polymarket.PageSize.check(5))?
+            q.common.page.closed = .Some(false)
+            q.market_maker_addresses = [polymarket.Address.parse("0x1111111111111111111111111111111111111111")?, polymarket.Address.parse("0x2222222222222222222222222222222222222222")?]
+            let _ = q.fetch()?
+        },
+        "default events" => {
+            let q = polymarket.EventQuery {}
+            q.common.page.limit = discover.replay.need(polymarket.PageSize.check(20))?
+            let _ = q.fetch()?
+        },
+        "unrestricted events" => {
+            let q = polymarket.EventQuery {}
+            q.common.any_state = true
+            q.common.page.limit = discover.replay.need(polymarket.PageSize.check(100))?
+            q.common.tag_match = .Some(.Any)
+            q.common.page.protocol = .V2
+            let _ = q.fetch()?
+        },
+        "Market by id" => {
+            let q = polymarket.MarketDetail { key: .Key("005") }
+            q.include_tag = .Some(true)
+            q.locale = .Some("es")
+            let _ = polymarket.market_detail(q)?
+        },
+        "Market by slug" => {
+            let q = polymarket.MarketDetail { key: .Slug("the-match") }
+            q.include_tag = .Some(true)
+            q.locale = .Some("es")
+            let _ = polymarket.market_detail(q)?
+        },
+        "Market by url" => {
+            let q = polymarket.MarketDetail { key: polymarket.Lookup.market_url("https://polymarket.com/event/sport?one=2#x")? }
+            q.include_tag = .Some(true)
+            q.locale = .Some("es")
+            let _ = polymarket.market_detail(q)?
+        },
+        "Market by nested URL" => {
+            let q = polymarket.MarketDetail { key: polymarket.Lookup.market_url("https://polymarket.com/event/sport/inner/")? }
+            let _ = polymarket.market_detail(q)?
+        },
+        "Market invalid origin" => {
+            let q = polymarket.MarketDetail { key: polymarket.Lookup.market_url("https://polymarket.com.example.org/event/outer")? }
+            let _ = polymarket.market_detail(q)?
+        },
+        "Market opaque tags" => {
+            let _ = polymarket.tags_for(.MarketKey("0007"))?
+        },
+        "Event by id" => {
+            let q = polymarket.EventDetail { key: .Key("005") }
+            q.include_template = .Some(true)
+            q.include_chat = .Some(false)
+            q.include_best_lines = .Some(true)
+            q.locale = .Some("de")
+            let _ = polymarket.event_detail(q)?
+        },
+        "Event by slug" => {
+            let q = polymarket.EventDetail { key: .Slug("the-match") }
+            q.include_template = .Some(true)
+            q.include_chat = .Some(false)
+            q.include_best_lines = .Some(true)
+            q.locale = .Some("de")
+            let _ = polymarket.event_detail(q)?
+        },
+        "Event by url" => {
+            let q = polymarket.EventDetail { key: polymarket.Lookup.event_url("https://polymarket.com/event/sport?one=2#x")? }
+            q.include_template = .Some(true)
+            q.include_chat = .Some(false)
+            q.include_best_lines = .Some(true)
+            q.locale = .Some("de")
+            let _ = polymarket.event_detail(q)?
+        },
+        "Event by nested URL" => {
+            let q = polymarket.EventDetail { key: polymarket.Lookup.event_url("https://polymarket.com/event/sport/inner/")? }
+            let _ = polymarket.event_detail(q)?
+        },
+        "Event invalid origin" => {
+            let q = polymarket.EventDetail { key: polymarket.Lookup.event_url("https://polymarket.com.example.org/event/outer")? }
+            let _ = polymarket.event_detail(q)?
+        },
+        "Event opaque tags" => {
+            let _ = polymarket.tags_for(.EventKey("0007"))?
+        },
+        "all tag filters" => {
+            let q = polymarket.TagQuery {}
+            q.page.limit = discover.replay.need(polymarket.PageSize.check(2))?
+            q.include_template = .Some(true)
+            q.carousel = .Some(false)
+            q.locale = .Some("it")
+            q.order = .Some("id")
+            q.ascending = .Some(true)
+            let first = q.fetch()?
+            q.page.offset = discover.replay.need(first.next)?
+            if q.fetch()?.next.is_some() { fail .Schema("offset continuation") }
+        },
+        "tag by id" => {
+            let q = polymarket.TagDetail { key: .Key("9") }
+            q.include_template = .Some(true)
+            q.locale = .Some("pt-BR")
+            let _ = q.fetch()?
+        },
+        "unsupported template" => {
+            let q = polymarket.TagDetail { key: .Slug("sport") }
+            q.include_template = .Some(false)
+            let _ = q.fetch()?
+        },
+        "link by slug" => {
+            let q = polymarket.Relations { key: .Slug("sports") }
+            let _ = q.links()?
+        },
+        "unsupported filter" => {
+            let q = polymarket.Relations { key: .Slug("sports") }
+            q.status = .Some(.All)
+            q.omit_empty = .Some(true)
+            let _ = q.links()?
+        },
+        "related by id" => {
+            let q = polymarket.Relations { key: .Key("9") }
+            q.status = .Some(.Closed)
+            q.omit_empty = .Some(true)
+            let _ = q.tags(.Some("en"))?
+        },
+        "related by slug" => {
+            let q = polymarket.Relations { key: .Slug("sports") }
+            q.status = .Some(.All)
+            q.omit_empty = .Some(false)
+            let _ = q.tags(.Some("en"))?
+        },
+        "all series filters" => {
+            let q = polymarket.SeriesQuery {}
+            q.ascending = .Some(false)
+            q.closed = .Some(false)
+            q.exclude_events = .Some(true)
+            q.locale = .Some("pt")
+            q.order = .Some("id")
+            q.page.limit = discover.replay.need(polymarket.PageSize.check(2))?
+            q.recurrence = .Some(.Monthly)
+            q.slugs = ["up", "down"]
+            let first = q.fetch()?
+            q.page.offset = discover.replay.need(first.next)?
+            if q.fetch()?.next.is_some() { fail .Schema("offset continuation") }
+        },
+        "oversized series page" => {
+            let q = polymarket.SeriesQuery {}
+            q.page.limit = discover.replay.need(polymarket.PageSize.check(51))?
+            let _ = q.fetch()?
+        },
+        "opaque series key" => {
+            let _ = polymarket.series_by_id("000123", .Some("de"))?
+        },
+        "all team filters" => {
+            let q = polymarket.TeamQuery {}
+            q.page.limit = discover.replay.need(polymarket.PageSize.check(2))?
+            q.abbreviations = ["GB", "DEN"]
+            q.names = ["New York", "Home"]
+            q.leagues = ["NFL", "NBA"]
+            q.provider_ids = [2, 1]
+            q.order = .Some("name")
+            q.ascending = .Some(true)
+            let first = q.fetch()?
+            q.page.offset = discover.replay.need(first.next)?
+            if q.fetch()?.next.is_some() { fail .Schema("offset continuation") }
+        },
+        "clarification filters" => {
+            let q = polymarket.ClarificationQuery {}
+            q.ascending = .Some(true)
+            q.event_ids = ["22", "21"]
+            q.market_ids = ["521", "522"]
+            q.order = .Some("id")
+            q.page.limit = discover.replay.need(polymarket.PageSize.check(2))?
+            q.question_ids = ["q1", "q2"]
+            q.tx_hash = .Some("0xabababababababababababababababababababababababababababababababab")
+            let first = q.fetch()?
+            q.page.offset = discover.replay.need(first.next)?
+            if q.fetch()?.next.is_some() { fail .Schema("offset continuation") }
+        },
+        "state and visibility" => {
+            let q = polymarket.ClarificationQuery {}
+            q.page.limit = discover.replay.need(polymarket.PageSize.check(2))?
+            q.states = [.Success, .Failed]
+            q.show_in_frontend = .Some(false)
+            let _ = q.fetch()?
+        },
+        "all search filters" => {
+            let q = polymarket.Search {}
+            q.limit = 2
+            q.ascending = .Some(true)
+            q.cache = .Some(false)
+            q.events_status = .Some("active")
+            q.event_tags = ["zzz", "aaa"]
+            q.exclude_tag_ids = [8, 9]
+            q.keep_closed_markets = .Some(0)
+            q.optimized = .Some(true)
+            q.presets = ["sports", "game"]
+            q.recurrence = .Some(.Daily)
+            q.search_profiles = .Some(true)
+            q.search_tags = .Some(false)
+            q.sort = .Some(.ClosedTime)
+            let first = polymarket.search("café & sport", q)?
+            q.page = discover.replay.need(polymarket.PageSize.check(discover.replay.need(first.next)?))?
+            if polymarket.search("café & sport", q)?.has_more { fail .Schema("search continuation") }
+        },
+        "empty query" => {
+            let q = polymarket.Search {}
+            let _ = polymarket.search("", q)?
+        },
+        "trim query" => {
+            let q = polymarket.Search {}
+            let _ = polymarket.search("  league  ", q)?
+        },
+        "empty status" => {
+            let q = polymarket.Search {}
+            q.events_status = .Some("")
+            let _ = polymarket.search("league", q)?
+        },
+        _ => fail .Schema("unknown Gamma request"),
+    }
+}
+
+priv fn run_case(row: std.json.DocNode, data: std.json.DocNode) -> str fails { polymarket.Error } {
+    let name = discover.replay.read(row, "scenario")?
+    let body = discover.replay.raw(data, discover.replay.read(row, "payload")?)?
+    if row.get("resume").is_some() && body.starts_with("[") {
+        let doc = discover.replay.parse(body)?
+        let it = doc.root().elems()
+        let first = discover.replay.need(it.next(doc.root()))?
+        let item = std.bytes.to_str(first.raw_bytes()) catch { _ => fail .Schema("array fixture") }
+        body = "[$item,$item]"
+    }
+    let last: Option<str> = match discover.replay.read(row, "payload")? {
+        "markets" => .Some("{\"markets\":[]}"),
+        "events" => .Some("{\"events\":[]}"),
+        "search" => .Some("{}"),
+        _ => .Some("[]"),
+    }
+    provide { discover.requests.Record(.Gamma, body.clone(), last) } {
+        invoke(name) catch {
+            polymarket.Error.Invalid(_) => {
+                if !discover.requests.Trace.targets().is_empty() { fail .Schema("invalid input reached HTTP") }
+                return "invalid"
+            },
+            e => fail e,
+        }
+        return discover.requests.Trace.targets()
+    }
+}
+
+pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/gamma_queries.json")?)?
+    let responses = discover.replay.parse(std.sys.Fs.read_text("fixtures/gamma.json")?)?
+    let payloads = discover.replay.need(responses.root().get("payloads"))?
+    let rows = doc.root()
+    let it = rows.elems()
+    let lines = ""
+    while it.next(rows) is .Some(row) {
+        let op = discover.replay.read(row, "operation")?
+        let result = run_case(row, payloads)?
+        if result != discover.replay.read(row, "expected")? { fail .Schema("gamma_queries replay $op $result") }
+        lines.push("$op $result\n")
+    }
+    lines
+}
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } { std.sys.Stdio.write_out(cases()?)? }
+}
+test "discovery filters and resumed targets match pinned client requests" {
+    provide { std.sys.Host } { assert !cases()?.is_empty() }
+}

@@ -1,0 +1,53 @@
+namespace discover.requests
+
+// Canonicalize only the order of query keys. Repeated values keep their
+// original order. Paths and escaped octets are compared byte for byte.
+priv fn canonical(path: str) -> str {
+    let pos = path.find("?") ?? path.len()
+    if pos == path.len() { return path.clone() }
+    let parts = std.text.split(path[pos + 1..path.len()].clone(), "&")
+    let keys: Vec<str> = []
+    for i in 0..parts.len() {
+        let end = parts[i].find("=") ?? parts[i].len()
+        keys.push(parts[i][0..end].clone())
+        let j = i
+        while j > 0 && keys[j - 1] > keys[j] {
+            let item = parts[j].clone()
+            parts[j] = parts[j - 1].clone()
+            parts[j - 1] = item
+            let key = keys[j].clone()
+            keys[j] = keys[j - 1].clone()
+            keys[j - 1] = key
+            j -= 1
+        }
+    }
+    "${path[0..pos]}?${std.text.join(parts, "&")}"
+}
+pub service Trace { fn targets() -> str }
+priv fn close(move state: std.sync.Mutex<Vec<str>>) {
+    let _ = std.sync.Mutex.into_inner<Vec<str>>(move state)
+}
+pub layer Record(origin: polymarket.Api, body: str, final_page: Option<str>): polymarket.Http, Trace {
+    let state: std.sync.Mutex<Vec<str>> = std.sync.Mutex.new<Vec<str>>([])
+    defer close(move state)
+    fn get(api: polymarket.Api, path: str) -> polymarket.Response fails { polymarket.Error } {
+        if api != origin { fail .Transport("unexpected service") }
+        let count = std.sync.Mutex.with<Vec<str>, u64>(state, |mut rows: Vec<str>| -> u64 {
+            rows.push(canonical(path))
+            rows.len()
+        })
+        if count > 1 && final_page is .Some(last) {
+            return polymarket.Response { status: 200, body: last.clone() }
+        }
+        polymarket.Response { status: 200, body: body.clone() }
+    }
+    fn targets() -> str {
+        std.sync.Mutex.with<Vec<str>, str>(state, |mut rows: Vec<str>| -> str { std.text.join(rows, " ") })
+    }
+}
+test "request comparison keeps repeated keys stable and rejects reordered values" {
+    let path = "/api/path?z=1&b=9&a=11&a_2=A%2B&a=2&b=8"
+    assert canonical(path) == "/api/path?a=11&a=2&a_2=A%2B&b=9&b=8&z=1"
+    assert canonical("/path?a=2&a=1") != canonical("/path?a=1&a=2")
+    assert canonical("/path") == "/path"
+}

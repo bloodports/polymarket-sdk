@@ -404,4 +404,10 @@ blood --frozen run discover.perps_stream.main > build/blood-perps_stream.txt
 diff -u build/ts-perps_stream.txt build/py-perps_stream.txt
 diff -u build/ts-perps_stream.txt build/blood-perps_stream.txt
 scripts/response-fields --upstreams "$ts" "$py"
+
+node scripts/gamma_queries.mjs "$ts" > build/ts-gamma_queries.txt
+"$py/.venv/bin/python" -B scripts/gamma_queries.py > build/py-gamma_queries.txt
+blood --frozen run discover.gamma_queries.main > build/blood-gamma_queries.txt
+diff -u fixtures/gamma_queries-ts.txt build/ts-gamma_queries.txt
+diff -u fixtures/gamma_queries-py.txt build/py-gamma_queries.txt
 scripts/evidence --record
