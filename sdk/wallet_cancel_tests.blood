@@ -1,0 +1,39 @@
+namespace polymarket
+
+priv layer StopWallet(token: std.tasks.CancelToken, stop_at: u64): WalletExecution, RelayCount needs { std.tasks.Tasks } {
+    let calls: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn requests() -> u64 { calls.load(.SeqCst) }
+    fn submit(request: Transaction) -> TransactionHandle fails { Error } {
+        if request.calls.len() != 1 { fail .Invalid("expected a direct call") }
+        if calls.fetch_add(1, .SeqCst) + 1 == stop_at { token.cancel() }
+        TransactionHandle { id: .Direct(BUILDER_A.clone()), chain_id: 137, hash: .Some(BUILDER_A.clone()) }
+    }
+    fn confirm(handle: TransactionHandle) -> Receipt fails { Error } {
+        if calls.fetch_add(1, .SeqCst) + 1 == stop_at { token.cancel() }
+        Receipt { hash: BUILDER_A.clone() }
+    }
+}
+
+test "direct wallet stops between submit and confirm and before any later call" {
+    let batch = demo_batch(.Deposit)?
+    batch.wallet = demo_wallet()?
+    provide { std.tasks.Tasks.Deterministic } {
+        for n in 0..4 {
+            scope {
+                let signal = std.tasks.scope_token()
+                provide { StopWallet(signal, n) } {
+                    if n == 0 { signal.cancel() }
+                    let outcome = try execute_transaction(batch)
+                    if n < 3 {
+                        assert outcome is .Err(.Cancelled)
+                    } else {
+                        // An acknowledgement already returned by the final
+                        // provider remains available for reconciliation.
+                        assert outcome is .Ok(h) && h.hash == .Some(BUILDER_A.clone())
+                    }
+                    assert RelayCount.requests() == n
+                }
+            }
+        }
+    }
+}

@@ -44,6 +44,7 @@ pub service WalletExecution {
     fn confirm(handle: TransactionHandle) -> Receipt fails { Error }
 }
 pub fn TransactionHandle.wait(h: TransactionHandle) -> Receipt needs { WalletExecution } fails { Error } {
+    if std.tasks.scope_cancelled() { fail .Cancelled }
     let receipt = WalletExecution.confirm(h)?
     if receipt.hash.len() != 66 || !valid_hex(receipt.hash) { fail .Schema("receipt hash") }
     receipt
@@ -86,6 +87,10 @@ pub fn execute_transaction(request: Transaction) -> TransactionHandle needs { Wa
     submit_transaction(request)?
 }
 priv fn submit_transaction(request: Transaction) -> TransactionHandle needs { WalletExecution } fails { Error } {
+    // A previous EOA call may already have settled. Never submit the next
+    // call after its owning scope stops. Preserve an acknowledgement if a
+    // provider returns one while cancellation is racing the current send.
+    if std.tasks.scope_cancelled() { fail .Cancelled }
     let handle = WalletExecution.submit(request)?
     checked_handle(handle, request.chain_id)?
 }
