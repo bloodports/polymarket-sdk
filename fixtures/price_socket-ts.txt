@@ -1,0 +1,15 @@
+subscribe auth-1 subscribe-2=[{"channel":"price.crypto","filter":{"symbol":"btcusd","provider":"pyth"}}] done
+subscribe auth-1 subscribe-2=[{"channel":"price.crypto","filter":{"symbol":"btcusd","provider":"binance"}},{"channel":"price.crypto","filter":{"symbol":"ethusd","provider":"binance"}}] done
+subscribe auth-1-key subscribe-2=[{"channel":"price.crypto","filter":{"symbol":"btcusd","provider":"chainlink"}},{"channel":"price.equity","filter":{"symbol":"aapl","provider":"chainlink"}}] done
+subscribe auth-1-key subscribe-2=[{"channel":"price.crypto.twap","filter":{"symbol":"btcusd","window_seconds":60,"provider":"chainlink"}},{"channel":"price.equity.twap","filter":{"symbol":"usdjpy","window_seconds":60,"provider":"chainlink"}}] done
+subscribe auth-1 subscribe-2=[{"channel":"price.equity","filter":{"symbol":"aapl","provider":"pyth"}}] unsubscribe-3=[{"channel":"price.equity","filter":{"symbol":"aapl","provider":"pyth"}}] done
+subscribe auth-1 subscribe-2=[{"channel":"price.crypto","filter":{"symbol":"btcusd","provider":"pyth"}},{"channel":"price.equity","filter":{"symbol":"aapl","provider":"pyth"}}] unsubscribe-3=[{"channel":"price.crypto","filter":{"symbol":"btcusd","provider":"pyth"}},{"channel":"price.equity","filter":{"symbol":"aapl","provider":"pyth"}}] done
+subscribe auth-1 error=auth_invalid
+subscribe auth-1 error=auth_unavailable
+subscribe auth-1 subscribe-2=[{"channel":"price.crypto","filter":{"symbol":"badusd","provider":"pyth"}}] badusd=bad_filter done
+subscribe auth-1 subscribe-2=[{"channel":"price.crypto","filter":{"symbol":"badusd","provider":"pyth"}},{"channel":"price.equity","filter":{"symbol":"aapl","provider":"pyth"}}] badusd=bad_filter done
+subscribe auth-1 subscribe-2=[{"channel":"price.crypto","filter":{"symbol":"btcusd","provider":"pyth"}},{"channel":"price.equity","filter":{"symbol":"aapl","provider":"pyth"}}] aapl=bad_filter done
+subscribe auth-1 subscribe-2=[{"channel":"price.crypto","filter":{"symbol":"btcusd","provider":"pyth"}},{"channel":"price.crypto","filter":{"symbol":"badusd","provider":"pyth"}},{"channel":"price.crypto","filter":{"symbol":"ethusd","provider":"pyth"}}] error=bad_filter
+subscribe auth-1 subscribe-2=[{"channel":"price.crypto","filter":{"symbol":"btcusd","provider":"pyth"}},{"channel":"price.crypto","filter":{"symbol":"ethusd","provider":"pyth"}}] error=bad_filter
+subscribe auth-1 subscribe-2=[{"channel":"price.crypto","filter":{"symbol":"btcusd","provider":"pyth"}},{"channel":"price.equity","filter":{"symbol":"aapl","provider":"pyth"}}] error=bad_op
+subscribe auth-1-key subscribe-2=[{"channel":"price.crypto","filter":{"symbol":"btcusd","provider":"chainlink"}},{"channel":"price.equity","filter":{"symbol":"aapl","provider":"chainlink"}}] done

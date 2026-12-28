@@ -1,0 +1,108 @@
+namespace discover.price_socket
+
+priv fn build(row: std.json.DocNode) -> polymarket.PriceGroup fails { polymarket.Error } {
+    let provider: polymarket.PriceProvider = match discover.replay.read(row, "provider")? {
+        "binance" => .Binance, "pyth" => .Pyth, "chainlink" => .Chainlink, _ => fail .Schema("provider"),
+    }
+    let filters = discover.replay.need(row.get("filters"))?
+    let specs: Vec<polymarket.PriceSubscription> = []
+    let it = filters.elems()
+    while it.next(filters) is .Some(n) {
+        let s = discover.replay.read(n, "symbol")?
+        let query: polymarket.PriceQuery = match discover.replay.read(n, "topic")? {
+            "prices.crypto" => .Crypto([s]), "prices.crypto.twap" => .CryptoTwap([s]),
+            "prices.equity" => .Equity { symbol: s, events: .All }, "prices.equity.twap" => .EquityTwap(s),
+            _ => fail .Schema("price query"),
+        }
+        specs.push(polymarket.PriceSubscription { query, provider, provider_api_key: .Some(std.Redacted.new("chainlink-key")) })
+    }
+    let groups = polymarket.price_groups(specs)?
+    if groups.len() != 1 { fail .Schema("provider group") }
+    groups[0].clone()
+}
+priv fn change(mut out: str, group: polymarket.PriceGroup, row: std.json.DocNode, rid: u64, subscribe: bool) -> bool fails { polymarket.Error } {
+    let doc = discover.replay.parse(group.frame(rid, subscribe))?
+    let frame = doc.root()
+    let op = discover.replay.read(frame, "op")?
+    if discover.replay.read(frame, "rid")? != "$rid" { fail .Schema("operation id") }
+    out.push(" $op-$rid=${discover.replay.raw(frame, "subscriptions")?}")
+    let pending = group.pending(rid, subscribe)
+    if row.get("batchError").is_some() {
+        let code = discover.replay.read(row, "batchError")?
+        let ack = pending.accept("{\"op\":\"error\",\"rid\":\"$rid\",\"code\":\"$code\"}")?
+        let .Some(.Rejected(reason)) = ack else { fail .Schema("batch refusal") }
+        out.push(" error=${reason.code}")
+        return false
+    }
+    let keys = discover.replay.need(frame.get("subscriptions"))?
+    let reject = if row.get("reject").is_some() { discover.replay.number(row, "reject")? } else { group.len() }
+    for i in 0..group.len() {
+        let index = if row.get("reorder").is_some() { group.len() - 1 - i } else { i }
+        let item = discover.replay.need(keys.at(index))?
+        let ch = discover.replay.read(item, "channel")?
+        let filter = discover.replay.need(item.get("filter"))?
+        let name = discover.replay.read(filter, "symbol")?
+        let attributes = if index == reject { r#""op":"error","code":"bad_filter""# } else { "\"op\":\"${op}d\",\"provider\":\"fallback\"" }
+        let ack = pending.accept("{\"channel\":\"$ch\",\"rid\":\"$rid\",$attributes}")?
+        match ack {
+            .Some(.Subscribed(message)) => {
+                if message.symbol != name || message.provider != .Some("fallback") { fail .Schema("ack") }
+            },
+            .Some(.Unsubscribed) => { if subscribe { fail .Schema("unsubscribe") } },
+            .Some(.FilterRejected(item)) => out.push(" ${item.key.symbol}=${item.reason.code}"),
+            _ => fail .Schema("missing reply"),
+        }
+    }
+    if !pending.complete() { fail .Schema("pending changes") }
+    true
+}
+priv fn run_case(row: std.json.DocNode, op: str) -> str fails { polymarket.Error } {
+    if op != "subscribe" { fail .Schema("subscription") }
+    let group = build(row)?
+    let credentials = polymarket.Credentials {
+        key: std.Redacted.new("key"), secret: std.Redacted.new("mock"), passphrase: std.Redacted.new("offline"),
+    }
+    let wire = group.authenticate(credentials, 1)?
+    let doc = discover.replay.parse(wire.expose())?
+    let n = doc.root()
+    let auth = discover.replay.need(n.get("auth"))?
+    if !credentials.key.eq_str(discover.replay.read(auth, "apiKey")?) { fail .Signing }
+    if !credentials.secret.eq_str(discover.replay.read(auth, "secret")?) { fail .Signing }
+    if !credentials.passphrase.eq_str(discover.replay.read(auth, "passphrase")?) { fail .Signing }
+    let out = "${discover.replay.read(n, "op")?}-${discover.replay.read(n, "rid")?}"
+    if n.get("chainlink_api_key").is_some() {
+        if discover.replay.read(n, "chainlink_api_key")? != "chainlink-key" { fail .Signing }
+        out.push("-key")
+    }
+    let pending = polymarket.PricePending.auth(1)
+    if row.get("auth").is_some() {
+        let code = discover.replay.read(row, "auth")?
+        let ack = pending.accept("{\"op\":\"error\",\"rid\":\"1\",\"code\":\"$code\"}")?
+        let .Some(.Rejected(reason)) = ack else { fail .Schema("auth refusal") }
+        return "$out error=${reason.code}"
+    }
+    if !(pending.accept(r#"{"op":"authed","rid":"1"}"#)? is .Some(.Authorized)) { fail .Schema("authorization") }
+    if !change(mut out, group, row, 2, true)? { return out }
+    if row.get("unsubscribe").is_some() { let _ = change(mut out, group, row, 3, false)? }
+    "$out done"
+}
+
+pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/price_socket.json")?)?
+    let rows = doc.root()
+    let it = rows.elems()
+    let lines = ""
+    while it.next(rows) is .Some(row) {
+        let op = discover.replay.read(row, "operation")?
+        let result = run_case(row, op)?
+        if result != discover.replay.read(row, "expected")? { fail .Schema("price_socket replay $op $result") }
+        lines.push("$op $result\n")
+    }
+    lines
+}
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } { std.sys.Stdio.write_out(cases()?)? }
+}
+test "price socket auth, provider scope, ordered filter acks, refusals and unsubscriptions" {
+    provide { std.sys.Host } { assert !cases()?.is_empty() }
+}

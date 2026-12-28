@@ -1,0 +1,237 @@
+[
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "provider": "pyth",
+    "filters": [
+      {
+        "topic": "prices.crypto",
+        "symbol": "btcusd"
+      }
+    ],
+    "expected": "auth-1 subscribe-2=[{\"channel\":\"price.crypto\",\"filter\":{\"symbol\":\"btcusd\",\"provider\":\"pyth\"}}] done"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "provider": "binance",
+    "filters": [
+      {
+        "topic": "prices.crypto",
+        "symbol": "btcusd"
+      },
+      {
+        "topic": "prices.crypto",
+        "symbol": "ethusd"
+      }
+    ],
+    "expected": "auth-1 subscribe-2=[{\"channel\":\"price.crypto\",\"filter\":{\"symbol\":\"btcusd\",\"provider\":\"binance\"}},{\"channel\":\"price.crypto\",\"filter\":{\"symbol\":\"ethusd\",\"provider\":\"binance\"}}] done"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "provider": "chainlink",
+    "filters": [
+      {
+        "topic": "prices.crypto",
+        "symbol": "btcusd"
+      },
+      {
+        "topic": "prices.equity",
+        "symbol": "AAPL"
+      }
+    ],
+    "expected": "auth-1-key subscribe-2=[{\"channel\":\"price.crypto\",\"filter\":{\"symbol\":\"btcusd\",\"provider\":\"chainlink\"}},{\"channel\":\"price.equity\",\"filter\":{\"symbol\":\"aapl\",\"provider\":\"chainlink\"}}] done"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "provider": "chainlink",
+    "filters": [
+      {
+        "topic": "prices.crypto.twap",
+        "symbol": "btcusd"
+      },
+      {
+        "topic": "prices.equity.twap",
+        "symbol": "USDJPY"
+      }
+    ],
+    "expected": "auth-1-key subscribe-2=[{\"channel\":\"price.crypto.twap\",\"filter\":{\"symbol\":\"btcusd\",\"window_seconds\":60,\"provider\":\"chainlink\"}},{\"channel\":\"price.equity.twap\",\"filter\":{\"symbol\":\"usdjpy\",\"window_seconds\":60,\"provider\":\"chainlink\"}}] done"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "provider": "pyth",
+    "filters": [
+      {
+        "topic": "prices.equity",
+        "symbol": "AAPL"
+      }
+    ],
+    "unsubscribe": true,
+    "expected": "auth-1 subscribe-2=[{\"channel\":\"price.equity\",\"filter\":{\"symbol\":\"aapl\",\"provider\":\"pyth\"}}] unsubscribe-3=[{\"channel\":\"price.equity\",\"filter\":{\"symbol\":\"aapl\",\"provider\":\"pyth\"}}] done"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "provider": "pyth",
+    "filters": [
+      {
+        "topic": "prices.crypto",
+        "symbol": "btcusd"
+      },
+      {
+        "topic": "prices.equity",
+        "symbol": "AAPL"
+      }
+    ],
+    "unsubscribe": true,
+    "expected": "auth-1 subscribe-2=[{\"channel\":\"price.crypto\",\"filter\":{\"symbol\":\"btcusd\",\"provider\":\"pyth\"}},{\"channel\":\"price.equity\",\"filter\":{\"symbol\":\"aapl\",\"provider\":\"pyth\"}}] unsubscribe-3=[{\"channel\":\"price.crypto\",\"filter\":{\"symbol\":\"btcusd\",\"provider\":\"pyth\"}},{\"channel\":\"price.equity\",\"filter\":{\"symbol\":\"aapl\",\"provider\":\"pyth\"}}] done"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "provider": "pyth",
+    "filters": [
+      {
+        "topic": "prices.crypto",
+        "symbol": "btcusd"
+      }
+    ],
+    "auth": "auth_invalid",
+    "expected": "auth-1 error=auth_invalid"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "provider": "pyth",
+    "filters": [
+      {
+        "topic": "prices.equity",
+        "symbol": "AAPL"
+      }
+    ],
+    "auth": "auth_unavailable",
+    "expected": "auth-1 error=auth_unavailable"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "provider": "pyth",
+    "filters": [
+      {
+        "topic": "prices.crypto",
+        "symbol": "badusd"
+      }
+    ],
+    "reject": 0,
+    "expected": "auth-1 subscribe-2=[{\"channel\":\"price.crypto\",\"filter\":{\"symbol\":\"badusd\",\"provider\":\"pyth\"}}] badusd=bad_filter done"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "provider": "pyth",
+    "filters": [
+      {
+        "topic": "prices.crypto",
+        "symbol": "badusd"
+      },
+      {
+        "topic": "prices.equity",
+        "symbol": "AAPL"
+      }
+    ],
+    "reject": 0,
+    "expected": "auth-1 subscribe-2=[{\"channel\":\"price.crypto\",\"filter\":{\"symbol\":\"badusd\",\"provider\":\"pyth\"}},{\"channel\":\"price.equity\",\"filter\":{\"symbol\":\"aapl\",\"provider\":\"pyth\"}}] badusd=bad_filter done"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "provider": "pyth",
+    "filters": [
+      {
+        "topic": "prices.crypto",
+        "symbol": "btcusd"
+      },
+      {
+        "topic": "prices.equity",
+        "symbol": "AAPL"
+      }
+    ],
+    "reject": 1,
+    "expected": "auth-1 subscribe-2=[{\"channel\":\"price.crypto\",\"filter\":{\"symbol\":\"btcusd\",\"provider\":\"pyth\"}},{\"channel\":\"price.equity\",\"filter\":{\"symbol\":\"aapl\",\"provider\":\"pyth\"}}] aapl=bad_filter done"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "provider": "pyth",
+    "filters": [
+      {
+        "topic": "prices.crypto",
+        "symbol": "btcusd"
+      },
+      {
+        "topic": "prices.crypto",
+        "symbol": "badusd"
+      },
+      {
+        "topic": "prices.crypto",
+        "symbol": "ethusd"
+      }
+    ],
+    "reject": 1,
+    "expected": "auth-1 subscribe-2=[{\"channel\":\"price.crypto\",\"filter\":{\"symbol\":\"btcusd\",\"provider\":\"pyth\"}},{\"channel\":\"price.crypto\",\"filter\":{\"symbol\":\"badusd\",\"provider\":\"pyth\"}},{\"channel\":\"price.crypto\",\"filter\":{\"symbol\":\"ethusd\",\"provider\":\"pyth\"}}] badusd=bad_filter done"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "provider": "pyth",
+    "filters": [
+      {
+        "topic": "prices.crypto",
+        "symbol": "btcusd"
+      },
+      {
+        "topic": "prices.crypto",
+        "symbol": "ethusd"
+      }
+    ],
+    "reject": 0,
+    "expected": "auth-1 subscribe-2=[{\"channel\":\"price.crypto\",\"filter\":{\"symbol\":\"btcusd\",\"provider\":\"pyth\"}},{\"channel\":\"price.crypto\",\"filter\":{\"symbol\":\"ethusd\",\"provider\":\"pyth\"}}] btcusd=bad_filter done"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "provider": "pyth",
+    "filters": [
+      {
+        "topic": "prices.crypto",
+        "symbol": "btcusd"
+      },
+      {
+        "topic": "prices.equity",
+        "symbol": "AAPL"
+      }
+    ],
+    "batchError": "bad_op",
+    "expected": "auth-1 subscribe-2=[{\"channel\":\"price.crypto\",\"filter\":{\"symbol\":\"btcusd\",\"provider\":\"pyth\"}},{\"channel\":\"price.equity\",\"filter\":{\"symbol\":\"aapl\",\"provider\":\"pyth\"}}] error=bad_op"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "provider": "chainlink",
+    "filters": [
+      {
+        "topic": "prices.crypto",
+        "symbol": "btcusd"
+      },
+      {
+        "topic": "prices.equity",
+        "symbol": "AAPL"
+      }
+    ],
+    "reorder": true,
+    "expected": "auth-1-key subscribe-2=[{\"channel\":\"price.crypto\",\"filter\":{\"symbol\":\"btcusd\",\"provider\":\"chainlink\"}},{\"channel\":\"price.equity\",\"filter\":{\"symbol\":\"aapl\",\"provider\":\"chainlink\"}}] done"
+  }
+]

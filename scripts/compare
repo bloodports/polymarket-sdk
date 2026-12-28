@@ -390,4 +390,10 @@ node scripts/price_stream.mjs "$ts" > build/ts-price_stream.txt
 blood --frozen run discover.price_stream.main > build/blood-price_stream.txt
 diff -u fixtures/price_stream-ts.txt build/ts-price_stream.txt
 diff -u fixtures/price_stream-py.txt build/py-price_stream.txt
+
+node scripts/price_socket.mjs "$ts" > build/ts-price_socket.txt
+"$py/.venv/bin/python" -B scripts/price_socket.py > build/py-price_socket.txt
+blood --frozen run discover.price_socket.main > build/blood-price_socket.txt
+diff -u fixtures/price_socket-ts.txt build/ts-price_socket.txt
+diff -u build/py-price_socket.txt build/blood-price_socket.txt
 scripts/evidence --record
