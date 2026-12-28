@@ -1,0 +1,160 @@
+namespace discover.session_orders
+
+pub enum Sample {
+    Entry(polymarket.PerpsPlacement), Batch(Vec<polymarket.OrderAck>), Position(polymarket.PlacedExits),
+}
+
+/// The other adapters substitute the same bytes when the session generates a client ID.
+priv layer Entropy: std.sys.Random {
+    fn bytes(n: u64) -> Vec<u8> fails { std.os.Errno } {
+        if n == 16 {
+            let bytes: Vec<u8> = []
+            for _ in 0..16 { bytes.push(175u8) }
+            return bytes
+        }
+        std.rand.stream_bytes(0, n)
+    }
+}
+priv fn decimal(n: std.json.DocNode, key: str) -> Option<polymarket.Decimal> fails { polymarket.Error } {
+    if n.get(key).is_none() { return .None }
+    .Some(polymarket.Decimal.parse(discover.replay.read(n, key)?)?)
+}
+priv fn limit(price: Option<polymarket.Decimal>) -> polymarket.Decimal fails { polymarket.Error } {
+    let .Some(px) = price else { fail .Invalid("limit price required") }
+    px.clone()
+}
+priv fn entry(n: std.json.DocNode) -> polymarket.PerpsOrderInput fails { polymarket.Error } {
+    let price = decimal(n, "price")?
+    let passive = discover.perps_replay.flag(n, "postOnly")?
+    let policy: polymarket.PerpsPolicy = match discover.replay.read(n, "timeInForce")? {
+        "gtc" => .Gtc { price: limit(price)?, post_only: passive },
+        "gtd" => .Gtd { price: limit(price)?, post_only: passive, expiry_ms: discover.replay.number(n, "gtdExpiry")? },
+        "ioc" => {
+            if passive { fail .Invalid("post-only IOC") }
+            .Ioc(price)
+        },
+        "fok" => {
+            if passive { fail .Invalid("post-only FOK") }
+            .Fok(price)
+        },
+        _ => fail .Invalid("time in force"),
+    }
+    polymarket.PerpsOrderInput {
+        instrument_id: discover.replay.number(n, "instrumentId")?, side: discover.perps_replay.side(n)?,
+        quantity: polymarket.Decimal.parse(discover.replay.read(n, "quantity")?)?, policy,
+        reduce_only: discover.perps_replay.flag(n, "reduceOnly")?, client_id: discover.perps_replay.client_id(n)?,
+    }
+}
+priv fn leg(p: std.json.DocNode, key: str) -> Option<polymarket.ExitLeg> fails { polymarket.Error } {
+    let .Some(n) = p.get(key) else { return .None }
+    let trigger: polymarket.PerpsTrigger = if n.get("trailingBps").is_some() {
+        .Trailing { bps: discover.replay.number(n, "trailingBps")?, activation: decimal(n, "activationPrice")? }
+    } else {
+        .Fixed { trigger: polymarket.Decimal.parse(discover.replay.read(n, "triggerPrice")?)?, limit: decimal(n, "limitPrice")? }
+    }
+    .Some(polymarket.ExitLeg { trigger, quantity: decimal(n, "quantity")? })
+}
+priv fn submit(mut s: polymarket.PerpsSession, p: std.json.DocNode, steps: discover.session_ws.Fixture) -> Sample needs { polymarket.SessionSocket, polymarket.PerpsReads, polymarket.EthereumHash, polymarket.TypedSigner, std.sys.Clock, std.sys.Random } fails { polymarket.Error } {
+    let exits = polymarket.ExitOrders { take_profit: leg(p, "takeProfit")?, stop_loss: leg(p, "stopLoss")? }
+    match steps.op {
+        "placeOrder" => {
+            let attached: Option<polymarket.ExitOrders> = if exits.take_profit.is_some() || exits.stop_loss.is_some() { .Some(exits) } else { .None }
+            .Entry(s.place_order(entry(p)?, attached, steps.expiry)?)
+        },
+        "postOrders" => {
+            let orders: Vec<polymarket.PerpsOrderInput> = []
+            let values = discover.replay.need(p.get("orders"))?
+            let it = values.elems()
+            while it.next(values) is .Some(row) { orders.push(entry(row)?) }
+            .Batch(s.post_orders(orders, steps.expiry)?)
+        },
+        "placePositionTpSl" => .Position(s.place_position_tp_sl(discover.replay.number(p, "instrumentId")?, exits, steps.expiry)?),
+        _ => fail .Invalid("unexpected fixture"),
+    }
+}
+
+pub fn sample(row: std.json.DocNode) -> Sample fails { polymarket.Error } {
+    let steps = discover.session_ws.fixture(row, false)?
+    if row.get("portfolio").is_some() { steps.portfolio = discover.replay.raw(row, "portfolio")? }
+    let p = discover.replay.need(row.get("params"))?
+    let options = polymarket.PerpsSessionOptions {}
+    if row.get("builder") is .Some(b) {
+        let terms = polymarket.PerpsBuilderTerms {
+            address: polymarket.Address.parse(discover.replay.read(b, "builderAddress")?)?,
+            fee_rate: polymarket.Decimal.parse(discover.replay.read(b, "feeRate")?)?,
+        }
+        options.builder = .Explicit(terms)
+    }
+    provide { discover.perps_replay.Signer(steps.hash, discover.perps_replay.PROXY), polymarket.BloodKeccak, Entropy, std.sys.Clock.Test } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        provide { discover.session_ws.Script(steps.clone()) } {
+            let s = polymarket.connect_perps(137, discover.perps_replay.credentials()?, options)?
+            defer s.close()
+            let result = try submit(mut s, p, steps)
+            let sent = discover.session_ws.Stats.sent()
+            let signed = discover.perps_replay.Signature.salt() != std.u64.MAX
+            if steps.wire.is_empty() {
+                if sent != 2 || signed { fail .Signing }
+            } else if sent != 3 || !signed { fail .Signing }
+            let reads: u64 = if steps.portfolio.is_empty() { 0 } else { 1 }
+            if discover.session_ws.Stats.reads() != reads { fail .Transport("unexpected portfolio fetch count") }
+            return result?
+        }
+    }
+}
+
+priv fn number(x: Option<u64>) -> str {
+    match x { .Some(n) => "$n", .None => "-" }
+}
+priv fn triggers(v: polymarket.PlacedExits) -> str {
+    "${number(v.take_profit)} ${number(v.stop_loss)}"
+}
+priv fn run_case(row: std.json.DocNode) -> str fails { polymarket.Error } {
+    let result = sample(row) catch {
+        polymarket.Error.Invalid(_) => return "invalid",
+        polymarket.Error.Precision => return "invalid",
+        polymarket.Error.Schema(_) => return "schema",
+        polymarket.Error.Timeout(_) => return "timeout",
+        polymarket.Error.PerpsRejected(_) => return "rejected",
+        _ => ?,
+    }
+    match result {
+        .Entry(v) => {
+            let client = discover.replay.need(v.order.client_id)?
+            let placed = match v.exits { .Some(pair) => triggers(pair), .None => "- -" }
+            "${v.order.id} $client ${v.order.status} $placed"
+        },
+        .Position(v) => triggers(v),
+        .Batch(values) => {
+            let parts: Vec<str> = []
+            for v in values {
+                let coid = match v.client_id { .Some(c) => c.text(), .None => "-" }
+                let error = v.error ?? "-"
+                parts.push("${v.status()} ${number(v.order_id)} $coid $error")
+            }
+            std.text.join(parts, " | ")
+        },
+    }
+}
+
+pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/session_orders.json")?)?
+    let rows = doc.root()
+    let it = rows.elems()
+    let lines = ""
+    while it.next(rows) is .Some(row) {
+        let op = discover.replay.read(row, "operation")?
+        let result = run_case(row)?
+        if result != discover.replay.read(row, "expected")? { fail .Schema("command mismatch $op $result") }
+        let digest = if row.get("hash").is_some() { discover.replay.read(row, "hash")? } else { "-" }
+        lines.push("$op $digest $result\n")
+    }
+    lines
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } { std.sys.Stdio.write_out(cases()?)? }
+}
+test "perps orders correlate entry and exit IDs and validate all signed legs" {
+    provide { std.sys.Host } { assert !cases()?.is_empty() }
+}
