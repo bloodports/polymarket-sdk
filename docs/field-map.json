@@ -370,6 +370,18 @@
     "perps-session/pauseTwap": {
       "request": "@PerpsSession.pause_twap"
     },
+    "perps-session/placeOrder": {
+      "request": "@PerpsSession.place_order",
+      "result": "PerpsPlacement"
+    },
+    "perps-session/placePositionTpSl": {
+      "request": "@PerpsSession.place_position_tp_sl",
+      "result": "PlacedExits"
+    },
+    "perps-session/postOrders": {
+      "request": "@PerpsSession.post_orders",
+      "result": "OrderAck"
+    },
     "perps-session/resumeTwap": {
       "request": "@PerpsSession.resume_twap"
     },
@@ -739,6 +751,28 @@
     "@PerpsSession.pause_twap": {
       "expiresAt": "expires_at_ms",
       "twapId": "id"
+    },
+    "@PerpsSession.place_order": {
+      "clientOrderId": "order.client_id",
+      "expiresAt": "expires_at_ms",
+      "gtdExpiry": "order.policy.Gtd.expiry_ms",
+      "instrumentId": "order.instrument_id",
+      "postOnly": "order.policy.Gtc.post_only",
+      "price": "order.policy.Gtc.price",
+      "quantity": "order.quantity",
+      "reduceOnly": "order.reduce_only",
+      "side": "order.side",
+      "stopLoss": "exits.stop_loss",
+      "takeProfit": "exits.take_profit",
+      "timeInForce": "order.policy"
+    },
+    "@PerpsSession.place_position_tp_sl": {
+      "expiresAt": "expires_at_ms",
+      "stopLoss": "exits.stop_loss",
+      "takeProfit": "exits.take_profit"
+    },
+    "@PerpsSession.post_orders": {
+      "expiresAt": "expires_at_ms"
     },
     "@PerpsSession.resume_twap": {
       "expiresAt": "expires_at_ms",
@@ -1364,6 +1398,12 @@
     "EventState": {
       "new": "is_new"
     },
+    "ExitLeg": {
+      "activationPrice": "trigger.Trailing.activation",
+      "limitPrice": "trigger.Fixed.limit",
+      "trailingBps": "trigger.Trailing.bps",
+      "triggerPrice": "trigger.Fixed.trigger"
+    },
     "FeeOverride": {
       "endTime": "end_ms",
       "startTime": "start_ms"
@@ -1778,10 +1818,20 @@
       "tpSl": "trigger",
       "updatedTimestamp": "updated_ms"
     },
+    "PerpsOrderInput": {
+      "clientOrderId": "client_id",
+      "gtdExpiry": "policy.Gtd.expiry_ms",
+      "postOnly": "policy.Gtc.post_only",
+      "price": "policy.Gtc.price",
+      "timeInForce": "policy"
+    },
     "PerpsOrdersQuery": {
       "clientOrderId": "client_id",
       "end": "end_ms",
       "start": "start_ms"
+    },
+    "PerpsPlacement": {
+      "tpSl": "exits"
     },
     "PerpsPortfolio": {
       "timestamp": "timestamp_ms"
@@ -1902,6 +1952,11 @@
       "requiredConfirmations": "progress.required_confirmations",
       "to": "destination",
       "withdrawalId": "id"
+    },
+    "PlacedExits": {
+      "stopLoss.orderId": "stop_loss",
+      "takeProfit.orderId": "take_profit",
+      "tpSl": "~"
     },
     "Placement": {
       "code": "Rejected.code",

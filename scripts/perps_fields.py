@@ -173,4 +173,25 @@ priv fn cancellation_samples() needs { std.sys.Fs, std.sys.Stdio } fails { std.s
         }
     }
 }
+
+priv fn placement_samples() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/session_orders.json")?)?
+    let rows = doc.root()
+    let it = rows.elems()
+    while it.next(rows) is .Some(row) {
+        if row.get("compareFields").is_none() { continue }
+        let op = discover.replay.read(row, "operation")?
+        let value = match discover.session_orders.sample(row)? {
+            .Entry(x) => encode_PerpsPlacement(x),
+            .Position(x) => encode_PlacedExits(x),
+            .Batch(values) => {
+                for v in values {
+                    std.sys.Stdio.write_out("{\"operation\":\"$op\",\"value\":${encode_ack(v)}}\n")?
+                }
+                continue
+            },
+        }
+        std.sys.Stdio.write_out("{\"operation\":\"$op\",\"value\":$value}\n")?
+    }
+}
 '''
