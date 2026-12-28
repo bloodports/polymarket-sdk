@@ -34,6 +34,8 @@ priv layer PerpsScript(incoming: Vec<str>, expected: Vec<str>): SessionSocket, S
         let i = reads.fetch_add(1, .SeqCst)
         if i >= incoming.len() || incoming[i] == "timeout" { return .None }
         if incoming[i] == "eof" { fail .Transport("disconnected") }
+        if incoming[i] == "policy_close" { fail .SocketClosed(1008) }
+        if incoming[i] == "service_close" { fail .SocketClosed(1011) }
         .Some(incoming[i].clone())
     }
 }
@@ -190,5 +192,36 @@ test "receipt acceptance suppresses timeout and reconnect changes the gateway po
         std.sys.Clock.TestControl.advance(std.time.seconds(31))
         assert s.next(0)?.is_none()
         assert SocketStats.sends() == 6
+    }
+}
+
+test "private close codes stop policy retries and remain visible when the read budget expires" {
+    for code in ["policy_close", "service_close"] {
+        let auth: Vec<str> = [AUTH_SENT.clone(), SUB_SENT.clone()]
+        let retries: u64 = if code == "policy_close" { 2 } else { 0 }
+        let frames: Vec<str> = [AUTH_OK.clone(), SUB_OK.clone(), code.clone()]
+        provide { PerpsScript(frames, auth), PerpsAccountStub, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.Tasks.Deterministic } {
+            let session = connect_perps(137, synthetic_perps()?, reconnect_attempts: retries)?
+            let result = try session.next()
+            if code == "policy_close" { assert result is .Err(.SocketClosed(1008)) }
+            else { assert result is .Err(.SocketClosed(1011)) }
+            session.close()
+            assert SocketStats.closes() == 1 && SocketStats.sends() == 2
+        }
+    }
+}
+test "private close codes during reauthentication cannot start an unbounded retry" {
+    for code in ["policy_close", "service_close"] {
+        let tries: u64 = if code == "policy_close" { 3 } else { 1 }
+        let frames: Vec<str> = [AUTH_OK.clone(), SUB_OK.clone(), "service_close", code.clone()]
+        let sent: Vec<str> = [AUTH_SENT.clone(), SUB_SENT.clone(), AUTH_SENT.clone()]
+        provide { PerpsScript(frames, sent), PerpsAccountStub, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.Tasks.Deterministic } {
+            let session = connect_perps(137, synthetic_perps()?, reconnect_attempts: tries)?
+            let result = try session.next()
+            if code == "policy_close" { assert result is .Err(.SocketClosed(1008)) }
+            else { assert result is .Err(.SocketClosed(1011)) }
+            session.close()
+            assert SocketStats.closes() == 2 && SocketStats.sends() == 3
+        }
     }
 }

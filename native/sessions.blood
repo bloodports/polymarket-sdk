@@ -74,7 +74,8 @@ priv fn session_message(mut socket: http.WsConn, deadline: u64) -> Option<str> n
         match event {
             .Some(.Message(.Text(text))) => return .Some(text.clone()),
             .Some(.Message(.Binary(_))) => fail .Schema("binary session frame"),
-            .Some(.Closed(_)) | .None => fail .Transport("private socket closed"),
+            .Some(.Closed(status)) => fail socket_closed(status),
+            .None => fail .SocketClosed(1006),
             // WsConn replies to control-frame pings itself. Keep the same deadline.
             _ => (),
         }

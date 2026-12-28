@@ -284,9 +284,22 @@ pub fn PerpsSession.next(mut s: PerpsSession, timeout_ms: u64 = 30000) -> Option
                 let delay = reconnect_ms(attempt)?
                 std.tasks.sleep(std.time.millis(delay.to_i64())) catch { _ => fail .Cancelled }
                 attempt += 1
-                open_private_socket(mut s, true) catch { Error.Transport(_) => continue, _ => ? }
+                open_private_socket(mut s, true) catch {
+                    Error.SocketClosed(1008) => fail .SocketClosed(1008),
+                    Error.SocketClosed(code) => {
+                        if attempt >= s.options.reconnect_attempts { fail .SocketClosed(code) }
+                        continue
+                    },
+                    Error.Transport(_) => continue,
+                    _ => ?,
+                }
             }
             let event = next_private_event(mut s, timeout_ms) catch {
+                Error.SocketClosed(code) => {
+                    disconnect_perps(mut s)
+                    if code == 1008 || attempt >= s.options.reconnect_attempts { fail .SocketClosed(code) }
+                    continue
+                },
                 Error.Transport(_) => {
                     disconnect_perps(mut s)
                     continue

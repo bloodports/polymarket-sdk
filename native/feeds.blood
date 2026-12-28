@@ -103,6 +103,15 @@ priv fn drive_controlled(feed: polymarket.Feed, url: str, stop: std.tasks.Cancel
     }
 }
 
+// Never put the peer's free-form reason in a printable error. Use 1005
+// and 1006 internally for missing status and unclean closure (RFC 6455).
+priv fn socket_closed(status: http.WsClosed) -> polymarket.Error {
+    match status {
+        .Clean(.Status { code, .. }) => .SocketClosed(code),
+        .Clean(.NoStatus) => .SocketClosed(1005),
+        .Abnormal => .SocketClosed(1006),
+    }
+}
 priv enum Incoming { Wait, Text(str), Binary }
 priv fn read_stream_frame(mut socket: http.WsConn) -> Incoming needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { polymarket.Error } {
     let frame = socket.next_event(std.sys.Clock.now() + 100000000) catch {
@@ -113,9 +122,8 @@ priv fn read_stream_frame(mut socket: http.WsConn) -> Incoming needs { std.sys.N
     match frame {
         .Some(.Message(.Text(text))) => .Text(text.clone()),
         .Some(.Message(.Binary(_))) => .Binary,
-        .Some(.Closed(.Clean(.Status { code, .. }))) => fail .SocketClosed(code),
-        .Some(.Closed(.Clean(.NoStatus))) => fail .SocketClosed(1005),
-        .Some(.Closed(.Abnormal)) | .None => fail .SocketClosed(1006),
+        .Some(.Closed(status)) => fail socket_closed(status),
+        .None => fail .SocketClosed(1006),
         _ => .Wait,
     }
 }

@@ -56,3 +56,37 @@ test "session sockets never reuse an exhausted identifier" {
     assert next_socket_id(std.u64.MAX - 1)? == std.u64.MAX
     assert (try next_socket_id(std.u64.MAX)) is .Err(.Transport(_))
 }
+
+test "private close codes discard untrusted reasons and distinguish missing from abnormal" {
+    let status = http.WsClosed.Clean(.Status { code: 4001, reason: "untrusted detail" })
+    assert socket_closed(status) == .SocketClosed(4001)
+    assert socket_closed(.Clean(.NoStatus)) == .SocketClosed(1005)
+    assert socket_closed(.Abnormal) == .SocketClosed(1006)
+}
+priv fn private_close_probe() needs { polymarket.SessionSocket } fails { polymarket.Error } {
+    let id = polymarket.SessionSocket.open(.Perps)?
+    polymarket.SessionSocket.send(id, std.Redacted.new("probe"))?
+    assert (try polymarket.SessionSocket.receive(id, 2000)) is .Err(.SocketClosed(1008))
+    assert (try polymarket.SessionSocket.receive(id, 1)) is .Err(.Transport("session is closed"))
+    polymarket.SessionSocket.close(id)
+}
+@timeout(ms: 15000)
+test "private close codes survive a loopback close and invalidate the socket ID" {
+    provide { std.sys.Host, http.LiteralLookup, std.tasks.PoolTasks } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let env = polymarket.Environment.production()?
+        env.perps_socket = "ws://127.0.0.1:$port/v1/ws"
+        let network = SessionNetwork.trusted(env)
+        network.config = http.WsDialConfig { allow_insecure: true, allow_private_ips: true }
+        scope {
+            let server = fork { serve_frames(listener, ["probe"], "", .Some([3u8, 240u8])) ?? false }
+            provide { PrivateSessions(network) } {
+                let outcome = try private_close_probe()
+                let closed = std.tasks.Task.join_ok(move server)
+                assert outcome.is_ok() && closed
+            }
+        }
+    }
+}

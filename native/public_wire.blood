@@ -60,9 +60,7 @@ priv fn wire_event<T: ?Discard + SecureFeedStream>(mut wire: T, mut client: http
         },
         .Message(.Text(text)) => write_message(mut wire, mut client, stream.receive_reusing(text, mut decoder)?)?,
         .Message(.Binary(_)) => stream.dropped(1),
-        .Closed(.Clean(.Status { code, .. })) => fail .SocketClosed(code),
-        .Closed(.Clean(.NoStatus)) => fail .SocketClosed(1005),
-        .Closed(.Abnormal) => fail .SocketClosed(1006),
+        .Closed(status) => fail socket_closed(status),
         .Ping(_) | .Pong(_) => (),
     }
 }
