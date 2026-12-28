@@ -9,6 +9,7 @@ Run these commands from a checkout with the pinned compiler and packages install
 ```bash
 scripts/lookup get_order_book --exact --json
 scripts/lookup trading/cancelOrder
+scripts/lookup market_failures:66:ts --exact --json
 scripts/lookup --group data --needs Http
 scripts/lookup list_events --paginators --exact --json
 scripts/lookup --symbol LiveBook.apply --exact --json
@@ -29,6 +30,7 @@ scripts/differences market_failures:66 --json
 - `needs` lists only direct providers. Inspect the provider layers too. `AccountCommands`, `RelayCommands` and wallet execution are distinct capabilities. A signed GET may have side effects. Keep private workflows offline during development.
 - For Python migrations, use `scripts/parameters METHOD --json`. A parameter can select a different function, a typed service, or a variant within a query. Check time units on the target. An empty parameter map is valid for a method with no explicit input.
 - Use `scripts/fields GROUP/METHOD` for operations with a nonzero `field_count`. Look up `SUITE:ROW` in `scripts/differences` to see why a reference behaves differently. Fixture links represent test coverage. Only `scripts/evidence --require-current` checks for a completed run against this checkout.
+- To trace a failing fixture, look up `SUITE:ROW` or `SUITE:ROW:REFERENCE`. A row can cover several actions. The `replays` array groups **one-based** row numbers by suite. Each entry supplies a `fixture`, a `standalone_argv` for one run and a shorter `argv` for the [prebuilt runner](CONTRIBUTING.md#replay-a-fixture). Run the whole suite before selecting the output row. `reference_cursors` is an optional additional argument produced during an upstream check.
 - To rerun a single contract, pass its exact test name as one argument to `blood --frozen test -k`. Check the picked and failed counts. When using JSON output in a subprocess, pass an argument vector without a shell.
 
 ## Find the operation

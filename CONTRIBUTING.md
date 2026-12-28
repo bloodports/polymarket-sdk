@@ -24,11 +24,28 @@ scripts/ci
 
 This runs the operation inventory, frozen check, lint, tests, 64-seed property cases, example builds and library function coverage. Test verdict caching is disabled. To iterate on one change use `blood --frozen check` and `blood --frozen test`. Use `scripts/check` for the same checks and builds as the ARM runners.
 
-Run `scripts/check-consumer` in a Git checkout to test installation and the README example from an independent project. The default uses the current committed revision and redirects the two Git dependencies to the local repository. It will ignore uncommitted library changes. Blood can contact its package sources to resolve a first installation. After populating the cache for the selected revision, use `scripts/check-consumer --offline` to prohibit fetching. This standalone installation test is separate from the offline CI suite. Use `scripts/check-consumer --remote` to test the exact README pin with your existing GitHub access. Add `--public` to read Gamma and a CLOB order book. The default test suite uses an HTTP stub and recorded fixtures.
+Run `scripts/check-consumer` in a Git checkout to test installation and the README example from an independent project. The default uses the current committed revision and redirects the two Git dependencies to the local repository. It will ignore uncommitted library changes. Blood can contact its package sources to resolve a first installation. After populating the cache for the selected revision, use `scripts/check-consumer --offline` to prohibit fetching. This standalone installation test is separate from the offline CI suite. Use `scripts/check-consumer --remote` to test the exact README pin with your existing GitHub access. Add `--frames` to check the optional Arrow dependency, wide exports and a custom consumer model. Use `--frames --print-manifest` to print the complete pinned manifest without invoking Git or Blood. Add `--public` to read Gamma and a CLOB order book. The default test suite uses an HTTP stub and recorded fixtures.
 
 Batch small local commits before pushing. The hosted matrix checks the main branch and pull requests. Please include the compiler version, the commands you ran and any checks you skipped with the reason. Keep the Git history free of local compiler installations, dependency checkouts, captures with private headers and build products.
 
 For statement and explicit branch coverage, see [coverage instrumentation and reference runs](docs/coverage.md). To check TypeScript field paths offline, run `scripts/fields discovery/listMarkets signal`.
+
+## Replay a fixture
+
+For one suite, use `blood --frozen run discover.market_failures.main`. For several suites, build the [offline entry point](examples/discover/replays.blood) once. A fresh process per suite keeps the clock, stub queues and scheduler state independent.
+
+```bash
+mkdir -p build
+blood --frozen build --dev discover.replays.main -o build/replays
+scripts/lookup market_failures:66:ts --exact --json
+build/replays market_failures > build/observed.txt
+sed -n '66p' build/observed.txt
+scripts/differences market_failures:66
+```
+
+The runner accepts only named, offline suites. Rebuild after changing source. A few tests use Blood's deterministic task provider for simulated relay waits, so the native build can warn about inline scheduling. The concurrent pool and socket tests use real workers where scheduling matters. Passing an optional cursor file to a query suite, for example `build/replays gamma_queries build/gamma_queries-cursors.json`, also verifies continuation bytes produced by the reference SDKs. Generate those files with the full comparison below.
+
+A replay prints the observed result. Use `scripts/ci --upstreams ../ts-sdk ../py-sdk` to validate all reference outputs and update local evidence. Add a new comparison suite to both `discover.replays` and `scripts/compare`. The lookup tests reject a missing or surplus dispatch entry.
 
 ## Compare against upstream
 
@@ -94,12 +111,3 @@ BLOOD_THREADS=2 build/delivery
 [The delivery benchmark](examples/discover/delivery.blood) uses one pool, a synthetic public source in a worker and a reader maintaining a 128-level live book. It waits for the reader to acknowledge each burst. It warms with 1,024 messages including a snapshot, then measures 32,768 deltas. It fails on loss, timeout or wrong sequence. Neither network I/O nor signing is involved.
 
 Each output line is a JSON object. `burst` is the number of messages per timed interval, either 1 or 64. Timing starts immediately before the producer calls `SharedFeed.receive` on the first wire string and ends after the consumer applies the final message through `LiveBook.read`. The p50, p95, p99 and maximum are nearest-rank **whole-burst** nanoseconds. Elapsed time includes the acknowledgements between bursts. Calculate throughput as `messages × 1,000,000,000 / elapsed_ns`. Avoid comparing these readings directly with the isolated benchmark's batch averages.
-
-For repeatable release runs, use the Python development wrapper. Each command validates an untimed warmup run, then records five runs with `BLOOD_THREADS=2`. Supply `--cpus A B` on Linux to pin both workers. The summary uses the median of each run's percentile and the median of the five throughput readings.
-
-```bash
-scripts/bench-delivery
-scripts/bench-delivery --reuse
-```
-
-The first command measures the default `SharedFeed.receive` endpoint. The second uses `receive_reusing` with a decoder owned by the socket reader, as the native transports do. Retrieve the JSON from `build/delivery.json` and `build/delivery-reuse.json`, or pass `--save PATH`. Keep CPU, machine, compiler, traffic and reader counts fixed when comparing revisions. Synthetic input cannot establish venue latency or possible trading results.
