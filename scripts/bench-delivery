@@ -36,8 +36,10 @@ def summarize(runs, reuse):
     return summary
 
 
-def summarize_fanout(runs):
+def summarize_fanout(runs, changes=1):
     """Use the median across runs for each reach and pool size."""
+    if type(changes) is not int or changes not in (1, 2, 6):
+        raise ValueError("Invalid number of price changes")
     expected = [(n, send_all) for n in (1, 16, 128, 512)
                 for send_all in (True, False) if send_all or n > 1]
     if not runs:
@@ -48,6 +50,7 @@ def summarize_fanout(runs):
             raise ValueError("Incomplete or unordered fan-out results")
         for row in run:
             if (type(row["readers"]) is not int or type(row["broadcast"]) is not bool
+                    or type(row.get("changes")) is not int or row["changes"] != changes
                     or type(row["messages"]) is not int or row["messages"] != 1024):
                 raise ValueError("Invalid fan-out workload")
             times = [row[key] for key in FIELDS]
@@ -71,8 +74,13 @@ def main():
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--fanout", action="store_true", help="measure dispatch into independent reader queues")
     modes.add_argument("--reuse", action="store_true", help="use one market decoder for the connection")
+    parser.add_argument("--changes", type=int, choices=(1, 2, 6),
+                        help="price rows per market update for --fanout (default 1)")
     parser.add_argument("--save", type=Path)
     args = parser.parse_args()
+    if args.changes is not None and not args.fanout:
+        parser.error("--changes requires --fanout")
+    changes = args.changes or 1
     if args.runs < 1:
         parser.error("--runs must be positive")
     if args.cpus is not None and (len(set(args.cpus)) != 2 or not hasattr(os, "sched_getaffinity")
@@ -86,8 +94,11 @@ def main():
     if args.cpus:
         os.sched_setaffinity(0, set(args.cpus))
     command = [binary] + (["--reuse"] if args.reuse else [])
+    if args.fanout:
+        command.append(str(changes))
+
     def collect(rows):
-        return summarize_fanout(rows) if args.fanout else summarize(rows, args.reuse)
+        return summarize_fanout(rows, changes) if args.fanout else summarize(rows, args.reuse)
 
     runs = []
     for i in range(args.runs + 1):
@@ -107,12 +118,12 @@ def main():
     }
     filename = "delivery-reuse.json" if args.reuse else "delivery.json"
     if args.fanout:
-        filename = "fanout.json"
+        filename = "fanout.json" if changes == 1 else f"fanout-{changes}.json"
     dest = args.save or (ROOT / "build" / filename)
     dest.parent.mkdir(exist_ok=True, parents=True)
     dest.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
     if args.fanout:
-        print("Producer only. 'all' sends to every reader. 'last' sends to one matching reader.")
+        print(f"Producer only, {changes} price row(s) per update. 'all' sends to every reader. 'last' sends to one matching reader.")
         print("  readers      p50 (ns)     p95 (ns)     p99 (ns)     max (ns)")
         for label, stats in summary.items():
             values = " ".join(f"{stats[k]:12.0f}" for k in FIELDS)

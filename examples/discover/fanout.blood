@@ -6,8 +6,25 @@ priv const ASSET: str = "3233822019007135143577280177972530224457577521641332595
 priv const OTHER: str = "29511001629851103373879422250363384786224870507366851801711379353345401937803"
 priv const MARKET: str = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
-priv fn delta(i: u64) -> str {
-    "{\"event_type\":\"price_change\",\"market\":\"$MARKET\",\"timestamp\":\"${1700000000000 + i}\",\"price_changes\":[{\"epoch\":\"session\",\"seq\":$i,\"asset_id\":\"$ASSET\",\"side\":\"BUY\",\"price\":\"0.1127\",\"size\":\"103.000001\",\"best_bid\":\"0.1127\",\"best_ask\":\"0.1200\"}]}"
+priv const OPPOSITE: str = "49606608590866589947857211098942398094000477189555785570694715421433926919210"
+
+// Build frames before timing. A two-sided edit advances both token cursors
+// once. The six-row burst contains three consecutive market revisions.
+priv fn delta(i: u64, width: u64) -> str {
+    let rows = ""
+    for k in 0..width {
+        let pair = k / 2
+        let revision = (i - 1) * ((width + 1) / 2) + pair + 1
+        let (asset, side, best, ask) = if k % 2 == 0 {
+            (ASSET, "BUY", "0.1127", "0.1200")
+        } else {
+            (OPPOSITE, "SELL", "0.8800", "0.8873")
+        }
+        let prices = ["0.1127", "0.8873", "0.1126", "0.8874", "0.1125", "0.8875"]
+        if k > 0 { rows.push(",") }
+        rows.push("{\"epoch\":\"session\",\"seq\":$revision,\"asset_id\":\"$asset\",\"side\":\"$side\",\"price\":\"${prices[k]}\",\"size\":\"103.000001\",\"best_bid\":\"$best\",\"best_ask\":\"$ask\"}")
+    }
+    "{\"event_type\":\"price_change\",\"market\":\"$MARKET\",\"timestamp\":\"${1700000000000 + i}\",\"price_changes\":[$rows]}"
 }
 
 priv shareable service Samples {
@@ -63,7 +80,9 @@ priv fn close_readers(move readers: Vec<polymarket.StreamWatch>) {
     for reader in move readers { reader.close() }
 }
 
-priv fn drain(readers: Vec<polymarket.StreamWatch>, broadcast: bool, warm: u64, count: u64) -> Vec<u64> needs { Samples } fails { polymarket.Error } {
+priv fn drain(readers: Vec<polymarket.StreamWatch>, broadcast: bool, warm: u64, count: u64, width: u64) -> Vec<u64> needs { Samples } fails { polymarket.Error } {
+    let first = polymarket.AssetId.parse(ASSET)?
+    let second = polymarket.AssetId.parse(OPPOSITE)?
     let spans = Vec.with_capacity<u64>(count)
     for i in 0..warm + count {
         let elapsed = Samples.interval()?
@@ -76,8 +95,13 @@ priv fn drain(readers: Vec<polymarket.StreamWatch>, broadcast: bool, warm: u64, 
             }
             let .Some(.Event { topic: 0, event: .Market(event) }) = item else { fail .Schema("missing update") }
             let .Changes(changes) = event.update else { fail .Schema("expected price change") }
-            if changes.len() != 1 || !(changes[0].sequence is .Some(seq) && seq.value == i + 1) {
-                fail .Schema("wrong sequence")
+            if changes.len() != width { fail .Schema("partial price update") }
+            for k in 0..width {
+                let expected = i * ((width + 1) / 2) + k / 2 + 1
+                if !(changes[k].sequence is .Some(seq) && seq.value == expected) { fail .Schema("wrong sequence") }
+                if k % 2 == 0 {
+                    if changes[k].asset_id != first || changes[k].side != .Buy { fail .Schema("wrong bid") }
+                } else if changes[k].asset_id != second || changes[k].side != .Sell { fail .Schema("wrong ask") }
             }
         }
         Samples.drained()?
@@ -86,23 +110,28 @@ priv fn drain(readers: Vec<polymarket.StreamWatch>, broadcast: bool, warm: u64, 
     spans
 }
 
-priv fn measure(n: u64, broadcast: bool, warm: u64, count: u64) -> Vec<u64> needs { std.tasks.Tasks, std.sys.Clock, std.sys.Random } fails { polymarket.Error } {
+priv fn measure(n: u64, broadcast: bool, warm: u64, count: u64, width: u64) -> Vec<u64> needs { std.tasks.Tasks, std.sys.Clock, std.sys.Random } fails { polymarket.Error } {
     let messages = Vec.with_capacity<str>(warm + count)
-    for i in 1..warm + count + 1 { messages.push(delta(i)) }
+    for i in 1..warm + count + 1 { messages.push(delta(i, width)) }
     let pool = polymarket.Client.production()?.stream_pool()?
     defer pool.close()
     let readers = Vec.new_linear<polymarket.StreamWatch>()
     defer close_readers(move readers)
     for i in 0..n {
-        let id = polymarket.AssetId.parse(if broadcast || i + 1 == n { ASSET } else { OTHER })?
-        let interest = polymarket.Subscription.new([id], false)?
+        // Mix readers of both outcomes with readers of only one side.
+        // A logical subscription must see the full event exactly once.
+        let ids: Vec<polymarket.AssetId> = if !broadcast && i + 1 < n { [polymarket.AssetId.parse(OTHER)?] }
+            else if width == 1 || (broadcast && i % 3 == 1) { [polymarket.AssetId.parse(ASSET)?] }
+            else if broadcast && i % 3 == 2 { [polymarket.AssetId.parse(OPPOSITE)?] }
+            else { [polymarket.AssetId.parse(ASSET)?, polymarket.AssetId.parse(OPPOSITE)?] }
+        let interest = polymarket.Subscription.new(ids, false)?
         readers.push_linear(pool.subscribe([.Market(interest)], 1)?)
     }
     if pool.connections() != 1 || pool.active_subscriptions() != n { fail .Schema("socket sharing") }
     provide { Replay(messages) } {
         scope {
             let runner = fork { try pool.run(0, true) }
-            let result = try drain(readers, broadcast, warm, count)
+            let result = try drain(readers, broadcast, warm, count, width)
             pool.cancel()
             Samples.stop()
             let stopped = std.tasks.Task.join_ok(move runner)
@@ -115,14 +144,21 @@ priv fn pc(rows: Vec<u64>, fraction: u64) -> u64 { rows[(rows.len() * fraction +
 
 pub fn main() -> u8 fails { std.sys.IoError } {
     provide { std.sys.Host, std.tasks.PoolTasks } {
+        let width: u64 = match std.sys.Env.arg(0) {
+            .None | .Some("1") => 1, .Some("2") => 2, .Some("6") => 6, _ => 0,
+        }
+        if width == 0 || std.sys.Env.arg(1).is_some() {
+            std.sys.Stdio.eprintln("Usage: fanout [1|2|6]")
+            return 2
+        }
         for n in [1u64, 16u64, 128u64, 512u64] {
             for all in [true, false] {
                 if n == 1 && !all { continue }
-                let times = measure(n, all, 64, 1024) catch { err => {
+                let times = measure(n, all, 64, 1024, width) catch { err => {
                     std.sys.Stdio.eprintln("$err")
                     return 1
                 } }
-                std.sys.Stdio.write_out("{\"readers\":$n,\"broadcast\":$all,\"messages\":${times.len()},\"p50_ns\":${pc(times, 50)},\"p95_ns\":${pc(times, 95)},\"p99_ns\":${pc(times, 99)},\"max_ns\":${pc(times, 100)}}\n")?
+                std.sys.Stdio.write_out("{\"readers\":$n,\"broadcast\":$all,\"changes\":$width,\"messages\":${times.len()},\"p50_ns\":${pc(times, 50)},\"p95_ns\":${pc(times, 95)},\"p99_ns\":${pc(times, 99)},\"max_ns\":${pc(times, 100)}}\n")?
             }
         }
         0
@@ -134,8 +170,10 @@ test "one shared market socket delivers each sequenced frame to exactly the matc
     provide { std.sys.Host, std.tasks.PoolTasks } {
         for n in [1u64, 16u64] {
             for all in [true, false] {
-                let times = measure(n, all, 8, 16)?
-                assert times.len() == 16 && pc(times, 50) <= pc(times, 95) && pc(times, 95) <= pc(times, 100)
+                for width in [1u64, 2u64, 6u64] {
+                    let times = measure(n, all, 8, 16, width)?
+                    assert times.len() == 16 && pc(times, 50) <= pc(times, 95) && pc(times, 95) <= pc(times, 100)
+                }
             }
         }
     }

@@ -137,3 +137,19 @@ BLOOD_THREADS=2 build/delivery
 [The delivery benchmark](examples/discover/delivery.blood) uses one pool, a synthetic public source in a worker and a reader maintaining a 128-level live book. It waits for the reader to acknowledge each burst. It warms with 1,024 messages including a snapshot, then measures 32,768 deltas. It fails on loss, timeout or wrong sequence. Neither network I/O nor signing is involved.
 
 Each output line is a JSON object. `burst` is the number of messages per timed interval, either 1 or 64. Timing starts immediately before the producer calls `SharedFeed.receive` on the first wire string and ends after the consumer applies the final message through `LiveBook.read`. The p50, p95, p99 and maximum are nearest-rank **whole-burst** nanoseconds. Elapsed time includes the acknowledgements between bursts. Calculate throughput as `messages × 1,000,000,000 / elapsed_ns`. Avoid comparing these readings directly with the isolated benchmark's batch averages.
+
+### Time one socket with many readers
+
+```bash
+scripts/bench-delivery --fanout --runs 9
+scripts/bench-delivery --fanout --changes 2 --runs 9
+scripts/bench-delivery --fanout --changes 6 --runs 9
+```
+
+[The fan-out benchmark](examples/discover/fanout.blood) uses one market socket and 1, 16, 128 or 512 independent watches. Each queue has one slot. In the `all` cases every watch matches the frame. In the `last` cases only the newest watch matches it. The other watches follow an unrelated token.
+
+The default sends one price change per message. Use `--changes 2` for one edit on each outcome at a common market sequence. Use `--changes 6` for three consecutive paired edits in one message. The broadcasts mix readers of the first outcome, the second outcome and both. A matching reader receives the entire message exactly once, including any other token’s updates.
+
+Timing starts immediately before `SharedFeed.receive_reusing` and stops on return. For each frame the consumer checks every token, side and sequence at each matching watch and verifies that the others are open and empty. The next frame waits for all checks. These checks and the subscription setup fall outside the interval. Each case warms up with 64 updates and measures 1,024 more. A run at one width checks 675,840 deliveries across 7,168 measured frames. The p50, p95 and p99 use nearest rank. On Linux, add `--cpus A B` to limit the run to two logical CPUs.
+
+Use the same Blood version and benchmark source on both sides of a comparison. Alternate the order of runs, include the single-reader case, and record any regressions alongside gains.

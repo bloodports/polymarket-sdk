@@ -46,7 +46,7 @@ class Reports(unittest.TestCase):
                 summarize(runs, 3)
 
     def test_fanout_validates_workloads_and_preserves_delivery_scope(self):
-        rows = [{"readers": n, "broadcast": all_readers, "messages": 1024,
+        rows = [{"readers": n, "broadcast": all_readers, "changes": 1, "messages": 1024,
                  "p50_ns": n if all_readers else 1, "p95_ns": 2 * n, "p99_ns": 3 * n, "max_ns": 4 * n}
                 for n in (1, 16, 128, 512) for all_readers in (True, False) if n != 1 or all_readers]
         other = deepcopy(rows)
@@ -54,11 +54,19 @@ class Reports(unittest.TestCase):
         totals = fanout_summary([rows, other])
         self.assertEqual(totals["all-512"]["p50_ns"], 512)
         self.assertEqual(totals["last-512"]["p50_ns"], 2)
+        for width in (2, 6):
+            burst = [dict(row, changes=width) for row in rows]
+            self.assertEqual(fanout_summary([burst], width)["last-512"]["p50_ns"], 1)
+            with self.assertRaises(ValueError):
+                fanout_summary([burst, rows], width)
+        for width in (True, 0, 3, 6.0):
+            with self.assertRaises(ValueError):
+                fanout_summary([rows], width)
         for bad in [[], [rows[1:]], [rows[::-1]], [rows, rows + [rows[-1]]]]:
             with self.assertRaises(ValueError):
                 fanout_summary(bad)
         for key, value in [("readers", True), ("messages", 0), ("messages", 1024.0),
-                           ("broadcast", 1), ("max_ns", 2), ("p50_ns", 0), ("p95_ns", 2.0)]:
+                           ("broadcast", 1), ("changes", True), ("changes", 2), ("max_ns", 2), ("p50_ns", 0), ("p95_ns", 2.0)]:
             altered = deepcopy(rows)
             altered[0][key] = value
             with self.subTest(field=key), self.assertRaises(ValueError):
