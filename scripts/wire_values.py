@@ -145,7 +145,65 @@ def metadata():
                 boundary.assert_called_once()
 
 
+def type_only_enums():
+    """Compare declarations that the JS client only exports as types."""
+    from polymarket._internal.actions import session_keys
+    from polymarket._internal.actions.relayer import approvals
+    from polymarket.models.clob import account, relayer
+    from polymarket.models.gamma import clarification, comment, market
+    from polymarket.models.perps import types as perps
+    from polymarket.session_keys import SessionKeyKnownScope
+
+    data = json.loads((ROOT / "fixtures/type-values.json").read_text())
+    finite = {
+        "MarketClarificationState": clarification.MarketClarificationState,
+        "PerpsPnlInterval": perps.PerpsPnlInterval,
+        "PerpsTpSlKind": perps.PerpsTpSlKind,
+        "PerpsTpSlScope": perps.PerpsTpSlScope,
+        "RelayerAuthorizeSessionSignerStatus": session_keys._AuthorizeSessionSignerStatus,
+        "RelayerRevokeSessionSignerStatus": session_keys._RevokeSessionSignerStatus,
+        "RelayerTransactionState": relayer.RelayerTransactionState,
+        "RelayerTransactionType": relayer.RelayerTransactionType,
+        "SessionSignerKnownScope": SessionKeyKnownScope,
+        "TradeStatus": account.TradeStatus,
+        "UmaResolutionStatus": market.UmaResolutionStatus,
+    }
+    if data.keys() != finite.keys() | {"ApprovalStandard", "ReactionType"}:
+        raise AssertionError("Unexpected type-only enum families")
+    for group, definition in finite.items():
+        expected = set(data[group].values())
+        if group == "TradeStatus":
+            expected = {account._normalize_trade_status(v) for v in expected}
+        if values(definition) != expected:
+            raise AssertionError(f"Different Python representation for {group}")
+
+    # The remaining three values are accepted by Python response parsers.
+    # Neither field has a finite Python enum or Literal of its own.
+    for value in data["ReactionType"].values():
+        result = comment.Reaction.model_validate({"id": "r", "reactionType": value})
+        if result.reaction_type != value:
+            raise AssertionError("Python reaction type")
+    config = PRODUCTION._config
+    tokens, operators = approvals._required_trading_approvals(config)
+    wallet = "0x" + "17" * 20
+    standards = data["ApprovalStandard"]
+    rows = [
+        {"standard": standards["Erc20"], "token": a.token_address, "spender": a.spender,
+         "amount": "max", "approved": True} for a in tokens
+    ] + [
+        {"standard": standards["Erc1155"], "token": a.token_address, "spender": a.operator,
+         "approved": True} for a in operators
+    ]
+    state = approvals._parse_indexed_trading_approvals(
+        {"address": wallet, "chain_id": config.chain_id, "contracts": rows}, wallet=wallet, config=config
+    )
+    if not tokens or not operators or not state.is_fully_approved:
+        raise AssertionError("Python approval standards")
+    print(f"{sum(len(data[g]) for g in finite)} type-only members match Python sets, 3 more pass response parsers")
+
+
 def compare():
+    type_only_enums()
     deployment()
     metadata()
     fixture = json.loads((ROOT / "fixtures/values.json").read_text())
