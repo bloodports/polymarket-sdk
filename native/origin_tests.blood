@@ -44,12 +44,26 @@ test "market origins return a sanitized transport error on failed indexed or con
         provide { IndexedObserver, IndexedFeeds } {
             let group = polymarket.Client.new(env).subscribe([.Market(q.clone())])?
             defer group.close()
-            assert (try group.run(0)) is .Err(.Transport("WebSocket handshake failed"))
+            assert (try group.run(0)) is .Err(.Transport("WebSocket DNS lookup failed"))
             let counts = IndexedCount.counts()
             assert counts.0 == 0 && counts.1 == 0
         }
         provide { First, ConfiguredMarkets(env) } {
-            assert (try polymarket.stream(q, 0)) is .Err(.Transport("WebSocket handshake failed"))
+            assert (try polymarket.stream(q, 0)) is .Err(.Transport("WebSocket DNS lookup failed"))
         }
     }
+}
+
+test "failed WebSocket dials keep the stage and certificate fault without untrusted text" {
+    assert handshake_failure(.Transport(.Cancelled {})) is .Cancelled
+    assert handshake_failure(.Transport(.Timeout {})) is .Transport("WebSocket handshake timed out")
+    let io = std.sys.io(.Denied, "secret-path")
+    assert handshake_failure(.Transport(.Network { err: io })) is .Transport("WebSocket connection failed")
+    let tls_closed = http.FetchError.Tls { err: .Truncated { at: .Connected } }
+    assert handshake_failure(.Transport(tls_closed)) is .Transport("WebSocket TLS handshake failed")
+    let cert = http.FetchError.Tls { err: .Cert { fault: .BadEncoding, depth: 2 } }
+    assert handshake_failure(.Transport(cert)) is .Transport(detail) && detail == "WebSocket TLS certificate CertError.BadEncoding at depth 2"
+    let secret = "wss://user:secret@example.invalid/path?token=secret"
+    assert handshake_failure(.Transport(.BadUrl { url: secret.clone() })) is .Transport("WebSocket handshake failed")
+    assert handshake_failure(.Transport(.NoAddress { host: secret })) is .Transport("WebSocket DNS lookup failed")
 }

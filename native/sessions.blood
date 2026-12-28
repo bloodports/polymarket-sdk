@@ -47,10 +47,7 @@ priv fn session_open(mut state: Connections, net: SessionNetwork, channel: polym
     let next = next_socket_id(state.last)?
     let url = net.env.socket(channel)
     if !net.config.allow_insecure && !url.starts_with("wss://") { fail .Invalid("private sessions require TLS") }
-    let socket = connect_socket(url, net.env.headers(channel.endpoint()), net.config) catch {
-        http.WsConnError.Transport(http.FetchError.Cancelled {}) => fail .Cancelled,
-        _ => fail .Transport("private socket handshake failed"),
-    }
+    let socket = open_feed(url, net.env.headers(channel.endpoint()), net.config)?
     if socket.phase() is .Closed { fail closed_session_error(move socket) }
     state.last = next
     state.entries.push_linear(Entry { id: state.last, socket: move socket })

@@ -131,11 +131,23 @@ priv fn read_stream_frame(mut socket: http.WsConn) -> Incoming needs { std.sys.N
         _ => .Wait,
     }
 }
-priv fn open_feed(url: str, defaults: Vec<polymarket.EndpointHeader>, config: http.WsDialConfig) -> http.WsConn needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } fails { polymarket.Error } {
-    connect_socket(url, defaults, config) catch {
-        http.WsConnError.Transport(http.FetchError.Cancelled {}) => fail .Cancelled,
-        _ => fail .Transport("WebSocket handshake failed"),
+// Retain only the stage and closed-set certificate diagnostics. Address,
+// URL, header, peer and OS strings may include credentials. Timeouts keep
+// the existing transport retry policy, while cancellation is terminal.
+priv fn handshake_failure(err: http.WsConnError) -> polymarket.Error {
+    match err {
+        .Transport(.Cancelled {}) => .Cancelled,
+        .Transport(.Timeout {}) => .Transport("WebSocket handshake timed out"),
+        .Transport(.NoAddress { .. }) => .Transport("WebSocket DNS lookup failed"),
+        .Transport(.Network { .. }) => .Transport("WebSocket connection failed"),
+        .Transport(.Tls { err: .Cert { fault, depth } }) => .Transport("WebSocket TLS certificate $fault at depth $depth"),
+        .Transport(.Tls { .. }) => .Transport("WebSocket TLS handshake failed"),
+        _ => .Transport("WebSocket handshake failed"),
     }
+}
+
+priv fn open_feed(url: str, defaults: Vec<polymarket.EndpointHeader>, config: http.WsDialConfig) -> http.WsConn needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } fails { polymarket.Error } {
+    connect_socket(url, defaults, config) catch { err => fail handshake_failure(err) }
 }
 
 /// Native transport for independently managed watches. StreamPool is the
