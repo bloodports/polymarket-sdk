@@ -1,0 +1,118 @@
+namespace polymarket
+
+/// Normalized (pre-URL) filter values used in unified continuation envelopes.
+/// Keep opaque identifiers as text even if they happen to contain only digits.
+pub enum CursorValue {
+    Text(str), Flag(bool), Number(u64), Amount(Decimal), Strings(Vec<str>), Numbers(Vec<u64>),
+}
+priv struct CursorField { name: str, value: CursorValue }
+pub struct CursorFilters { priv entries: Vec<CursorField> = [] }
+pub fn CursorFilters.new() -> CursorFilters { CursorFilters {} }
+pub fn CursorFilters.add(mut params: CursorFilters, name: str, move value: CursorValue) {
+    params.entries.push(CursorField { name: name.clone(), value: move value })
+}
+
+priv fn unicode_unit(mut result: str, code: u64) {
+    result.push("\\u")
+    for shift in [4096u64, 256, 16, 1] {
+        let c = std.enc.hex_digit_lower(code / shift % 16)
+        if c < 128 { result.push_byte(c) }
+    }
+}
+
+// Python's json.dumps defaults to ensure_ascii. Non-BMP scalars use a pair
+// of lowercase UTF-16 escapes. These bytes are significant to its digest.
+priv fn ascii_cursor_json(json: str) -> str {
+    let result = ""
+    for c: u32 in json.chars() {
+        let code = c.to_u64()
+        if code < 127 { result.push_byte(code.to_u8()) }
+        else if code < 65536 { unicode_unit(mut result, code) }
+        else {
+            let tail = code - 65536
+            unicode_unit(mut result, 55296 + tail / 1024)
+            unicode_unit(mut result, 56320 + tail % 1024)
+        }
+    }
+    result
+}
+
+priv fn cursor_amount(d: Decimal, format: CursorFormat) -> str fails { Error } {
+    // Decimal filters never pass through a float. Consolidate only redundant
+    // zeros and exponent notation. A Python 1.0 and an integer 1 hash differently.
+    let py_float = format == .Python && d.scale() != 0
+    if d.is_zero() { return if py_float { "0.0" } else { "0" } }
+    let text = d.normalized()
+    let point = text.find(".") ?? text.len()
+    let end = text.len()
+    let whole = text[0..point].clone()
+    if format == .TypeScript && (whole.len() > 16 || (whole.len() == 16 && whole > "9007199254740991")) {
+        fail .Pagination("unsafe numeric filter")
+    }
+    if py_float && whole.len() > 16 {
+        let digits = whole.clone()
+        if end > point { digits.push(text[point + 1..end]) }
+        let count = digits.len()
+        while count > 1 && digits.byte(count - 1) == 48 { count -= 1 }
+        let rest = if count == 1 { "" } else { ".${digits[1..count]}" }
+        return "${digits[0..1]}${rest}e+${whole.len() - 1}"
+    }
+    if whole == "0" && end > point {
+        let first = point + 1
+        while first < end && d.value.byte(first) == 48 { first += 1 }
+        let exponent = first - point
+        if exponent > (if py_float { 4 } else { 6 }) {
+            let rest = if first + 1 == end { "" } else { ".${text[first + 1..end]}" }
+            let pad = if py_float && exponent < 10 { "0" } else { "" }
+            return "${text[first..first + 1]}${rest}e-$pad$exponent"
+        }
+    }
+    if py_float && end == point { return "$whole.0" }
+    text
+}
+
+priv fn filter_json(value: CursorValue, format: CursorFormat) -> str fails { Error } {
+    match value {
+        .Text(s) => std.json.encode(s),
+        .Flag(b) => if b { "true" } else { "false" },
+        .Number(n) => "${portable_uint(n, format)?}",
+        .Amount(d) => cursor_amount(d, format)?,
+        .Strings(rows) => std.json.encode(rows),
+        .Numbers(rows) => {
+            for n in rows { let _ = portable_uint(n, format)? }
+            std.json.encode(rows)
+        },
+    }
+}
+
+// SDK query keys are ASCII names. Sorting the quoted name/value pairs gives
+// the same order as sorting names alone, including a key and its prefix.
+priv fn filter_name(name: str) -> bool {
+    if name.is_empty() { return false }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if c == 95 || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) { continue }
+        if i > 0 && c >= 48 && c <= 57 { continue }
+        return false
+    }
+    true
+}
+
+/// Return the normalized TypeScript JSON or the v1 Python query checksum.
+/// Neither representation authenticates a cursor or conceals its query.
+pub fn CursorFilters.fingerprint(params: CursorFilters, format: CursorFormat) -> str fails { Error } {
+    let keys: Vec<str> = []
+    let pairs: Vec<str> = []
+    for field in params.entries {
+        if !filter_name(field.name) || keys.contains(field.name) { fail .Pagination("invalid cursor parameter") }
+        keys.push(field.name.clone())
+        let value = filter_json(field.value, format)?
+        pairs.push("\"${field.name}\":$value")
+    }
+    pairs.sort()
+    let body = std.text.join(pairs, ",")
+    let json = "{$body}"
+    if format == .TypeScript { return json }
+    let digest = std.enc.hex_32(std.crypto.sha256(ascii_cursor_json(json)))
+    digest[0..12].clone()
+}

@@ -1,0 +1,54 @@
+namespace polymarket
+
+test "cursor fingerprints reproduce Python ensure_ascii and TypeScript sorted JSON" {
+    let f = CursorFilters.new()
+    assert f.fingerprint(.Python)? == "44136fa355b3"
+    f.add("closed", .Flag(false))
+    assert f.fingerprint(.Python)? == "ad2f4d6f8d6d"
+    f.add("volume_min", .Amount(Decimal.parse("001.2000")?))
+    f.add("tag_id", .Numbers([99, 7]))
+    f.add("slug", .Strings(["a", "z"]))
+    f.add("title_search", .Text("λ🎈\n/x"))
+    f.add("volume_max", .Amount(Decimal.parse("10.0")?))
+    assert f.fingerprint(.Python)? == "e6de6de27d88"
+    assert f.fingerprint(.TypeScript)? == r#"{"closed":false,"slug":["a","z"],"tag_id":[99,7],"title_search":"λ🎈\n/x","volume_max":10,"volume_min":1.2}"#
+    let escapes = CursorFilters.new()
+    escapes.add("b", .Flag(true))
+    escapes.add("a", .Text("\u{1}\u{7f}\n\u{8}\t\r\u{c}"))
+    assert escapes.fingerprint(.Python)? == "27f56b00b222"
+    f.add("slug", .Text("duplicate"))
+    assert (try f.fingerprint(.Python)) is .Err(.Pagination(_))
+}
+
+test "cursor fingerprints keep lexical numbers out of floating point" {
+    assert cursor_amount(Decimal.parse("000.00")?, .Python)? == "0.0"
+    assert cursor_amount(Decimal.parse("000.00")?, .TypeScript)? == "0"
+    assert cursor_amount(Decimal.parse("0.00001")?, .Python)? == "1e-05"
+    assert cursor_amount(Decimal.parse("0.00001")?, .TypeScript)? == "0.00001"
+    assert cursor_amount(Decimal.parse("0.00000010")?, .TypeScript)? == "1e-7"
+    assert cursor_amount(Decimal.parse("0.000000000230")?, .Python)? == "2.3e-10"
+    assert cursor_amount(Decimal.parse("10100000000000000.00")?, .Python)? == "1.01e+16"
+    assert cursor_amount(Decimal.parse("10000000000000000.00")?, .Python)? == "1e+16"
+    assert (try cursor_amount(Decimal.parse("9007199254740992.0")?, .TypeScript)) is .Err(.Pagination(_))
+    for key in ["", "8", "name[]", "a,b", "é", "a\"b"] {
+        let f = CursorFilters.new()
+        f.add(key, .Number(123))
+        assert (try f.fingerprint(.Python)) is .Err(.Pagination(_))
+    }
+}
+
+test "cursor fingerprints ignore field order but preserve list order" (seed: u64) {
+    let x = seed % 9007199254740991
+    let a = CursorFilters.new()
+    a.add("tag_id", .Numbers([x, x + 1]))
+    a.add("tag", .Number(x))
+    let b = CursorFilters.new()
+    b.add("tag", .Number(x))
+    b.add("tag_id", .Numbers([x, x + 1]))
+    assert a.fingerprint(.TypeScript)? == b.fingerprint(.TypeScript)?
+    assert a.fingerprint(.Python)? == b.fingerprint(.Python)?
+    let c = CursorFilters.new()
+    c.add("tag_id", .Numbers([x + 1, x]))
+    c.add("tag", .Number(x))
+    assert a.fingerprint(.TypeScript)? != c.fingerprint(.TypeScript)?
+}
