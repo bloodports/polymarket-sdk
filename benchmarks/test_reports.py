@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from random import Random
 from runpy import run_path
+from statistics import median
 from tempfile import TemporaryDirectory
 import unittest
 
@@ -41,6 +42,17 @@ class CampaignTests(unittest.TestCase):
             ):
                 rates = [format(results[sdk][key]["median"], ",.0f") for sdk in LANGUAGES]
                 self.assertIn("| " + " | ".join([title, *rates]) + " |", lines, f"{path}: {key}")
+
+        times = {
+            (row["round"], row["sdk"]): median(row["batches_ns"]["price_change"])
+            for row in self.runtime["processes"]
+        }
+        total = self.runtime["rounds"]
+        faster = sum(times[i, "Blood"] < times[i, "Rust"] for i in range(1, total + 1))
+        rates = [results[sdk]["price_change"]["median"] for sdk in ("Blood", "Rust")]
+        guide = (HERE / "README.md").read_text()
+        self.assertIn(f"Rust’s median was {rates[1] / rates[0] - 1:.2%} higher than Blood’s", guide)
+        self.assertIn(f"more frames in {faster} of the {total} individual rounds", guide)
 
     def test_rotation(self):
         for names in (NATIVE, LANGUAGES):

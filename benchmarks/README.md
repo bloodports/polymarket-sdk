@@ -17,6 +17,8 @@ Each cell shows the median throughput across 15 processes, in **complete JSON fr
 
 \* Community GoPolymarket SDK. The three Polymarket references are linked below.
 
+Read the paired price change as a close result. Rust’s median was 0.36% higher than Blood’s. Blood decoded more frames in 10 of the 15 individual rounds. Those observations can coexist because the table takes a separate median for each SDK. A round rotates the launch order and runs the programs at different times on a shared host. This sample does not establish a consistent winner on that workload.
+
 These are specific decoding paths. Every adapter returns a typed SDK representation. They perform different validation and expose different types, particularly for prices and asset IDs. A faster parse can leave more work for the caller. The measurements exclude order processing and venue latency. For handoff through a queue, use the [Blood delivery benchmark](../docs/performance.md#from-frame-to-applied-book).
 
 ### Workloads
