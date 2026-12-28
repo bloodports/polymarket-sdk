@@ -24,12 +24,7 @@ priv fn route_index(state: StreamState, id: u64) -> Option<u64> {
 }
 
 priv fn fail_watch(mut state: StreamState, watch: u64, reason: Error) {
-    for i in 0..state.outputs.len() {
-        if state.outputs[i].id == watch {
-            end_watch(mut state, i, .Some(reason.clone()))
-            return
-        }
-    }
+    if watch_slot(state, watch) is .Some(i) { end_watch(mut state, i, .Some(reason.clone())) }
 }
 // The PolyBolt sequence and server drop counter cover one channel across
 // all its symbols. Other channels can share the same physical connection.

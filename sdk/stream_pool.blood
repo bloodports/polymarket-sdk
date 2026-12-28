@@ -16,7 +16,7 @@ priv struct Outbox {
 priv struct StreamState {
     client: Option<Client>, list: WatchList, outputs: Vec<Outbox>, wake: std.sync.Sink<u8>,
     revision: u64 = 0, running: bool = false, live: Vec<ActiveStream> = [],
-    finished: Vec<u64> = [],
+    finished: Vec<u64> = [], slots: Map<u64, u64> = Map.new<u64, u64>(),
 }
 /// One client identity and endpoint configuration for all connections. Both
 /// the pool and each watch own a reference. Consume each with close().
@@ -73,14 +73,20 @@ priv fn end_watch(mut state: StreamState, i: u64, fault: Option<Error>) {
     else { state.revision += 1 }
     wake_runner(state)
 }
+// IDs are monotone. A new pool has one-based IDs in registration order.
+// Only displaced or subsequently registered readers need an index entry.
+// Retain the slot and any terminal error until the watch handle is closed.
+priv fn watch_slot(state: StreamState, id: u64) -> Option<u64> {
+    if id > 0 && id <= state.outputs.len() && state.outputs[id - 1].id == id { return .Some(id - 1) }
+    state.slots.get_cloned(id)
+}
+
 priv fn send_watch(mut state: StreamState, id: u64, move message: StreamMessage) {
-    for i in 0..state.outputs.len() {
-        if state.outputs[i].id != id || state.outputs[i].ended { continue }
-        if std.sync.Sink.try_send<StreamMessage>(state.outputs[i].sink, move message) is .Err(_) {
-            let capacity = state.outputs[i].capacity
-            end_watch(mut state, i, .Some(.StreamOverflow(capacity)))
-        }
-        return
+    let .Some(i) = watch_slot(state, id) else { return }
+    if state.outputs[i].ended { return }
+    if std.sync.Sink.try_send<StreamMessage>(state.outputs[i].sink, move message) is .Err(_) {
+        let capacity = state.outputs[i].capacity
+        end_watch(mut state, i, .Some(.StreamOverflow(capacity)))
     }
 }
 
@@ -109,6 +115,8 @@ pub fn StreamPool.subscribe(pool: StreamPool, topics: Vec<Topic>, capacity: u64 
         if s.revision == std.u64.MAX { return .Err(.Invalid("pool revision exhausted")) }
         let id = register_watch(mut s.list, client, topics) catch { failure => return .Err(failure) }
         let sink = std.sync.Channel.sink<StreamMessage>(inbox)
+        let slot = s.outputs.len()
+        if id - 1 != slot { s.slots.insert(id, slot) }
         s.outputs.push_linear(Outbox { id, capacity, sink })
         s.revision += 1
         wake_runner(s)
@@ -148,7 +156,7 @@ priv fn watch_status(w: StreamWatch, received: bool = false) -> bool fails { Err
     if !w.closed() { return true }
     let id = w.id
     let fault = std.sync.Shared.with_mutex<StreamState, Option<Error>>(w.state, |mut s: StreamState| -> Option<Error> {
-        for i in 0..s.outputs.len() { if s.outputs[i].id == id { return s.outputs[i].fault.clone() } }
+        if watch_slot(s, id) is .Some(i) { return s.outputs[i].fault.clone() }
         .None
     })
     if fault is .Some(err) { fail err.clone() }
@@ -175,26 +183,23 @@ pub fn StreamWatch.poll(w: StreamWatch, timeout_ms: u64 = 0) -> Option<StreamMes
 pub fn StreamWatch.cancel(w: StreamWatch) {
     let id = w.id
     std.sync.Shared.with_mutex<StreamState, ()>(w.state, |mut s: StreamState| {
-        for i in 0..s.outputs.len() {
-            if s.outputs[i].id == id {
-                end_watch(mut s, i, .None)
-                break
-            }
-        }
+        if watch_slot(s, id) is .Some(i) { end_watch(mut s, i, .None) }
     })
 }
 pub fn StreamWatch.close(move w: StreamWatch) {
     let StreamWatch { id, inbox, state } = move w
     std.sync.Shared.with_mutex<StreamState, ()>(state, |mut s: StreamState| {
-        for i in 0..s.outputs.len() {
-            if s.outputs[i].id != id { continue }
-            end_watch(mut s, i, .None)
-            let removed = try s.outputs.swap_remove(i)
-            match move removed {
-                .Ok(out) => release_outbox(move out),
-                .Err(_) => end_pool(mut s, .Some(.Schema("subscription registry"))),
-            }
-            break
+        let .Some(i) = watch_slot(s, id) else { return }
+        end_watch(mut s, i, .None)
+        let removed = try s.outputs.swap_remove(i)
+        match move removed {
+            .Ok(out) => {
+                if i != id - 1 { let _ = s.slots.remove(id) }
+                // The former tail reader now occupies a strictly earlier slot.
+                if i < s.outputs.len() { s.slots.insert(s.outputs[i].id, i) }
+                release_outbox(move out)
+            },
+            .Err(_) => end_pool(mut s, .Some(.Schema("subscription registry"))),
         }
     })
     std.sync.Channel.release<StreamMessage>(move inbox)

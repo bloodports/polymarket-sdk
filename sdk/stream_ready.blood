@@ -37,12 +37,9 @@ priv fn watch_readiness(w: StreamWatch) -> WatchReadiness fails { Error } {
     if std.tasks.scope_cancelled() { fail .Cancelled }
     let id = w.id
     let snapshot = std.sync.Shared.with_mutex<StreamState, Result<WatchReadiness, Error>>(w.state, |mut s: StreamState| -> Result<WatchReadiness, Error> {
-        for i in 0..s.outputs.len() {
-            if s.outputs[i].id != id { continue }
-            if s.outputs[i].fault is .Some(err) { return .Err(err.clone()) }
-            if s.outputs[i].ended { return .Ok(.Closed) }
-            break
-        }
+        let .Some(i) = watch_slot(s, id) else { return .Ok(.Closed) }
+        if s.outputs[i].fault is .Some(err) { return .Err(err.clone()) }
+        if s.outputs[i].ended { return .Ok(.Closed) }
         let found = false
         for route in s.list.routes {
             for owner in route.owners {
