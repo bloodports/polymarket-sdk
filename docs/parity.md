@@ -252,7 +252,7 @@ In `offline_comparisons` mode the strict check also requires a current local com
 
 Official API documentation takes precedence on wire behavior. The [migration guide](https://docs.polymarket.com/migrate/clob-sdk-to-unified-sdk) explains the change from legacy clients. For example, discovery uses Gamma keyset pagination and history uses the Data v2 envelope. Market WebSocket book ordering uses the per-asset cursor.
 
-The following mutable pages were read on 2026-12-27 unless a different date is shown. SHA-256 identifies the exact responses used.
+The following mutable pages were first read on 2026-12-27 unless a different date is shown. SHA-256 identifies the exact responses used. A fresh check of all 25 pages on 2026-12-28 returned the same digests.
 
 | Page | SHA-256 |
 | --- | --- |

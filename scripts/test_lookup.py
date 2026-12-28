@@ -92,6 +92,19 @@ class LookupTests(unittest.TestCase):
         self.assertIn(book, find(items, "orderbo"))
         self.assertEqual(find(items, "./actions/OrderBook", exact=True), [])
 
+    def test_sports_migration_links_every_event_form_and_the_decoder(self):
+        find = LOOKUP["select_types"]
+        event, = find(self.ts_types, "./actions/SportsEvent", exact=True)
+        kind, = find(self.ts_types, "SportsEventType", exact=True)
+        topic, = find(self.ts_types, "SportsSubscription", exact=True)
+        for row in (event, kind, topic):
+            self.assertEqual(row["operations"], ["subscriptions/subscribe"])
+        self.assertEqual({target["name"] for target in event["blood"]}, {
+            "polymarket.SportsResult", "polymarket.SportsPatch", "polymarket.SportsScore", "polymarket.sports_event",
+        })
+        self.assertEqual(kind["blood"][0]["name"], "polymarket.RealtimeEvent")
+        self.assertEqual(topic["blood"][0]["name"], "polymarket.Topic")
+
     def test_typescript_duplicates_must_be_disambiguated_by_entry(self):
         find = LOOKUP["select_types"]
         for name in ("MarketEvent", "BuilderApiKeyCreds"):

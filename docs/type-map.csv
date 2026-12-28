@@ -1047,11 +1047,11 @@ SplitPositionError,error,Error,wallet/splitPosition,
 SplitPositionWorkflow,method,,wallet/splitPosition ./actions/splitMarketPosition ./actions/splitComboPosition,
 SplitPositionWorkflowRequest,provider,WalletExecution,./actions/prepareSplitPosition,
 SportId,member,Sport,,Read id from the sport.
-SportsEvent,variant,SportsResult SportsPatch,,Inspect the sports result or an incremental patch.
-SportsEventType,variant,RealtimeEvent,,Match Sports and SportsPatch.
+SportsEvent,variant,SportsResult SportsPatch SportsScore sports_event,subscriptions/subscribe,"Decode with sports_event. Handle full results, slug patches and slugless scores. SportsScore is a Blood extension."
+SportsEventType,variant,RealtimeEvent,subscriptions/subscribe,"Match Sports, SportsPatch and SportsScore. Score keys distinguish numeric game IDs from opaque metadata IDs."
 SportsMarketTypesResponse,method,sports_market_types,discovery/fetchSportsMarketTypes,Read strings directly.
 SportsMetadata,type,Sport,,
-SportsSubscription,variant,Topic,,Select Sports.
+SportsSubscription,variant,Topic,subscriptions/subscribe,Select Sports. The driver answers lowercase ping with pong.
 Spread,method,Price,data/fetchSpread,
 Spreads,method,Quote,data/fetchSpreads,
 StandardMarketEvent,variant,MarketEvent Update,,"Snapshot, Changes, Trade and Tick."
