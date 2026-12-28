@@ -50,6 +50,8 @@ Each pool belongs to one fixed client and credential scope. Provider and Chainli
 
 A positive Polybolt `dropped` count halves that socket's target for new filters, from 64 down to a minimum of one. Reports within five seconds count once. Polling after 60 quiet seconds restores the full target. A smaller `price_limit` on `stream_pool` remains a hard ceiling. These rules affect new keys only. Existing filters keep their sockets and another reader of the same key can still join.
 
+[Thirteen placement cases](../fixtures/price_routing.json) compare socket counts and distinct accepted keys after two public subscriptions in each SDK. The first subscription holds `size` filters. The second requests `add` more, or reuses the first key when `add` is zero. `source` selects a [healthy snapshot or a loss report](../fixtures/price_stream.json).
+
 A malformed message or an unrecognized binary frame is reported to readers as a loss. It does not lower the target. For a manually managed driver, use `PriceCapacity.record_loss()` on server reports and `.target()` when placing new filters.
 
 ### Join an active Polybolt filter

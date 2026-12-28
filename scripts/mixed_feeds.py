@@ -45,6 +45,27 @@ def wire_op(f):
     return change + ("auth" if kind == "auth" else ",".join(sorted(keys))) + custom
 
 
+async def price_routing(c, row, live, opens, demand):
+    def group(size, start):
+        symbols = [f"asset{i}usd" if i else "btcusd" for i in range(start, start+size)]
+        return spec({"topic": "prices.crypto", "provider": "pyth", "symbols": symbols})
+
+    first = await c.subscribe([group(row["size"], 0)])
+    socket, = live
+    second = None
+    try:
+        socket.receive(row["frames"][0])
+        await asyncio.sleep(0)
+        extra = group(row["add"], row["size"]) if row["add"] else group(1, 0)
+        second = await c.subscribe([extra])
+        assert socket in live and len(opens) == len(live)
+        return f"{len(opens)} sockets {len(demand)} keys"
+    finally:
+        if second is not None:
+            await second.close()
+        await first.close()
+
+
 async def price_replay(c, row, live, opens, writes):
     first = await c.subscribe([spec(s) for s in row["subscriptions"]])
     socket, = live
@@ -180,6 +201,8 @@ async def run(row):
             stack.enter_context(patch("polymarket._internal.streams." + module + ".AsyncWebSocketConnection", Local))
         c = await AsyncSecureClient.create(private_key="offline", wallet=ADDRESS, credentials=CREDS) if row["secure"] else AsyncPublicClient()
         try:
+            if "size" in row:
+                return await price_routing(c, row, live, opens, demand)
             if "frames" in row:
                 return await price_replay(c, row, live, opens, writes)
             if "second" in row:
@@ -229,9 +252,10 @@ async def run(row):
 
 
 async def main():
-    replay = sys.argv[1:] == ["--replays"]
+    routing = sys.argv[1:] == ["--routing"]
+    replay = routing or sys.argv[1:] == ["--replays"]
     source = json.loads(Path("fixtures/price_stream.json").read_text()) if replay else []
-    suite = "price_replays" if replay else "mixed_feeds"
+    suite = "price_routing" if routing else "price_replays" if replay else "mixed_feeds"
     for row in json.loads(Path(f"fixtures/{suite}.json").read_text()):
         if replay:
             row["frames"] = source[row["source"] - 1]["frames"]

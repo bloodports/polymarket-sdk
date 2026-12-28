@@ -5,6 +5,7 @@ namespace discover.shared_feeds
 priv shareable service Timeline {
     fn deliver(stage: u64) -> bool
     fn history() -> str
+    fn connections() -> u64
 }
 priv fn wire(mut socket: polymarket.SharedFeed, move payload: str) -> str needs { std.sys.Clock } fails { polymarket.Error } {
     let doc = discover.replay.parse(payload)?
@@ -36,7 +37,8 @@ priv fn wire(mut socket: polymarket.SharedFeed, move payload: str) -> str needs 
             keys.push(discover.replay.read(filter, "symbol")?)
             let channel = discover.replay.read(item, "channel")?
             let provider = discover.replay.read(filter, "provider")?
-            let _ = socket.receive("{\"op\":\"subscribed\",\"rid\":\"2\",\"channel\":\"$channel\",\"provider\":\"$provider\"}")?
+            let rid = discover.replay.read(n, "rid")?
+            let _ = socket.receive("{\"op\":\"subscribed\",\"rid\":\"$rid\",\"channel\":\"$channel\",\"provider\":\"$provider\"}")?
         }
     }
     keys.sort()
@@ -57,12 +59,13 @@ priv fn record(history: std.sync.Mutex<str>, action: str) {
 priv fn release_history(move history: std.sync.Mutex<str>) {
     let _ = std.sync.Mutex.into_inner<str>(move history)
 }
-priv layer Peer(incoming: str, after: str, preload: Vec<str>): Timeline, polymarket.SharedConnection needs { std.sys.Clock, std.tasks.Tasks } {
+priv layer Peer(incoming: str, after: str, preload: Vec<str>, routing: bool): Timeline, polymarket.SharedConnection needs { std.sys.Clock, std.tasks.Tasks } {
     let requested: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
     let completed: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
     let opened: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
     let trace: std.sync.Mutex<str> = std.sync.Mutex.new<str>("")
     defer release_history(move trace)
+    fn connections() -> u64 { opened.load(.SeqCst) }
     fn history() -> str {
         let count = opened.load(.SeqCst)
         let s = std.sync.Mutex.with<str, str>(trace, |mut out: str| -> str { out.clone() })
@@ -80,7 +83,7 @@ priv layer Peer(incoming: str, after: str, preload: Vec<str>): Timeline, polymar
         false
     }
     fn listen(mut stream: polymarket.SharedFeed) fails { polymarket.Error } {
-        if opened.fetch_add(1, .SeqCst) != 0 { fail .Schema("duplicate connection") }
+        if opened.fetch_add(1, .SeqCst) != 0 && !routing { fail .Schema("duplicate connection") }
         if stream.initial()? is .Some(first) { record(trace, wire(mut stream, first.expose().to_owned())?) }
         stream.written()
         scope {
@@ -123,12 +126,21 @@ priv fn replay_snapshot(w: polymarket.StreamWatch) -> str needs { Timeline } fai
     discover.price_stream.project(e)
 }
 
-priv fn consume(pool: polymarket.StreamPool, first: polymarket.StreamWatch, topics: Vec<polymarket.Topic>, late: bool) -> str needs { Timeline, std.sys.Clock, std.tasks.Tasks } fails { polymarket.Error } {
+priv fn consume(pool: polymarket.StreamPool, first: polymarket.StreamWatch, topics: Vec<polymarket.Topic>, late: bool, routing: Option<bool>) -> str needs { Timeline, std.sys.Clock, std.tasks.Tasks } fails { polymarket.Error } {
     first.wait_ready(3000)?
     if late && !Timeline.deliver(3) { fail .Schema("missing preload") }
     let second = pool.subscribe(topics)?
     defer second.close()
     second.wait_ready(3000)?
+    if routing is .Some(duplicate) {
+        let sockets = Timeline.connections()
+        if sockets != pool.connections() { fail .Schema("unopened socket") }
+        let (_, accepted) = count(first)?
+        let (_, extra) = count(second)?
+        if extra == 0 { fail .Schema("missing confirmation") }
+        let unique = if duplicate { accepted } else { accepted + extra }
+        return "$sockets sockets $unique keys"
+    }
     if late { return replay_snapshot(second)? }
     if pool.connections() != 1 || !Timeline.deliver(1) { fail .Schema("shared delivery") }
     let (a, first_ack) = count(first)?
@@ -139,15 +151,15 @@ priv fn consume(pool: polymarket.StreamPool, first: polymarket.StreamWatch, topi
     if extra != 0 || !first.closed() { fail .Schema("stale acknowledgement") }
     "${Timeline.history()} acks ${first_ack + second_ack} delivered $a $b $c"
 }
-pub fn replay(client: polymarket.Client, topics: Vec<polymarket.Topic>, other: Vec<polymarket.Topic>, incoming: str, after: str, preload: Vec<str> = []) -> str needs { std.sys.Clock, std.tasks.Tasks } fails { polymarket.Error } {
+pub fn replay(client: polymarket.Client, topics: Vec<polymarket.Topic>, other: Vec<polymarket.Topic>, incoming: str, after: str, preload: Vec<str> = [], routing: Option<bool> = .None) -> str needs { std.sys.Clock, std.tasks.Tasks } fails { polymarket.Error } {
     let pool = client.stream_pool()?
     defer pool.close()
     let first = pool.subscribe(topics)?
     defer first.close()
-    provide { std.sys.Random.Fixed, Peer(incoming.clone(), after.clone(), preload.clone()) } {
+    provide { std.sys.Random.Fixed, Peer(incoming.clone(), after.clone(), preload.clone(), routing.is_some()) } {
         scope {
             let runner = fork { try pool.run(0) }
-            let result = try consume(pool, first, other, !preload.is_empty())
+            let result = try consume(pool, first, other, !preload.is_empty(), routing)
             pool.cancel()
             let stopped = std.tasks.Task.join_ok(move runner)
             if stopped is .Err(err) { fail err.clone() }

@@ -1,0 +1,41 @@
+namespace discover.price_routing
+
+priv fn group(start: u64, size: u64) -> polymarket.Topic {
+    let ids: Vec<str> = []
+    for i in start..start + size {
+        ids.push(if i == 0 { "btcusd" } else { "asset${i}usd" })
+    }
+    .Prices(polymarket.PriceSubscription { query: .Crypto(ids), provider: .Pyth })
+}
+
+pub fn cases() -> str needs { std.sys.Fs, std.tasks.Tasks, std.sys.Clock } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/price_routing.json")?)?
+    let prices = discover.replay.parse(std.sys.Fs.read_text("fixtures/price_stream.json")?)?
+    let client = polymarket.Client.production()?.with_account(discover.clob_replay.wallet()?, discover.gateway_replay.credentials())?
+    let rows = doc.root()
+    let it = rows.elems()
+    let lines = ""
+    while it.next(rows) is .Some(row) {
+        let op = discover.replay.read(row, "operation")?
+        let size = discover.replay.number(row, "size")?
+        let add = discover.replay.number(row, "add")?
+        let index = discover.replay.number(row, "source")?
+        if index == 0 || size > 64 || add > 64 { fail polymarket.Error.Schema("price route fixture") }
+        let source = discover.replay.need(prices.root().at(index - 1))?
+        let frames = discover.replay.need(source.get("frames"))?
+        let first = discover.replay.need(frames.at(0))?
+        let raw = std.bytes.to_str(first.raw_bytes()) catch { _ => fail polymarket.Error.Schema("price frame") }
+        let second = if add == 0 { group(0, 1) } else { group(size, add) }
+        let value = discover.shared_feeds.replay(client, [group(0, size)], [second], "", "", [raw], .Some(add == 0))?
+        if value != discover.replay.read(row, "expected")? { fail polymarket.Error.Schema("price routing $size + $add got $value") }
+        lines.push("$op $value\n")
+    }
+    lines
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host, std.tasks.PoolTasks } { std.sys.Stdio.write_out(cases()?)? }
+}
+test "shared price feeds respect capacity thresholds across public reader registrations" {
+    provide { std.sys.Host, std.tasks.PoolTasks } { assert !cases()?.is_empty() }
+}

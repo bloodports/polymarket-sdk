@@ -507,6 +507,12 @@ blood --frozen run discover.price_replays.main > build/blood-price_replays.txt
 diff -u build/ts-price_replays.txt build/blood-price_replays.txt
 diff -u build/py-price_replays.txt build/blood-price_replays.txt
 
+node scripts/mixed_feeds.mjs "$ts" --routing > build/ts-price_routing.txt
+"$py/.venv/bin/python" -B scripts/mixed_feeds.py --routing > build/py-price_routing.txt
+blood --frozen run discover.price_routing.main > build/blood-price_routing.txt
+diff -u build/ts-price_routing.txt build/blood-price_routing.txt
+diff -u build/py-price_routing.txt build/blood-price_routing.txt
+
 "$py/.venv/bin/python" -B scripts/account_limits.py > build/py-account_limits.txt
 blood --frozen run discover.account_limits.main > build/blood-account_limits.txt
 diff -u fixtures/account_limits-py.txt build/py-account_limits.txt

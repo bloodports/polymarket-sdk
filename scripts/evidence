@@ -19,7 +19,7 @@ ALIASES = {
 }
 # One output row per case. Low-level ABI, typed-data and stream fixtures
 # support multiple workflows and are counted separately from named actions.
-SUITES = ("wire", "gamma", "discovery_walks", "data", "account", "depth", "community", "clob_stream", "perps_info", "session_reads", "session_rest", "session_ws", "session_consent", "client_auth", "extensions", "perps_overflow", "trading", "rfq_requests", "rfq_ws", "owner_keys", "owner_transfer", "wallet_calls", "wallet_batch", "negative_risk", "wallet_approvals", "wallet_positions", "wallet_merges", "session_keys", "wallet_ready", "wallet_plans", "wallet_relay", "builder_auth", "user_stream", "sports_stream", "price_stream", "price_socket", "perps_stream", "gamma_queries", "gamma_failures", "read_policy", "market_failures", "data_queries", "activity", "portfolio_queries", "reward_queries", "account_queries", "cancellations", "settlement", "order_records", "allowance", "mixed_feeds", "price_replays", "account_limits", "perps_failures", "session_pages", "session_lifecycle", "session_events", "session_risk", "session_cancel", "session_orders")
+SUITES = ("wire", "gamma", "discovery_walks", "data", "account", "depth", "community", "clob_stream", "perps_info", "session_reads", "session_rest", "session_ws", "session_consent", "client_auth", "extensions", "perps_overflow", "trading", "rfq_requests", "rfq_ws", "owner_keys", "owner_transfer", "wallet_calls", "wallet_batch", "negative_risk", "wallet_approvals", "wallet_positions", "wallet_merges", "session_keys", "wallet_ready", "wallet_plans", "wallet_relay", "builder_auth", "user_stream", "sports_stream", "price_stream", "price_socket", "perps_stream", "gamma_queries", "gamma_failures", "read_policy", "market_failures", "data_queries", "activity", "portfolio_queries", "reward_queries", "account_queries", "cancellations", "settlement", "order_records", "allowance", "mixed_feeds", "price_replays", "price_routing", "account_limits", "perps_failures", "session_pages", "session_lifecycle", "session_events", "session_risk", "session_cancel", "session_orders")
 AUXILIARY = ("", "root_helpers", "order", "abi", "perps", "streams", "predictions", "metadata", "wallet_review", "key_exchange", "relay_inspection", "balance_refresh", "relay_preparation", "order_preparation")
 SUPPLEMENTS = ("metadata", "wallet_review", "key_exchange", "relay_inspection", "balance_refresh", "relay_preparation", "order_preparation",)
 MODEL_SUITES = ("gamma-fields", "gamma-extras", "combo-pending", "data-fields", "portfolio-fields", "reward-fields", "account-fields", "perps-fields", "session-fields", "event-fields", "risk-fields", "perps-cancel-fields", "perps-order-fields")
@@ -773,6 +773,15 @@ def subscription_review():
             overlapping.add(topic)
     if overlapping != {t for t in required if t.startswith("prices.")}:
         fail("Missing late price readers on one or more channels")
+    capacities = set()
+    for row in read_cases("price_routing"):
+        if not (1 <= row["source"] <= len(prices)):
+            fail("Unknown pressure source")
+        loss = bool(prices[row["source"] - 1]["frames"][0].get("dropped"))
+        capacities.add((row["size"], row["add"], loss))
+    if not {(32, 1, False), (32, 1, True), (32, 0, True), (31, 1, True),
+            (31, 2, True), (64, 1, False), (64, 0, True)} <= capacities:
+        fail("Missing capacity, loss or duplicate-key comparison")
     if not {(True, 6), (False, 3)} <= closed:
         fail("Missing multi-socket close checks")
     for suite in ("clob_stream", "user_stream", "price_stream", "price_socket", "sports_stream", "perps_stream"):

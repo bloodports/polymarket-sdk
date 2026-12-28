@@ -69,6 +69,27 @@ function wireOp(f) {
   return operation + (f.op === "auth" ? "auth" : [...keys].sort().join(",")) + custom
 }
 
+async function priceRouting(c, row) {
+  const symbol = i => i ? "asset" + i + "usd" : "btcusd"
+  const spec = (size, from) => ({ topic: "prices.crypto", provider: "pyth",
+    symbols: Array.from({ length: size }, (_, i) => symbol(i + from)) })
+  const first = await c.subscribe([spec(row.size, 0)])
+  const [socket] = live
+  let second
+  try {
+    assert.equal(openings, 1)
+    socket.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(row.frames[0]) }))
+    await new Promise(resolve => setImmediate(resolve))
+    second = await c.subscribe([row.add === 0 ? spec(1, 0) : spec(row.add, row.size)])
+    assert.equal(openings, live.size)
+    assert.ok(live.has(socket))
+    return [openings, "sockets", demand.size, "keys"].join(" ")
+  } finally {
+    if (second) await second.close()
+    await first.close()
+  }
+}
+
 async function priceReplay(c, row, specs) {
   const first = await c.subscribe(specs)
   const [socket] = live
@@ -143,6 +164,7 @@ async function run(row) {
   const timeout = setTimeout(() => { throw Error("socket transcript timeout") }, 5000)
   let h
   try {
+    if (row.size) return await priceRouting(c, row)
     const specs = row.subscriptions.map(spec => spec.onSubscribed ?
       { ...spec, onSubscribed: ({ symbol }) => { confirmed.push(symbol) } } : spec)
     if (row.frames) return await priceReplay(c, row, specs)
@@ -183,9 +205,10 @@ async function run(row) {
     assert.equal(live.size, 0)
   }
 }
-const replay = process.argv[3] === "--replays"
+const routing = process.argv[3] === "--routing"
+const replay = routing || process.argv[3] === "--replays"
 const source = replay ? JSON.parse(readFileSync("fixtures/price_stream.json")) : []
-const suite = replay ? "price_replays" : "mixed_feeds"
+const suite = routing ? "price_routing" : replay ? "price_replays" : "mixed_feeds"
 for (const row of JSON.parse(readFileSync("fixtures/" + suite + ".json"))) {
   if (replay) row.frames = source[row.source - 1].frames
   console.log(row.operation, await run(row))
