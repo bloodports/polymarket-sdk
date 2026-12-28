@@ -55,3 +55,57 @@ test "channel-local price loss preserves equity history and dormant readers on a
         }
     }
 }
+
+test "channel-local price loss informs each dependent watch once and never crosses sockets" {
+    provide { std.sys.Clock.Test } {
+        let pool = feed_client()?.stream_pool(3)?
+        defer pool.close()
+        let twin = pool.subscribe([one_symbol("btcusd"), one_symbol("btcusd")])?
+        defer twin.close()
+        let eth = pool.subscribe([one_symbol("ethusd")])?
+        defer eth.close()
+        let equity = pool.subscribe([equity_interest(.All)])?
+        defer equity.close()
+        let sol = pool.subscribe([one_symbol("solusd")], 2)?
+        defer sol.close()
+        assert pool.connections() == 2 && key_socket(pool, "solusd") == 2
+        let peer = open_shared_feed(pool, 1)?
+        defer release_shared_feed(move peer)
+        let other = open_shared_feed(pool, 2)?
+        defer release_shared_feed(move other)
+        start_prices(mut peer)?
+        start_prices(mut other)?
+        for _ in 0..2 { let _ = peer.receive(CRYPTO_ACK)? }
+        let _ = peer.receive(WINDOW_EQUITY_ACK)?
+        let _ = other.receive(CRYPTO_ACK)?
+        let _ = other.receive(r#"{"v":1,"seq":7,"ts":70,"channel":"price.crypto","payload":{"symbol":"solusd","timestamp":70,"source":"pyth","value":3,"full_accuracy_value":"3.001"}}"#)?
+        let _ = peer.receive(crypto_message(1, 30))?
+        for i in 0..2 { assert twin.poll()? is .Some(.Event { topic, event: .PriceSubscribed(_) }) && topic == i }
+        for i in 0..2 { assert twin.poll()? is .Some(.Event { topic, event: .Price(_) }) && topic == i }
+        assert eth.poll()? is .Some(.Event { event: .PriceSubscribed(_), .. })
+        assert equity.poll()? is .Some(.Event { event: .PriceSubscribed(_), .. })
+        let _ = peer.receive(r#"{"v":1,"seq":3,"ts":60,"dropped":1,"channel":"price.crypto","payload":{"symbol":"ethusd","timestamp":60,"source":"pyth","value":5,"full_accuracy_value":"5.00"}}"#)?
+        assert twin.poll()? is .Some(.Dropped { count: 1, .. })
+        assert twin.poll()? is .Some(.Gap { previous: 1, current: 3, .. })
+        assert twin.poll()?.is_none()
+        assert eth.poll()? is .Some(.Dropped { count: 1, .. })
+        assert eth.poll()? is .Some(.Gap { previous: 1, current: 3, .. })
+        assert eth.poll()? is .Some(.Event { event: .Price(tick), .. }) && tick.sequence == 3
+        assert eth.poll()?.is_none() && equity.poll()?.is_none()
+        let later = pool.subscribe([one_symbol("btcusd")])?
+        defer later.close()
+        join_prices(mut peer)?
+        assert later.poll()? is .Some(.Event { event: .PriceSubscribed(_), .. }) && later.poll()?.is_none()
+        // Corrupt data after a drop does not inherit the previous channel.
+        peer.dropped(0)
+        assert equity.poll()?.is_none()
+        let _ = peer.receive("broken")?
+        assert equity.poll()? is .Some(.Dropped { count: 1, .. })
+        assert !sol.closed() && sol.ready()?
+        let distant = pool.subscribe([one_symbol("solusd")])?
+        defer distant.close()
+        join_prices(mut other)?
+        let history = replayed_prices(distant)?
+        assert history.data is .Snapshot(points) && points.len() == 1 && points[0].timestamp_ms == 70
+    }
+}
