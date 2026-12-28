@@ -25,7 +25,7 @@ priv layer NoticeStub: AccountHttp, AccountCommands {
         Response { status: 200, body: "[${std.text.join(rows, ",")}]" }
     }
     fn send(request: AuthorizedRequest) -> Response fails { Error } {
-        if request.target != "/notifications?ids=1%2C2&signature_type=3" || request.method != .Delete { fail .Transport("drop") }
+        if (request.target != "/notifications?ids=1%2C2&signature_type=3" && request.target != "/notifications?ids=01%2Cx%2By&signature_type=3") || request.method != .Delete { fail .Transport("drop") }
         if !request.auth.signature.eq_str(vector("1700000000DELETE/notifications")) { fail .Signing }
         Response { status: 204, body: "" }
     }
@@ -34,6 +34,7 @@ test "notification batch covers all eleven known kinds and omits new ones" {
     provide { std.sys.Clock.Test, FixtureSigner, NoticeStub } {
         std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
         let rows = notifications(.Deposit)?
+        for i in 0..rows.len() { assert rows[i].detail.kind() == i + 1 }
         assert rows.len() == 11 && rows[0].timestamp_ms == 1777996829123
         assert rows[0].detail is .Cancellation(_)
         assert rows[1].detail is .Fill(f) && f.transaction_hash.is_none() && f.matched.text() == "10"
@@ -50,6 +51,9 @@ test "notification batch covers all eleven known kinds and omits new ones" {
         assert rows[9].detail is .ComboRedemption(r) && r.legs == 2
         assert rows[10].detail is .Upgrade(u) && u.tier == 2
         drop_notifications(.Deposit, [rows[0].id, rows[1].id])?
+        drop_notification_keys(.Deposit, ["01", "x+y"])?
+        assert (try drop_notification_keys(.Deposit, [""])) is .Err(.Invalid(_))
+        assert (try drop_notification_keys(.Deposit, ["a,b"])) is .Err(.Invalid(_))
         assert (try drop_notifications(.Deposit, [])) is .Err(.Invalid(_))
     }
 }
@@ -58,4 +62,12 @@ test "known notification payloads and numeric discriminants are validated" {
     assert (try parse_notifications("[${notification_row(11, "{}")}]")) is .Err(.Schema(_))
     let body = r#"[{"id":2,"type":6,"owner":"test","timestamp":"2026-05-05T16:00:29.123Z","payload":{"id":"a"}}]"#
     assert parse_notifications(body)?[0].timestamp_ms == 1777996829123
+}
+
+test "notification diagnostics count future tags without exposing owners" {
+    let batch = parse_notification_batch(r#"[{"type":-7},{"type":9999},{"type":0}]"#)?
+    assert batch.items.is_empty() && batch.skipped == 3
+    for raw in [r#"[{"type":1.5}]"#, r#"[{"type":6,"id":"2","timestamp":1,"payload":{"id":"a"},"owner":"test"}]"#] {
+        assert (try parse_notification_batch(raw)) is .Err(.Schema(_))
+    }
 }
