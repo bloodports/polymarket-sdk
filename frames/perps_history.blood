@@ -1,0 +1,49 @@
+namespace polymarket_frames
+
+priv fn candle_row(v: polymarket.Candle) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("timestamp", .EpochMillis(v.timestamp_ms))?
+    r.add("open", .Quantity(v.open.clone()))?
+    r.add("high", .Quantity(v.high.clone()))?
+    r.add("low", .Quantity(v.low.clone()))?
+    r.add("close", .Quantity(v.close.clone()))?
+    r.add("volume", .Quantity(v.volume.clone()))?
+    r.add("trades", .Integer(ordinal(v.trades)?))?
+    r
+}
+
+priv fn funding_row(v: polymarket.FundingRate) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("funding_rate", .Signed(v.rate.clone()))?
+    r.add("timestamp", .EpochMillis(v.timestamp_ms))?
+    r
+}
+
+priv fn perps_trade_row(v: polymarket.PerpsTrade) -> Row fails { Error } {
+    let r = Row.new()
+    r.add("trade_id", .Integer(ordinal(v.id)?))?
+    r.add("instrument_id", .Integer(ordinal(v.instrument_id)?))?
+    r.add("side", .Text(v.side.wire()))?
+    r.add("settlement", .Flag(v.settlement))?
+    r.add("price", .Quantity(v.price.clone()))?
+    r.add("quantity", .Quantity(v.quantity.clone()))?
+    r.add("timestamp", .EpochMillis(v.timestamp_ms))?
+    r.add("hash", text_cell(v.hash))?
+    r
+}
+
+impl FrameModel for polymarket.Candle {
+    fn arrow_batch(rows: [polymarket.Candle], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
+        try project_rows(rows, end, { item => try candle_row(item) })
+    }
+}
+impl FrameModel for polymarket.FundingRate {
+    fn arrow_batch(rows: [polymarket.FundingRate], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
+        try project_rows(rows, end, { item => try funding_row(item) })
+    }
+}
+impl FrameModel for polymarket.PerpsTrade {
+    fn arrow_batch(rows: [polymarket.PerpsTrade], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
+        try project_rows(rows, end, { item => try perps_trade_row(item) })
+    }
+}

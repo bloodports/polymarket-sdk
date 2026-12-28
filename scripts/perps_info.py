@@ -108,5 +108,6 @@ async def main():
         print(op, text)
 
 
-asyncio.run(main())
-cursor_bridge.consumed()
+if __name__ == "__main__":
+    asyncio.run(main())
+    cursor_bridge.consumed()

@@ -107,6 +107,15 @@ priv fn nested_projection() -> arrow.RecordBatch fails { polymarket.Error, polym
     polymarket_frames.records([a, b, c])?
 }
 
+priv fn perps_history(op: str) -> discover.perps_info.Sample needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let source = discover.replay.parse(std.sys.Fs.read_text("fixtures/perps_info.json")?)?
+    let rows = source.root()
+    let it = rows.elems()
+    while it.next(rows) is .Some(row) {
+        if discover.replay.read(row, "operation")? == op { return discover.perps_info.sample(row)? }
+    }
+    fail .Schema("missing perpetuals sample")
+}
 priv fn project(mode: str) -> arrow.RecordBatch needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error, polymarket_frames.Error } {
     if mode == "traders" && data_sample("listTraderLeaderboard")? is .Trader(v) {
         return polymarket_frames.to_arrow<polymarket.Trader>([v])?
@@ -122,6 +131,15 @@ priv fn project(mode: str) -> arrow.RecordBatch needs { std.sys.Fs } fails { std
     }
     if mode == "holder" && data_sample("listMarketHolders")? is .Holders(group) {
         return polymarket_frames.to_arrow<polymarket.Holder>(group.holders)?
+    }
+    if mode == "candles" && perps_history("listPerpsCandles")? is .Candle(v) {
+        return polymarket_frames.to_arrow<polymarket.Candle>([v])?
+    }
+    if mode == "funding" && perps_history("listPerpsFundingHistory")? is .Rates(items) {
+        return polymarket_frames.to_arrow<polymarket.FundingRate>(items)?
+    }
+    if mode == "perps-trades" && perps_history("listPerpsTrades")? is .Trades(items) {
+        return polymarket_frames.to_arrow<polymarket.PerpsTrade>(items)?
     }
     if mode == "calendar" { return calendar_projection()? }
     if mode == "promoted" { return promoted_projection()? }
@@ -375,5 +393,19 @@ test "market holder frames retain nested groups, nullable PnL and deprecated tok
         assert ids.get_str(1)? == .Some("7")
         filled.outcome_index = .Some(std.u64.MAX)
         assert (try polymarket_frames.to_arrow<polymarket.Holder>([filled])) is .Err(.IntegerRange)
+    }
+}
+
+test "perpetuals history frames preserve overlapping trade IDs and millisecond times" {
+    provide { std.sys.Host } {
+        assert project("candles")?.num_columns() == 7
+        assert project("funding")?.num_rows() == 2
+        let trades = project("perps-trades")?
+        assert trades.num_rows() == 2 && trades.num_columns() == 8
+        assert trades.schema().fields[0].name == "trade_id"
+        let .Trades(items) = perps_history("listPerpsTrades")? else { fail arrow.Error.TypeMismatch }
+        let oversized = items[0].clone()
+        oversized.id = std.u64.MAX
+        assert (try polymarket_frames.to_arrow<polymarket.PerpsTrade>([oversized])) is .Err(.IntegerRange)
     }
 }

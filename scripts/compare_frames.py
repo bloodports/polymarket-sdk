@@ -1,4 +1,5 @@
 """Read the actual native IPC stream with the pinned Python SDK's optional readers."""
+import asyncio
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -6,6 +7,7 @@ import json
 import subprocess
 import warnings
 
+import perps_info
 import pandas as pd
 import polars as pl
 from polars.testing import assert_frame_equal
@@ -88,6 +90,10 @@ def cases():
     holder = MetaHolder.model_validate(data["listMarketHolders"]["data"][0])
     yield "holders", [holder]
     yield "holder", list(holder.holders)
+    perps = {r["operation"]: r for r in json.loads((ROOT / "fixtures/perps_info.json").read_text())}
+    yield "candles", asyncio.run(perps_info.run(perps["listPerpsCandles"], False))
+    yield "funding", asyncio.run(perps_info.run(perps["listPerpsFundingHistory"], False))
+    yield "perps-trades", asyncio.run(perps_info.run(perps["listPerpsTrades"], False))
     yield "traders", [TraderLeaderboardEntry.model_validate(data["listTraderLeaderboard"]["data"][0])]
     yield "builders", [BuilderStanding.model_validate(data["listBuilderLeaderboard"]["data"][0])]
     yield "winners", [MarketBiggestWinner.model_validate(data["listBiggestWinners"]["data"][0])]
