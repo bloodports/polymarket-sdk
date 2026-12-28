@@ -50,6 +50,8 @@ The optional `BloodHmac` store is experimental. Keep private keys outside the pr
 
 ## Own every live handle
 
+For independent readers on shared sockets use [a stream pool](streams.md#share-connections-between-readers). One pool owns one client configuration. Stop the runner and close the pool before changing identities.
+
 `Client.open_session()` creates a linear owner. Register distinct groups with `session.subscribe(...)`, then run each group in a task scope. Closing one handle leaves other groups intact. `session.close_subscriptions()` signals all groups and permits new subscriptions. Wait for the enclosing scope to join the workers. Consume every handle with `.close()`. Finally consume the owner with `.close()` for local cleanup or `.end_authentication()?` for revocation. Independently created RFQ and perpetual sessions have separate close operations.
 
 Revoke only after signing tasks have stopped. The high-level method checks the active identity and key against the supplied snapshot. It rejects a stale snapshot before deleting anything. After a deletion attempt the store is invalidated even if the server responds with an error. Previously cloned values and external caches cannot be erased by the SDK. Drop them explicitly. A server rejection means revocation is unconfirmed.

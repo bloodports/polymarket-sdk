@@ -1,0 +1,27 @@
+namespace discover.pool
+
+priv layer SnapshotPeer: polymarket.SharedConnection needs { std.sys.Clock, std.tasks.Tasks } {
+    fn listen(mut stream: polymarket.SharedFeed) fails { polymarket.Error } {
+        let .Some(message) = stream.initial()? else { fail .Schema("initial subscription") }
+        if !message.eq_str(r#"{"assets_ids":["7"],"custom_feature_enabled":false,"type":"market"}"#) {
+            fail .Schema("unexpected subscription")
+        }
+        stream.written()
+        let payload = r#"{"event_type":"book","asset_id":"7","market":"fixture","timestamp":"1234567890123","bids":[{"price":"0.51","size":"42"}],"asks":[]}"#
+        let _ = stream.receive(payload)?
+        scope {
+            while !stream.closed() {
+                std.tasks.sleep(std.time.millis(1)) catch { _ => fail .Cancelled }
+            }
+        }
+    }
+}
+
+@timeout(ms: 6000)
+test "shared socket example reads the opening book twice and joins the peer" {
+    provide { std.sys.Clock.Live, std.sys.Random.Fixed, std.tasks.PoolTasks, SnapshotPeer } {
+        let event = opening(polymarket.Client.production()?, polymarket.AssetId.parse("7")?)?
+        assert event.timestamp_ms == .Some(1234567890123)
+        assert event.update is .Snapshot { bids, asks, .. } && bids.len() == 1 && asks.is_empty()
+    }
+}

@@ -1,0 +1,70 @@
+namespace discover.pool
+
+// This reader deliberately stops on the first loss signal. A continuous
+// reader should discard its local book and wait for a new snapshot.
+priv fn snapshot(w: polymarket.StreamWatch) -> polymarket.MarketEvent fails { polymarket.Error } {
+    let .Some(.Event { event: .Market(event), .. }) = w.next()? else {
+        fail .Transport("stream interrupted before snapshot")
+    }
+    if !(event.update is .Snapshot { .. }) { fail .Schema("expected an opening snapshot") }
+    event.clone()
+}
+
+priv fn receive(first: polymarket.StreamWatch, second: polymarket.StreamWatch) -> polymarket.MarketEvent needs { std.tasks.Tasks, std.sys.Clock } fails { polymarket.Error } {
+    first.wait_ready()?
+    second.wait_ready()?
+    let a = snapshot(first)?
+    first.cancel()
+    let b = snapshot(second)?
+    if a.market != b.market || a.timestamp_ms != b.timestamp_ms { fail .Schema("snapshot mismatch") }
+    b
+}
+
+/// Read one public order book through two independent consumers on one socket.
+pub fn opening(client: polymarket.Client, asset: polymarket.AssetId) -> polymarket.MarketEvent needs { polymarket.SharedConnection, std.tasks.Tasks, std.sys.Clock, std.sys.Random } fails { polymarket.Error } {
+    let pool = client.stream_pool()?
+    defer pool.close()
+    let market = polymarket.Subscription.new([asset.clone()], false)?
+    let first = pool.subscribe([.Market(market.clone())], 64)?
+    defer first.close()
+    let second = pool.subscribe([.Market(market)], 64)?
+    defer second.close()
+    scope {
+        let runner = fork { try pool.run(0) }
+        let result = try receive(first, second)
+        pool.cancel()
+        let stopped = std.tasks.Task.join_ok(move runner)
+        if stopped is .Err(err) { fail err.clone() }
+        match result {
+            .Ok(book) => book.clone(),
+            .Err(err) => fail err.clone(),
+        }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, http.DnsLookup, std.tasks.PoolTasks, polymarket_native.SharedFeeds } {
+        let .Some(arg) = std.sys.Env.arg(0) else {
+            std.sys.Stdio.eprintln("Provide one CLOB asset ID")
+            return 2
+        }
+        try {
+            let client = polymarket.Client.production()?
+            let asset = polymarket.AssetId.parse(arg)?
+            let book = with_timeout(std.time.seconds(20)) { opening(client, asset)? }
+            if book.update is .Snapshot { bids, asks, .. } {
+                std.sys.Stdio.eprintln("Both readers received ${bids.len()} bids and ${asks.len()} asks")
+            }
+            0
+        } catch {
+            std.tasks.Timeout {} => {
+                std.sys.Stdio.eprintln("Market stream timed out")
+                1
+            },
+            err => {
+                std.sys.Stdio.eprintln("$err")
+                1
+            },
+        }
+    }
+}
