@@ -1,0 +1,1089 @@
+[
+  {
+    "operation": "cancelOrder",
+    "key": "trading/cancelOrder",
+    "scenario": "full",
+    "params": {
+      "orderId": "a\"\\x"
+    },
+    "expected": "/order#1knE_C3J2-hIwguw6pGiclH3AfBn-ql2lbvVjygjvJ0="
+  },
+  {
+    "operation": "cancelOrder",
+    "key": "trading/cancelOrder",
+    "scenario": "multiple",
+    "params": {
+      "orderId": "a\"\\x"
+    },
+    "body": {
+      "canceled": [
+        "C",
+        "A",
+        "B"
+      ],
+      "not_canceled": {
+        "e": "expired",
+        "d": "invalid id"
+      }
+    },
+    "expected": "/order#1knE_C3J2-hIwguw6pGiclH3AfBn-ql2lbvVjygjvJ0="
+  },
+  {
+    "operation": "cancelOrder",
+    "key": "trading/cancelOrder",
+    "scenario": "none",
+    "params": {
+      "orderId": "a\"\\x"
+    },
+    "body": {
+      "canceled": [],
+      "not_canceled": {}
+    },
+    "expected": "/order#1knE_C3J2-hIwguw6pGiclH3AfBn-ql2lbvVjygjvJ0="
+  },
+  {
+    "operation": "cancelOrder",
+    "key": "trading/cancelOrder",
+    "scenario": "bad ids",
+    "params": {
+      "orderId": "a\"\\x"
+    },
+    "body": {
+      "canceled": [
+        3001
+      ],
+      "not_canceled": {}
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "cancelOrder",
+    "key": "trading/cancelOrder",
+    "scenario": "bad reasons",
+    "params": {
+      "orderId": "a\"\\x"
+    },
+    "body": {
+      "canceled": [
+        "a"
+      ],
+      "not_canceled": {
+        "b": 1
+      }
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "cancelOrder",
+    "key": "trading/cancelOrder",
+    "scenario": "bad envelope",
+    "params": {
+      "orderId": "a\"\\x"
+    },
+    "body": [],
+    "expected": "schema"
+  },
+  {
+    "operation": "cancelOrder",
+    "key": "trading/cancelOrder",
+    "scenario": "restart",
+    "params": {
+      "orderId": "a\"\\x"
+    },
+    "body": {
+      "error": "matching engine restarting"
+    },
+    "status": 425,
+    "expected": "restarting -"
+  },
+  {
+    "operation": "cancelOrder",
+    "key": "trading/cancelOrder",
+    "scenario": "post only",
+    "params": {
+      "orderId": "a\"\\x"
+    },
+    "body": {
+      "code": "post_only_mode",
+      "retry_after_seconds": 1.75,
+      "error": "Temporarily post only"
+    },
+    "status": 503,
+    "expected": "post_only 1.75"
+  },
+  {
+    "operation": "cancelOrder",
+    "key": "trading/cancelOrder",
+    "scenario": "empty id",
+    "params": {
+      "orderId": ""
+    },
+    "expected": "invalid"
+  },
+  {
+    "operation": "cancelOrder",
+    "key": "trading/cancelOrder",
+    "scenario": "absent map",
+    "params": {
+      "orderId": "a\"\\x"
+    },
+    "body": {
+      "canceled": [
+        "a"
+      ]
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "cancelOrder",
+    "key": "trading/cancelOrder",
+    "scenario": "rejected",
+    "params": {
+      "orderId": "a\"\\x"
+    },
+    "body": {
+      "error": "rejected"
+    },
+    "status": 422,
+    "expected": "api 422"
+  },
+  {
+    "operation": "cancelOrders",
+    "key": "trading/cancelOrders",
+    "scenario": "full",
+    "params": {
+      "orderIds": [
+        "abc",
+        "1",
+        "abc"
+      ]
+    },
+    "expected": "/orders#C4hy6ax4eNEylQvQ8LxAKPbu3zFCtpCxop--xU3fXBQ="
+  },
+  {
+    "operation": "cancelOrders",
+    "key": "trading/cancelOrders",
+    "scenario": "multiple",
+    "params": {
+      "orderIds": [
+        "abc",
+        "1",
+        "abc"
+      ]
+    },
+    "body": {
+      "canceled": [
+        "C",
+        "A",
+        "B"
+      ],
+      "not_canceled": {
+        "e": "expired",
+        "d": "invalid id"
+      }
+    },
+    "expected": "/orders#C4hy6ax4eNEylQvQ8LxAKPbu3zFCtpCxop--xU3fXBQ="
+  },
+  {
+    "operation": "cancelOrders",
+    "key": "trading/cancelOrders",
+    "scenario": "none",
+    "params": {
+      "orderIds": [
+        "abc",
+        "1",
+        "abc"
+      ]
+    },
+    "body": {
+      "canceled": [],
+      "not_canceled": {}
+    },
+    "expected": "/orders#C4hy6ax4eNEylQvQ8LxAKPbu3zFCtpCxop--xU3fXBQ="
+  },
+  {
+    "operation": "cancelOrders",
+    "key": "trading/cancelOrders",
+    "scenario": "bad ids",
+    "params": {
+      "orderIds": [
+        "abc",
+        "1",
+        "abc"
+      ]
+    },
+    "body": {
+      "canceled": [
+        3001
+      ],
+      "not_canceled": {}
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "cancelOrders",
+    "key": "trading/cancelOrders",
+    "scenario": "bad reasons",
+    "params": {
+      "orderIds": [
+        "abc",
+        "1",
+        "abc"
+      ]
+    },
+    "body": {
+      "canceled": [
+        "a"
+      ],
+      "not_canceled": {
+        "b": 1
+      }
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "cancelOrders",
+    "key": "trading/cancelOrders",
+    "scenario": "bad envelope",
+    "params": {
+      "orderIds": [
+        "abc",
+        "1",
+        "abc"
+      ]
+    },
+    "body": [],
+    "expected": "schema"
+  },
+  {
+    "operation": "cancelOrders",
+    "key": "trading/cancelOrders",
+    "scenario": "restart",
+    "params": {
+      "orderIds": [
+        "abc",
+        "1",
+        "abc"
+      ]
+    },
+    "body": {
+      "error": "matching engine restarting"
+    },
+    "status": 425,
+    "expected": "restarting -"
+  },
+  {
+    "operation": "cancelOrders",
+    "key": "trading/cancelOrders",
+    "scenario": "post only",
+    "params": {
+      "orderIds": [
+        "abc",
+        "1",
+        "abc"
+      ]
+    },
+    "body": {
+      "code": "post_only_mode",
+      "retry_after_seconds": 1.75,
+      "error": "Temporarily post only"
+    },
+    "status": 503,
+    "expected": "post_only 1.75"
+  },
+  {
+    "operation": "cancelOrders",
+    "key": "trading/cancelOrders",
+    "scenario": "empty list",
+    "params": {
+      "orderIds": []
+    },
+    "expected": "invalid"
+  },
+  {
+    "operation": "cancelOrders",
+    "key": "trading/cancelOrders",
+    "scenario": "empty entry",
+    "params": {
+      "orderIds": [
+        ""
+      ]
+    },
+    "expected": "invalid"
+  },
+  {
+    "operation": "cancelOrders",
+    "key": "trading/cancelOrders",
+    "scenario": "maximum",
+    "params": {
+      "orderIds": [
+        "a"
+      ]
+    },
+    "repeat": 3000,
+    "expected": "/orders#Kb-DkKHWovF-lDLXrhT_74h8jeoEB0oWkbI7n55CXpU="
+  },
+  {
+    "operation": "cancelOrders",
+    "key": "trading/cancelOrders",
+    "scenario": "above maximum",
+    "params": {
+      "orderIds": [
+        "a"
+      ]
+    },
+    "repeat": 3001,
+    "expected": "invalid"
+  },
+  {
+    "operation": "cancelOrders",
+    "key": "trading/cancelOrders",
+    "scenario": "rejected",
+    "params": {
+      "orderIds": [
+        "abc",
+        "1",
+        "abc"
+      ]
+    },
+    "body": {
+      "error": "rejected"
+    },
+    "status": 422,
+    "expected": "api 422"
+  },
+  {
+    "operation": "cancelAll",
+    "scenario": "full",
+    "params": {},
+    "expected": "/cancel-all#Sp3va7lDYzUtl7QqIQcVNxPItryegw0jFBM1xdy3BSA="
+  },
+  {
+    "operation": "cancelAll",
+    "scenario": "multiple",
+    "params": {},
+    "body": {
+      "canceled": [
+        "C",
+        "A",
+        "B"
+      ],
+      "not_canceled": {
+        "e": "expired",
+        "d": "invalid id"
+      }
+    },
+    "expected": "/cancel-all#Sp3va7lDYzUtl7QqIQcVNxPItryegw0jFBM1xdy3BSA="
+  },
+  {
+    "operation": "cancelAll",
+    "scenario": "none",
+    "params": {},
+    "body": {
+      "canceled": [],
+      "not_canceled": {}
+    },
+    "expected": "/cancel-all#Sp3va7lDYzUtl7QqIQcVNxPItryegw0jFBM1xdy3BSA="
+  },
+  {
+    "operation": "cancelAll",
+    "scenario": "bad ids",
+    "params": {},
+    "body": {
+      "canceled": [
+        3001
+      ],
+      "not_canceled": {}
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "cancelAll",
+    "scenario": "bad reasons",
+    "params": {},
+    "body": {
+      "canceled": [
+        "a"
+      ],
+      "not_canceled": {
+        "b": 1
+      }
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "cancelAll",
+    "scenario": "bad envelope",
+    "params": {},
+    "body": [],
+    "expected": "schema"
+  },
+  {
+    "operation": "cancelAll",
+    "scenario": "restart",
+    "params": {},
+    "body": {
+      "error": "matching engine restarting"
+    },
+    "status": 425,
+    "expected": "restarting -"
+  },
+  {
+    "operation": "cancelAll",
+    "scenario": "post only",
+    "params": {},
+    "body": {
+      "code": "post_only_mode",
+      "retry_after_seconds": 1.75,
+      "error": "Temporarily post only"
+    },
+    "status": 503,
+    "expected": "post_only 1.75"
+  },
+  {
+    "operation": "cancelAll",
+    "scenario": "rejected",
+    "params": {},
+    "body": {
+      "error": "rejected"
+    },
+    "status": 422,
+    "expected": "api 422"
+  },
+  {
+    "operation": "cancelMarketOrders",
+    "scenario": "full",
+    "params": {
+      "assetId": "3",
+      "market": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "expected": "/cancel-market-orders#_oIMPNQIJC3f78xOSp7niC-IPr_Fc55SKq0SVadpKwo="
+  },
+  {
+    "operation": "cancelMarketOrders",
+    "scenario": "multiple",
+    "params": {
+      "assetId": "3",
+      "market": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "body": {
+      "canceled": [
+        "C",
+        "A",
+        "B"
+      ],
+      "not_canceled": {
+        "e": "expired",
+        "d": "invalid id"
+      }
+    },
+    "expected": "/cancel-market-orders#_oIMPNQIJC3f78xOSp7niC-IPr_Fc55SKq0SVadpKwo="
+  },
+  {
+    "operation": "cancelMarketOrders",
+    "scenario": "none",
+    "params": {
+      "assetId": "3",
+      "market": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "body": {
+      "canceled": [],
+      "not_canceled": {}
+    },
+    "expected": "/cancel-market-orders#_oIMPNQIJC3f78xOSp7niC-IPr_Fc55SKq0SVadpKwo="
+  },
+  {
+    "operation": "cancelMarketOrders",
+    "scenario": "bad ids",
+    "params": {
+      "assetId": "3",
+      "market": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "body": {
+      "canceled": [
+        3001
+      ],
+      "not_canceled": {}
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "cancelMarketOrders",
+    "scenario": "bad reasons",
+    "params": {
+      "assetId": "3",
+      "market": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "body": {
+      "canceled": [
+        "a"
+      ],
+      "not_canceled": {
+        "b": 1
+      }
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "cancelMarketOrders",
+    "scenario": "bad envelope",
+    "params": {
+      "assetId": "3",
+      "market": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "body": [],
+    "expected": "schema"
+  },
+  {
+    "operation": "cancelMarketOrders",
+    "scenario": "restart",
+    "params": {
+      "assetId": "3",
+      "market": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "body": {
+      "error": "matching engine restarting"
+    },
+    "status": 425,
+    "expected": "restarting -"
+  },
+  {
+    "operation": "cancelMarketOrders",
+    "scenario": "post only",
+    "params": {
+      "assetId": "3",
+      "market": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "body": {
+      "code": "post_only_mode",
+      "retry_after_seconds": 1.75,
+      "error": "Temporarily post only"
+    },
+    "status": 503,
+    "expected": "post_only 1.75"
+  },
+  {
+    "operation": "cancelMarketOrders",
+    "scenario": "market",
+    "params": {
+      "market": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "expected": "/cancel-market-orders#AZjpbpz-t3-uONmcLXAXII1bGBggOwWZmbUtc9OnBM4="
+  },
+  {
+    "operation": "cancelMarketOrders",
+    "scenario": "asset",
+    "params": {
+      "assetId": "1"
+    },
+    "expected": "/cancel-market-orders#WxnKwZuaIJ0o26Dd6sGGO5_QSQ2zFDBHofv1NwsHyK4="
+  },
+  {
+    "operation": "cancelMarketOrders",
+    "scenario": "alias",
+    "params": {
+      "tokenId": "2"
+    },
+    "expected": "/cancel-market-orders#2wWGEql7ZrewTJz1Aig92UxngHjaifDPUGR1Dyw641Y="
+  },
+  {
+    "operation": "cancelMarketOrders",
+    "scenario": "both aliases",
+    "params": {
+      "tokenId": "2",
+      "assetId": "2"
+    },
+    "expected": "invalid"
+  },
+  {
+    "operation": "cancelMarketOrders",
+    "scenario": "unscoped",
+    "params": {},
+    "expected": "invalid"
+  },
+  {
+    "operation": "cancelMarketOrders",
+    "scenario": "rejected",
+    "params": {
+      "assetId": "3",
+      "market": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    "body": {
+      "error": "rejected"
+    },
+    "status": 422,
+    "expected": "api 422"
+  },
+  {
+    "operation": "cancelWalletOrders",
+    "scenario": "full",
+    "params": {
+      "orderIds": [
+        "0x1111111111111111111111111111111111111111111111111111111111111111",
+        "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+    },
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "expected": "/cancel-wallet-orders#qjBAyZoxu2-8Szl57NCb4WTXhjSzHy57NYbPKy_lTYo="
+  },
+  {
+    "operation": "cancelWalletOrders",
+    "scenario": "multiple",
+    "params": {
+      "orderIds": [
+        "0x1111111111111111111111111111111111111111111111111111111111111111",
+        "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+    },
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "body": {
+      "canceled": [
+        "C",
+        "A",
+        "B"
+      ],
+      "not_canceled": {
+        "e": "expired",
+        "d": "invalid id"
+      }
+    },
+    "expected": "/cancel-wallet-orders#qjBAyZoxu2-8Szl57NCb4WTXhjSzHy57NYbPKy_lTYo="
+  },
+  {
+    "operation": "cancelWalletOrders",
+    "scenario": "none",
+    "params": {
+      "orderIds": [
+        "0x1111111111111111111111111111111111111111111111111111111111111111",
+        "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+    },
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "body": {
+      "canceled": [],
+      "not_canceled": {}
+    },
+    "expected": "/cancel-wallet-orders#qjBAyZoxu2-8Szl57NCb4WTXhjSzHy57NYbPKy_lTYo="
+  },
+  {
+    "operation": "cancelWalletOrders",
+    "scenario": "bad ids",
+    "params": {
+      "orderIds": [
+        "0x1111111111111111111111111111111111111111111111111111111111111111",
+        "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+    },
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "body": {
+      "canceled": [
+        3001
+      ],
+      "not_canceled": {}
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "cancelWalletOrders",
+    "scenario": "bad reasons",
+    "params": {
+      "orderIds": [
+        "0x1111111111111111111111111111111111111111111111111111111111111111",
+        "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+    },
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "body": {
+      "canceled": [
+        "a"
+      ],
+      "not_canceled": {
+        "b": 1
+      }
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "cancelWalletOrders",
+    "scenario": "bad envelope",
+    "params": {
+      "orderIds": [
+        "0x1111111111111111111111111111111111111111111111111111111111111111",
+        "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+    },
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "body": [],
+    "expected": "schema"
+  },
+  {
+    "operation": "cancelWalletOrders",
+    "scenario": "restart",
+    "params": {
+      "orderIds": [
+        "0x1111111111111111111111111111111111111111111111111111111111111111",
+        "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+    },
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "body": {
+      "error": "matching engine restarting"
+    },
+    "status": 425,
+    "expected": "restarting -"
+  },
+  {
+    "operation": "cancelWalletOrders",
+    "scenario": "post only",
+    "params": {
+      "orderIds": [
+        "0x1111111111111111111111111111111111111111111111111111111111111111",
+        "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+    },
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "body": {
+      "code": "post_only_mode",
+      "retry_after_seconds": 1.75,
+      "error": "Temporarily post only"
+    },
+    "status": 503,
+    "expected": "post_only 1.75"
+  },
+  {
+    "operation": "cancelWalletOrders",
+    "scenario": "requires owner",
+    "params": {
+      "orderIds": [
+        "0x1111111111111111111111111111111111111111111111111111111111111111",
+        "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+    },
+    "expected": "invalid"
+  },
+  {
+    "operation": "cancelWalletOrders",
+    "scenario": "empty list",
+    "params": {
+      "orderIds": []
+    },
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "expected": "invalid"
+  },
+  {
+    "operation": "cancelWalletOrders",
+    "scenario": "empty entry",
+    "params": {
+      "orderIds": [
+        ""
+      ]
+    },
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "expected": "invalid"
+  },
+  {
+    "operation": "cancelWalletOrders",
+    "scenario": "maximum",
+    "params": {
+      "orderIds": [
+        "0x1111111111111111111111111111111111111111111111111111111111111111"
+      ]
+    },
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "repeat": 1000,
+    "expected": "/cancel-wallet-orders#DzFstBH7MDM1CjhJeq7RzhEeGGiZnh8Plr0NSjnIJCY="
+  },
+  {
+    "operation": "cancelWalletOrders",
+    "scenario": "above maximum",
+    "params": {
+      "orderIds": [
+        "0x1111111111111111111111111111111111111111111111111111111111111111"
+      ]
+    },
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "repeat": 1001,
+    "expected": "invalid"
+  },
+  {
+    "operation": "cancelWalletOrders",
+    "scenario": "short hash",
+    "params": {
+      "orderIds": [
+        "0x11"
+      ]
+    },
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "expected": "invalid"
+  },
+  {
+    "operation": "cancelWalletOrders",
+    "scenario": "rejected",
+    "params": {
+      "orderIds": [
+        "0x1111111111111111111111111111111111111111111111111111111111111111",
+        "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ]
+    },
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "body": {
+      "error": "rejected"
+    },
+    "status": 422,
+    "expected": "api 422"
+  },
+  {
+    "operation": "cancelAllWalletOrders",
+    "scenario": "full",
+    "params": {},
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "expected": "/cancel-wallet-orders#sJz-J8WK3tTZHwMNlyF29nBN4W0r0lUmOEpdza2SyQI="
+  },
+  {
+    "operation": "cancelAllWalletOrders",
+    "scenario": "multiple",
+    "params": {},
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "body": {
+      "canceled": [
+        "C",
+        "A",
+        "B"
+      ],
+      "not_canceled": {
+        "e": "expired",
+        "d": "invalid id"
+      }
+    },
+    "expected": "/cancel-wallet-orders#sJz-J8WK3tTZHwMNlyF29nBN4W0r0lUmOEpdza2SyQI="
+  },
+  {
+    "operation": "cancelAllWalletOrders",
+    "scenario": "none",
+    "params": {},
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "body": {
+      "canceled": [],
+      "not_canceled": {}
+    },
+    "expected": "/cancel-wallet-orders#sJz-J8WK3tTZHwMNlyF29nBN4W0r0lUmOEpdza2SyQI="
+  },
+  {
+    "operation": "cancelAllWalletOrders",
+    "scenario": "bad ids",
+    "params": {},
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "body": {
+      "canceled": [
+        3001
+      ],
+      "not_canceled": {}
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "cancelAllWalletOrders",
+    "scenario": "bad reasons",
+    "params": {},
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "body": {
+      "canceled": [
+        "a"
+      ],
+      "not_canceled": {
+        "b": 1
+      }
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "cancelAllWalletOrders",
+    "scenario": "bad envelope",
+    "params": {},
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "body": [],
+    "expected": "schema"
+  },
+  {
+    "operation": "cancelAllWalletOrders",
+    "scenario": "restart",
+    "params": {},
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "body": {
+      "error": "matching engine restarting"
+    },
+    "status": 425,
+    "expected": "restarting -"
+  },
+  {
+    "operation": "cancelAllWalletOrders",
+    "scenario": "post only",
+    "params": {},
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "body": {
+      "code": "post_only_mode",
+      "retry_after_seconds": 1.75,
+      "error": "Temporarily post only"
+    },
+    "status": 503,
+    "expected": "post_only 1.75"
+  },
+  {
+    "operation": "cancelAllWalletOrders",
+    "scenario": "requires owner",
+    "params": {},
+    "expected": "invalid"
+  },
+  {
+    "operation": "cancelAllWalletOrders",
+    "scenario": "rejected",
+    "params": {},
+    "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+    "body": {
+      "error": "rejected"
+    },
+    "status": 422,
+    "expected": "api 422"
+  },
+  {
+    "operation": "sendOrderHeartbeat",
+    "scenario": "full",
+    "params": {
+      "heartbeatId": "first"
+    },
+    "expected": "/v1/heartbeats#h6Lt7FTD9ECjnKjhm0I_IMcfOsVMGIkeG9bBuMjgbf8="
+  },
+  {
+    "operation": "sendOrderHeartbeat",
+    "scenario": "defaults",
+    "params": {},
+    "expected": "/v1/heartbeats#3Xc69ZEMTWb9-F2xzat6Of2qt88IF7tB5gnb1H-nd0s="
+  },
+  {
+    "operation": "sendOrderHeartbeat",
+    "scenario": "escaped",
+    "params": {
+      "heartbeatId": "a\"\\x"
+    },
+    "expected": "/v1/heartbeats#vdfVYImALFf88OQCXE8DEFYhEmUxo3eTwqmzEGcHGJQ="
+  },
+  {
+    "operation": "sendOrderHeartbeat",
+    "scenario": "new id",
+    "params": {
+      "heartbeatId": "first"
+    },
+    "body": {
+      "heartbeat_id": "next"
+    },
+    "expected": "/v1/heartbeats#h6Lt7FTD9ECjnKjhm0I_IMcfOsVMGIkeG9bBuMjgbf8="
+  },
+  {
+    "operation": "sendOrderHeartbeat",
+    "scenario": "empty id",
+    "params": {
+      "heartbeatId": "first"
+    },
+    "body": {
+      "heartbeat_id": ""
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "sendOrderHeartbeat",
+    "scenario": "number",
+    "params": {
+      "heartbeatId": "first"
+    },
+    "body": {
+      "heartbeat_id": 42
+    },
+    "expected": "schema"
+  },
+  {
+    "operation": "sendOrderHeartbeat",
+    "scenario": "bad envelope",
+    "params": {
+      "heartbeatId": "first"
+    },
+    "body": [],
+    "expected": "schema"
+  },
+  {
+    "operation": "sendOrderHeartbeat",
+    "scenario": "stale authoritative",
+    "params": {
+      "heartbeatId": "first"
+    },
+    "body": {
+      "error_msg": "Invalid Heartbeat ID",
+      "heartbeat_id": "authoritative"
+    },
+    "status": 400,
+    "expected": "mismatch \"authoritative\""
+  },
+  {
+    "operation": "sendOrderHeartbeat",
+    "scenario": "stale legacy",
+    "params": {
+      "heartbeatId": "first"
+    },
+    "body": {
+      "error_msg": "Invalid Heartbeat ID",
+      "heartbeat_id": ""
+    },
+    "status": 400,
+    "expected": "mismatch \"\""
+  },
+  {
+    "operation": "sendOrderHeartbeat",
+    "scenario": "stale 42",
+    "params": {
+      "heartbeatId": "first"
+    },
+    "body": {
+      "error_msg": "Invalid Heartbeat ID",
+      "heartbeat_id": 42
+    },
+    "status": 400,
+    "expected": "api 400"
+  },
+  {
+    "operation": "sendOrderHeartbeat",
+    "scenario": "wrong status",
+    "params": {
+      "heartbeatId": "first"
+    },
+    "body": {
+      "error_msg": "Invalid Heartbeat ID",
+      "heartbeat_id": "x"
+    },
+    "status": 409,
+    "expected": "api 409"
+  },
+  {
+    "operation": "sendOrderHeartbeat",
+    "scenario": "other rejection",
+    "params": {
+      "heartbeatId": "first"
+    },
+    "body": {
+      "error_msg": "something else",
+      "heartbeat_id": "x"
+    },
+    "status": 400,
+    "expected": "api 400"
+  },
+  {
+    "operation": "sendOrderHeartbeat",
+    "scenario": "rejected",
+    "params": {
+      "heartbeatId": "first"
+    },
+    "body": {
+      "error": "rejected"
+    },
+    "status": 422,
+    "expected": "api 422"
+  }
+]

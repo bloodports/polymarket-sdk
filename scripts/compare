@@ -456,4 +456,10 @@ node scripts/account_queries.mjs "$ts" > build/ts-account_queries.txt
 blood --frozen run discover.account_queries.main > build/blood-account_queries.txt
 diff -u fixtures/account_queries-ts.txt build/ts-account_queries.txt
 diff -u fixtures/account_queries-py.txt build/py-account_queries.txt
+
+node scripts/cancellations.mjs "$ts" > build/ts-cancellations.txt
+"$py/.venv/bin/python" -B scripts/cancellations.py > build/py-cancellations.txt
+blood --frozen run discover.cancellations.main > build/blood-cancellations.txt
+diff -u fixtures/cancellations-ts.txt build/ts-cancellations.txt
+diff -u fixtures/cancellations-py.txt build/py-cancellations.txt
 scripts/evidence --record

@@ -80,6 +80,10 @@ pub fn Reply.verify(r: Reply, secure: bool, result: Result<(), polymarket.Error>
         .Ok(_) => std.text.join(paths, " "),
         .Err(.AccountStatus(code)) => "api $code",
         .Err(.Api { status, .. }) => "api $status",
+        .Err(.HeartbeatMismatch(id)) => "mismatch ${std.json.encode<str>(id)}",
+        .Err(.TradingRestricted(.Restarting)) => "restarting -",
+        .Err(.TradingRestricted(.PostOnly)) => "post_only -",
+        .Err(.RequestDeferred { restriction: .Some(.PostOnly), seconds, .. }) => "post_only ${seconds.text()}",
         .Err(.Schema(_)) => "schema",
         .Err(e) => fail e.clone(),
     }

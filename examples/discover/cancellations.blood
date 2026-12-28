@@ -1,0 +1,122 @@
+namespace discover.cancellations
+
+priv fn optional(params: std.json.DocNode, key: str) -> Option<str> fails { polymarket.Error } {
+    if params.get(key).is_none() { return .None }
+    .Some(discover.replay.read(params, key)?)
+}
+priv fn strings(params: std.json.DocNode, name: str) -> Vec<str> fails { polymarket.Error } {
+    let a = discover.replay.need(params.get(name))?
+    let it = a.elems()
+    let values: Vec<str> = []
+    while it.next(a) is .Some(v) { values.push(discover.replay.need(v.as_str())?) }
+    values
+}
+priv fn market_scope(p: std.json.DocNode) -> polymarket.CancelScope fails { polymarket.Error } {
+    let market = optional(p, "market")?
+    let asset = optional(p, "assetId")?
+    if optional(p, "tokenId")? is .Some(alias) {
+        if asset.is_some() { fail .Invalid("ambiguous selector") }
+        asset = .Some(alias.clone())
+    }
+    if asset is .Some(id) {
+        let asset_id = polymarket.AssetId.parse(id)?
+        if market is .Some(key) {
+            return .Both { market: polymarket.ConditionId.parse(key)?, asset_id }
+        }
+        return .Asset(asset_id)
+    }
+    let .Some(filter) = market else { fail .Invalid("no scope") }
+    .Market(polymarket.ConditionId.parse(filter)?)
+}
+
+priv fn check(data: std.json.DocNode, result: polymarket.Cancellation) fails { polymarket.Error } {
+    let ids = strings(data, "canceled")?
+    if ids.len() != result.canceled.len() { fail .Transport("cancel count") }
+    for i in 0..ids.len() {
+        if ids[i] != result.canceled[i] { fail .Transport("cancel sequence") }
+    }
+    let reasons = discover.replay.need(data.get("not_canceled"))?
+    let it = reasons.fields()
+    let count: u64 = 0
+    while it.next(reasons) is .Some(entry) {
+        let reason = discover.replay.need(entry.value.as_str())?
+        let found = false
+        for missing in result.not_canceled {
+            if missing.id == entry.key_str() && missing.reason == reason { found = true }
+        }
+        if !found { fail .Transport("missing cancellation reason") }
+        count += 1
+    }
+    if count != result.not_canceled.len() { fail .Transport("reason count") }
+}
+
+priv fn invoke(row: std.json.DocNode, op: str, reply: discover.clob_replay.Reply, w: polymarket.Wallet) needs { polymarket.AccountSigner, polymarket.AccountCommands, std.sys.Clock } fails { polymarket.Error } {
+    let p = discover.replay.need(row.get("params"))?
+    let doc = discover.replay.parse(reply.body)?
+    if op == "sendOrderHeartbeat" {
+        let id = match optional(p, "heartbeatId")? {
+            .None => polymarket.send_order_heartbeat()?,
+            .Some(key) => polymarket.send_order_heartbeat(key)?,
+        }
+        if id != discover.replay.read(doc.root(), "heartbeat_id")? { fail .Transport("acknowledgement") }
+        return
+    }
+    let ids: Vec<str> = []
+    if p.get("orderIds").is_some() { ids = strings(p, "orderIds")? }
+    if row.get("repeat").is_some() {
+        let n = discover.replay.number(row, "repeat")?
+        let id = ids[0].clone()
+        for _ in 1..n { ids.push(id.clone()) }
+    }
+    let result = match op {
+        "cancelOrder" => polymarket.cancel_order(discover.replay.read(p, "orderId")?)?,
+        "cancelOrders" => polymarket.cancel_orders(ids)?,
+        "cancelAll" => polymarket.cancel_all()?,
+        "cancelMarketOrders" => polymarket.cancel_market_orders(market_scope(p)?)?,
+        "cancelWalletOrders" => polymarket.cancel_wallet_orders(w, ids)?,
+        "cancelAllWalletOrders" => polymarket.cancel_all_wallet_orders(w)?,
+        _ => fail .Transport("unknown operation"),
+    }
+    check(doc.root(), result)?
+}
+
+priv fn run_case(row: std.json.DocNode, op: str, samples: std.json.DocNode) -> str fails { polymarket.Error } {
+    let method: http.Method = if op == "sendOrderHeartbeat" { .Post } else { .Delete }
+    let reply = discover.clob_replay.reply(row, method, discover.clob_replay.find(samples, op)?)?
+    let conf = http.ClientStubConfig.empty()
+    let w = discover.clob_replay.wallet()?
+    if row.get("wallet").is_some() {
+        w.funder = polymarket.Address.parse(discover.replay.read(row, "wallet")?)?
+        w.kind = .Deposit
+    }
+    let creds = discover.clob_replay.credentials()
+    provide {
+        std.sys.Clock.Test, std.tasks.Tasks.Deterministic, http.Client.Stub(move conf),
+        polymarket_native.SignedCommands, polymarket.BloodHmac(w.clone(), .Some(creds)),
+    } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        reply.install()
+        return reply.verify(true, try invoke(row, op, reply, w))?
+    }
+}
+
+pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/cancellations.json")?)?
+    let account = discover.replay.parse(std.sys.Fs.read_text("fixtures/account.json")?)?
+    let rows = doc.root()
+    let it = rows.elems()
+    let lines = ""
+    while it.next(rows) is .Some(row) {
+        let op = discover.replay.read(row, "operation")?
+        let result = run_case(row, op, account.root())?
+        if result != discover.replay.read(row, "expected")? { fail .Schema("cancellations replay $op $result") }
+        lines.push("$op $result\n")
+    }
+    lines
+}
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } { std.sys.Stdio.write_out(cases()?)? }
+}
+test "signed cancellations and heartbeats compare all results, restrictions and exact bodies" {
+    provide { std.sys.Host } { assert !cases()?.is_empty() }
+}

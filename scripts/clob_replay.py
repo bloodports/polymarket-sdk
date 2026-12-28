@@ -9,7 +9,7 @@ from polymarket.auth import RelayerApiKey
 from polymarket.clients.async_public import AsyncPublicClient
 from polymarket.clients.async_secure import AsyncSecureClient
 from polymarket.models.clob.api_key import ApiKeyCreds
-from polymarket.errors import RequestRejectedError, UnexpectedResponseError, UserInputError
+from polymarket.errors import OrderHeartbeatMismatchError, RequestRejectedError, UnexpectedResponseError, UserInputError
 
 ADDRESS = "0x" + "0" * 39 + "1"
 CREDS = ApiKeyCreds(apiKey="fixture", secret="dGVzdC1zZWNyZXQ=", passphrase="mock")
@@ -73,6 +73,12 @@ async def replay(row, sample, secure):
                 if cursor:
                     action = action.from_cursor(cursor)
                 first = await (action.first_page() if op.startswith("list") else action)
+                data = row.get("body", sample["response"])
+                if op.startswith("cancel"):
+                    assert list(first.canceled) == data["canceled"]
+                    assert first.not_canceled == data.get("not_canceled", {})
+                if op == "sendOrderHeartbeat":
+                    assert first.heartbeat_id == data["heartbeat_id"]
                 if "size" in row:
                     assert len(first) == row["size"]
                 if row.get("resume"):
@@ -86,5 +92,10 @@ async def replay(row, sample, secure):
                 return "invalid"
             except UnexpectedResponseError:
                 return "schema"
+            except OrderHeartbeatMismatchError as err:
+                return f'mismatch "{err.heartbeat_id}"'
             except RequestRejectedError as err:
+                if err.restriction:
+                    delay = "-" if err.retry_after is None else f"{err.retry_after:g}"
+                    return f"{err.restriction} {delay}"
                 return f"api {err.status}"

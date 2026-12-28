@@ -61,6 +61,12 @@ export async function replay(row, sample, secure) {
   try {
     const action = client[op](params)
     const page = await (op.startsWith("list") ? action.firstPage() : action)
+    const response = row.body ?? sample.response
+    if (op.startsWith("cancel")) {
+      assert.deepEqual(page.canceled, response.canceled)
+      assert.deepEqual(page.notCanceled, response.not_canceled)
+    }
+    if (op === "sendOrderHeartbeat") assert.equal(page.heartbeatId, response.heartbeat_id)
     if (row.size !== undefined) assert.equal(page.length, row.size)
     if (resume) {
       assert.equal(page.nextCursor, row.marker ?? "new+")
@@ -70,7 +76,11 @@ export async function replay(row, sample, secure) {
     assert.equal(requests.length, resume ? 2 : 1)
     return requests.join(" ")
   } catch (e) {
-    if (e.name === "RequestRejectedError") return "api " + e.status
+    if (e.name === "OrderHeartbeatMismatchError") return "mismatch " + JSON.stringify(e.heartbeatId)
+    if (e.name === "RequestRejectedError") {
+      if (e.restriction) return [e.restriction, e.retryAfter ?? "-"].join(" ")
+      return "api " + e.status
+    }
     if (e.name === "UnexpectedResponseError") return "schema"
     if (e.name === "UserInputError" && !requests.length) return "invalid"
     throw e

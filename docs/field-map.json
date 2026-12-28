@@ -257,6 +257,28 @@
       "request": "@earnings_for_day",
       "result": "DailyEarning"
     },
+    "trading/cancelAll": {
+      "result": "Cancellation"
+    },
+    "trading/cancelAllWalletOrders": {
+      "result": "Cancellation"
+    },
+    "trading/cancelMarketOrders": {
+      "request": "CancelScope",
+      "result": "Cancellation"
+    },
+    "trading/cancelOrder": {
+      "request": "@cancel_order",
+      "result": "Cancellation"
+    },
+    "trading/cancelOrders": {
+      "request": "@cancel_orders",
+      "result": "Cancellation"
+    },
+    "trading/cancelWalletOrders": {
+      "request": "@cancel_wallet_orders",
+      "result": "Cancellation"
+    },
     "trading/fetchOrder": {
       "request": "@require_order",
       "result": "OpenOrder"
@@ -268,6 +290,10 @@
     "trading/listWalletOpenOrders": {
       "request": "WalletOrders",
       "result": "WalletOrder"
+    },
+    "trading/sendOrderHeartbeat": {
+      "request": "@send_order_heartbeat",
+      "result": "OrderHeartbeat"
     }
   },
   "aliases": {
@@ -297,6 +323,15 @@
     "@builder_standings": {
       "cursor": "page.cursor",
       "pageSize": "page.limit"
+    },
+    "@cancel_order": {
+      "orderId": "id"
+    },
+    "@cancel_orders": {
+      "orderIds": "ids"
+    },
+    "@cancel_wallet_orders": {
+      "orderIds": "ids"
     },
     "@combo_positions": {
       "conditionId": "user.conditions",
@@ -424,6 +459,9 @@
       "searchTags": "q.search_tags",
       "sort": "q.sort"
     },
+    "@send_order_heartbeat": {
+      "heartbeatId": "id"
+    },
     "@sports_market_types": {
       "marketTypes": "result"
     },
@@ -512,6 +550,11 @@
       "rank": "builder.rank",
       "verified": "builder.verified",
       "volume": "builder.volume"
+    },
+    "CancelScope": {
+      "assetId": "Both.asset_id",
+      "market": "Market",
+      "tokenId": "Asset"
     },
     "Clarification": {
       "adapterAddress": "adapter",
@@ -892,6 +935,9 @@
     "OrderFilter": {
       "market": "condition_id",
       "tokenId": "asset_id"
+    },
+    "OrderHeartbeat": {
+      "heartbeatId": "@send_order_heartbeat:result"
     },
     "Outcome": {
       "positionId": "position",
