@@ -120,10 +120,10 @@ priv fn leg(n: std.json.DocNode) -> ComboLeg fails { Error } {
 pub struct ComboHolding {
     pub wallet: Address, pub condition_id: ComboId, pub position_id: AssetId, pub legs: Vec<ComboLeg>,
 }
-priv fn holding(n: std.json.DocNode) -> ComboHolding fails { Error } {
+priv fn holding(n: std.json.DocNode, user: Address) -> ComboHolding fails { Error } {
     let id = ComboId.parse(required(n, "combo_condition_id")?) catch { _ => fail .Schema("combo_condition_id") }
     ComboHolding {
-        wallet: wallet(n)?, condition_id: id, position_id: asset(required(n, "combo_position_id")?)?,
+        wallet: wallet(n, .Some(user.clone()))?, condition_id: id, position_id: asset(required(n, "combo_position_id")?)?,
         legs: collect(field(n, "legs")?, { r => try leg(r) })?,
     }
 }
@@ -149,11 +149,11 @@ pub fn ComboActivity.action(a: ComboActivity) -> ComboAction {
         _ => .Unknown(a.kind.clone()),
     }
 }
-priv fn combo_activity_node(n: std.json.DocNode) -> ComboActivity fails { Error } {
+priv fn combo_activity_node(n: std.json.DocNode, user: Address) -> ComboActivity fails { Error } {
     let kind = nonempty_string(n, "type")?
     let payout: Option<Decimal> = if kind == "REDEEM" { optional_amount(n, "payout_usdc")? } else { .None }
     ComboActivity {
-        id: nonempty_string(n, "id")?, kind, holding: holding(n)?,
+        id: nonempty_string(n, "id")?, kind, holding: holding(n, user)?,
         amount: optional_amount(n, "amount_usdc")?, payout,
         timestamp_s: integer(n, "timestamp")?, transaction_hash: data_hash(n, "transaction_hash")?,
         block: integer(n, "block_number")?,
@@ -167,9 +167,9 @@ pub struct ComboPosition {
     /// Exact Data v2 clocks when present. Request watermarks use seconds.
     pub first_entry_at_us: Option<u64> = .None, pub updated_at_us: Option<u64> = .None,
 }
-priv fn combo_position(n: std.json.DocNode) -> ComboPosition fails { Error } {
+priv fn combo_position(n: std.json.DocNode, user: Address) -> ComboPosition fails { Error } {
     ComboPosition {
-        holding: holding(n)?, outcome_index: integer(n, "outcome_index")?, outcome: required(n, "outcome_label")?,
+        holding: holding(n, user)?, outcome_index: integer(n, "outcome_index")?, outcome: required(n, "outcome_label")?,
         size: amount(required(n, "current_size")?)?, average_price: amount(required(n, "entry_avg_price_usdc")?)?,
         cost: amount(required(n, "entry_cost_usdc")?)?, gross_cost: amount(required(n, "gross_entry_cost_usdc")?)?,
         fees: amount(required(n, "entry_fees_usdc")?)?, realized_payout: amount(required(n, "realized_payout_usdc")?)?,
@@ -197,9 +197,10 @@ priv fn combo_query(user: ComboUser) -> Query fails { Error } {
     }
     p
 }
-pub struct ComboActivityPages { priv pager: DataPager }
+pub struct ComboActivityPages { priv pager: DataPager, priv user: Address }
 pub fn ComboActivityPages.next(mut pages: ComboActivityPages) -> Option<Page<ComboActivity>> needs { Http } fails { Error } {
-    next_data_page(mut pages.pager, { row => try combo_activity_node(row) })?
+    let user = pages.user.clone()
+    next_data_page(mut pages.pager, { row => try combo_activity_node(row, user) })?
 }
 pub fn combo_activity(user: ComboUser) -> Page<ComboActivity> needs { Http } fails { Error } {
     let pages = user.activity_pages()?
@@ -207,7 +208,7 @@ pub fn combo_activity(user: ComboUser) -> Page<ComboActivity> needs { Http } fai
 }
 pub fn ComboUser.activity_pages(user: ComboUser) -> ComboActivityPages fails { Error } {
     let p = combo_query(user)?
-    ComboActivityPages { pager: data_pager("/v2/activity/combos${p.suffix()}", user.page)? }
+    ComboActivityPages { user: user.user.clone(), pager: data_pager("/v2/activity/combos${p.suffix()}", user.page)? }
 }
 
 @derive(Copy, Eq)
@@ -239,9 +240,10 @@ pub struct ComboFilter {
     pub statuses: Vec<ComboStatus> = [], pub sort: Option<ComboSort> = .None, pub direction: Option<Direction> = .None,
     pub updated_after_s: Option<u64> = .None, pub updated_before_s: Option<u64> = .None,
 }
-pub struct ComboPositionPages { priv pager: DataPager }
+pub struct ComboPositionPages { priv pager: DataPager, priv user: Address }
 pub fn ComboPositionPages.next(mut pages: ComboPositionPages) -> Option<Page<ComboPosition>> needs { Http } fails { Error } {
-    next_data_page(mut pages.pager, { row => try combo_position(row) })?
+    let user = pages.user.clone()
+    next_data_page(mut pages.pager, { row => try combo_position(row, user) })?
 }
 pub fn combo_positions(user: ComboUser, filter: ComboFilter = ComboFilter {}) -> Page<ComboPosition> needs { Http } fails { Error } {
     let pages = user.position_pages(filter)?
@@ -264,5 +266,5 @@ pub fn ComboUser.position_pages(user: ComboUser, filter: ComboFilter = ComboFilt
     if filter.direction is .Some(d) { p.add("sort_direction", d.wire()) }
     p.number("updated_after", filter.updated_after_s)
     p.number("updated_before", filter.updated_before_s)
-    ComboPositionPages { pager: data_pager("/v2/positions/combos${p.suffix()}", user.page)? }
+    ComboPositionPages { user: user.user.clone(), pager: data_pager("/v2/positions/combos${p.suffix()}", user.page)? }
 }

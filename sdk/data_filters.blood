@@ -146,9 +146,10 @@ pub struct TradeQuery {
     pub side: Option<Side> = .None, pub filter: DataFilter = DataFilter {},
     pub basis: Option<FilterBasis> = .None, pub minimum: Option<Decimal> = .None,
 }
-pub struct TradePages { priv pager: DataPager }
+pub struct TradePages { priv pager: DataPager, priv user: Option<Address> }
 pub fn TradePages.next(mut pages: TradePages) -> Option<Page<Trade>> needs { Http } fails { Error } {
-    next_data_page(mut pages.pager, { row => try trade(row) })?
+    let user = pages.user.clone()
+    next_data_page(mut pages.pager, { row => try trade(row, user) })?
 }
 pub fn TradeQuery.fetch(q: TradeQuery) -> Page<Trade> needs { Http } fails { Error } {
     let pages = q.pages()?
@@ -160,7 +161,7 @@ pub fn TradeQuery.pages(q: TradeQuery) -> TradePages fails { Error } {
     p.minimum(q.basis, q.minimum)
     if q.side is .Some(side) { p.add("side", side.wire()) }
     p.window(q.filter.window)?
-    TradePages { pager: data_pager("/v2/trades${p.suffix()}", q.filter.page)? }
+    TradePages { user: q.user.clone(), pager: data_pager("/v2/trades${p.suffix()}", q.filter.page)? }
 }
 
 pub struct ActivityQuery {
@@ -168,9 +169,10 @@ pub struct ActivityQuery {
     pub side: Option<Side> = .None, pub direction: Option<Direction> = .None,
     pub filter: DataFilter = DataFilter {},
 }
-pub struct ActivityPages { priv pager: DataPager }
+pub struct ActivityPages { priv pager: DataPager, priv user: Address }
 pub fn ActivityPages.next(mut pages: ActivityPages) -> Option<Page<Activity>> needs { Http } fails { Error } {
-    next_data_page(mut pages.pager, { row => try activity(row) })?
+    let user: Option<Address> = .Some(pages.user.clone())
+    next_data_page(mut pages.pager, { row => try activity(row, user) })?
 }
 pub fn ActivityQuery.fetch(q: ActivityQuery) -> Page<Activity> needs { Http } fails { Error } {
     let pages = q.pages()?
@@ -185,7 +187,7 @@ pub fn ActivityQuery.pages(q: ActivityQuery) -> ActivityPages fails { Error } {
     if q.direction is .Some(d) { p.add("sort_direction", d.wire()) }
     p.window(q.filter.window)?
     p.add("exclude_deposits_withdrawals", "false")
-    ActivityPages { pager: data_pager("/v2/activity${p.suffix()}", q.filter.page)? }
+    ActivityPages { user: q.user.clone(), pager: data_pager("/v2/activity${p.suffix()}", q.filter.page)? }
 }
 
 pub struct PositionQuery {
@@ -205,9 +207,10 @@ priv fn position_title(s: str) -> Option<str> fails { Error } {
     }
     .Some(s.clone())
 }
-pub struct PositionPages { priv pager: DataPager }
+pub struct PositionPages { priv pager: DataPager, priv user: Option<Address> }
 pub fn PositionPages.next(mut pages: PositionPages) -> Option<Page<Position>> needs { Http } fails { Error } {
-    next_data_page(mut pages.pager, { row => try position(row) })?
+    let user = pages.user.clone()
+    next_data_page(mut pages.pager, { row => try position(row, user) })?
 }
 pub fn PositionQuery.fetch(q: PositionQuery) -> Page<Position> needs { Http } fails { Error } {
     let pages = q.pages()?
@@ -226,7 +229,7 @@ pub fn PositionQuery.pages(q: PositionQuery) -> PositionPages fails { Error } {
     if q.sort is .Some(s) { p.add("sort_by", s.wire()) }
     if q.direction is .Some(d) { p.add("sort_direction", d.wire()) }
     p.window(q.filter.window)?
-    PositionPages { pager: data_pager("/v2/positions${p.suffix()}", q.filter.page)? }
+    PositionPages { user: q.user.clone(), pager: data_pager("/v2/positions${p.suffix()}", q.filter.page)? }
 }
 
 pub struct HolderQuery {

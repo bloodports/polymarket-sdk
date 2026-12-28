@@ -75,9 +75,9 @@ Numbers refer to one-based rows in each fixture. The sample column uses **D** fo
 | `fetchTokenReferences` | D 11 | 36–38 | 21–22, 152–154, 179–183 | Condition selector or normalized decimal tokens, structural IDs and final prices. |
 | `listMarketHolders` | D 8 | 14–16, 62 | 15–16, 144–146 | Minimum balance, PnL limits, profiles and multi-market pages. |
 | `listPriceHistory` | D 10 | 41–60 | 19–20, 149–151 | Recent intervals, bounded and open ranges, one-point as-of reads, clock and buckets. |
-| `listTrades` | D 1 | 1–5, 63–64 | 1–2, 120–124 | User or market inputs, events, side, minimum cash or tokens, cursor preservation. |
-| `listActivity` | D 2 | 6–7 | 3–4, 125–127 | All 18 known kinds, combo and directional IDs, tip sides and evolving variants. |
-| `listPositions` | D 3 | 8–13, 61 | 5–6, 128–131 | Eligibility, filters, instrument details, status and exact PnL splits. |
+| `listTrades` | D 1 | 1–5, 63–64 | 1–2, 120–124, 186–187, 213–214, 239–242 | User or market inputs, events, side, minimum cash or tokens, cursor preservation. |
+| `listActivity` | D 2 | 6–7 | 3–4, 125–127, 188–189, 215–216 | All 18 known kinds, combo and directional IDs, tip sides and evolving variants. |
+| `listPositions` | D 3 | 8–13, 61 | 5–6, 128–131, 190, 217–218 | Eligibility, filters, instrument details, status and exact PnL splits. |
 | `fetchPortfolioValue` | D 4 | 29 | 7–8, 132–134 | Wallet and multiple canonical conditions. |
 | `fetchUserStats` | D 7 | 27 | 13–14, 141–143 | Join date, wins, views, volumes and lifetime PnL. |
 | `fetchUserVolume` | D 6 | 28 | 11–12, 138–140 | Full history and explicit epoch windows. |
@@ -96,6 +96,16 @@ Numbers refer to one-based rows in each fixture. The sample column uses **D** fo
 - A holder must refer to the outcome token of its group. `TokenSelector.Assets` returns known tokens once in request order. Missing tokens are valid. A condition lookup can expand to a family of related tokens, so the same check would be incorrect there.
 - Bucket dates must be UTC calendar dates in `YYYY-MM-DD` form. A missing or null resolution payout is distinct from a payout of zero. Keep the original decimal scale when inspecting a settlement.
 - Treat `.Schema` as a failed read. Never substitute a previous user's data. Look up a deliberate difference with `scripts/differences market_failures:134 --json`.
+
+### Resume a page after a bad reply
+
+The Data API describes the `user` filter in terms of the proxy wallet. For trades, activity, positions, combo activity and combo positions, Blood checks each returned wallet before advancing the cursor. A mismatch rejects the entire page with `.Schema`. Keep the last successful checkpoint. A market-wide query permits different wallets on the same page. A valid empty page is distinct from a failed read.
+
+- [Cases 186–212](../fixtures/market_failures.json) exercise mixed-wallet pages, [combo records](../fixtures/community.json), malformed leg metadata and future activity kinds. Preserve unfamiliar status strings for inspection. Only a redemption carries a typed payout.
+- Cases 213–238 cover terminal pages, different valid cursors, empty collections and optional replies. These comparisons use the full SDK result, independently of the single-row examples.
+- Cases 239–242 distinguish unused pagination metadata from contradictory `has_more` and `next_cursor`. A contradictory cursor raises `.Pagination`. Avoid retrying a broken cursor in a tight loop.
+
+[The resume test](../examples/discover/market_paging_tests.blood) reuses a cursor after a mismatched second row. It checks both [checkpoint formats](checkpoints.md), accepts case normalization and stops after the corrected terminal page.
 
 ## Reproduce the checks
 

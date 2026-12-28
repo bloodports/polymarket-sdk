@@ -93,13 +93,13 @@ priv fn activity_details(n: std.json.DocNode, kind: str, market: MarketSummary, 
         },
     }
 }
-priv fn activity(n: std.json.DocNode) -> Activity fails { Error } {
+priv fn activity(n: std.json.DocNode, user: Option<Address> = .None) -> Activity fails { Error } {
     let kind = nonempty_string(n, "type")?
     let market = market_summary(n)?
     let asset_id = data_asset(n, "token_id")?
     let details = activity_details(n, kind, market, asset_id)?
     Activity {
-        wallet: wallet(n)?, timestamp_s: integer(n, "timestamp")?, kind,
+        wallet: wallet(n, user)?, timestamp_s: integer(n, "timestamp")?, kind,
         size: amount(required(n, "size")?)?, usdc_size: amount(required(n, "usdc_size")?)?,
         transaction_hash: data_hash(n, "transaction_hash")?, asset_id,
         market, profile: data_profile(n)?, details,

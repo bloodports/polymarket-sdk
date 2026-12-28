@@ -1,0 +1,99 @@
+namespace discover.market_failures
+
+// Load one valid row from each of the same public replies as the comparison
+// suite. Vary only wallet identity, page length and the next cursor.
+priv fn wallet_row(cases: std.json.DocNode, op: str) -> str fails { polymarket.Error } {
+    let it = cases.elems()
+    while it.next(cases) is .Some(row) {
+        if discover.replay.read(row, "operation")? == op {
+            let body = discover.replay.need(row.get("response"))?
+            let data = discover.replay.need(body.get("data"))?
+            let values = data.elems()
+            let first = discover.replay.need(values.next(data))?
+            let owner = discover.replay.read(first, "proxy_wallet")?
+            let json = std.bytes.to_str(first.raw_bytes()) catch { _ => fail .Schema("fixture") }
+            return std.text.replace(json, owner, "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+        }
+    }
+    fail .Schema("fixture")
+}
+
+priv struct WalletRows { trades: str, positions: str, activity: str, holdings: str, events: str }
+priv layer WalletPage(rows: WalletRows, mixed: bool): polymarket.Http {
+    fn get(api: polymarket.Api, path: str) -> polymarket.Response fails { polymarket.Error } {
+        let u = "0xaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaA"
+        let page = "limit=100&cursor=key%2B"
+        if api != .Data { fail .Transport("wrong endpoint") }
+        let row = if path == "/v2/trades?user=$u&$page" {
+            rows.trades.clone()
+        } else if path == "/v2/positions?user=$u&$page" {
+            rows.positions.clone()
+        } else if path == "/v2/activity?user=$u&exclude_deposits_withdrawals=false&$page" {
+            rows.activity.clone()
+        } else if path == "/v2/positions/combos?user=$u&$page" {
+            rows.holdings.clone()
+        } else if path == "/v2/activity/combos?user=$u&$page" {
+            rows.events.clone()
+        } else { fail .Transport("unexpected user filters") }
+        let payload = row.clone()
+        if mixed {
+            payload.push(",")
+            payload.push(std.text.replace(row, "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"))
+        }
+        polymarket.Response {
+            status: 200,
+            body: "{\"data\":[$payload],\"pagination\":{\"limit\":100,\"offset\":0,\"has_more\":false,\"next_cursor\":null}}",
+        }
+    }
+}
+
+priv fn verify_user_resume(rows: WalletRows, format: polymarket.CursorFormat) fails { polymarket.Error } {
+    let user = polymarket.Address.parse("0xaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaAaA")?
+    let filter = polymarket.DataFilter { page: polymarket.Paging { cursor: .Some("key+") } }
+    let a = polymarket.TradeQuery { user: .Some(user.clone()), filter: filter.clone() }.pages()?
+    let b = polymarket.ActivityQuery { user: user.clone(), filter: filter.clone() }.pages()?
+    let c = polymarket.PositionQuery { user: .Some(user.clone()), filter: filter.clone() }.pages()?
+    let combo = polymarket.ComboUser { user, page: filter.page.clone() }
+    let d = combo.activity_pages()?
+    let e = combo.position_pages()?
+    let trades = a.resume(discover.replay.need(a.checkpoint(format)?)?, format)?
+    let activity = b.resume(discover.replay.need(b.checkpoint(format)?)?, format)?
+    let positions = c.resume(discover.replay.need(c.checkpoint(format)?)?, format)?
+    let events = d.resume(discover.replay.need(d.checkpoint(format)?)?, format)?
+    let holdings = e.resume(discover.replay.need(e.checkpoint(format)?)?, format)?
+    provide { WalletPage(rows.clone(), true) } {
+        assert (try trades.next()) is .Err(.Schema("unexpected wallet"))
+        assert (try activity.next()) is .Err(.Schema("unexpected wallet"))
+        assert (try positions.next()) is .Err(.Schema("unexpected wallet"))
+        assert (try events.next()) is .Err(.Schema("unexpected wallet"))
+        assert (try holdings.next()) is .Err(.Schema("unexpected wallet"))
+    }
+    assert trades.checkpoint()? == .Some("key+") && activity.checkpoint()? == .Some("key+")
+    assert positions.checkpoint()? == .Some("key+") && events.checkpoint()? == .Some("key+")
+    assert holdings.checkpoint()? == .Some("key+")
+    provide { WalletPage(rows.clone(), false) } {
+        assert trades.next()? is .Some(x) && x.items.len() == 1
+        assert activity.next()? is .Some(x) && x.items.len() == 1
+        assert positions.next()? is .Some(x) && x.items.len() == 1
+        assert events.next()? is .Some(x) && x.items.len() == 1
+        assert holdings.next()? is .Some(x) && x.items.len() == 1
+        assert trades.next()?.is_none() && activity.next()?.is_none() && positions.next()?.is_none()
+        assert events.next()?.is_none() && holdings.next()?.is_none()
+    }
+}
+
+test "resumed user pages reject a second wallet without consuming the cursor" {
+    provide { std.sys.Host } {
+        let data = discover.replay.parse(std.sys.Fs.read_text("fixtures/data.json")?)?
+        let community = discover.replay.parse(std.sys.Fs.read_text("fixtures/community.json")?)?
+        let rows = WalletRows {
+            trades: wallet_row(data.root(), "listTrades")?,
+            positions: wallet_row(data.root(), "listPositions")?,
+            activity: wallet_row(data.root(), "listActivity")?,
+            holdings: wallet_row(community.root(), "listComboPositions")?,
+            events: wallet_row(community.root(), "listComboActivity")?,
+        }
+        verify_user_resume(rows, .TypeScript)?
+        verify_user_resume(rows, .Python)?
+    }
+}

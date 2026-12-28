@@ -8,14 +8,11 @@ pub fn Address.parse(s: str) -> Address fails { Error } {
 }
 pub fn Address.text(a: Address) -> str { a.value.clone() }
 // Compare bytes while preserving the response's original capitalization.
-priv fn queried_wallet(n: std.json.DocNode, user: Address) -> Address fails { Error } {
-    let actual = wallet(n)?
-    if !same_address(user, actual) { fail .Schema("unexpected wallet") }
-    actual
-}
-priv fn wallet(n: std.json.DocNode) -> Address fails { Error } {
+priv fn wallet(n: std.json.DocNode, expected: Option<Address> = .None) -> Address fails { Error } {
     let s = required(n, "proxy_wallet")?
-    Address.parse(s) catch { _ => fail .Schema("proxy_wallet") }
+    let actual = Address.parse(s) catch { _ => fail .Schema("proxy_wallet") }
+    if expected is .Some(user) && !same_address(user, actual) { fail .Schema("unexpected wallet") }
+    actual
 }
 
 pub struct Paging { pub limit: u64 = 100, pub cursor: Option<str> = .None }

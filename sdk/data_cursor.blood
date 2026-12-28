@@ -51,21 +51,21 @@ pub fn TradePages.checkpoint(p: TradePages, format: CursorFormat = .TypeScript) 
     saved_data(p.pager, .Trades, format)?
 }
 pub fn TradePages.resume(p: TradePages, raw: str, format: CursorFormat = .TypeScript) -> TradePages fails { Error } {
-    TradePages { pager: resumed_data(p.pager, .Trades, format, raw)? }
+    TradePages { user: p.user.clone(), pager: resumed_data(p.pager, .Trades, format, raw)? }
 }
 
 pub fn ActivityPages.checkpoint(p: ActivityPages, format: CursorFormat = .TypeScript) -> Option<str> fails { Error } {
     saved_data(p.pager, .Activity, format)?
 }
 pub fn ActivityPages.resume(p: ActivityPages, raw: str, format: CursorFormat = .TypeScript) -> ActivityPages fails { Error } {
-    ActivityPages { pager: resumed_data(p.pager, .Activity, format, raw)? }
+    ActivityPages { user: p.user.clone(), pager: resumed_data(p.pager, .Activity, format, raw)? }
 }
 
 pub fn PositionPages.checkpoint(p: PositionPages, format: CursorFormat = .TypeScript) -> Option<str> fails { Error } {
     saved_data(p.pager, .Positions, format)?
 }
 pub fn PositionPages.resume(p: PositionPages, raw: str, format: CursorFormat = .TypeScript) -> PositionPages fails { Error } {
-    PositionPages { pager: resumed_data(p.pager, .Positions, format, raw)? }
+    PositionPages { user: p.user.clone(), pager: resumed_data(p.pager, .Positions, format, raw)? }
 }
 
 pub fn HolderPages.checkpoint(p: HolderPages, format: CursorFormat = .TypeScript) -> Option<str> fails { Error } {
@@ -107,12 +107,12 @@ pub fn ComboPositionPages.checkpoint(p: ComboPositionPages, format: CursorFormat
     saved_data(p.pager, .ComboPositions, format)?
 }
 pub fn ComboPositionPages.resume(p: ComboPositionPages, raw: str, format: CursorFormat = .TypeScript) -> ComboPositionPages fails { Error } {
-    ComboPositionPages { pager: resumed_data(p.pager, .ComboPositions, format, raw)? }
+    ComboPositionPages { user: p.user.clone(), pager: resumed_data(p.pager, .ComboPositions, format, raw)? }
 }
 
 pub fn ComboActivityPages.checkpoint(p: ComboActivityPages, format: CursorFormat = .TypeScript) -> Option<str> fails { Error } {
     saved_data(p.pager, .ComboActivity, format)?
 }
 pub fn ComboActivityPages.resume(p: ComboActivityPages, raw: str, format: CursorFormat = .TypeScript) -> ComboActivityPages fails { Error } {
-    ComboActivityPages { pager: resumed_data(p.pager, .ComboActivity, format, raw)? }
+    ComboActivityPages { user: p.user.clone(), pager: resumed_data(p.pager, .ComboActivity, format, raw)? }
 }
