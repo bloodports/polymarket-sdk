@@ -156,8 +156,8 @@ pub fn StreamWatch.next(w: StreamWatch) -> Option<StreamMessage> fails { Error }
     if !watch_status(w)? { return .None }
     let result = try std.sync.Channel.recv<StreamMessage>(w.inbox)
     if !watch_status(w)? { return .None }
-    if result is .Ok(message) { return .Some(message.clone()) }
-    fail .Cancelled
+    if result.is_err() { fail .Cancelled }
+    result.ok()
 }
 /// None on timeout or local close. closed() distinguishes these cases.
 pub fn StreamWatch.poll(w: StreamWatch, timeout_ms: u64 = 0) -> Option<StreamMessage> fails { Error } {
@@ -165,11 +165,8 @@ pub fn StreamWatch.poll(w: StreamWatch, timeout_ms: u64 = 0) -> Option<StreamMes
     if !watch_status(w)? { return .None }
     let result = std.sync.Channel.recv_timeout<StreamMessage>(w.inbox, timeout_ms * 1000000)
     if !watch_status(w)? { return .None }
-    match result {
-        .Ok(message) => .Some(message.clone()),
-        .Err(.Timeout) => .None,
-        .Err(.Closed) => fail .Cancelled,
-    }
+    if result is .Err(.Closed) { fail .Cancelled }
+    result.ok()
 }
 pub fn StreamWatch.cancel(w: StreamWatch) {
     let id = w.id

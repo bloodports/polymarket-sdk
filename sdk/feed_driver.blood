@@ -82,6 +82,10 @@ pub fn Subscription.matches(q: Subscription, event: MarketEvent) -> bool {
         .Unknown { .. } => false,
     }
 }
+priv fn market_match(queries: Vec<Subscription>, event: MarketEvent) -> bool {
+    for q in queries { if q.matches(event) { return true } }
+    false
+}
 priv fn receive_frame(mut d: FeedDriver, raw: str) -> FeedStep needs { std.sys.Clock } fails { Error } {
     let now = std.sys.Clock.now()
     let channel = d.feed.channel()
@@ -98,32 +102,30 @@ priv fn receive_frame(mut d: FeedDriver, raw: str) -> FeedStep needs { std.sys.C
             } else { step.events.push(sports_event(raw)?) }
         },
         .Perps(q) => {
-            let batch = q.decode_batch(raw)?
+            let PerpsMarketBatch { events, dropped } = q.decode_batch(raw)?
             d.alive = now
-            step.dropped = batch.dropped
-            for event in batch.events {
+            step.dropped = dropped
+            step.events.reserve(events.len())
+            for event in move events {
                 let info = event.info
                 if sequence_gap(mut d.sequences, info.channel, info.sequence) is .Some(prev) {
                     step.events.push(.SequenceGap { channel: info.channel.clone(), previous: prev, current: info.sequence })
                 }
-                step.events.push(.Perps(event.clone()))
+                step.events.push(.Perps(move event))
             }
         },
         .User(q, _) => {
-            let batch = q.decode_batch(raw)?
-            step.dropped = batch.dropped
-            for event in batch.events { step.events.push(.User(event.clone())) }
+            let UserBatch { events, dropped } = q.decode_batch(raw)?
+            step.dropped = dropped
+            step.events.reserve(events.len())
+            for event in move events { step.events.push(.User(move event)) }
         },
         .Market(_, queries) => {
-            let batch = parse_market_batch(raw)?
-            step.dropped = batch.dropped
-            for event in batch.events {
-                for q in queries {
-                    if q.matches(event) {
-                        step.events.push(.Market(event.clone()))
-                        break
-                    }
-                }
+            let MarketBatch { events, dropped } = parse_market_batch(raw)?
+            step.dropped = dropped
+            step.events.reserve(events.len())
+            for event in move events {
+                if market_match(queries, event) { step.events.push(.Market(move event)) }
             }
         },
         .Prices(group, _) => {
