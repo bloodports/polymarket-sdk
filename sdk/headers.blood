@@ -1,0 +1,68 @@
+namespace polymarket
+
+/// Header scopes follow the unified SDK's endpoint groups. Perpetuals and
+/// combos share defaults between REST and their own WebSocket channel.
+@derive(Copy, Eq, Show)
+pub enum Endpoint {
+    Rest(Api), ClobMarket, ClobUser, Relayer, ComboBuilder, CollateralReturn, Realtime, Sports,
+}
+pub fn Channel.endpoint(c: Channel) -> Endpoint {
+    match c {
+        .Market => .ClobMarket, .User => .ClobUser, .Perps => .Rest(.Perps),
+        .Realtime => .Realtime, .Sports => .Sports, .Quoter => .Rest(.Combos),
+    }
+}
+pub struct EndpointHeader { pub endpoint: Endpoint, pub name: str, pub value: std.Redacted<str> }
+
+priv fn allowed_default(name: str, value: str) -> bool {
+    if name.is_empty() || name.starts_with("sec-websocket-") || name.starts_with("poly_") ||
+        name.starts_with("polymarket-") || name.starts_with("relayer_api_key") { return false }
+    match name {
+        "host" | "content-type" | "content-length" | "connection" | "transfer-encoding" |
+        "te" | "trailer" | "upgrade" | "expect" | "proxy-authorization" | "idempotency-key" => return false,
+        _ => {},
+    }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if c >= 97 && c <= 122 || c >= 48 && c <= 57 { continue }
+        match c {
+            33 | 35 | 36 | 37 | 38 | 39 | 42 | 43 | 45 | 46 | 94 | 95 | 96 | 124 | 126 => {},
+            _ => return false,
+        }
+    }
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        if c == 127 || c < 32 && c != 9 { return false }
+    }
+    true
+}
+
+/// Add or replace one default, matching names case insensitively. Framing,
+/// signature, idempotency and handshake fields are owned by the transport.
+pub fn Environment.set_header(mut env: Environment, endpoint: Endpoint, name: str, value: std.Redacted<str>) fails { Error } {
+    let key = std.text.lower(name)
+    if !allowed_default(key, value.expose()) { fail .Invalid("endpoint header") }
+    let h = EndpointHeader { endpoint, name: name.clone(), value: value.clone() }
+    for i in 0..env.defaults.len() {
+        if env.defaults[i].endpoint == endpoint && std.text.lower(env.defaults[i].name) == key {
+            env.defaults[i] = move h
+            return
+        }
+    }
+    env.defaults.push(move h)
+}
+pub fn Environment.headers(env: Environment, endpoint: Endpoint) -> Vec<EndpointHeader> {
+    let out: Vec<EndpointHeader> = []
+    for h in env.defaults {
+        if h.endpoint == endpoint { out.push(h.clone()) }
+    }
+    out
+}
+/// Clear inherited defaults before redirecting an endpoint to another host.
+pub fn Environment.clear_headers(mut env: Environment, endpoint: Endpoint) {
+    let keep: Vec<EndpointHeader> = []
+    for h in env.defaults {
+        if h.endpoint != endpoint { keep.push(h.clone()) }
+    }
+    env.defaults = move keep
+}

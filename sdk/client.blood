@@ -2,7 +2,8 @@ namespace polymarket
 
 /// Explicit routing for transport layers. A fork starts with production(),
 /// changes only the desired fields and is passed to the relevant provider.
-/// Secrets and headers belong to providers, never to the environment.
+/// Optional endpoint defaults are scoped to one service. Signers, wallets
+/// and credentials remain separate providers.
 pub struct Environment {
     pub name: str, pub contracts: Contracts,
     pub gamma: str, pub clob: str, pub data: str, pub perps: str, pub combos: str,
@@ -10,12 +11,13 @@ pub struct Environment {
     pub market_socket: str, pub user_socket: str, pub perps_socket: str,
     pub realtime_socket: str, pub sports_socket: str, pub quoter_socket: str,
     pub relayer_max_polls: u64 = 100, pub relayer_poll_ms: u64 = 2000,
+    priv defaults: Vec<EndpointHeader> = [],
 }
 pub fn Environment.production() -> Environment fails { Error } {
     Environment {
         name: "production", contracts: Contracts.polygon()?,
         gamma: origin(.Gamma), clob: origin(.Clob), data: origin(.Data), perps: origin(.Perps), combos: origin(.Combos),
-        rpc: "https://polygon.drpc.org", predictions: "https://api.defi.polymarket.com", relayer: "https://relayer-v2.polymarket.com",
+        rpc: "https://polygon.drpc.org", predictions: origin(.Predictions), relayer: "https://relayer-v2.polymarket.com",
         combo_builder: "https://combos-rfq-gateway-builder.polymarket.com", collateral_return: "https://combos-rfq-collateral-return.polymarket.com",
         market_socket: Channel.Market.url(), user_socket: Channel.User.url(), perps_socket: Channel.Perps.url(),
         realtime_socket: Channel.Realtime.url(), sports_socket: Channel.Sports.url(), quoter_socket: Channel.Quoter.url(),
@@ -36,7 +38,7 @@ pub fn Environment.preproduction() -> Environment fails { Error } {
 pub fn Environment.rest(env: Environment, api: Api) -> str {
     match api {
         .Gamma => env.gamma.clone(), .Clob => env.clob.clone(), .Data => env.data.clone(),
-        .Perps => env.perps.clone(), .Combos => env.combos.clone(),
+        .Perps => env.perps.clone(), .Combos => env.combos.clone(), .Predictions => env.predictions.clone(),
     }
 }
 pub fn Environment.socket(env: Environment, channel: Channel) -> str {

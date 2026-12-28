@@ -1,0 +1,43 @@
+namespace polymarket
+
+test "endpoint defaults are isolated across scopes and client forks" (seed: u64) {
+    let choices: Vec<Endpoint> = [
+        .Rest(.Clob), .Rest(.Data), .Rest(.Gamma), .Rest(.Perps), .Rest(.Combos), .Rest(.Predictions),
+        .ClobMarket, .ClobUser, .Relayer, .ComboBuilder, .CollateralReturn, .Realtime, .Sports,
+    ]
+    let env = Environment.production()?
+    assert env.rest(.Predictions) == origin(.Predictions)
+    for i in 0..choices.len() { env.set_header(choices[i], "X-Trace", std.Redacted.new("$i"))? }
+    let client = Client.new(env)
+    let selected = seed % choices.len()
+    let fork = client.environment()
+    fork.set_header(choices[selected], "x-trace", std.Redacted.new("changed"))?
+    for i in 0..choices.len() {
+        let hs = fork.headers(choices[i])
+        assert hs.len() == 1
+        let expected = if i == selected { "changed" } else { "$i" }
+        assert hs[0].value.expose() == expected
+        assert env.headers(choices[i])[0].value.expose() == "$i"
+    }
+    fork.clear_headers(choices[selected])
+    assert fork.headers(choices[selected]).is_empty()
+    assert fork.headers(choices[(selected + 1) % choices.len()]).len() == 1
+    assert Channel.Market.endpoint() == .ClobMarket && Channel.User.endpoint() == .ClobUser
+    assert Channel.Sports.endpoint() == .Sports && Channel.Realtime.endpoint() == .Realtime
+    assert Channel.Perps.endpoint() == .Rest(.Perps) && Channel.Quoter.endpoint() == .Rest(.Combos)
+}
+test "endpoint defaults reject header injection and authority overrides before dispatch" {
+    let env = Environment.production()?
+    let names: Vec<str> = ["", "a:b", "a b", "a\r\n", "á", "HOST", "Content-Length", "transfer-encoding",
+        "Content-Type", "Connection", "Upgrade", "Sec-WebSocket-Key", "POLY_SIGNATURE", "RELAYER_API_KEY",
+        "Polymarket-Secret", "Idempotency-Key", "Proxy-Authorization"]
+    for name in names {
+        assert (try env.set_header(.ClobUser, name, std.Redacted.new("test"))) == .Err(.Invalid("endpoint header"))
+    }
+    assert (try env.set_header(.ClobUser, "X-Test", std.Redacted.new("bad\r\nvalue"))) == .Err(.Invalid("endpoint header"))
+    assert env.headers(.ClobUser).is_empty()
+    env.set_header(.ClobUser, "X-Test", std.Redacted.new("ok"))?
+    let items = env.headers(.ClobUser)
+    items[0].name = "Modified"
+    assert items[0].name == "Modified" && env.headers(.ClobUser)[0].name == "X-Test"
+}
