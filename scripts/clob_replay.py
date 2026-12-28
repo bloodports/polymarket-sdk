@@ -26,6 +26,7 @@ async def replay(row, sample, secure, *, positional=(), project=None):
     cursor = args.pop("cursor", None)
     if op == "fetchTotalEarningsForUserForDay" and cursor:
         return "unsupported"
+    signed = secure and op != "get_builder_fee_rates"
     requests = []
 
     def send(request):
@@ -38,13 +39,13 @@ async def replay(row, sample, secure, *, positional=(), project=None):
         if url.path == "/auth/api-keys" and secure:
             return httpx.Response(200, json={"apiKeys": [CREDS.key]})
         assert request.method == sample.get("method", "GET")
-        assert request.headers.get("poly_api_key") == (CREDS.key if secure else None)
+        assert request.headers.get("poly_api_key") == (CREDS.key if signed else None)
         sig = request.headers.get("poly_signature")
-        if secure:
+        if signed:
             assert sig and request.headers["poly_timestamp"] == "1700000000"
         query = urlencode(sorted(url.params.multi_items(), key=lambda p: p[0]), quote_via=quote)
         path = url.raw_path.split(b"?")[0].decode() + ("?" + query if query else "")
-        requests.append(path + ("#" + sig if secure else ""))
+        requests.append(path + ("#" + sig if signed else ""))
         assert len(requests) <= (2 if row.get("resume") else 1)
         body = row.get("body", sample["response"])
         if row.get("resume"):
@@ -88,6 +89,9 @@ async def replay(row, sample, secure, *, positional=(), project=None):
                 assert len(requests) == (2 if row.get("resume") else 1)
                 return " ".join(requests) + (" " + project(first) if project else "")
             except UserInputError:
+                if op == "get_builder_fee_rates" and row.get("status") == 404:
+                    assert len(requests) == 1
+                    return requests[0] + " unknown"
                 assert not requests
                 return "invalid"
             except UnexpectedResponseError:

@@ -1,0 +1,74 @@
+namespace discover.account_limits
+
+priv fn invoke(row: std.json.DocNode, signed: bool, kind: polymarket.WalletKind) -> str needs { polymarket.AccountSigner, polymarket.AccountHttp, polymarket.Http, std.sys.Clock } fails { polymarket.Error } {
+    let p = discover.replay.need(row.get("params"))?
+    if !signed {
+        let code = polymarket.BuilderCode.parse(discover.replay.read(p, "builderCode")?)?
+        let rates = polymarket.builder_rates(code)?
+        return "${rates.maker.normalized()} ${rates.taker.normalized()}"
+    }
+    let asset_type: polymarket.BalanceKind = match discover.replay.read(p, "assetType")? {
+        "COLLATERAL" => .Collateral,
+        "CONDITIONAL" => .Conditional,
+        "CONDITIONAL-V2" => .ConditionalV2,
+        _ => fail .Invalid("asset type"),
+    }
+    let asset_id: Option<polymarket.AssetId> = .None
+    for name in ["assetId", "tokenId"] {
+        if p.get(name).is_some() {
+            if asset_id.is_some() { fail .Invalid("ambiguous token") }
+            asset_id = .Some(polymarket.AssetId.parse(discover.replay.read(p, name)?)?)
+        }
+    }
+    let funds = polymarket.BalanceQuery { asset_type, asset_id }.fetch(kind)?
+    let fields = funds.units.clone()
+    for allowance in funds.allowances {
+        fields.push(" ${allowance.spender.text()}=${allowance.units}")
+    }
+    fields
+}
+
+priv fn run_case(row: std.json.DocNode, op: str) -> str fails { polymarket.Error } {
+    let reply = discover.clob_replay.reply(row, .Get, "{}")?
+    let secure = op == "get_balance_allowance"
+    let conf = http.ClientStubConfig.empty()
+    let w = discover.clob_replay.wallet()?
+    if row.get("wallet").is_some() {
+        w.funder = polymarket.Address.parse(discover.replay.read(row, "wallet")?)?
+        w.kind = .Deposit
+    }
+    let creds = discover.clob_replay.credentials()
+    provide {
+        std.sys.Clock.Test, std.tasks.Tasks.Deterministic, http.Client.Stub(move conf),
+        polymarket_native.SignedReads, polymarket_native.Public, polymarket.BloodHmac(w, .Some(creds)),
+    } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        reply.install()
+        let result = try invoke(row, secure, w.kind)
+        match result {
+            .Ok(fields) => return "${reply.verify(secure, .Ok(()))?} $fields",
+            .Err(.Invalid("unknown builder")) => return "${reply.verify(false, .Ok(()))?} unknown",
+            .Err(e) => return reply.verify(secure, .Err(e.clone()))?,
+        }
+    }
+}
+
+pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/account_limits.json")?)?
+    let rows = doc.root()
+    let it = rows.elems()
+    let lines = ""
+    while it.next(rows) is .Some(row) {
+        let op = discover.replay.read(row, "operation")?
+        let result = run_case(row, op)?
+        if result != discover.replay.read(row, "expected")? { fail .Schema("account_limits replay $op $result") }
+        lines.push("$op $result\n")
+    }
+    lines
+}
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } { std.sys.Stdio.write_out(cases()?)? }
+}
+test "base units, allowances and fractional basis points match the authenticated Python client" {
+    provide { std.sys.Host } { assert !cases()?.is_empty() }
+}
