@@ -39,49 +39,70 @@ pub layer ReadDelay.Scoped: ReadDelay needs { std.tasks.Tasks } {
     }
 }
 
-priv fn retry_read(policy: ReadPolicy, request: ReadRequest) -> Response needs { ReadTransport, ReadDelay, RateUpdates } fails { Error } {
+// Only callers that own an explicit read capability can enter the loop.
+@derive(Copy)
+priv struct ReadLoop {
+    policy: ReadPolicy, used: u64 = 0, delay: u64 = 300,
+}
+priv fn read_loop(policy: ReadPolicy) -> ReadLoop fails { Error } {
     if std.tasks.scope_cancelled() { fail .Cancelled }
     if policy.timeout_ms == .Some(0) { fail .Invalid("read timeout") }
-    let budget: u64 = policy.retries
-    let used: u64 = 0
-    let delay: u64 = 300
+    ReadLoop { policy }
+}
+priv fn ReadLoop.backoff(mut state: ReadLoop, ms: u64) needs { ReadDelay } fails { Error } {
+    if std.tasks.scope_cancelled() { fail .Cancelled }
+    ReadDelay.wait_ms(ms)?
+    state.used += 1
+    state.delay *= 2
+}
+priv fn ReadLoop.transport_failed(mut state: ReadLoop, message: str) needs { ReadDelay } fails { Error } {
+    if std.tasks.scope_cancelled() { fail .Cancelled }
+    if state.used >= state.policy.retries { fail .Transport(message.clone()) }
+    let delay = state.delay
+    state.backoff(delay)?
+}
+priv fn ReadLoop.accept(mut state: ReadLoop, move reply: ReadReply, clob: bool) -> Option<Response> needs { ReadDelay, RateUpdates } fails { Error } {
+    if std.tasks.scope_cancelled() { fail .Cancelled }
+    if clob && reply.rate is .Some(limit) { RateUpdates.observed(limit) }
+    if std.tasks.scope_cancelled() { fail .Cancelled }
+    if reply.retry_after_s.is_none() { reply.retry_after_s = reply.response.retry_after_s }
+    reply.response.retry_after_s = reply.retry_after_s
+    let status = reply.response.status
+    if status == 429 {
+        let pause = reply.retry_after_s ?? 1
+        if state.used >= state.policy.retries || pause > 5 {
+            fail .RateLimited { retry_after_s: reply.retry_after_s, rate: reply.rate }
+        }
+        state.backoff(pause * 1000)?
+        return .None
+    }
+    if state.policy.retry_transient_status && state.used < state.policy.retries && (status == 408 || status == 500 || status == 502 || status == 503 || status == 504) {
+        let delay = state.delay
+        if reply.retry_after_s is .Some(wait) {
+            if wait > 5 { return .Some(reply.response) }
+            delay = wait * 1000
+        }
+        state.backoff(delay)?
+        return .None
+    }
+    .Some(reply.response)
+}
+priv fn retry_read(policy: ReadPolicy, request: ReadRequest) -> Response needs { ReadTransport, ReadDelay, RateUpdates } fails { Error } {
+    let clob = match request {
+        .Get { api, .. } => api == .Clob,
+        .BatchPost { route, .. } => route.api() == .Clob,
+    }
+    let state = read_loop(policy)?
     loop {
         if std.tasks.scope_cancelled() { fail .Cancelled }
         let reply = ReadTransport.attempt(request, policy.timeout_ms) catch {
             Error.Transport(msg) => {
-                if std.tasks.scope_cancelled() { fail .Cancelled }
-                if used == budget { fail .Transport(msg.clone()) }
-                ReadDelay.wait_ms(delay)?
-                used += 1
-                delay *= 2
+                state.transport_failed(msg)?
                 continue
             },
             e => fail e,
         }
-        if std.tasks.scope_cancelled() { fail .Cancelled }
-        let clob = match request {
-            .Get { api, .. } => api == .Clob,
-            .BatchPost { route, .. } => route.api() == .Clob,
-        }
-        if clob && reply.rate is .Some(limit) { RateUpdates.observed(limit) }
-        if std.tasks.scope_cancelled() { fail .Cancelled }
-        if reply.retry_after_s.is_none() { reply.retry_after_s = reply.response.retry_after_s }
-        reply.response.retry_after_s = reply.retry_after_s
-        let status = reply.response.status
-        if status == 429 {
-            let pause = reply.retry_after_s ?? 1
-            if used == budget || pause > 5 {
-                fail .RateLimited { retry_after_s: reply.retry_after_s, rate: reply.rate }
-            }
-            ReadDelay.wait_ms(pause * 1000)?
-        } else if policy.retry_transient_status && used < budget && (status == 408 || status == 500 || status == 502 || status == 503 || status == 504) {
-            if reply.retry_after_s is .Some(wait) {
-                if wait > 5 { return reply.response }
-                ReadDelay.wait_ms(wait * 1000)?
-            } else { ReadDelay.wait_ms(delay)? }
-        } else { return reply.response }
-        used += 1
-        delay *= 2
+        if state.accept(move reply, clob)? is .Some(response) { return response }
     }
 }
 
