@@ -1,0 +1,133 @@
+namespace polymarket
+
+priv fn stream_attempt(pool: StreamPool, socket: u64) needs { std.sys.Clock, SharedConnection } fails { Error } {
+    let stream = open_shared_feed(pool, socket)?
+    defer release_shared_feed(move stream)
+    SharedConnection.listen(mut stream)?
+}
+
+// A terminal failure affects only the dependent watches. Their other
+// interests are removed atomically from the remaining physical sockets.
+priv fn lost_route(pool: StreamPool, socket: u64, attempt: u64, fatal: Option<Error>) -> Option<Channel> {
+    std.sync.Shared.with_mutex<StreamState, Option<Channel>>(pool.state, |mut s: StreamState| -> Option<Channel> {
+        let .Some(index) = route_index(s, socket) else { return .None }
+        let channel = s.list.routes[index].feed.channel()
+        if fatal is .Some(reason) {
+            let ids: Vec<u64> = []
+            for owner in s.list.routes[index].owners { ids.push(owner.watch) }
+            for id in ids { fail_watch(mut s, id, reason) }
+            return .None
+        }
+        announce(mut s, socket, .Disconnected { channel, attempt })
+        .Some(channel)
+    })
+}
+priv fn route_open(pool: StreamPool, socket: u64) -> bool {
+    std.sync.Shared.with_mutex<StreamState, bool>(pool.state, |mut s: StreamState| -> bool { route_index(s, socket).is_some() })
+}
+priv fn run_shared_socket(pool: StreamPool, id: u64, retries: u64) needs { SharedConnection, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    defer std.sync.Shared.with_mutex<StreamState, ()>(pool.state, |mut s: StreamState| {
+        s.finished.push(id)
+        wake_runner(s)
+    })
+    let attempt: u64 = 0
+    scope {
+        let token = std.tasks.scope_token()
+        while !token.is_cancelled() && route_open(pool, id) {
+            let reason = match try stream_attempt(pool, id) {
+                .Err(err) => err.clone(),
+                .Ok(_) => Error.SocketClosed(1000),
+            }
+            if token.is_cancelled() || !route_open(pool, id) { return }
+            if attempt >= retries {
+                let _ = lost_route(pool, id, attempt, .Some(reason))
+                return
+            }
+            let .Some(channel) = lost_route(pool, id, attempt, .None) else { return }
+            let delay = channel.retry_delay_ms(reason, attempt) catch {
+                err => {
+                    let _ = lost_route(pool, id, attempt, .Some(err))
+                    return
+                },
+            }
+            let .Some(ms) = delay else {
+                let _ = lost_route(pool, id, attempt, .Some(reason))
+                return
+            }
+            let left = ms
+            while left != 0 {
+                let slice = std.num.min(left, 10)
+                if token.wait_timeout(slice * 1000000) || !route_open(pool, id) { return }
+                left -= slice
+            }
+            attempt += 1
+        }
+    }
+}
+
+priv struct SocketWorker { id: u64, job: std.tasks.Task<(), std.tasks.NoError> }
+priv fn join_socket(move worker: SocketWorker) needs { std.tasks.Tasks } {
+    let SocketWorker { job, .. } = move worker
+    std.tasks.Task.join_ok(move job)
+}
+priv fn reap_sockets(pool: StreamPool, mut workers: Vec<SocketWorker>) needs { std.tasks.Tasks } {
+    let finished = std.sync.Shared.with_mutex<StreamState, Vec<u64>>(pool.state, |mut s: StreamState| -> Vec<u64> {
+        std.mem.replace<Vec<u64>>(mut s.finished, [])
+    })
+    let i: u64 = 0
+    while i < workers.len() {
+        if finished.contains(workers[i].id) {
+            let removed = try workers.swap_remove(i)
+            match move removed {
+                .Ok(worker) => join_socket(move worker),
+                .Err(_) => return,
+            }
+        } else { i += 1 }
+    }
+}
+priv fn wanted_sockets(pool: StreamPool, until_idle: bool) -> Option<Vec<u64>> {
+    std.sync.Shared.with_mutex<StreamState, Option<Vec<u64>>>(pool.state, |mut s: StreamState| -> Option<Vec<u64>> {
+        if s.client.is_none() { return .None }
+        if until_idle && s.list.routes.is_empty() {
+            end_pool(mut s, .None)
+            return .None
+        }
+        let ids: Vec<u64> = []
+        for route in s.list.routes { ids.push(route.id) }
+        .Some(ids)
+    })
+}
+
+/// Run one structured worker per active socket. Pass until_idle to return
+/// when no watches remain. The default permits later registrations and waits
+/// for cancel(). Watch-specific terminal errors surface on the affected readers.
+pub fn StreamPool.run(pool: StreamPool, retries: u64 = 5, until_idle: bool = false) needs { SharedConnection, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { Error } {
+    let start = std.sync.Shared.with_mutex<StreamState, Result<(), Error>>(pool.state, |mut s: StreamState| -> Result<(), Error> {
+        if s.client.is_none() { return .Err(.Cancelled) }
+        if s.running { return .Err(.Invalid("stream pool already running")) }
+        s.running = true
+        .Ok(())
+    })
+    if start is .Err(err) { fail err.clone() }
+    scope {
+        let workers = Vec.new_linear<SocketWorker>()
+        while !std.tasks.scope_cancelled() {
+            reap_sockets(pool, mut workers)
+            let .Some(ids) = wanted_sockets(pool, until_idle) else { break }
+            for id in ids {
+                if workers.len() == 64 { break }
+                let active = false
+                for i in 0..workers.len() { if workers[i].id == id { active = true } }
+                if active { continue }
+                let job = fork { run_shared_socket(pool, id, retries) }
+                workers.push_linear(SocketWorker { id, job })
+            }
+            // Registration, removal, worker exit and parent cancellation
+            // all wake this wait. An idle runner never needs to poll.
+            if (try std.sync.Channel.recv<u8>(pool.changes)).is_err() { break }
+        }
+        pool.cancel()
+        for worker in move workers { join_socket(move worker) }
+        if std.tasks.scope_cancelled() { fail .Cancelled }
+    }
+}

@@ -14,12 +14,15 @@ priv struct Outbox {
     ended: bool = false, fault: Option<Error> = .None,
 }
 priv struct StreamState {
-    client: Option<Client>, list: WatchList, outputs: Vec<Outbox>,
+    client: Option<Client>, list: WatchList, outputs: Vec<Outbox>, wake: std.sync.Sink<u8>,
     revision: u64 = 0, running: bool = false, live: Vec<ActiveStream> = [],
+    finished: Vec<u64> = [],
 }
 /// One client identity and endpoint configuration for all connections. Both
 /// the pool and each watch own a reference. Consume each with close().
-pub struct StreamPool { priv state: std.sync.Shared<std.sync.Mutex<StreamState>> }
+pub struct StreamPool {
+    priv state: std.sync.Shared<std.sync.Mutex<StreamState>>, priv changes: std.sync.Channel<u8>,
+}
 pub struct StreamWatch {
     priv id: u64, priv inbox: std.sync.Channel<StreamMessage>,
     priv state: std.sync.Shared<std.sync.Mutex<StreamState>>,
@@ -32,13 +35,20 @@ priv fn release_outbox(move out: Outbox) {
 }
 priv fn release_pool(move state: std.sync.Shared<std.sync.Mutex<StreamState>>) {
     std.sync.Shared.release_mutex_with<StreamState>(move state, |move data: StreamState| {
-        let StreamState { outputs, .. } = move data
+        let StreamState { outputs, wake, .. } = move data
+        std.sync.Sink.release<u8>(move wake)
         for out in move outputs { release_outbox(move out) }
     })
 }
+// Coalesce change notifications. A full inbox already guarantees a wakeup.
+priv fn wake_runner(state: StreamState) { let _ = std.sync.Sink.try_send<u8>(state.wake, 1) }
 priv fn end_pool(mut state: StreamState, fault: Option<Error>) {
     state.client = .None
-    state.list = WatchList {}
+    stop_watches(mut state, fault)
+}
+priv fn stop_watches(mut state: StreamState, fault: Option<Error>) {
+    state.list.entries = []
+    state.list.routes = []
     state.live = []
     for i in 0..state.outputs.len() {
         if state.outputs[i].ended { continue }
@@ -46,6 +56,7 @@ priv fn end_pool(mut state: StreamState, fault: Option<Error>) {
         state.outputs[i].fault = fault.clone()
         std.sync.Sink.close<StreamMessage>(state.outputs[i].sink)
     }
+    wake_runner(state)
 }
 priv fn end_watch(mut state: StreamState, i: u64, fault: Option<Error>) {
     if state.outputs[i].ended { return }
@@ -60,6 +71,7 @@ priv fn end_watch(mut state: StreamState, i: u64, fault: Option<Error>) {
     }
     if state.revision == std.u64.MAX { end_pool(mut state, .Some(.Invalid("pool revision exhausted"))) }
     else { state.revision += 1 }
+    wake_runner(state)
 }
 priv fn send_watch(mut state: StreamState, id: u64, move message: StreamMessage) {
     for i in 0..state.outputs.len() {
@@ -74,10 +86,12 @@ priv fn send_watch(mut state: StreamState, id: u64, move message: StreamMessage)
 
 pub fn Client.stream_pool(client: Client, price_limit: u64 = 64) -> StreamPool fails { Error } {
     if price_limit == 0 || price_limit > 64 { fail .Invalid("price group limits") }
+    let changes = std.sync.Channel.new<u8>(1)
     let initial = StreamState {
+        wake: std.sync.Channel.sink<u8>(changes),
         client: .Some(client.clone()), list: WatchList { limit: price_limit }, outputs: Vec.new_linear<Outbox>(),
     }
-    StreamPool { state: std.sync.Shared.new_mutex<StreamState>(move initial) }
+    StreamPool { state: std.sync.Shared.new_mutex<StreamState>(move initial), changes }
 }
 pub fn StreamPool.connections(pool: StreamPool) -> u64 {
     std.sync.Shared.with_mutex<StreamState, u64>(pool.state, |mut s: StreamState| -> u64 { s.list.routes.len() })
@@ -97,6 +111,7 @@ pub fn StreamPool.subscribe(pool: StreamPool, topics: Vec<Topic>, capacity: u64 
         let sink = std.sync.Channel.sink<StreamMessage>(inbox)
         s.outputs.push_linear(Outbox { id, capacity, sink })
         s.revision += 1
+        wake_runner(s)
         .Ok(id)
     })
     let id = match registered {
@@ -108,12 +123,18 @@ pub fn StreamPool.subscribe(pool: StreamPool, topics: Vec<Topic>, capacity: u64 
     }
     StreamWatch { id, inbox, state: std.sync.Shared.share<std.sync.Mutex<StreamState>>(pool.state) }
 }
+/// Close all current watches and their sockets. A later subscribe starts
+/// fresh, with new socket IDs, without restarting the runner.
+pub fn StreamPool.close_subscriptions(pool: StreamPool) {
+    std.sync.Shared.with_mutex<StreamState, ()>(pool.state, |mut s: StreamState| { stop_watches(mut s, .None) })
+}
 pub fn StreamPool.cancel(pool: StreamPool) {
     std.sync.Shared.with_mutex<StreamState, ()>(pool.state, |mut s: StreamState| { end_pool(mut s, .None) })
 }
 pub fn StreamPool.close(move pool: StreamPool) {
     pool.cancel()
-    let StreamPool { state } = move pool
+    let StreamPool { state, changes } = move pool
+    std.sync.Channel.release<u8>(move changes)
     release_pool(move state)
 }
 

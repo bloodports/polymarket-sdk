@@ -1,0 +1,136 @@
+namespace polymarket
+
+priv shareable service PoolCounts {
+    fn opened() -> u64
+    fn released() -> u64
+}
+priv layer MockStreamSockets(retry: bool, refuse: bool): SharedConnection, PoolCounts needs { std.tasks.Tasks, std.sys.Clock } {
+    let calls: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    let exits: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn opened() -> u64 { calls.load(.SeqCst) }
+    fn released() -> u64 { exits.load(.SeqCst) }
+    fn listen(mut stream: SharedFeed) fails { Error } {
+        let n = calls.fetch_add(1, .SeqCst)
+        defer { let _ = exits.fetch_add(1, .SeqCst) }
+        let initial = stream.initial()?
+        if retry && n == 0 { fail .Transport("interrupted") }
+        if refuse && stream.channel() == .Market { fail .SocketClosed(1008) }
+        stream.written()
+        if initial is .Some(frame) && frame.expose().contains("market") {
+            let _ = stream.receive(BEST_ONE)?
+        }
+        scope {
+            while stream.poll()? is .Some(batch) {
+                stream.written()
+                for frame in batch {
+                    if frame.expose().contains(r#""operation":"subscribe""#) { let _ = stream.receive(BEST_TWO)? }
+                }
+                std.tasks.sleep(std.time.millis(1)) catch { _ => fail .Cancelled }
+            }
+        }
+    }
+}
+
+priv fn check_active_pool(pool: StreamPool, first: StreamWatch) needs { std.sys.Clock, SharedConnection, std.tasks.Tasks, std.sys.Random, PoolCounts } fails { Error } {
+    first.wait_ready(3000)?
+    assert PoolCounts.opened() == 1
+    assert (try pool.run()) is .Err(.Invalid(_))
+    assert first.poll(2000)? is .Some(.Event { topic: 0, .. })
+    let second = pool.subscribe([market_interest("2")?])?
+    defer second.close()
+    second.wait_ready(3000)?
+    assert second.poll(2000)? is .Some(.Event { topic: 0, .. })
+    assert PoolCounts.opened() == 1 && first.poll()?.is_none()
+    first.cancel()
+    assert !second.closed() && pool.connections() == 1
+    let sports = pool.subscribe([.Sports])?
+    defer sports.close()
+    sports.wait_ready(3000)?
+    assert PoolCounts.opened() == 2 && pool.connections() == 2
+    pool.close_subscriptions()
+    assert second.closed() && sports.closed()
+    let last = pool.subscribe([.Sports])?
+    defer last.close()
+    last.wait_ready(3000)?
+    assert PoolCounts.opened() == 3 && !last.closed()
+}
+
+@timeout(ms: 15000)
+test "shared runner accepts later registrations, reuses a socket, and joins all workers" {
+    provide { std.tasks.PoolTasks, std.sys.Clock.Live, std.sys.Random.Fixed, MockStreamSockets(false, false) } {
+        let pool = Client.production()?.stream_pool()?
+        defer pool.close()
+        let first = pool.subscribe([market_interest("1")?])?
+        defer first.close()
+        scope {
+            let runner = fork { try pool.run() }
+            let checked = try check_active_pool(pool, first)
+            pool.cancel()
+            let result = std.tasks.Task.join_ok(move runner)
+            if checked is .Err(err) { fail err.clone() }
+            assert result.is_ok()
+        }
+        assert PoolCounts.released() == 3
+        assert (try pool.run()) is .Err(.Cancelled)
+    }
+}
+
+@timeout(ms: 15000)
+test "shared runner replays current demand on reconnect then exits cleanly when idle" {
+    provide { std.tasks.PoolTasks, std.sys.Clock.Live, std.sys.Random.Fixed, MockStreamSockets(true, false) } {
+        let pool = Client.production()?.stream_pool()?
+        defer pool.close()
+        let watch = pool.subscribe([market_interest("1")?])?
+        defer watch.close()
+        scope {
+            let runner = fork { try pool.run(1, true) }
+            let loss = try watch.poll(3000)
+            let resumed = try watch.poll(3000)
+            watch.cancel()
+            let result = std.tasks.Task.join_ok(move runner)
+            assert result.is_ok() && PoolCounts.opened() == 2 && PoolCounts.released() == 2
+            assert loss is .Ok(.Some(.Disconnected { channel: .Market, attempt: 0 }))
+            assert resumed is .Ok(.Some(.Event { topic: 0, .. }))
+        }
+    }
+}
+
+@timeout(ms: 15000)
+test "shared runner terminal errors reach only dependent watches and respect the retry cap" {
+    for budget in [0u64, 3u64] {
+        provide { std.tasks.PoolTasks, std.sys.Clock.Live, std.sys.Random.Fixed, MockStreamSockets(false, true) } {
+            let pool = Client.production()?.stream_pool()?
+            defer pool.close()
+            let failed = pool.subscribe([market_interest("1")?, .Sports])?
+            defer failed.close()
+            let other = pool.subscribe([.Sports])?
+            defer other.close()
+            scope {
+                let runner = fork { try pool.run(budget) }
+                let ready = try other.wait_ready(3000)
+                let reply = try failed.poll(3000)
+                if reply is .Ok(.Some(.Disconnected { .. })) { reply = try failed.poll(3000) }
+                let active = pool.active_subscriptions()
+                pool.cancel()
+                let result = std.tasks.Task.join_ok(move runner)
+                assert ready.is_ok() && reply is .Err(.SocketClosed(1008))
+                assert result.is_ok() && active == 1
+                assert PoolCounts.opened() == 2 && PoolCounts.released() == 2
+            }
+        }
+    }
+}
+
+@timeout(ms: 6000)
+test "idle stream pool runner responds to task scope cancellation" {
+    provide { std.tasks.PoolTasks, std.sys.Clock.Live, std.sys.Random.Fixed, MockStreamSockets(false, false) } {
+        let pool = Client.production()?.stream_pool()?
+        defer pool.close()
+        scope {
+            let runner = fork { try pool.run() }
+            std.tasks.scope_token().cancel()
+            let result = std.tasks.Task.join_ok(move runner)
+            assert result is .Err(.Cancelled)
+        }
+    }
+}
