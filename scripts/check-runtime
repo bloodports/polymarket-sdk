@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+"""Exercise the full suite with a selected native mode and Blood's VM for simulated fibers."""
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+MODES = ("dev", "release", "asan", "ubsan", "tsan", "guard", "guard=underflow")
+
+
+def invoke(flags):
+    cmd = ["blood", "--frozen", "--json", "test", *flags]
+    proc = subprocess.run(cmd, stdout=subprocess.PIPE, text=True, cwd=ROOT,
+                          env={**os.environ, "BLOOD_NO_VERDICT_CACHE": "1"})
+    try:
+        report = json.loads(proc.stdout)
+    except ValueError:
+        print(proc.stdout[-4000:], file=sys.stderr)
+        raise SystemExit("Expected the pinned compiler's JSON test report") from None
+    if proc.returncode or not report["ok"] or report["failed"] or report["refused"]:
+        for item in report.get("choices", []):
+            details = item.get("observation") or {}
+            if item.get("refusal") or details.get("stop") != "Complete":
+                print(item["name"], item.get("refusal") or details, file=sys.stderr)
+        raise SystemExit("Blood test failed or refused a selected case")
+    return report
+
+
+def engines(plan):
+    choices = plan["choices"]
+    names = {item["name"] for item in choices}
+    if not names or len(names) != len(choices) or plan["listed"] != len(names) or plan["omitted"]:
+        raise SystemExit("Expected a complete list of uniquely named tests")
+    groups = {"vm": [], "native": []}
+    for item in choices:
+        engine = item["engine"]
+        if engine not in groups:
+            raise SystemExit(f"Unrecognized test engine {engine} for {item['name']}")
+        groups[engine].append(item["name"])
+    return groups
+
+
+def validate(plan, report, names):
+    for key in ("target", "compiler_hash", "head"):
+        if report[key] != plan[key]:
+            raise SystemExit(f"Test environment changed at {key}")
+    if {item["name"] for item in report["choices"]} != set(names) or len(report["choices"]) != len(names):
+        raise SystemExit("Executed test names differ from the selected group")
+    if any(report[k] != len(names) for k in ("picked", "executed", "passed")):
+        raise SystemExit("Some selected tests did not pass")
+    if any(report[k] for k in ("failed", "refused", "cached", "skipped", "omitted")):
+        raise SystemExit("Expected uncached execution of every selected test")
+    for item in report["choices"]:
+        result = item.get("observation") or {}
+        if result.get("stop") != "Complete" or not result.get("ran"):
+            raise SystemExit(f"Incomplete test {item['name']}: {result.get('stop')}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("mode", choices=MODES, nargs="?", default="release",
+                        help="mode for native cases (default release)")
+    args = parser.parse_args()
+    plan = invoke(["--list"])
+    for engine, names in engines(plan).items():
+        if not names:
+            continue
+        flags = ["--engine", engine, "--exact"]
+        mode = "vm" if engine == "vm" else args.mode
+        if engine == "native":
+            flags.append("--" + mode)
+        for name in names:
+            flags.extend(("-k", name))
+        print(f"Running {len(names)} tests with {mode}", flush=True)
+        report = invoke(flags)
+        validate(plan, report, names)
+        print(f"{mode} passed {len(names)}/{len(names)}", flush=True)
+    print(f"All {plan['listed']} tests passed without cached verdicts")
+
+
+if __name__ == "__main__":
+    main()
