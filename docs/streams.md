@@ -118,6 +118,18 @@ pub fn aligned_midpoints(books: polymarket.LiveBooks, first: polymarket.AssetId,
 
 Run `blood --frozen run discover.pair.main` to see the second token catch up. The unified [market binding](https://github.com/Polymarket/ts-sdk/blob/4e6c363532876956054865efe5648f4b5e4e2f93/packages/bindings/src/subscriptions/clob.ts#L103-L121) specifies that both outcome tokens share the market counter. Track it separately for each asset. The example uses synthetic snapshots. The equality check is a conservative policy. Never align unrelated markets by counter alone. A quote describes visible liquidity at an instant and gives no guarantee of execution.
 
+### Read a live pair
+
+The [public pair reader](../examples/discover/pool_pair.blood) discovers two CLOB assets in the same market, subscribes once, waits for a shared revision and closes its pool before printing the two levels and midpoints. It only uses public data.
+
+```bash
+blood --frozen run discover.pool.main -- --pair
+```
+
+On an HTTP CONNECT network, append `--proxy` or opt into the [example's system TLS adapter](#try-system-tls-in-the-example) with `--system-proxy`. To compile and test this path as an independent Git consumer, use `scripts/check-consumer --pair direct` or choose `proxy` or `system-proxy` explicitly. Omit `--pair` for the offline mock peer.
+
+The example gives up after 20 seconds, eight seconds of inactivity or 256 messages. Each quote must be at most 30 seconds old according to the host's UTC clock. Unsequenced initial books, one-sided depth or a slow market can legitimately produce no pair. A loss stops this short example. These time and message limits are example choices.
+
 ### Choose a reconnect budget
 
 `pool.run(5)` allows five retries over the lifetime of each physical route. For a service that stays up across separate outages, use `pool.run(5, false, .PerOutage)`. In that mode each successful connection resets the retry budget. A connection counts after its initial write succeeds. Polybolt must also finish accepting a price filter. Authentication alone cannot renew the budget.
