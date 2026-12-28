@@ -50,6 +50,19 @@ pub layer RelayQueries: polymarket.RelayReads needs { polymarket.GatewayAuthoriz
         private_call(gateway_headers(move req, proof, false)?)?
     }
 }
+/// Optional policy-aware planning transport. The route and gateway proof
+/// are fixed by the caller's RetryingPlanReads layer.
+pub layer PlanTransport: polymarket.PlanReadTransport needs { http.Client, std.sys.Clock } {
+    fn attempt(route: polymarket.PlanRoute, body: std.Redacted<str>, proof: polymarket.GatewayProof, timeout_ms: Option<u64>) -> polymarket.ReadReply fails { polymarket.Error } {
+        let host = polymarket.Environment.production()?.collateral_return
+        let url = "$host${route.path()}"
+        let req = gateway_headers(http.ClientRequest.post(url), proof, false)?
+        let copy = body.clone()
+        let payload = copy.into_inner()
+        defer std.text.zeroize(mut payload)
+        read_reply(req.with_json_body(payload), timeout_ms)?
+    }
+}
 pub layer PlanQueries: polymarket.PlanReader needs { polymarket.GatewayAuthorizer, http.Client } {
     fn plan(path: str, body: str, timeout_ms: u64) -> polymarket.Response fails { polymarket.Error } {
         if path != "/v1/collateral-return/plan" && path != "/v1/positions/plan" { fail .Invalid("plan target") }

@@ -94,3 +94,31 @@ test "proxy nonce lookup signs the documented relay payload route" {
         assert keys.hmac("1700000000GET/relay-payload")?.eq_str(signature)
     }
 }
+
+test "plan transport confines retries to planning reads and observes the effective deadline" {
+    let conf = http.ClientStubConfig.empty()
+    let owner = polymarket.Address.parse("0x0000000000000000000000000000000000000001")?
+    provide {
+        std.sys.Clock.Test, std.tasks.Tasks.Deterministic, http.Client.Stub(move conf),
+        polymarket.RelayerKey(owner, std.Redacted.new("fake")), PlanTransport,
+        polymarket.ReadDelay.Scoped, polymarket.RateUpdates.Ignore,
+    } {
+        let path = "/v1/collateral-return/plan"
+        http.ClientStubCtrl.on_post(path, 200, "{}")
+        http.ClientStubCtrl.on_post("/v1/positions/plan", 429, "{}")
+        provide { polymarket.RetryingPlanReads(.None) } {
+            assert (try polymarket.PlanReader.plan("/v1/positions/plan/submit", "{}", 120000)) is .Err(.Invalid(_))
+            assert (try polymarket.PlanReader.plan(path, "", 120000)) is .Err(.Invalid(_))
+            assert (try polymarket.PlanReader.plan(path, "{}", 0)) is .Err(.Invalid(_))
+            assert polymarket.PlanReader.plan(path, "{}", 120000)?.status == 200
+        }
+        let policy = polymarket.ReadPolicy { retries: 0, timeout_ms: .None }
+        provide { polymarket.RetryingPlanReads(.Some(policy)) } {
+            assert (try polymarket.PlanReader.plan("/v1/positions/plan", "{}", 120000)) is .Err(.RateLimited { .. })
+        }
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 2 && sent[0].timeout.total_ms == 120000 && sent[1].timeout.total_ms == 0
+        assert sent[0].headers.get("RELAYER_API_KEY") == .Some("fake")
+        assert sent[0].method == .Post && sent[1].method == .Post && http.ClientStubCtrl.open_body_count() == 0
+    }
+}

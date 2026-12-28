@@ -1,0 +1,41 @@
+namespace polymarket
+
+/// The two planning reads are POSTs, with separate submission routes.
+/// No transaction or key-management endpoint can be represented here.
+@derive(Copy, Eq, Show)
+pub enum PlanRoute { CollateralReturn, Positions }
+pub fn PlanRoute.path(route: PlanRoute) -> str {
+    match route { .CollateralReturn => "/v1/collateral-return/plan", .Positions => "/v1/positions/plan" }
+}
+pub service PlanReadTransport {
+    fn attempt(route: PlanRoute, body: std.Redacted<str>, proof: GatewayProof, timeout_ms: Option<u64>) -> ReadReply fails { Error }
+}
+
+/// Use None for the endpoint deadline (120 seconds). Supplying a policy
+/// replaces it, including an explicit timeout_ms of None. Resolve the
+/// gateway proof once and reuse the exact bytes for each read attempt.
+pub layer RetryingPlanReads(settings: Option<ReadPolicy>): PlanReader needs { GatewayAuthorizer, PlanReadTransport, ReadDelay, RateUpdates } {
+    fn plan(path: str, body: str, timeout_ms: u64) -> Response fails { Error } {
+        let route: PlanRoute = match path {
+            "/v1/collateral-return/plan" => .CollateralReturn,
+            "/v1/positions/plan" => .Positions,
+            _ => fail .Invalid("plan target"),
+        }
+        if body.is_empty() || timeout_ms == 0 { fail .Invalid("plan request") }
+        let policy = settings ?? ReadPolicy { timeout_ms: .Some(timeout_ms) }
+        let state = read_loop(policy)?
+        let payload = std.Redacted.new(body.clone())
+        let proof = GatewayAuthorizer.proof(.Post, path, payload)?
+        loop {
+            if std.tasks.scope_cancelled() { fail .Cancelled }
+            let reply = PlanReadTransport.attempt(route, payload, proof, policy.timeout_ms) catch {
+                Error.Transport(msg) => {
+                    read_transport_failed(mut state, msg)?
+                    continue
+                },
+                e => fail e,
+            }
+            if accept_read(mut state, move reply, false)? is .Some(response) { return response }
+        }
+    }
+}
