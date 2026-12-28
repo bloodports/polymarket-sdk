@@ -29,6 +29,13 @@ pub fn Table.finish(move t: Table, end: polymarket.CollectionEnd = .Complete) ->
     arrow.RecordBatch.new(move schema, move t.columns) catch { e => fail .Arrow(e) }
 }
 
+// Arrow 0.0.25 has no Decimal256 DataType. The IPC exporter owns the
+// physical 32-byte buffers and records their logical types in field order.
+// Only the exporter can opt in. Never expose a binary column as money.
+@derive(Copy, Eq)
+priv struct WideDecimal { precision: u8, scale: u8 }
+priv struct DecimalPlan { wide: bool = false, fields: Vec<WideDecimal> = [] }
+
 priv struct Decimals {
     priv cells: Vec<Option<str>> = [],
     priv integer_digits: u64 = 0,
@@ -45,7 +52,7 @@ priv fn append_decimal(mut col: Decimals, move text: str) fails { Error } {
     let whole = if scale == 0 && start == point { 1u64 } else { point - start }
     let digits = std.num.max(col.integer_digits, whole)
     let places = std.num.max(col.scale, scale)
-    if digits > 38 || places > 38 || digits + places > 38 { fail .DecimalPrecision }
+    if digits > 76 || places > 76 || digits + places > 76 { fail .DecimalPrecision }
     col.integer_digits = digits
     col.scale = places
     col.present = true
@@ -72,27 +79,37 @@ priv fn missing_column(count: u64) -> arrow.Array {
     for _ in 0..count { col.append_null() }
     col.finish()
 }
-priv fn finish_decimals(move col: Decimals) -> arrow.Array fails { Error } {
+priv fn encode_decimals(move col: Decimals, mut plan: DecimalPlan) -> arrow.Array fails { Error } {
     let n = col.cells.len()
     if !col.present { return missing_column(n) }
-    let data_type = arrow.DataType.Decimal128 {
-        precision: (col.integer_digits + col.scale).to_u8(), scale: col.scale.to_i8(),
-    }
-    let out = std.bytes.Bytes.with_capacity(n * 16)
+    let precision = col.integer_digits + col.scale
+    if precision > 38 && !plan.wide { fail .DecimalPrecision }
+    let width: u64 = if precision > 38 { 32 } else { 16 }
+    let out = std.bytes.Bytes.with_capacity(n * width)
     let valid = arrow.NullBuilder.new()
     for cell in col.cells {
         if cell is .Some(value) {
             let raw = coefficient(value, col.scale)?.to_le_bytes()
-            out.push_bytes(raw[0..16])
+            out.push_bytes(raw[0..width])
             valid.append_valid()
         } else {
-            out.push_u64_le(0)
-            out.push_u64_le(0)
+            for _ in 0..width / 8 { out.push_u64_le(0) }
             valid.append_null()
         }
     }
+    if width == 32 {
+        let data = arrow.FixedSizeBinaryArray.from_parts(32, arrow.Buffer.from_bytes(move out), valid.finish(), 0, n) catch { e => fail .Arrow(e) }
+        plan.fields.push(WideDecimal { precision: precision.to_u8(), scale: col.scale.to_u8() })
+        return .FixedSizeBinary(move data)
+    }
+    let data_type = arrow.DataType.Decimal128 { precision: precision.to_u8(), scale: col.scale.to_i8() }
     let array = arrow.PrimitiveArray.from_parts(move data_type, arrow.Buffer.from_bytes(move out), valid.finish(), 0, n) catch { e => fail .Arrow(e) }
     .Primitive(move array)
+}
+
+priv fn finish_decimals(move col: Decimals) -> arrow.Array fails { Error } {
+    let narrow = DecimalPlan {}
+    encode_decimals(move col, mut narrow)?
 }
 
 /// Build a nullable Decimal128 column without passing through a binary float.

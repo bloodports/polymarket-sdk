@@ -1,0 +1,50 @@
+namespace polymarket_frames
+
+test "wide IPC decimals store exact signed limbs, null validity and inferred scale" (seed: u64) {
+    let scale = 39 + seed % 38
+    let tiny = "0."
+    for _ in 1..scale { tiny.push("0") }
+    tiny.push("1")
+    let col = Decimals {}
+    append_decimal(mut col, tiny.clone())?
+    append_decimal(mut col, "-$tiny")?
+    col.cells.push(.None)
+    append_decimal(mut col, "0000.00")?
+    let plan = DecimalPlan { wide: true }
+    let .FixedSizeBinary(data) = encode_decimals(move col, mut plan)? else { fail arrow.Error.TypeMismatch }
+    assert plan.fields.len() == 1
+    assert plan.fields[0] == WideDecimal { precision: scale.to_u8(), scale: scale.to_u8() }
+    assert data.len() == 4 && data.byte_width() == 32 && !data.is_valid(2)
+    assert data.is_valid(0) && data.is_valid(1) && data.is_valid(3)
+    for i in 0..32 {
+        assert data.bytes_at(0)[i] == (if i == 0 { 1u8 } else { 0u8 })
+        assert data.bytes_at(1)[i] == 255
+        assert data.bytes_at(2)[i] == 0 && data.bytes_at(3)[i] == 0
+    }
+}
+
+test "wide IPC decimal precision combines integer and fractional widths before conversion" {
+    let plan = DecimalPlan { wide: true }
+    let max = "9999999999999999999999999999999999999999999999999999999999999999999999999999"
+    let coefficient_text = uint.U256.parse_dec(max)?
+    let col = Decimals {}
+    append_decimal(mut col, "000$max")?
+    append_decimal(mut col, "-$max")?
+    let .FixedSizeBinary(data) = encode_decimals(move col, mut plan)? else { fail arrow.Error.TypeMismatch }
+    let pos = coefficient_text.to_le_bytes()
+    let neg = uint.U256.ZERO.wrapping_sub(coefficient_text).to_le_bytes()
+    assert plan.fields[0] == WideDecimal { precision: 76, scale: 0 }
+    for i in 0..32 {
+        assert data.bytes_at(0)[i] == pos[i]
+        assert data.bytes_at(1)[i] == neg[i]
+    }
+    let bad = Decimals {}
+    assert (try append_decimal(mut bad, "1$max")) is .Err(.DecimalPrecision)
+    assert (try append_decimal(mut bad, "0.1$max")) is .Err(.DecimalPrecision)
+    append_decimal(mut bad, max.clone())?
+    assert (try append_decimal(mut bad, "0.1")) is .Err(.DecimalPrecision)
+    let ordinary = Decimals {}
+    append_decimal(mut ordinary, "0.1")?
+    assert encode_decimals(move ordinary, mut plan)?.data_type() == .Decimal128 { precision: 1, scale: 1 }
+    assert plan.fields.len() == 1
+}
