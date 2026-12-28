@@ -43,6 +43,12 @@ pub fn Decimal.parse(s: str) -> Decimal fails { Error } {
     Decimal { value: s.clone(), point }
 }
 pub fn Decimal.text(d: Decimal) -> str { d.value.clone() }
+pub fn Decimal.is_zero(d: Decimal) -> bool {
+    for i in 0..d.value.len() {
+        if i != d.point && d.value.byte(i) != 48 { return false }
+    }
+    true
+}
 pub fn Decimal.scale(d: Decimal) -> u64 {
     if d.point == d.value.len() { 0 } else { d.value.len() - d.point - 1 }
 }

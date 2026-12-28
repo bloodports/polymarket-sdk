@@ -133,3 +133,40 @@ test "signed order retains the external signing payload and digest across wallet
         }
     }
 }
+
+test "zero quantities, invalid owners and cancelled preparations stop before metadata I/O" {
+    provide { OrderFixture, std.sys.Random.Fixed, std.sys.Clock.Test, std.tasks.Tasks.Deterministic } {
+        let c = Contracts.polygon()?
+        let w = demo_wallet()?
+        let cache = OrderCache.new()
+        let order = sample_limit()?
+        let cancelled = scope {
+            std.tasks.scope_token().cancel()
+            try cache.prepare_limit(c, w, order)
+        }
+        assert cancelled is .Err(.Cancelled)
+        let bad = w.clone()
+        bad.funder = demo_account(4)?
+        assert (try cache.prepare_limit(c, bad, order)) is .Err(.Invalid(_))
+        let zero = Decimal.parse("00.000")?
+        let one = Decimal.parse("1")?
+        let price = Price.parse("0.00")?
+        order.size = zero.clone()
+        assert (try cache.prepare_limit(c, w, order)) is .Err(.Invalid(_))
+        order.size = one.clone()
+        order.price = price.clone()
+        assert (try cache.prepare_limit(c, w, order)) is .Err(.Invalid(_))
+        let intents: Vec<MarketIntent> = [
+            .Buy { amount: zero.clone(), max_price: .None, max_spend: .None },
+            .Buy { amount: one.clone(), max_price: .Some(price.clone()), max_spend: .None },
+            .Buy { amount: one.clone(), max_price: .None, max_spend: .Some(zero.clone()) },
+            .Sell { shares: zero.clone(), min_price: .None },
+            .Sell { shares: one.clone(), min_price: .Some(price.clone()) },
+        ]
+        for intent in intents {
+            let q = MarketOrder { asset_id: order.asset_id.clone(), intent: intent.clone(), builder: .Some(BuilderCode.parse(BUILDER_A)?) }
+            assert (try cache.prepare_market(c, w, q)) is .Err(.Invalid(_))
+        }
+        assert MetadataStats.resolves() == 0 && MetadataStats.requests() == 0 && MetadataStats.fees() == 0
+    }
+}

@@ -46,7 +46,6 @@ priv fn now_ms() -> u64 needs { std.sys.Clock } fails { Error } {
     ns.to_u64() / 1000000
 }
 priv fn draft(c: Contracts, wallet: Wallet, id: AssetId, amounts: OrderAmounts, neg_risk: bool, side: Side, kind: OrderType, builder: Option<BuilderCode>, post_only: bool, expiration_s: u64) -> UnsignedOrder needs { std.sys.Clock, std.sys.Random } fails { Error } {
-    if wallet.session_key && wallet.kind != .Deposit { fail .Invalid("session key requires deposit wallet") }
     let deposit = wallet.kind == .Deposit
     let signer = if deposit { wallet.funder.clone() } else { wallet.signer.clone() }
     let v2 = id.is_v2()?
@@ -59,6 +58,9 @@ priv fn draft(c: Contracts, wallet: Wallet, id: AssetId, amounts: OrderAmounts, 
     } }
 }
 pub fn OrderCache.prepare_limit(mut cache: OrderCache, c: Contracts, wallet: Wallet, order: LimitOrder) -> UnsignedOrder needs { Http, std.sys.Clock, std.sys.Random } fails { Error } {
+    if std.tasks.scope_cancelled() { fail .Cancelled }
+    validate_wallet_identity(wallet)?
+    if order.size.is_zero() || order.price.amount.is_zero() { fail .Invalid("positive price and size required") }
     if order.expiration_s is .Some(exp) && exp < seconds_now()? + 180 { fail .Invalid("expiration must be at least 180 seconds away") }
     let metadata = cache.market(order.asset_id)?
     if (try metadata.tick.validate(order.price)).is_err() { metadata = cache.market(order.asset_id, true)? }
@@ -73,11 +75,18 @@ priv struct MarketTerms {
 priv fn market_terms(mut cache: OrderCache, order: MarketOrder) -> MarketTerms needs { Http, std.sys.Clock } fails { Error } {
     match order.intent {
         .Buy { amount, max_price, max_spend } => {
+            if amount.is_zero() { fail .Invalid("positive buy amount required") }
+            if max_price is .Some(p) && p.amount.is_zero() { fail .Invalid("positive max price required") }
+            if max_spend is .Some(v) && v.is_zero() { fail .Invalid("positive spend limit required") }
             let rate = if max_spend.is_some() { cache.taker_rate(order.builder)? } else { Decimal.parse("0")? }
             MarketTerms { amount: amount.clone(), bound: max_price.clone(), cap: max_spend.clone(), side: .Buy, builder_rate: rate }
         },
-        .Sell { shares, min_price } => MarketTerms {
-            amount: shares.clone(), bound: min_price.clone(), cap: .None, side: .Sell, builder_rate: Decimal.parse("0")?,
+        .Sell { shares, min_price } => {
+            if shares.is_zero() { fail .Invalid("positive sell size required") }
+            if min_price is .Some(p) && p.amount.is_zero() { fail .Invalid("positive min price required") }
+            MarketTerms {
+                amount: shares.clone(), bound: min_price.clone(), cap: .None, side: .Sell, builder_rate: Decimal.parse("0")?,
+            }
         },
     }
 }
@@ -91,6 +100,8 @@ priv fn sized(terms: MarketTerms, price: Price, m: OrderMetadata) -> OrderAmount
     market_amounts(m.tick, terms.side, price, terms.amount, terms.bound.is_some(), cap)?
 }
 pub fn OrderCache.prepare_market(mut cache: OrderCache, c: Contracts, wallet: Wallet, order: MarketOrder) -> UnsignedOrder needs { Http, std.sys.Clock, std.sys.Random } fails { Error } {
+    if std.tasks.scope_cancelled() { fail .Cancelled }
+    validate_wallet_identity(wallet)?
     let t = market_terms(mut cache, order)?
     let id = order.asset_id.clone()
     let kind: OrderType = if order.fill == .Full { .Fok } else { .Fak }

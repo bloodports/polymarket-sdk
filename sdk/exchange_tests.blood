@@ -73,6 +73,6 @@ test "create signed market order with explicit signer and no command authority" 
         assert a.signature().eq_str(FAKE_SIG) && a.review().side == .Sell
         let wrong = demo_wallet()?
         wrong.signer = Address.parse(ZERO_ADDRESS)?
-        assert (try cache.create_market_order(Contracts.polygon()?, wrong, q)) is .Err(.Signing)
+        assert (try cache.create_market_order(Contracts.polygon()?, wrong, q)) is .Err(.Invalid(_))
     }
 }
