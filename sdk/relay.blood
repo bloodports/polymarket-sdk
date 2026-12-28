@@ -25,20 +25,27 @@ priv fn relay_hash(value: str) -> Option<str> fails { Error } {
     if value.len() != 66 || !valid_hex(value) { fail .Schema("relay transaction hash") }
     .Some(value.clone())
 }
+priv fn relay_id(id: str) -> bool { !id.is_empty() && id != "." && id != ".." }
 priv fn submission(body: str, chain_id: u64) -> TransactionHandle fails { Error } {
     let doc = document(body)?
     let n = doc.root()
     let id = wire_string(n, "transactionID")?
-    if id.is_empty() || wire_string(n, "state")?.is_empty() { fail .Schema("relay response") }
+    if !relay_id(id) || wire_string(n, "state")?.is_empty() { fail .Schema("relay response") }
     let h = optional(n, "transactionHash")?
     if h is .Some("") { fail .Schema("relay submission hash") }
     TransactionHandle { id: .Relayed(id), chain_id, hash: relay_hash(h ?? "")? }
 }
 pub fn fetch_relay_transaction(id: str) -> RelayTransaction needs { RelayReads } fails { Error } {
     if std.tasks.scope_cancelled() { fail .Cancelled }
-    if id.is_empty() || id == "." || id == ".." { fail .Invalid("transaction id") }
+    if !relay_id(id) { fail .Invalid("transaction id") }
     let r = RelayReads.get("/v1/account/transactions/${component(id)}")?
-    let doc = document(account_body(move r)?)?
+    RelayTransaction.decode(account_body(move r)?, id)?
+}
+/// Decode saved relayer state against the expected opaque ID. An unfamiliar
+/// state stays observable and is never treated as confirmation.
+pub fn RelayTransaction.decode(body: str, id: str) -> RelayTransaction fails { Error } {
+    if !relay_id(id) { fail .Invalid("transaction id") }
+    let doc = document(body)?
     let n = doc.root()
     if wire_string(n, "transaction_id")? != id { fail .Schema("unrelated relay transaction") }
     let state: RelayState = match wire_string(n, "state")? {
@@ -132,17 +139,22 @@ priv fn submit_relay(c: Contracts, tx: Transaction, route: RelayRoute, policy: R
         for attempt in 0..(policy.retries + 1) {
             if std.tasks.scope_token().is_cancelled() { fail .Cancelled }
             let e = prepare_relay(c, tx, route is .Directional(_, _))?
+            let submitted = e.nonce
             let response = send_envelope(route, e)?
             if e.deadline is .Some(deadline) {
                 if rejection(response) is .Nonce(sent, nonce) {
                     if sent != e.nonce { fail .AccountStatus(response.status) }
                     let fixed = deposit_envelope(tx, c.deposit_wallet_factory, nonce, deadline)?
+                    submitted = fixed.nonce
                     response = send_envelope(route, fixed)?
                 }
             }
             if response.status >= 200 && response.status < 300 { return submission(response.body, c.chain_id)? }
             let retry = match rejection(response) {
-                .Fatal => false, .Busy => true, .Nonce(sent, chain) => sent.value < chain.value,
+                .Fatal => false, .Busy => true,
+                // A nonce mismatch for a different request cannot authorize
+                // another signature, even on a corrected deposit envelope.
+                .Nonce(sent, chain) => sent == submitted && sent.value < chain.value,
             }
             if !retry || attempt == policy.retries { fail .AccountStatus(response.status) }
             std.tasks.sleep(std.time.millis(policy.poll_ms.to_i64())) catch { _ => fail .Cancelled }

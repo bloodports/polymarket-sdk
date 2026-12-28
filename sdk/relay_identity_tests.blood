@@ -1,0 +1,76 @@
+namespace polymarket
+
+priv layer RejectedNonce(first: str, second: str): RelayCommands, RelayCount {
+    let calls: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn requests() -> u64 { calls.load(.SeqCst) }
+    fn send(target: RelayTarget, path: str, payload: std.Redacted<str>) -> Response fails { Error } {
+        let n = calls.fetch_add(1, .SeqCst)
+        if n > 1 { fail .Transport("unexpected retry") }
+        let doc = document(payload.expose())?
+        let expected = if n == 0 { "5" } else { "8" }
+        if wire_string(doc.root(), "nonce")? != expected { fail .Signing }
+        Response { status: 400, body: if n == 0 { first.clone() } else { second.clone() } }
+    }
+}
+
+test "only a nonce rejection for the exact submitted envelope can justify another signature" {
+    let c = Contracts.polygon()?
+    let mismatch = "Batch nonce 4 does not match on-chain nonce 9"
+    let correction = "Batch nonce 5 does not match on-chain nonce 8"
+    let cases: Vec<str> = [
+        mismatch.clone(), r#"{"message":"batch nonce x does not match on-chain nonce 9"}"#,
+        r#""batch nonce 5 does not match on-chain nonce invalid""#,
+        "error: batch nonce 5 does not fit on-chain nonce 8", "{}",
+    ]
+    provide { RelayFixture, RelaySigners, BloodKeccak, std.sys.Clock.Test, std.tasks.Tasks.Deterministic } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        for message in cases {
+            provide { RejectedNonce(message, "") } {
+                let pending = demo_batch(.Deposit)?.prepare_gasless(c)?
+                assert (try pending.execute()) is .Err(.AccountStatus(400))
+                assert RelayCount.requests() == 1
+            }
+        }
+        provide { RejectedNonce(correction, mismatch) } {
+            let pending = demo_batch(.Deposit)?.prepare_gasless(c)?
+            assert (try pending.execute()) is .Err(.AccountStatus(400))
+            assert RelayCount.requests() == 2
+        }
+        provide { RejectedNonce(mismatch, "") } {
+            let pending = demo_batch(.Proxy)?.prepare_gasless(c)?
+            assert (try pending.execute()) is .Err(.AccountStatus(400))
+            assert RelayCount.requests() == 1
+        }
+    }
+}
+
+test "relayer state requires usable matching identifiers and distinguishes blank hashes from missing hashes" {
+    let unknown = r#"{"transaction_id":"b/1","transaction_hash":"","state":"STATE_DELAYED"}"#
+    let status = RelayTransaction.decode(unknown, "b/1")?
+    assert status.state.wire() == "STATE_DELAYED" && status.hash.is_none()
+    assert (try RelayTransaction.decode(unknown, "a/2")) is .Err(.Schema(_))
+    let bad = r#"{"transaction_id":"b/1","transaction_hash":"0x01","state":"STATE_NEW"}"#
+    assert (try RelayTransaction.decode(bad, "b/1")) is .Err(.Schema(_))
+    provide { RelayRecord(unknown) } {
+        for id in ["", ".", ".."] {
+            assert (try RelayTransaction.decode(unknown, id)) is .Err(.Invalid(_))
+            assert (try fetch_relay_transaction(id)) is .Err(.Invalid(_))
+            let msg = "{\"transactionID\":\"$id\",\"state\":\"STATE_NEW\"}"
+            assert (try submission(msg, 137)) is .Err(.Schema(_))
+        }
+    }
+    let no_hash = r#"{"transactionID":"b/1","transactionHash":"","state":"STATE_NEW"}"#
+    assert (try submission(no_hash, 137)) is .Err(.Schema(_))
+    let pending = r#"{"transactionID":"b/1","state":"STATE_NEW"}"#
+    let h = submission(pending, 137)?
+    assert h.hash.is_none()
+    provide { std.tasks.Tasks.Deterministic, RelayRecord(unknown) } {
+        let direct = TransactionHandle { id: .Direct(BUILDER_A.clone()), chain_id: 137, hash: .Some(BUILDER_A.clone()) }
+        assert (try wait_for_relay(direct)) is .Err(.Invalid(_))
+        let cancelled = scope {
+            std.tasks.scope_token().cancel()
+            try wait_for_relay(h)
+        }
+        assert cancelled is .Err(.Cancelled)
+    }
+}
