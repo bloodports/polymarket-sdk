@@ -33,9 +33,9 @@ priv fn act(op: str, p: std.json.DocNode) -> polymarket.TransactionHandle needs 
         let q: polymarket.RedeemTarget = if p.get("positionId").is_some() {
             .Position(polymarket.AssetId.parse(discover.replay.read(p, "positionId")?)?)
         } else { .Market(market(p, "conditionId", "marketId")?) }
-        return polymarket.redeem_positions(c, w, q)?
+        return polymarket.redeem_positions(c, w, q, discover.execution.metadata(p)?)?
     }
-    let q = polymarket.PositionChange { positions: positions(p)?, amount: quantity(p)? }
+    let q = polymarket.PositionChange { positions: positions(p)?, amount: quantity(p)?, metadata: discover.execution.metadata(p)? }
     match op {
         "splitPosition" => polymarket.split_position(c, w, q)?,
         "mergePositions" => polymarket.merge_positions(c, w, q)?,
@@ -47,8 +47,9 @@ priv fn run_case(row: std.json.DocNode, op: str) -> str fails { polymarket.Error
     let calls = discover.chain_replay.lookups(row)?
     let conf = http.ClientStubConfig.empty()
     let p = discover.replay.need(row.get("params"))?
+    let label = discover.execution.metadata(p)?
     provide {
-        discover.execution.Inspect(.None), polymarket.BloodKeccak, discover.chain_replay.Polygon(calls),
+        discover.execution.Inspect(label), polymarket.BloodKeccak, discover.chain_replay.Polygon(calls),
         polymarket.RpcReads, http.Client.Stub(move conf), polymarket_native.Public,
     } {
         let requests = discover.chain_replay.routes(row)?

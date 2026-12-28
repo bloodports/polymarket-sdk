@@ -20,15 +20,16 @@ priv fn act(op: str, p: std.json.DocNode) -> polymarket.TransactionHandle needs 
     }
     if !outcomes.is_empty() && !markets.is_empty() { fail .Invalid("mixed merge batch") }
     let batch: polymarket.MergeBatch = if outcomes.is_empty() { .Markets(markets) } else { .Outcomes(outcomes) }
-    polymarket.merge_multiple_positions(polymarket.Contracts.polygon()?, discover.execution.account()?, batch)?
+    polymarket.merge_multiple_positions(polymarket.Contracts.polygon()?, discover.execution.account()?, batch, discover.execution.metadata(p)?)?
 }
 
 priv fn run_case(row: std.json.DocNode, op: str) -> str fails { polymarket.Error } {
     let calls = discover.chain_replay.lookups(row)?
     let conf = http.ClientStubConfig.empty()
     let p = discover.replay.need(row.get("params"))?
+    let label = discover.execution.metadata(p)?
     provide {
-        discover.execution.Inspect(.None), polymarket.BloodKeccak, discover.chain_replay.Polygon(calls),
+        discover.execution.Inspect(label), polymarket.BloodKeccak, discover.chain_replay.Polygon(calls),
         polymarket.RpcReads, http.Client.Stub(move conf), polymarket_native.Public,
     } {
         let requests = discover.chain_replay.routes(row)?

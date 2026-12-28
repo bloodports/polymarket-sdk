@@ -4,13 +4,15 @@ priv fn act(c: polymarket.Contracts, w: polymarket.Wallet, op: str, p: std.json.
     if op != "execute_transaction" { fail .Schema("fixture operation") }
     let h = polymarket.execute_transaction(polymarket.Transaction {
         chain_id: c.chain_id, wallet: w.clone(), calls: discover.execution.calls(p)?,
+        metadata: discover.execution.metadata(p)? ?? "Execute transaction",
     })?
     discover.execution.check_handle(h)?
     ""
 }
 priv fn run_case(row: std.json.DocNode, op: str) -> str fails { polymarket.Error } {
     let p = discover.replay.need(row.get("params"))?
-    provide { discover.execution.Inspect(.None) } {
+    let label = discover.execution.metadata(p)?
+    provide { discover.execution.Inspect(label) } {
         let c = polymarket.Contracts.polygon()?
         let w = discover.execution.account()?
         let summary = match try act(c, w, op, p) {
