@@ -223,6 +223,12 @@ pub fn ComboStatus.wire(s: ComboStatus) -> str {
 }
 @derive(Copy)
 pub enum ComboSort { FirstEntry, EntryCost, CurrentValue, Updated }
+pub fn ComboSort.wire(value: ComboSort) -> str {
+    match value {
+        .FirstEntry => "FIRST_ENTRY", .EntryCost => "ENTRY_COST", .CurrentValue => "CURRENT_VALUE",
+        .Updated => "UPDATED",
+    }
+}
 pub struct ComboFilter {
     pub statuses: Vec<ComboStatus> = [], pub sort: Option<ComboSort> = .None, pub direction: Option<Direction> = .None,
     pub updated_after_s: Option<u64> = .None, pub updated_before_s: Option<u64> = .None,
@@ -247,9 +253,7 @@ pub fn ComboUser.position_pages(user: ComboUser, filter: ComboFilter = ComboFilt
         p.add("status", std.text.join(statuses, ","))
     }
     if filter.sort is .Some(sort) {
-        p.add("sort_by", match sort {
-            .FirstEntry => "FIRST_ENTRY", .EntryCost => "ENTRY_COST", .CurrentValue => "CURRENT_VALUE", .Updated => "UPDATED",
-        })
+        p.add("sort_by", sort.wire())
     }
     if filter.direction is .Some(d) { p.add("sort_direction", d.wire()) }
     p.number("updated_after", filter.updated_after_s)

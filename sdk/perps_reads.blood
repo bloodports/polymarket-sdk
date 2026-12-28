@@ -91,7 +91,7 @@ pub fn PerpsSession.list_fills(s: PerpsSession, filter: PerpsFillsQuery = PerpsF
     q.number("start_timestamp", filter.start_ms)
     q.number("end_timestamp", filter.end_ms)
     if filter.instrument_id is .Some(id) { q.add("instrument_id", "$id") }
-    if filter.sort is .Some(direction) { q.add("sort", std.text.lower(direction.wire())) }
+    if filter.sort is .Some(direction) { q.add("sort", direction.perps_wire()) }
     q.maybe("cursor", filter.cursor)
     let doc = document(account_endpoint(s, "fills", q)?)?
     let n = doc.root()

@@ -3,7 +3,7 @@ namespace polymarket
 /// Max and All are the two documented spellings of a market's full life.
 @derive(Copy, Eq)
 pub enum Interval { Hour, SixHours, Day, Week, Month, Max, All }
-priv fn interval_name(i: Interval) -> str {
+pub fn Interval.wire(i: Interval) -> str {
     match i {
         .Hour => "1h", .SixHours => "6h", .Day => "1d",
         .Week => "1w", .Month => "1m", .Max => "max", .All => "all",
@@ -56,7 +56,7 @@ pub fn history_path(id: AssetId, q: History) -> str fails { Error } {
     let minimum: u64 = 60
     match q.window {
         .Recent(i) => {
-            path.push("&interval=${interval_name(i)}")
+            path.push("&interval=${i.wire()}")
             if i is .Max | .All | .Month { minimum = 600 }
             if i is .Week { minimum = 300 }
         },

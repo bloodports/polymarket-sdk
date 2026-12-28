@@ -506,3 +506,21 @@ test "official data, trade, reward and RFQ enum sets match the public wire encod
         ], { x => x.wire() })?
     }
 }
+
+test "typed query choices encode the official spelling for each service" {
+    provide { std.sys.Host } {
+        labels<polymarket.Direction>("PerpsSortDirection", [.Ascending, .Descending], { x => x.perps_wire() })?
+        labels<polymarket.Interval>("PriceHistoryInterval", [.Hour, .SixHours, .Day, .Week, .Month, .Max], { x => x.wire() })?
+        labels<polymarket.ComboSort>("ComboPositionSortBy", [
+            .FirstEntry, .EntryCost, .CurrentValue, .Updated,
+        ], { x => x.wire() })?
+        labels<polymarket.SearchSort>("SearchSort", [
+            .Volume, .Volume24h, .Liquidity, .Competitive, .ClosedTime, .StartDate,
+            .EndDate,
+        ], { x => x.wire() })?
+    }
+    assert polymarket.Interval.All.wire() == "all"
+    assert polymarket.PnlInterval.All.wire() == "all"
+    assert polymarket.Direction.Descending.perps_wire() == "desc"
+    assert polymarket.Direction.Descending.wire() == "DESC"
+}

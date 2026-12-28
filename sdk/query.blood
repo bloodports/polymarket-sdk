@@ -19,6 +19,12 @@ pub fn Query.suffix(q: Query) -> str {
 @derive(Copy, Eq)
 pub enum Direction { Ascending, Descending }
 pub fn Direction.wire(d: Direction) -> str { if d == .Ascending { "ASC" } else { "DESC" } }
+/// Perpetual fill requests use lowercase directions. Data v2 uses uppercase.
+pub fn Direction.perps_wire(value: Direction) -> str {
+    match value {
+        .Descending => "desc", .Ascending => "asc",
+    }
+}
 priv fn validate_range(start: Option<u64>, end: Option<u64>) fails { Error } {
     if start is .Some(a) && end is .Some(b) && a > b { fail .Invalid("inverted time range") }
 }

@@ -2,6 +2,13 @@ namespace polymarket
 
 @derive(Copy, Eq)
 pub enum SearchSort { Volume, Volume24h, Liquidity, Competitive, ClosedTime, StartDate, EndDate }
+pub fn SearchSort.wire(value: SearchSort) -> str {
+    match value {
+        .Volume => "volume", .Volume24h => "volume_24hr", .Liquidity => "liquidity",
+        .Competitive => "competitive", .ClosedTime => "closed_time", .StartDate => "start_date",
+        .EndDate => "end_date",
+    }
+}
 pub struct Search {
     pub page: PageSize = 1, pub limit: u64 = 10,
     pub ascending: Option<bool> = .None, pub cache: Option<bool> = .None,
@@ -39,11 +46,7 @@ pub fn Search.path(q: Search, text: str) -> str fails { Error } {
     p.many("presets", q.presets)
     p.recurrence(q.recurrence)
     if q.sort is .Some(s) {
-        p.add("sort", match s {
-            .Volume => "volume", .Volume24h => "volume_24hr", .Liquidity => "liquidity",
-            .Competitive => "competitive", .ClosedTime => "closed_time",
-            .StartDate => "start_date", .EndDate => "end_date",
-        })
+        p.add("sort", s.wire())
     }
     "/public-search${p.suffix()}"
 }
