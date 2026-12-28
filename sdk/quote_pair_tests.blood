@@ -7,19 +7,26 @@ test "paired quotes own two levels per outcome and one cursor in caller order" {
     let d = AssetId.parse("4")?
     let books = LiveBooks.new(book_pairs()?)?
     assert books.fresh_pair(a, b, 100, 0).is_none()
+    assert (try books.checked_pair(a, b, 100, 0)) is .Err(.NotTracking { leg: .First, state: .Missing })
     books.apply(snapshot()?)?
     books.apply(second_snapshot()?)?
     assert books.fresh_pair(a, a, 100, 0).is_none()
     assert books.fresh_pair(a, c, 100, 0).is_none()
     assert books.fresh_pair(d, a, 100, 0).is_none()
     assert books.fresh_pair(a, d, 100, 0).is_none()
+    assert (try books.checked_pair(a, a, 100, 0)) is .Err(.SameAsset)
+    assert (try books.checked_pair(a, c, 100, 0)) is .Err(.DifferentMarkets)
+    assert (try books.checked_pair(d, a, 100, 0)) is .Err(.UnknownAsset(.First))
+    assert (try books.checked_pair(a, d, 100, 0)) is .Err(.UnknownAsset(.Second))
     let .Some(pair) = books.fresh_pair(b, a, 100, 0) else { fail Error.Schema("paired quote") }
+    assert (try books.checked_pair(b, a, 100, 0)) is .Ok(checked) && checked == pair
     assert pair.first.asset_id == b && pair.second.asset_id == a
     assert pair.first.top.ask.size.text() == "80" && pair.second.top.bid.size.text() == "8"
     assert pair.condition_id.same_bytes(local_book()?.market())
     assert pair.sequence == Sequence { epoch: "a", value: 7 }
     books.apply(delta(8, "0.40", "5.00", "BUY")?)?
     assert books.fresh_pair(a, b, 108, 10).is_none()
+    assert (try books.checked_pair(a, b, 108, 10)) is .Err(.NoSharedSequence)
     let next = feed_event(r#""event_type":"price_change","price_changes":[{"asset_id":"2","epoch":"a","seq":8,"price":"0.60","size":"5.00","side":"SELL"}]"#, 109)?
     books.apply(next)?
     assert books.fresh_pair(a, b, 109, 0).is_none()
@@ -46,10 +53,16 @@ test "paired quotes reject missing timestamps and sides, skipped cursors and unr
         "{$start,\"timestamp\":\"100\",$levels}",
         "{$start,\"epoch\":\"a\",\"seq\":7,\"timestamp\":\"100\",\"bids\":[],\"asks\":[]}",
     ]
-    for row in rows {
+    let expected = [
+        PairUnavailable.MissingTimestamp(.Second), PairUnavailable.NoSharedSequence,
+        PairUnavailable.NotTracking { leg: .Second, state: .Unsequenced }, PairUnavailable.IncompleteDepth(.Second),
+    ]
+    for i in 0..rows.len() {
         books.reset()
         books.apply(snapshot()?)?
-        books.apply_batch(parse_market_batch(row)?)?
+        books.apply_batch(parse_market_batch(rows[i])?)?
+        assert (try books.checked_pair(a, b, 100, 0)) is .Err(reason) && reason == expected[i]
+        if i == 3 { assert (try books.checked_pair(b, a, 100, 0)) is .Err(.IncompleteDepth(.First)) }
         assert books.fresh_pair(a, b, 100, 0).is_none() && books.fresh_pair(b, a, 100, 0).is_none()
     }
     books.reset()
@@ -57,4 +70,28 @@ test "paired quotes reject missing timestamps and sides, skipped cursors and unr
     books.apply(second_snapshot()?)?
     books.apply(delta(9, "0.4", "5", "BUY")?)?
     assert books.fresh_pair(a, b, 109, 10).is_none()
+    assert (try books.checked_pair(a, b, 109, 10)) is .Err(.NotTracking { leg: .First, state: .Gap })
+}
+
+test "paired quote ages are inclusive and never wrap for a stale or future leg" (seed: u64) {
+    let a = AssetId.parse("1")?
+    let b = AssetId.parse("2")?
+    let books = LiveBooks.new(book_pairs()?)?
+    let one = snapshot()?
+    let two = second_snapshot()?
+    let now = if seed % 2 == 0 { std.u64.MAX } else { 1000000 }
+    let age = if seed % 8 == 0 { now } else { 1 + seed % 1000000 }
+    one.timestamp_ms = .Some(now)
+    two.timestamp_ms = .Some(now - age)
+    books.apply(one)?
+    books.apply(two)?
+    let .Ok(pair) = try books.checked_pair(a, b, now, age) else { fail Error.Schema("age boundary") }
+    assert pair.first.timestamp_ms == now && pair.second.timestamp_ms == now - age
+    assert books.fresh_pair(a, b, now, age) == .Some(pair)
+    assert (try books.checked_pair(a, b, now, age - 1)) is .Err(.Stale { leg: .Second, age_ms }) && age_ms == age
+    assert (try books.checked_pair(b, a, now, age - 1)) is .Err(.Stale { leg: .First, age_ms }) && age_ms == age
+    assert books.fresh_pair(a, b, now, age - 1).is_none()
+    assert (try books.checked_pair(b, a, now - age, age)) is .Err(.Future { leg: .Second, ahead_ms }) && ahead_ms == age
+    assert (try books.checked_pair(a, b, now - age, age)) is .Err(.Future { leg: .First, ahead_ms }) && ahead_ms == age
+    assert books.fresh_pair(a, b, now - age, age).is_none()
 }

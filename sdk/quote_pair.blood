@@ -19,25 +19,57 @@ pub struct QuotePair {
     pub second: OutcomeQuote,
 }
 
+/// Argument order, independent of the market's labels or the direction of a trade.
+@derive(Copy, Eq, Show)
+pub enum PairLeg { First, Second }
+
+/// No quote is returned on failure. The two timestamps and all durations use milliseconds.
+@derive(Copy, Eq, Show)
+pub enum PairUnavailable {
+    SameAsset, UnknownAsset(PairLeg), DifferentMarkets,
+    NotTracking { leg: PairLeg, state: BookState },
+    MissingTimestamp(PairLeg),
+    Future { leg: PairLeg, ahead_ms: u64 },
+    Stale { leg: PairLeg, age_ms: u64 },
+    NoSharedSequence, IncompleteDepth(PairLeg),
+}
+
+priv fn pair_time(book: LiveBook, leg: PairLeg, now_ms: u64, max_age_ms: u64) -> u64 fails { PairUnavailable } {
+    if book.state != .Tracking { fail .NotTracking { leg, state: book.state } }
+    let .Some(time) = book.updated else { fail .MissingTimestamp(leg) }
+    if time > now_ms { fail .Future { leg, ahead_ms: time - now_ms } }
+    let age_ms = now_ms - time
+    if age_ms > max_age_ms { fail .Stale { leg, age_ms } }
+    time
+}
+
+/// Report the first reason a paired quote is unavailable. Check identity,
+/// then each book's state and time in argument order, then the common
+/// revision and two-sided depth. A repeated read never advances either book.
+pub fn LiveBooks.checked_pair(group: LiveBooks, first: AssetId, second: AssetId, now_ms: u64,
+    max_age_ms: u64) -> QuotePair fails { PairUnavailable } {
+    if first == second { fail .SameAsset }
+    let .Some(a) = group.get_view(first) else { fail .UnknownAsset(.First) }
+    let .Some(b) = group.get_view(second) else { fail .UnknownAsset(.Second) }
+    if !a.market.same_bytes(b.market) { fail .DifferentMarkets }
+    let left_time = pair_time(a, .First, now_ms, max_age_ms)?
+    let right_time = pair_time(b, .Second, now_ms, max_age_ms)?
+    let .Some(seq) = a.cursor else { fail .NoSharedSequence }
+    if a.cursor != b.cursor { fail .NoSharedSequence }
+    let .Some(left) = a.top_of_book() else { fail .IncompleteDepth(.First) }
+    let .Some(right) = b.top_of_book() else { fail .IncompleteDepth(.Second) }
+    QuotePair {
+        condition_id: a.market.clone(), sequence: seq.clone(),
+        first: OutcomeQuote { asset_id: first.clone(), timestamp_ms: left_time, top: left },
+        second: OutcomeQuote { asset_id: second.clone(), timestamp_ms: right_time, top: right },
+    }
+}
+
 /// Take two independent quotes only if the books report one common cursor.
 /// Both assets must be distinct, fresh, sequenced and two-sided. The normal
 /// interval between delivery of the two token updates returns None. Only
 /// use this policy with a feed that shares an epoch and sequence per market.
 pub fn LiveBooks.fresh_pair(group: LiveBooks, first: AssetId, second: AssetId, now_ms: u64,
     max_age_ms: u64) -> Option<QuotePair> {
-    if first == second { return .None }
-    let .Some(a) = group.get_view(first) else { return .None }
-    let .Some(b) = group.get_view(second) else { return .None }
-    if !a.market.same_bytes(b.market) || a.cursor != b.cursor { return .None }
-    let .Some(seq) = a.cursor else { return .None }
-    let .Some(left_time) = a.updated else { return .None }
-    let .Some(right_time) = b.updated else { return .None }
-    if !a.fresh(now_ms, max_age_ms) || !b.fresh(now_ms, max_age_ms) { return .None }
-    let .Some(left) = a.top_of_book() else { return .None }
-    let .Some(right) = b.top_of_book() else { return .None }
-    .Some(QuotePair {
-        condition_id: a.market.clone(), sequence: seq.clone(),
-        first: OutcomeQuote { asset_id: first.clone(), timestamp_ms: left_time, top: left },
-        second: OutcomeQuote { asset_id: second.clone(), timestamp_ms: right_time, top: right },
-    })
+    (try group.checked_pair(first, second, now_ms, max_age_ms)).ok()
 }

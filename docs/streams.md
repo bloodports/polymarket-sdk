@@ -120,6 +120,21 @@ pub fn aligned_midpoints(books: polymarket.LiveBooks, first: polymarket.AssetId,
 
 Run `blood --frozen run discover.pair.main` to see the second token catch up. The unified [market binding](https://github.com/Polymarket/ts-sdk/blob/4e6c363532876956054865efe5648f4b5e4e2f93/packages/bindings/src/subscriptions/clob.ts#L103-L121) specifies that both outcome tokens share the market counter. Track it separately for each asset. The example uses synthetic snapshots. The equality check is a conservative policy. Never align unrelated markets by counter alone. A quote describes visible liquidity at an instant and gives no guarantee of execution.
 
+### Find out why a pair is unavailable
+
+Use `try books.checked_pair(first, second, now_ms, max_age_ms)` for diagnostics. It uses the same checks as `fresh_pair`. The success case owns both quotes. The failure case returns a [`PairUnavailable` value](../sdk/quote_pair.blood). It never includes a partial or stale quote.
+
+| Reason | What to check |
+| --- | --- |
+| `.SameAsset`, `.UnknownAsset(leg)`, `.DifferentMarkets` | Verify the two asset IDs and the condition used to build the set. |
+| `.NotTracking { leg, state }` | Wait for a sequenced snapshot after a gap or disconnect. A resolved market is terminal. |
+| `.MissingTimestamp(leg)`, `.Future { leg, ahead_ms }` | Check the feed timestamp and host UTC clock. |
+| `.Stale { leg, age_ms }` | The last depth update is older than the limit. Wait for new data. |
+| `.NoSharedSequence` | One side can arrive before its sibling. Read the next message. |
+| `.IncompleteDepth(leg)` | A quote needs at least one bid and one ask on each book. |
+
+`PairLeg.First` and `PairLeg.Second` follow argument order. The SDK checks identity, each book's state and timestamp, the common revision, then depth. The age limit is inclusive. The [boundary tests](../sdk/quote_pair_tests.blood) include future timestamps and unsigned integer limits.
+
 ### Read a live pair
 
 The [public pair reader](../examples/discover/pool_pair.blood) discovers two CLOB assets in the same market, subscribes once, waits for a shared revision and closes its pool before printing the two levels and midpoints. It only uses public data.
