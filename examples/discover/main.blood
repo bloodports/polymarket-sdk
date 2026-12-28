@@ -1,18 +1,25 @@
 namespace discover
 
-pub fn summary() -> str needs { polymarket.Http } fails { polymarket.Error } {
+pub struct Selection { pub title: str, pub outcome: str, pub book: polymarket.Book }
+
+pub fn choose() -> Selection needs { polymarket.Http } fails { polymarket.Error } {
     let page = polymarket.list_markets(limit: 5)?
     for market in page.items {
         let .Some(id) = market.book_asset(true) else { continue }
         if market.accepting_orders == .Some(false) { continue }
         let book = polymarket.fetch_book(id)?
         if market.condition_id is .Some(cid) && cid != book.market { fail .Schema("condition mismatch") }
-        let title = market.question ?? market.id.clone()
-        let bid = if book.best_bid() is .Some(b) { b.price.text() } else { "—" }
-        let ask = if book.best_ask() is .Some(a) { a.price.text() } else { "—" }
-        return "$title\n${market.yes.label}  bid $bid  ask $ask\n"
+        let title = market.question.clone() ?? market.id.clone()
+        return Selection { title, outcome: market.yes.label.clone(), book }
     }
     fail .Schema("no open book on this page")
+}
+
+pub fn summary() -> str needs { polymarket.Http } fails { polymarket.Error } {
+    let pick = choose()?
+    let bid = if pick.book.best_bid() is .Some(b) { b.price.text() } else { "—" }
+    let ask = if pick.book.best_ask() is .Some(a) { a.price.text() } else { "—" }
+    "${pick.title}\n${pick.outcome}  bid $bid  ask $ask\n"
 }
 
 pub fn main() -> u8 fails { std.sys.IoError } {

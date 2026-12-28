@@ -15,6 +15,16 @@ pub fn watch(c: polymarket.Client, asset: polymarket.AssetId) needs {
 
 Install `std.sys.Host`, `http.DnsLookup`, `std.tasks.PoolTasks`, a shareable `RealtimeObserver` and `polymarket_native.Feeds` at the entry point. The [single-event example](../examples/discover/watch.blood) shows the simpler market-only provider. The [offline replay](../examples/discover/mixed_feeds.blood) uses the same public plan, drivers and message types without a network.
 
+## Discover and stream a real book
+
+```bash
+blood --frozen run discover.pool.main -- --discover
+```
+
+[The consumer example](../examples/discover/pool.blood) reads a Gamma page and a CLOB book. It starts two public readers on the same connection, cancels the first after its opening snapshot and checks the second. It applies the streamed snapshot to a new `LiveBook` for the HTTP book's condition and asset. It prints the streamed best bid and ask, sequence when available and the outcome ID. The HTTP and WebSocket observations can legitimately differ in time or price.
+
+If the network requires a proxy, [choose a provider](#public-feeds-over-a-proxy). For example, `blood --frozen run discover.pool.main -- --discover --system-proxy` uses curl for the read-only discovery calls and the example's system TLS channel for the stream. Replace `--discover` with the outcome ID to skip discovery and HTTP entirely.
+
 ## Choose a delivery model
 
 | Provider | Callback or effect | Use |

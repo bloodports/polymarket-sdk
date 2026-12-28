@@ -25,3 +25,19 @@ test "shared socket example reads the opening book twice and joins the peer" {
         assert event.update is .Snapshot { bids, asks, .. } && bids.len() == 1 && asks.is_empty()
     }
 }
+
+test "discovered books and stream snapshots must name the same instrument" {
+    let config = http.ClientStubConfig.empty()
+    provide { std.sys.Host, http.Client.Stub(move config), polymarket_native.Public } {
+        http.ClientStubCtrl.on(.Get, .Url("https://gamma-api.polymarket.com/markets/keyset?limit=5&closed=false"), 200, std.sys.Fs.read_text("fixtures/markets.json")?)
+        let target = "https://clob.polymarket.com/book?token_id=32338220190071351435772801779725302244575775216413325951443816017994629993401"
+        http.ClientStubCtrl.on(.Get, .Url(target), 200, std.sys.Fs.read_text("fixtures/book.json")?)
+        let pick = discover.choose()?
+        let events = polymarket.parse_frame(std.sys.Fs.read_text("fixtures/snapshot.json")?)?
+        let text = quotes(pick, events[0])?
+        assert text.contains("Yes  bid 0.001  ask 0.002  seq 175339")
+        assert text.ends_with(pick.book.asset_id.text())
+        pick.book.asset_id = polymarket.AssetId.parse("7")?
+        assert (try quotes(pick, events[0])) is .Err(.Schema("snapshot identity mismatch"))
+    }
+}

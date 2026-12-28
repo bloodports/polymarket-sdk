@@ -1,7 +1,7 @@
 namespace discover
 
 /// For networks requiring HTTPS_PROXY. No shell, user curlrc, redirects or credentials.
-priv layer Curl: polymarket.Http needs { std.sys.Process } {
+pub layer Curl: polymarket.Http needs { std.sys.Process } {
     fn get(api: polymarket.Api, path: str) -> polymarket.Response fails { polymarket.Error } {
         let cmd = std.sys.command("curl")
         cmd.args = ["-q", "--silent", "--globoff", "--max-time", "20",

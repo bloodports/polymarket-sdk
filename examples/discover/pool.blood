@@ -51,10 +51,20 @@ priv fn read_market(client: polymarket.Client, asset: polymarket.AssetId, proxy:
     provide { polymarket_native.SharedFeeds } { opening(client, asset)? }
 }
 
+priv fn quotes(pick: discover.Selection, event: polymarket.MarketEvent) -> str fails { polymarket.Error } {
+    let book = polymarket.LiveBook.new(pick.book.market, pick.book.asset_id)
+    let state = book.apply(event)?
+    if !(state is .Tracking | .Unsequenced) { fail .Schema("snapshot identity mismatch") }
+    let bid = if book.best_bid() is .Some(b) { b.price.text() } else { "—" }
+    let ask = if book.best_ask() is .Some(a) { a.price.text() } else { "—" }
+    let cursor = if book.sequence() is .Some(s) { "seq ${s.value}" } else { "unsequenced" }
+    "${pick.title}\n${pick.outcome}  bid $bid  ask $ask  $cursor\nasset ${pick.book.asset_id.text()}"
+}
+
 pub fn main() -> u8 {
     provide { std.sys.Host, http.DnsLookup, std.tasks.PoolTasks } {
         let .Some(arg) = std.sys.Env.arg(0) else {
-            std.sys.Stdio.eprintln("Provide one CLOB asset ID")
+            std.sys.Stdio.eprintln("Provide one CLOB asset ID or --discover")
             return 2
         }
         let proxy: Option<str> = .None
@@ -62,7 +72,7 @@ pub fn main() -> u8 {
         if std.sys.Env.arg(1) is .Some(mode) {
             system_tls = mode == "--system-proxy"
             if (!system_tls && mode != "--proxy") || std.sys.Env.arg(2).is_some() {
-                std.sys.Stdio.eprintln("Usage: pool ASSET_ID [--proxy|--system-proxy]")
+                std.sys.Stdio.eprintln("Usage: pool (ASSET_ID|--discover) [--proxy|--system-proxy]")
                 return 2
             }
             proxy = std.sys.Env.var("HTTPS_PROXY")
@@ -74,15 +84,29 @@ pub fn main() -> u8 {
         }
         try {
             let client = polymarket.Client.production()?
-            let asset = polymarket.AssetId.parse(arg)?
+            let selection: Option<discover.Selection> = .None
+            if arg == "--discover" {
+                if proxy is .Some(origin) {
+                    let _ = polymarket_native.PublicProxy.parse(origin)?
+                    provide { discover.Curl } { selection = .Some(discover.choose()?) }
+                } else {
+                    provide { http.Client.Live, polymarket_native.Public } { selection = .Some(discover.choose()?) }
+                }
+            }
+            let asset = if selection is .Some(pick) { pick.book.asset_id.clone() } else { polymarket.AssetId.parse(arg)? }
             let book = with_timeout(std.time.seconds(20)) { read_market(client, asset, proxy, system_tls)? }
+            if selection is .Some(pick) { std.sys.Stdio.eprintln(quotes(pick, book)?) }
             if book.update is .Snapshot { bids, asks, .. } {
-                std.sys.Stdio.eprintln("Both readers received ${bids.len()} bids and ${asks.len()} asks")
+                std.sys.Stdio.eprintln("Both readers received the same snapshot (${bids.len()} bid levels, ${asks.len()} ask levels)")
             }
             0
         } catch {
             std.tasks.Timeout {} => {
                 std.sys.Stdio.eprintln("Market stream timed out")
+                1
+            },
+            polymarket.Error.Api { status, .. } => {
+                std.sys.Stdio.eprintln("Polymarket returned HTTP $status")
                 1
             },
             err => {
