@@ -2,8 +2,30 @@
 # Full native gate. Fetch package dependencies separately during setup.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# Optional Linux check. Keep access to the package cache and repository,
+# but start a network namespace that contains only the loopback interface.
+if [[ ${1:-} == --isolated ]]; then
+    shift
+    if ! command -v bwrap >/dev/null; then
+        echo "--isolated needs Linux with Bubblewrap and network namespace support" >&2
+        exit 2
+    fi
+    exec bwrap --die-with-parent --unshare-net --bind / / --dev /dev -- python3 -B - "$@" <<'PY'
+import os
+import socket
+import sys
+
+names = [name for _, name in socket.if_nameindex()]
+if names != ["lo"]:
+    raise SystemExit("Expected loopback as the only network interface")
+with socket.socket() as test:
+    test.bind(("127.0.0.1", 0))
+print("CI network limited to loopback", flush=True)
+os.execv("scripts/ci", ["scripts/ci", *sys.argv[1:]])
+PY
+fi
 if [[ $# != 0 && ( $# != 3 || $1 != --upstreams ) ]]; then
-    echo "Usage: scripts/ci [--upstreams ../ts-sdk ../py-sdk]" >&2
+    echo "Usage: scripts/ci [--isolated] [--upstreams ../ts-sdk ../py-sdk]" >&2
     exit 2
 fi
 export BLOOD_NO_VERDICT_CACHE=1

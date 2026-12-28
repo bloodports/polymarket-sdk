@@ -24,6 +24,14 @@ scripts/ci
 
 This runs the operation inventory, frozen check, lint, tests, 64-seed property cases, example builds and library function coverage. Test verdict caching is disabled. To iterate on one change use `blood --frozen check` and `blood --frozen test`. Use `scripts/check` for the same checks and builds as the ARM runners.
 
+On Linux, use `scripts/ci --isolated` to run with a loopback-only network namespace. Install [Bubblewrap](https://github.com/containers/bubblewrap) and populate the package cache first. The namespace keeps native tests on local peers working. The command stops if isolation cannot be established. It leaves access to the checkout, home directory and local sockets unchanged. Run only trusted source.
+
+For the comparison run, set up the [reference SDKs](#compare-against-upstream) before starting isolation.
+
+```bash
+scripts/ci --isolated --upstreams ../ts-sdk ../py-sdk
+```
+
 Run `scripts/check-consumer` in a Git checkout to test installation and the README example from an independent project. The default uses the current committed revision and redirects the two Git dependencies to the local repository. It will ignore uncommitted library changes. Blood can contact its package sources to resolve a first installation. After populating the cache for the selected revision, use `scripts/check-consumer --offline` to prohibit fetching. This standalone installation test is separate from the offline CI suite. Use `scripts/check-consumer --remote` to test the exact README pin with your existing GitHub access. Add `--frames` to check the optional Arrow dependency, wide exports and a custom consumer model. Use `--frames --print-manifest` to print the complete pinned manifest without invoking Git or Blood. Add `--public` to read Gamma and a CLOB order book. The default test suite uses an HTTP stub and recorded fixtures.
 
 Batch small local commits before pushing. The hosted matrix checks the main branch and pull requests. Please include the compiler version, the commands you ran and any checks you skipped with the reason. Keep the Git history free of local compiler installations, dependency checkouts, captures with private headers and build products.
