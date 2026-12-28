@@ -36,7 +36,8 @@ priv fn comment_profile(n: std.json.DocNode) -> Option<CommentProfile> fails { E
     .Some(CommentProfile {
         name: optional(v, "name")?, pseudonym: optional(v, "pseudonym")?, public_name: flag(v, "displayUsernamePublic")?,
         bio: optional(v, "bio")?, moderator: flag(v, "isMod")?, creator: flag(v, "isCreator")?,
-        wallet: optional(v, "proxyWallet")?, base_address: optional(v, "baseAddress")?, image: optional(v, "profileImage")?,
+        wallet: if v.get("proxyWallet").is_some() { optional_string(v, "proxyWallet")? } else { optional_string(v, "wallet")? },
+        base_address: optional(v, "baseAddress")?, image: optional(v, "profileImage")?,
         optimized: image_info(v, "profileImageOptimized")?,
         positions: children(v, "positions", { r => try comment_position(r) })?,
     })
@@ -73,8 +74,8 @@ pub struct Comment {
 }
 priv fn comment(n: std.json.DocNode) -> Comment fails { Error } {
     Comment {
-        id: required(n, "id")?, body: optional(n, "body")?, created_at: optional(n, "createdAt")?,
-        updated_at: optional(n, "updatedAt")?, parent_comment: optional(n, "parentCommentID")?, author: optional(n, "userAddress")?,
+        id: nonempty_string(n, "id")?, body: optional_string(n, "body")?, created_at: optional(n, "createdAt")?,
+        updated_at: optional(n, "updatedAt")?, parent_comment: optional_string(n, "parentCommentID")?, author: optional(n, "userAddress")?,
         reply_to: optional(n, "replyAddress")?, entity_type: optional(n, "parentEntityType")?, entity_id: optional(n, "parentEntityID")?,
         media: children(n, "media", { r => try media(r) })?, profile: comment_profile(n)?,
         reactions: children(n, "reactions", { r => try reaction(r) })?, reports: optional_uint(n, "reportCount")?,
@@ -84,8 +85,8 @@ priv fn comment(n: std.json.DocNode) -> Comment fails { Error } {
     }
 }
 
-@derive(Copy)
-pub enum Parent { Event(u64), Series(u64) }
+/// Numeric convenience variants and lossless keys for imported Gamma IDs.
+pub enum Parent { Event(u64), Series(u64), EventKey(str), SeriesKey(str) }
 pub enum CommentCursor { Key(str), Offset(u64) }
 pub struct CommentQuery {
     pub ascending: Option<bool> = .None, pub order: Option<str> = .None,
@@ -123,6 +124,16 @@ pub fn comments(parent: Parent, q: CommentQuery = CommentQuery {}) -> CommentPag
             p.add("parent_entity_type", "Series")
             p.add("parent_entity_id", "$id")
         },
+        .EventKey(key) => {
+            if key.is_empty() { fail .Invalid("event key") }
+            p.add("parent_entity_type", "Event")
+            p.add("parent_entity_id", key)
+        },
+        .SeriesKey(key) => {
+            if key.is_empty() { fail .Invalid("series key") }
+            p.add("parent_entity_type", "Series")
+            p.add("parent_entity_id", key)
+        },
     }
     let order = q.order.clone() ?? "createdAt"
     if q.holders_only || q.positions || (order != "id" && order != "createdAt") {
@@ -147,8 +158,7 @@ pub fn comments(parent: Parent, q: CommentQuery = CommentQuery {}) -> CommentPag
     let n = doc.root()
     let items = collect(field(n, "comments")?, { r => try comment(r) })?
     let next: Option<CommentCursor> = .None
-    if optional(n, "next_cursor")? is .Some(key) {
-        if key.is_empty() { fail .Pagination("empty comment key") }
+    if gamma_cursor(n)? is .Some(key) {
         if q.cursor is .Some(.Key(v)) && v == key { fail .Pagination("stalled comment cursor") }
         next = .Some(.Key(key.clone()))
     }
@@ -164,9 +174,13 @@ pub fn list_comments(parent: Parent, q: CommentPaging = CommentPaging {}) -> Pag
     Page { items: r.items, next }
 }
 pub fn comments_by_id(id: u64, positions: Option<bool> = .None) -> Vec<Comment> needs { Http } fails { Error } {
+    comments_by_key("$id", positions)?
+}
+pub fn comments_by_key(id: str, positions: Option<bool> = .None) -> Vec<Comment> needs { Http } fails { Error } {
+    let path = lookup(.Key(id.clone()))?
     let p = Query {}
     p.flag("get_positions", positions)
-    let doc = document(fetch(.Gamma, "/comments/$id${p.suffix()}")?)?
+    let doc = document(fetch(.Gamma, "/comments/$path${p.suffix()}")?)?
     collect(doc.root(), { row => try comment(row) })?
 }
 pub fn user_comments(user: Address, q: Offset = Offset {}, order: Option<str> = .None, ascending: Option<bool> = .None) -> CommentPage needs { Http } fails { Error } {

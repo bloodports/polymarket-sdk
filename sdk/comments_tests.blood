@@ -10,6 +10,9 @@ priv layer Threads: Http {
             "/comments?parent_entity_type=Event&parent_entity_id=3&holders_only=true&limit=1&offset=199" => "[$root,$reply]",
             "/comments?parent_entity_type=Event&parent_entity_id=3&holders_only=true&limit=1&offset=200" => "[$root,$reply]",
             "/comments/keyset?parent_entity_type=Event&parent_entity_id=3&order=id&ascending=true&limit=20&after_cursor=x%3D" => "{\"comments\":[$root]}",
+            "/comments/keyset?parent_entity_type=Series&parent_entity_id=0003&order=createdAt&ascending=false&limit=20" => "{\"comments\":[$root]}",
+            "/comments/keyset?parent_entity_type=Event&parent_entity_id=x%2By&order=createdAt&ascending=false&limit=20" => r#"{"comments":[],"next_cursor":4}"#,
+            "/comments/07%2F8?get_positions=false" => r#"[{"id":"07/8","profile":{"wallet":"0x0000000000000000000000000000000000000001"}}]"#,
             "/comments/7?get_positions=true" => "[$root,$reply]",
             "/comments/user_address/0x0000000000000000000000000000000000000001?ascending=false&limit=1&offset=200&order=createdAt" => "[$reply]",
             _ => fail .Transport("unexpected comment filters"),
@@ -43,5 +46,18 @@ test "comment keysets bind explicit sort and load nested account-free media" {
             assert p.optimized is .Some(image) && image.optimized == .Some("small")
             assert p.positions[0].base_units == .Some("120000")
         } else { assert false }
+    }
+}
+
+test "opaque comment keys preserve leading zeros and do not alter paths" {
+    provide { Threads } {
+        let page = comments(.SeriesKey("0003"), ascending: .Some(true))?
+        assert page.items[0].id == "7" && !page.has_more
+        let rows = comments_by_key("07/8", .Some(false))?
+        assert rows[0].id == "07/8"
+        assert rows[0].profile is .Some(p) && p.wallet == .Some("0x0000000000000000000000000000000000000001")
+        assert (try comments(.EventKey("x+y"))) is .Err(.Schema(_))
+        assert (try comments_by_key("..")) is .Err(.Invalid(_))
+        assert (try comments(.EventKey(""))) is .Err(.Invalid(_))
     }
 }
