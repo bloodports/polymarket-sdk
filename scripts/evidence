@@ -397,6 +397,44 @@ def settlement_review():
     return {key: review_slots(key, slots, failures)}
 
 
+def posting_review():
+    fields = json.loads((ROOT / "docs/typescript-fields.json").read_text())
+    inputs, results, errors = defaultdict(set), defaultdict(set), defaultdict(set)
+    codes, outcomes = set(), {}
+    for row in read_cases("order_records"):
+        name = row["operation"]
+        expected = row["expected"]
+        outcomes[name, row["scenario"]] = expected
+        if not expected.startswith("/"):
+            errors[name].add(expected)
+            continue
+        slot = "order" if name == "postOrder" else "orders"
+        inputs[name].update(request_paths(row[slot]))
+        path, data = expected.split(" [", 1)
+        if "#" not in path or " 0x" not in path:
+            fail("Missing signed command or typed-data proof")
+        items = json.loads("[" + data)
+        count = 1 if slot == "order" else len(row[slot]) * row.get("repeat", 1)
+        if count != len(items):
+            fail(f"{name} missing placement results")
+        for item in items:
+            results[name].update(item)
+            if not item["ok"]:
+                codes.add(item["code"])
+    if len(codes) != 11:
+        fail("Missing normalized placement rejection codes")
+    for case in ("missing item", "extra item"):
+        if outcomes.get(("postOrders", case)) != "schema":
+            fail(f"Missing batch length check: {case}")
+    reviews = {}
+    for name, argument in (("postOrder", "order"), ("postOrders", "orders")):
+        key = "trading/" + name
+        if {"api 422", "schema", "invalid"} - errors[name] or results[name] != result_leaves(fields[key]):
+            fail(f"Missing response or rejection evidence for {name}")
+        reviews[key] = review_slots(key, {argument: inputs[name]}, errors[name])
+    return reviews
+
+
 def check_model_evidence():
     fields = json.loads((ROOT / "docs/typescript-fields.json").read_text())
     for keys, suites in (
@@ -419,7 +457,7 @@ def check_model_evidence():
 
 def check_reviews():
     reviews = {**discovery_review(), **market_review(), **portfolio_review(), **rewards_review(),
-               **account_review(), **cancellation_review(), **settlement_review()}
+               **account_review(), **cancellation_review(), **settlement_review(), **posting_review()}
     with (ROOT / "docs/methods.csv").open() as source:
         for row in csv.DictReader(source):
             name = row["group"] + "/" + (row["typescript"] or row["python"])

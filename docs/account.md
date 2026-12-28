@@ -84,3 +84,20 @@ The default wait uses up to eight signed reads at a time, a 250 ms polling inter
 - Cases 13–20 cover timeouts, missing and malformed hashes, schema and HTTP failures and an unknown status followed by confirmation.
 
 A mined hash is provisional. The returned list contains each confirmed hash once in first-observed trade order. When there are no trade IDs, both references return the placement's hash list unchanged. See [the comparison ledger](parity.md#reading-the-comparison-results) for the Python ordering difference.
+
+## Portable signed orders
+
+`signed.record().json()` exports a redacted string in the TypeScript `SignedOrder` shape. It contains a replayable signature. Do not write it to logs or source control. `OrderRecord.parse` reads that object. Call `record.restore(contracts, wallet, neg_risk)` with the original context. The portable form omits chain ID, exchange address and the session flag. Keep them separately, and compare the restored `signing_digest()` to a trusted record. The signing digest does not cover every posting instruction, including expiration and post-only. Preserve and check those independently.
+
+Restoration checks account identity, bounds, order type and deposit envelope consistency. It cannot establish who signed an EVM message, guarantee that an order is still valid, or protect against replay. Treat the record as untrusted until your host has performed its own checks. The SDK has separate capabilities for signing, account reads and commands.
+
+[Portable order comparisons](../fixtures/order_records.json) use a synthetic signature, an intercepted HTTP client and independent hashes from the official TypeScript and Python builders. They check all fifteen input fields and all nine normalized placement fields on each posting method.
+
+| Operation | Cases | Checks |
+| --- | ---: | --- |
+| `postOrder` | 1–5 | Matched, live and delayed placements, zero and maximum safe salt, nonzero metadata and large amounts |
+| `postOrder` | 6–18 | All eleven rejection codes, default messages and empty IDs |
+| `postOrder` | 19–25 | Bad boolean, amount, hash, trade ID, response, unsafe salt and HTTP rejection |
+| `postOrders` | 26–35 | Mixed placements, zero to sixteen orders, result count and malformed inputs |
+
+Inspect each `Placement` even after HTTP success. A rejected item is a business result. A truncated batch produces a schema error. Never assume that a missing result means the order failed. Reconcile against open orders and trades.
