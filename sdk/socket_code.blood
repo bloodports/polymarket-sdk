@@ -1,0 +1,91 @@
+namespace polymarket
+
+/// Price feed control messages carry a machine-readable reason.
+@derive(Copy, Eq, Show)
+pub enum RealtimeCode {
+    BadOp, BadChannel, BadFilter, SubscriptionLimit, RateLimited, AuthRequired,
+    AuthUnavailable, AuthExpired, AuthAttempts, AuthInvalid, ChainlinkKeyRequired,
+}
+pub fn RealtimeCode.parse(raw: str) -> Option<RealtimeCode> {
+    match raw {
+        "bad_op" => .Some(.BadOp), "bad_channel" => .Some(.BadChannel),
+        "bad_filter" => .Some(.BadFilter), "sub_limit" => .Some(.SubscriptionLimit),
+        "rate_limited" => .Some(.RateLimited), "auth_required" => .Some(.AuthRequired),
+        "auth_unavailable" => .Some(.AuthUnavailable), "auth_expired" => .Some(.AuthExpired),
+        "auth_attempts" => .Some(.AuthAttempts), "auth_invalid" => .Some(.AuthInvalid),
+        "chainlink_key_required" => .Some(.ChainlinkKeyRequired),
+        _ => .None,
+    }
+}
+pub fn RealtimeCode.wire(value: RealtimeCode) -> str {
+    match value {
+        .BadOp => "bad_op", .BadChannel => "bad_channel", .BadFilter => "bad_filter",
+        .SubscriptionLimit => "sub_limit", .RateLimited => "rate_limited", .AuthRequired => "auth_required",
+        .AuthUnavailable => "auth_unavailable", .AuthExpired => "auth_expired",
+        .AuthAttempts => "auth_attempts", .AuthInvalid => "auth_invalid",
+        .ChainlinkKeyRequired => "chainlink_key_required",
+    }
+}
+
+pub fn PriceRefusal.known_code(reason: PriceRefusal) -> Option<RealtimeCode> {
+    RealtimeCode.parse(reason.code)
+}
+
+/// Diagnostic close codes include values reserved for local reporting only.
+@derive(Copy, Eq, Show)
+pub enum SocketCloseCode {
+    NormalClosure, GoingAway, ProtocolError, UnsupportedData, NoStatusReceived, AbnormalClosure,
+    InvalidFramePayload, PolicyViolation, MessageTooBig, InternalError, ServiceRestart, TryAgainLater,
+}
+pub fn SocketCloseCode.parse(raw: u16) -> Option<SocketCloseCode> {
+    match raw {
+        1000 => .Some(.NormalClosure), 1001 => .Some(.GoingAway),
+        1002 => .Some(.ProtocolError), 1003 => .Some(.UnsupportedData),
+        1005 => .Some(.NoStatusReceived), 1006 => .Some(.AbnormalClosure),
+        1007 => .Some(.InvalidFramePayload), 1008 => .Some(.PolicyViolation),
+        1009 => .Some(.MessageTooBig), 1011 => .Some(.InternalError),
+        1012 => .Some(.ServiceRestart), 1013 => .Some(.TryAgainLater),
+        _ => .None,
+    }
+}
+pub fn SocketCloseCode.wire(value: SocketCloseCode) -> u16 {
+    match value {
+        .NormalClosure => 1000, .GoingAway => 1001, .ProtocolError => 1002,
+        .UnsupportedData => 1003, .NoStatusReceived => 1005, .AbnormalClosure => 1006,
+        .InvalidFramePayload => 1007, .PolicyViolation => 1008, .MessageTooBig => 1009,
+        .InternalError => 1011, .ServiceRestart => 1012, .TryAgainLater => 1013,
+    }
+}
+
+pub fn Error.close_code(e: Error) -> Option<SocketCloseCode> {
+    let .SocketClosed(code) = e else { return .None }
+    SocketCloseCode.parse(code)
+}
+
+/// Known rejection reasons on individual perpetual cancellation receipts.
+@derive(Copy, Eq, Show)
+pub enum PerpsCancelCode {
+    OrderUnknown, OrderNotInOrderbook, OrderInFlight, OrderNotPendingEngine, OrderNotFound,
+}
+pub fn PerpsCancelCode.parse(raw: str) -> Option<PerpsCancelCode> {
+    match raw {
+        "order_unknown" => .Some(.OrderUnknown), "order_not_in_orderbook" => .Some(.OrderNotInOrderbook),
+        "order_in_flight" => .Some(.OrderInFlight),
+        "order_not_pending_engine" => .Some(.OrderNotPendingEngine),
+        "order_not_found" => .Some(.OrderNotFound),
+        _ => .None,
+    }
+}
+pub fn PerpsCancelCode.wire(value: PerpsCancelCode) -> str {
+    match value {
+        .OrderUnknown => "order_unknown", .OrderNotInOrderbook => "order_not_in_orderbook",
+        .OrderInFlight => "order_in_flight", .OrderNotPendingEngine => "order_not_pending_engine",
+        .OrderNotFound => "order_not_found",
+    }
+}
+
+/// None can mean success or a new venue error. Inspect error or status() first.
+pub fn OrderAck.cancel_code(ack: OrderAck) -> Option<PerpsCancelCode> {
+    let .Some(s) = ack.error else { return .None }
+    PerpsCancelCode.parse(s)
+}

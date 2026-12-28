@@ -61,3 +61,41 @@ test "RFQ error codes keep price and size rejections distinct" {
     assert p.known_code().is_none()
     assert polymarket.RfqErrorCode.parse("UNKNOWN_NEW_CODE").is_none()
 }
+
+test "socket codes preserve unknown reasons and keep cancellation retries explicit" {
+    provide { std.sys.Host } {
+        assert strings("RealtimeKnownErrorCode", { raw =>
+            let .Some(value) = polymarket.RealtimeCode.parse(raw) else { return false }
+            value.wire() == raw
+        })? == 11
+        assert strings("PerpsKnownCancelOrderErrorCode", { raw =>
+            let .Some(value) = polymarket.PerpsCancelCode.parse(raw) else { return false }
+            value.wire() == raw
+        })? == 5
+        let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/values.json")?)?
+        let family = discover.replay.need(doc.root().get("WebSocketKnownCloseCode"))?
+        let it = family.fields()
+        let count: u64 = 0
+        while it.next(family) is .Some(member) {
+            let code = discover.replay.need(member.value.as_u64())?
+            assert code <= 65535
+            let e = polymarket.Error.SocketClosed(code.to_u16())
+            assert discover.replay.need(e.close_code())?.wire() == code.to_u16()
+            count += 1
+        }
+        assert count == 12
+    }
+    assert polymarket.Error.SocketClosed(1012).close_code() == .Some(.ServiceRestart)
+    assert polymarket.Error.SocketClosed(4299).close_code().is_none()
+    assert polymarket.Error.Cancelled.close_code().is_none()
+    let p = polymarket.PriceRefusal { code: "bad_filter", status: .Some(400) }
+    assert p.known_code() == .Some(.BadFilter)
+    p.code = "new_refusal"
+    assert p.known_code().is_none() && p.code == "new_refusal"
+    let a = polymarket.OrderAck { order_id: .Some(2), client_id: .None, builder: .None, error: .None }
+    assert a.cancel_code().is_none() && a.status() == "ok"
+    a.error = .Some("order_in_flight")
+    assert a.cancel_code() == .Some(.OrderInFlight)
+    a.error = .Some("order_in_flight_again")
+    assert a.cancel_code().is_none() && a.status() == "err"
+}

@@ -78,7 +78,7 @@ pub fn PerpsSession.cancel_orders(mut s: PerpsSession, keys: Vec<PerpsOrderKey>,
             let pending: Vec<u64> = []
             let subset: Vec<PerpsOrderKey> = []
             for i in 0..results.len() {
-                if results[i].error == .Some("order_in_flight") {
+                if results[i].cancel_code() == .Some(.OrderInFlight) {
                     pending.push(i)
                     subset.push(keys[i].clone())
                 }

@@ -136,7 +136,7 @@ priv fn process_price(mut sequences: Vec<ChannelSequence>, mut state: PriceState
                     // Retry by opening a clean connection for surviving readers.
                     if removing { fail .Transport("price removal not acknowledged") }
                     if adding { return reject_price_batch(mut state, group, reason) }
-                    if reason.code == "auth_unavailable" { fail .Transport("price service unavailable") }
+                    if reason.known_code() == .Some(.AuthUnavailable) { fail .Transport("price service unavailable") }
                     fail .RealtimeRejected(reason.clone())
                 },
                 _ => return FeedStep {},
