@@ -45,7 +45,13 @@ Use `polymarket_frames.history(page.items)` for a `polymarket.Page<polymarket.Po
 
 `polymarket_frames.trades(page.items)` emits the 20 fields in Python model order. The deprecated `token_id` column aliases `asset_id`. Unknown sides remain text. Missing display details, including a suppressed outcome index, remain null. The `trade` and `trades` example modes exercise sparse and mixed columns respectively.
 
+## Positions
+
+`polymarket_frames.positions(page.items)` emits the Python SDK's 39 columns in order. P&L retains its sign and scale. Calendar dates become Arrow Date32. Nested `metadata` and `instrument` structs have independent validity bitmaps, so a missing instrument is distinguishable from missing metadata. The first non-null model determines struct field order. The `position`, `positions`, `binary` and `absent` example modes cover these variations.
+
 ## Custom projections
+
+Use `flags(rows, select)` for nullable Booleans. Use `table.nested(validity)` to turn a projection into an Arrow struct column. Supply a validity bitmap of the same length as the child arrays.
 
 `strings(rows, select)`, `integers(rows, select)` and `seconds(rows, select)` let you select fields from any typed records without serializing them to JSON. Return an optional string for `strings` and an optional unsigned integer for the other two. Integers must fit in a signed Arrow Int64. Seconds are checked before conversion to UTC microseconds.
 

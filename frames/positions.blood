@@ -1,0 +1,124 @@
+namespace polymarket_frames
+
+/// Project optional Boolean values, preserving absent versus false.
+pub fn flags<T>(rows: [T], select: T -> Option<bool>) -> arrow.Array {
+    let b = arrow.BooleanBuilder.new()
+    let present = false
+    for row in rows {
+        let v = select(row)
+        if v.is_some() { present = true }
+        b.append_option(v)
+    }
+    if !present { return missing_column(rows.len()) }
+    b.finish()
+}
+
+/// Convert a projection into a nullable struct column with explicit row validity.
+pub fn Table.nested(move t: Table, move valid: arrow.NullBuffer) -> arrow.Array fails { Error } {
+    let n = valid.len()
+    let data = arrow.StructArray.from_parts(move t.fields, move t.columns, move valid, n) catch { e => fail .Arrow(e) }
+    .Struct(move data)
+}
+
+priv fn instrument_column(rows: [Option<polymarket.PositionInstrument>]) -> arrow.Array fails { Error } {
+    let valid = arrow.NullBuilder.new()
+    for row in rows {
+        if row.is_some() { valid.append_valid() } else { valid.append_null() }
+    }
+    let mask = valid.finish()
+    if mask.null_count() == rows.len() { return missing_column(rows.len()) }
+    let t = Table.new()
+    t.add("kind", strings(rows, { r => if r is .Some(i) { .Some(i.kind.clone()) } else { .None } })?)?
+    t.add("index", integers(rows, { r => if r is .Some(i) { .Some(i.index) } else { .None } })?)?
+    t.add("bucket_count", integers(rows, { r => if r is .Some(i) { .Some(i.bucket_count) } else { .None } })?)?
+    t.nested(move mask)?
+}
+priv fn metadata_column(rows: [polymarket.Position]) -> arrow.Array fails { Error } {
+    let valid = arrow.NullBuilder.new()
+    let instruments: Vec<Option<polymarket.PositionInstrument>> = []
+    let first: Option<bool> = .None
+    for r in rows {
+        if r.metadata is .Some(m) {
+            if first.is_none() { first = .Some(m.module_name == "directional") }
+            instruments.push(m.instrument.clone())
+            valid.append_valid()
+        } else {
+            instruments.push(.None)
+            valid.append_null()
+        }
+    }
+    let .Some(directional) = first else { return missing_column(rows.len()) }
+    let t = Table.new()
+    // Python infers field order from the first non-null model. Directional
+    // models declare instrument last. Other models inherit it as the first field.
+    if !directional { t.add("instrument", instrument_column(instruments)?)? }
+    t.add("module", strings(rows, { r => if r.metadata is .Some(m) { .Some(m.module_name.clone()) } else { .None } })?)?
+    t.add("module_id", integers(rows, { r => if r.metadata is .Some(m) { .Some(m.module_id) } else { .None } })?)?
+    if directional { t.add("instrument", instrument_column(instruments)?)? }
+    t.nested(valid.finish())?
+}
+
+priv fn end_dates(rows: [polymarket.Position]) -> arrow.Array fails { Error } {
+    let dates = arrow.Int32Builder.new()
+    let present = false
+    for row in rows {
+        if row.end_date is .Some(s) && !s.is_empty() && s != "1970-01-01" {
+            let date = std.time.parse_date(s) catch { _ => fail .TimeRange }
+            if date.year == 0 { fail .TimeRange }
+            dates.append(std.time.days_from_civil(date).to_i32())
+            present = true
+        } else { dates.append_null() }
+    }
+    if !present { return missing_column(rows.len()) }
+    dates.finish_as(.Date32) catch { e => fail .Arrow(e) }
+}
+priv fn opposite(r: polymarket.Position) -> Option<str> {
+    if r.opposite_asset_id is .Some(id) { .Some(id.text()) } else { .None }
+}
+
+/// Export Data API positions, retaining signed PnL and nested market metadata.
+/// Ignore the API's missing-value sentinels for calendar date and event ID.
+pub fn positions(rows: [polymarket.Position], limit_reached: bool = false) -> arrow.RecordBatch fails { Error } {
+    let t = Table.new()
+    if rows.is_empty() { return t.finish(limit_reached)? }
+    t.add("wallet", strings(rows, { r => .Some(r.wallet.text()) })?)?
+    t.add("asset_id", strings(rows, { r => .Some(r.asset_id.text()) })?)?
+    t.add("condition_id", strings(rows, { r => .Some(r.condition_id.text()) })?)?
+    t.add("current_size", decimal_values(rows, { r => .Some(r.size.text()) })?)?
+    t.add("avg_price", decimal_values(rows, { r => .Some(r.average_price.text()) })?)?
+    t.add("entry_cost_usdc", decimal_values(rows, { r => .Some(r.entry_cost_usdc.text()) })?)?
+    t.add("entry_fees_usdc", decimal_values(rows, { r => .Some(r.entry_fees_usdc.text()) })?)?
+    t.add("total_cost_usdc", decimal_values(rows, { r => .Some(r.total_cost_usdc.text()) })?)?
+    t.add("current_price", decimal_values(rows, { r => .Some(r.current_price.text()) })?)?
+    t.add("current_value", decimal_values(rows, { r => .Some(r.current_value.text()) })?)?
+    t.add("total_size", decimal_values(rows, { r => .Some(r.total_size.text()) })?)?
+    t.add("realized_pnl", decimal_values(rows, { r => .Some(r.realized_pnl.text()) })?)?
+    t.add("unrealized_pnl", decimal_values(rows, { r => .Some(r.unrealized_pnl.text()) })?)?
+    t.add("total_pnl", decimal_values(rows, { r => .Some(r.total_pnl.text()) })?)?
+    t.add("percent_pnl", decimal_values(rows, { r => .Some(r.percent_pnl.text()) })?)?
+    t.add("percent_realized_pnl", decimal_values(rows, { r => .Some(r.percent_realized_pnl.text()) })?)?
+    t.add("status", strings(rows, { r => .Some(r.status.clone()) })?)?
+    t.add("redeemable", flags(rows, { r => .Some(r.redeemable) }))?
+    t.add("mergeable", flags(rows, { r => .Some(r.mergeable) }))?
+    t.add("negative_risk", flags(rows, { r => .Some(r.negative_risk) }))?
+    t.add("archived", flags(rows, { r => .Some(r.archived) }))?
+    t.add("verified", flags(rows, { r => .Some(r.verified) }))?
+    t.add("metadata", metadata_column(rows)?)?
+    t.add("title", strings(rows, { r => r.market.title.clone() })?)?
+    t.add("slug", strings(rows, { r => r.market.slug.clone() })?)?
+    t.add("icon", strings(rows, { r => r.market.icon.clone() })?)?
+    t.add("event_slug", strings(rows, { r => r.market.event_slug.clone() })?)?
+    t.add("outcome", strings(rows, { r => r.market.outcome.clone() })?)?
+    t.add("opposite_outcome", strings(rows, { r => r.opposite_outcome.clone() })?)?
+    t.add("name", strings(rows, { r => r.name.clone() })?)?
+    t.add("profile_image", strings(rows, { r => r.profile_image.clone() })?)?
+    t.add("event_id", strings(rows, { r => if r.market.event_id == .Some("0") { .None } else { r.market.event_id.clone() } })?)?
+    t.add("outcome_index", integers(rows, { r => r.market.outcome_index })?)?
+    t.add("opposite_asset_id", strings(rows, opposite)?)?
+    t.add("end_date", end_dates(rows)?)?
+    t.add("last_event_at", seconds(rows, { r => r.last_event_s })?)?
+    t.add("first_entry_at", seconds(rows, { r => r.first_entry_s })?)?
+    t.add("token_id", strings(rows, { r => .Some(r.asset_id.text()) })?)?
+    t.add("opposite_token_id", strings(rows, opposite)?)?
+    t.finish(limit_reached)?
+}

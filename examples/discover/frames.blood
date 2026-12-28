@@ -13,6 +13,24 @@ priv fn data_sample(op: str) -> discover.data.Sample needs { std.sys.Fs } fails 
 }
 /// Export only a checked-in public fixture. stdout contains one Arrow IPC stream.
 priv fn project(mode: str) -> arrow.RecordBatch needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error, polymarket_frames.Error } {
+    if mode == "positions" || mode == "binary" || mode == "position" || mode == "absent" {
+        let .Position(value) = data_sample("listPositions")? else { fail polymarket.Error.Schema("position") }
+        if mode == "position" { return polymarket_frames.positions([value])? }
+        let other = value.clone()
+        other.metadata = .Some(polymarket.PositionMetadata { module_name: "binary", module_id: 1, instrument: .None })
+        other.end_date = .Some("2026-03-31")
+        other.first_entry_s = .Some(1700000000)
+        other.market.event_id = .Some("321")
+        other.market.outcome_index = .Some(1)
+        other.total_pnl = polymarket.SignedAmount.parse("11111111111111111111.250001")?
+        let missing = value.clone()
+        missing.metadata = .None
+        missing.end_date = .Some("1970-01-01")
+        missing.market.event_id = .Some("0")
+        if mode == "absent" { return polymarket_frames.positions([missing])? }
+        if mode == "binary" { return polymarket_frames.positions([missing, other])? }
+        return polymarket_frames.positions([missing, value, other])?
+    }
     if mode == "trades" || mode == "trade" {
         let .Trade(t) = data_sample("listTrades")? else { fail polymarket.Error.Schema("trade") }
         if mode == "trade" { return polymarket_frames.trades([t])? }
@@ -44,7 +62,7 @@ priv fn project(mode: str) -> arrow.RecordBatch needs { std.sys.Fs } fails { std
     if mode == "books" || mode == "limited" {
         return polymarket_frames.books([b, next], mode == "limited")?
     }
-    fail polymarket.Error.Invalid("use book, books, limited, unattributed, empty, history, trade or trades")
+    fail polymarket.Error.Invalid("use book, books, limited, unattributed, empty, history, trade, trades, position, positions, binary or absent")
 }
 pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error, polymarket_frames.Error, arrow.Error } {
     provide { std.sys.Host } {
@@ -110,4 +128,43 @@ test "trade frames keep optional fields, aliases and future side labels" {
         assert token.get_str(0)? == .Some("7")
         assert polymarket_frames.trades([])?.num_columns() == 0
     }
+}
+
+test "position frames retain nested instruments, sign, calendar dates and nullable rows" {
+    provide { std.sys.Host } {
+        let rows = project("positions")?
+        assert rows.num_rows() == 3 && rows.num_columns() == 39
+        let .Struct(m) = rows.column(22) else { fail arrow.Error.TypeMismatch }
+        assert m.null_count() == 1 && !m.is_valid(0) && m.is_valid(1)
+        let .Struct(instrument) = m.column(2) else { fail arrow.Error.TypeMismatch }
+        assert instrument.is_valid(1) && instrument.null_count() == 2
+        let .Primitive(index) = instrument.column(1) else { fail arrow.Error.TypeMismatch }
+        assert index.i64_at(1) == 3
+        assert rows.column(34).data_type() == .Date32
+        assert rows.column(34).null_count() == 2
+        let .Primitive(pnl) = rows.column(13) else { fail arrow.Error.TypeMismatch }
+        let (_, sign) = pnl.decimal128_at(0)
+        let (_, positive) = pnl.decimal128_at(2)
+        assert sign == -1 && positive > 0
+        let binary = project("binary")?
+        let .Struct(other) = binary.column(22) else { fail arrow.Error.TypeMismatch }
+        assert other.fields()[0].name == "instrument"
+        assert other.column(0).null_count() == 2
+        assert project("absent")?.column(22).data_type() == .Utf8
+        assert project("position")?.column(13).data_type() == arrow.DataType.Decimal128 { precision: 4, scale: 4 }
+        let .Position(p) = data_sample("listPositions")? else { fail polymarket.Error.Schema("position") }
+        p.end_date = .Some("2027-02-29")
+        assert (try polymarket_frames.positions([p])) is .Err(.TimeRange)
+        assert polymarket_frames.positions([])?.num_columns() == 0
+    }
+}
+test "frame selectors preserve false and distinguish entirely missing columns" {
+    let absent: Vec<Option<bool>> = [.None, .None]
+    assert polymarket_frames.flags(absent, { v => v }).data_type() == .Utf8
+    let flags: Vec<Option<bool>> = [.None, .Some(false), .Some(true)]
+    let values = polymarket_frames.flags(flags, { v => v })
+    assert values.data_type() == .Boolean && values.null_count() == 1
+    let t = polymarket_frames.Table.new()
+    t.add("valid", move values)?
+    assert (try t.nested(arrow.NullBuffer.none(1))) is .Err(.Arrow(.LengthMismatch))
 }

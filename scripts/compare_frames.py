@@ -9,7 +9,7 @@ import polars as pl
 from polars.testing import assert_frame_equal
 import pyarrow as pa
 from polymarket.frames import to_arrow, to_pandas, to_polars
-from polymarket.models import OrderBook, PriceHistoryPoint, Trade
+from polymarket.models import OrderBook, PriceHistoryPoint, Trade, Position
 from polymarket.pagination import Page
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -37,6 +37,20 @@ def cases():
         **base, "size": "9007199254740993.000010", "price": "0.6000", "side": "SELL",
         "outcome_index": 0, "slug": "yes-no", "bio": "Trader α",
     })]
+    raw = data["listPositions"]["data"][0]
+    position = Position.model_validate(raw)
+    other = Position.model_validate({
+        **raw, "metadata": {"module": "binary", "module_id": 1},
+        "end_date": "2026-03-31", "first_entry_at": 1700000000, "event_id": "321",
+        "outcome_index": 1, "total_pnl": "11111111111111111111.250001",
+    })
+    missing = Position.model_validate({
+        **raw, "metadata": None, "end_date": "1970-01-01", "event_id": "0",
+    })
+    yield "position", position
+    yield "absent", [missing]
+    yield "binary", [missing, other]
+    yield "positions", [missing, position, other]
 
 
 def check(mode, models):
