@@ -14,6 +14,14 @@ priv fn timestamp(book: polymarket.LiveBook) -> str fails { polymarket.Error } {
     "$t"
 }
 
+priv fn levels(book: polymarket.LiveBook, side: polymarket.Side) -> str {
+    let text = ""
+    for rank in 0..book.level_count(side) {
+        text.push(" ${top_level(book.level(side, rank))}")
+    }
+    text
+}
+
 pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
     provide { std.sys.Host } {
         let lines = std.text.split(std.sys.Fs.read_text("assets.txt")?, "\n")
@@ -29,7 +37,11 @@ pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
         let state = polymarket.LiveBooks.new(inputs)?
         let decoder = polymarket.MarketDecoder.new()
         let frames = std.text.split(std.sys.Fs.read_text("frames.ndjson")?, "\n")
+        // Select the pair to inspect without inspecting any expected prices.
+        let targets = std.text.split(std.sys.Fs.read_text("targets.txt")?, "\n")
+        if targets.len() != frames.len() { fail .Schema("rank targets") }
         for i in 0..frames.len() {
+            let pair = std.num.parse_u64(targets[i]) catch { _ => fail .Schema("rank target") }
             let stats = state.ingest(frames[i], mut decoder) catch {
                 e => {
                     std.sys.Stdio.eprintln("Market frame $i failed with $e")
@@ -46,18 +58,18 @@ pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
                 let time = timestamp(book)?
                 let bid = top_level(book.best_bid())
                 let ask = top_level(book.best_ask())
-                text.push("$status $seq $time ${book.level_count(.Buy)} ${book.level_count(.Sell)} $bid $ask\n")
+                text.push("$status $seq $time ${book.level_count(.Buy)} ${book.level_count(.Sell)} $bid $ask")
+                if (i == 0 || index / 2 == pair) && book.state() == .Tracking {
+                    text.push(" |${levels(book, .Buy)} |${levels(book, .Sell)}")
+                }
+                text.push("\n")
             }
             std.sys.Stdio.write_out(text)?
         }
         for index in 0..ids.len() {
             let .Some(book) = state.get_view(ids[index]) else { fail .Schema("unknown asset") }
             for side in [polymarket.Side.Buy, polymarket.Side.Sell] {
-                let text = "levels $index"
-                for rank in 0..book.level_count(side) {
-                    text.push(" ${top_level(book.level(side, rank))}")
-                }
-                std.sys.Stdio.write_out("$text\n")?
+                std.sys.Stdio.write_out("levels $index${levels(book, side)}\n")?
             }
         }
         state.disconnected()

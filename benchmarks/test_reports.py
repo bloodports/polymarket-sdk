@@ -173,8 +173,15 @@ class ReplayTests(unittest.TestCase):
             path = Path(tmp)
             counts = self.replay["scenario"](path, 42, 1)
             frames = (path / "frames.ndjson").read_text().splitlines()
+            targets = (path / "targets.txt").read_text().splitlines()
             rows = (path / "expected.txt").read_text().splitlines()
         pairs = [rows[3 * i + 1 : 3 * i + 3] for i in range(len(frames))]
+        self.assertEqual(len(targets), len(frames))
+        self.assertEqual([line.count(" |") for line in pairs[0]], [2, 2])
+        self.assertEqual(
+            sum(len(block.split()) // 2 for pair in pairs for line in pair for block in line.split(" |")[1:]),
+            counts["rank_checks"],
+        )
         self.assertEqual(len(rows), len(frames) * 3 + 5)
         self.assertEqual(rows[-1], "cleared")
         self.assertEqual(counts["lost"], 1)
@@ -186,8 +193,10 @@ class ReplayTests(unittest.TestCase):
         repeated = 0
         for i in range(1, len(frames)):
             if frames[i] == "PONG":
-                self.assertEqual(pairs[i], pairs[i - 1])
+                self.assertEqual(targets[i], "1")
+                self.assertEqual(pairs[i], [row.split(" |")[0] for row in pairs[i - 1]])
                 continue
+            self.assertEqual(targets[i], "0")
             if frames[i - 1] == "PONG":
                 continue
             a, b = (json.loads(frame) for frame in frames[i - 1 : i + 1])

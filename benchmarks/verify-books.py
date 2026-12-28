@@ -9,6 +9,7 @@ from pathlib import Path
 from random import Random
 import shutil
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 
 HERE = Path(__file__).resolve().parent
@@ -63,6 +64,11 @@ class Market:
         top = " ".join(display(rows[0]) if rows else "- -" for rows in (bids, asks))
         return f"T {self.epoch} {self.seq} {self.header()['timestamp']} {len(bids)} {len(asks)} {top}"
 
+    def ranks(self, i, counts):
+        sides = [self.depth(i, side) for side in (0, 1)]
+        counts["rank_checks"] += sum(map(len, sides))
+        return "".join(" |" + "".join(" " + display(level) for level in rows) for rows in sides)
+
     def revise(self, rng, counts):
         edits = []
         for _ in range(rng.randrange(1, 4)):
@@ -103,6 +109,7 @@ def scenario(root, seed, n):
     (root / "assets.txt").write_text("\n".join(ids))
     expected = [m.state(i) for m in markets for i in (0, 1)]
     frames = []
+    targets = []
     with (root / "expected.txt").open("w") as out:
 
         def emit(wire, market=None, available=(True, True)):
@@ -111,7 +118,17 @@ def scenario(root, seed, n):
                     expected[2 * market.index + i] = market.state(i) if available[i] else GAP
             count = 0 if wire == "PONG" else len(wire) if isinstance(wire, list) else 1
             print("frame", len(frames), count, 0, file=out)
-            print("\n".join(expected), file=out)
+            # A later snapshot may repair a corrupted deep level before the final comparison.
+            # Check both complete books at the instant a market receives any update.
+            projected = expected.copy()
+            targets.append(str(market.index if market else n))
+            if count:
+                for target in ([market] if market else markets):
+                    for i in (0, 1):
+                        slot = 2 * target.index + i
+                        if projected[slot] != GAP:
+                            projected[slot] += target.ranks(i, counts)
+            print("\n".join(projected), file=out)
             frames.append("PONG" if count == 0 else json.dumps(wire, separators=(",", ":")))
             counts["events"] += count
 
@@ -126,22 +143,22 @@ def scenario(root, seed, n):
                     counts["lost"] += 1
                     earlier = market.revise(rng, counts)
                     emit(earlier, market, (False, False))
-                    emit(stale)  # Older than the observed sequence. Neither side can resume.
+                    emit(stale, market, (False, False))  # Too old for either outcome.
                     emit(market.revise(rng, counts), market, (False, False))
                     emit(market.snapshots()[0], market, (True, False))
                     emit(market.revise(rng, counts), market, (True, False))
                     emit(market.snapshots()[1], market)
-                    emit(earlier)  # Late deltas must not roll back either repaired side.
+                    emit(earlier, market)  # Late deltas must not roll back either repaired side.
                 else:
                     change = market.revise(rng, counts)
                     emit(change, market)
                     if rng.randrange(7) == 0:
                         # Even a later timestamp on an old sequence must not renew a quote.
                         if counts["duplicates"] % 2:
-                            emit(dict(change, timestamp=str(int(change["timestamp"]) + 60_000)))
+                            emit(dict(change, timestamp=str(int(change["timestamp"]) + 60_000)), market)
                             counts["retimed"] += 1
                         else:
-                            emit(change)
+                            emit(change, market)
                         counts["duplicates"] += 1
                 if rng.randrange(23) == 0:
                     emit("PONG")
@@ -154,6 +171,7 @@ def scenario(root, seed, n):
                     counts["final_levels"] += len(rows)
         print("cleared", file=out)
     (root / "frames.ndjson").write_text("\n".join(frames))
+    (root / "targets.txt").write_text("\n".join(targets))
     counts.update(frames=len(frames), book_checks=2 * n * len(frames))
     return dict(counts)
 
@@ -169,7 +187,7 @@ def compile_reader(root):
     shutil.copyfile(HERE / "package.blood.in", root / "measure/package.blood")
     shutil.copyfile(HERE / "books.blood.in", root / "measure/main.blood")
     for args in (["check"], ["lint"], ["build", "--dev", "measure.main", "-o", "replay"]):
-        subprocess.run(["blood", "--frozen", *args], cwd=root, check=True)
+        subprocess.run(["blood", "--frozen", *args], cwd=root, check=True, stdout=sys.stderr)
 
 
 def check_observations(reference, actual, seed, markets, frames):
@@ -195,7 +213,7 @@ def compare(root, seed, markets):
             raise SystemExit(f"Seed {seed}, consumer exited with code {result.returncode}")
     with (root / "expected.txt").open() as reference, (root / "observed.txt").open() as actual:
         check_observations(reference, actual, seed, markets, counts["frames"])
-    print(json.dumps(dict(seed=seed, markets=markets, **counts), sort_keys=True), flush=True)
+    print(json.dumps(dict(seed=str(seed), markets=markets, **counts), sort_keys=True), flush=True)
 
 
 def main():
