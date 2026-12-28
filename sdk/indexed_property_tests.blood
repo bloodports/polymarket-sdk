@@ -1,0 +1,55 @@
+namespace polymarket
+
+priv fn compare_books(left: LiveBook, right: LiveBook) {
+    assert left.state() == right.state() && left.sequence() == right.sequence()
+    assert left.timestamp_ms() == right.timestamp_ms()
+    for side in [Side.Buy, .Sell] {
+        assert left.level_count(side) == right.level_count(side)
+        for rank in 0..left.level_count(side) {
+            assert left.level(side, rank) == right.level(side, rank)
+        }
+    }
+}
+
+test "indexed books agree with independent readers across interleaved snapshots, gaps and deltas" (seed: u64) {
+    let group = LiveBooks.new(book_pairs()?)?
+    let first = local_book()?
+    let market = first.market()
+    let a = first.asset_id()
+    let b = AssetId.parse("2")?
+    let second = LiveBook.new(market, b)
+    let counter: u64 = 7
+    let bits = seed
+    for i in 0..35 {
+        let messages: Vec<MarketEvent> = []
+        if i % 11 == 0 {
+            if i != 0 {
+                group.disconnected()
+                first.reset()
+                second.reset()
+            }
+            messages.push(snapshot()?)
+            messages.push(second_snapshot()?)
+            counter = 7
+        }
+        let x = bits % 10
+        let amount = (bits / 10) % 4
+        let side = if x % 2 == 0 { "BUY" } else { "SELL" }
+        let left = if amount == 1 && x < 3 { counter } else { counter + 1 }
+        let right = if amount == 2 && x > 4 { counter + 2 } else { counter + 1 }
+        let p = "0.${x}1"
+        let entry = "\"event_type\":\"price_change\",\"price_changes\":[{\"asset_id\":\"2\",\"epoch\":\"a\",\"seq\":$right,\"price\":\"$p\",\"size\":\"$amount\",\"side\":\"$side\"},{\"asset_id\":\"1\",\"epoch\":\"a\",\"seq\":$left,\"price\":\"$p\",\"size\":\"$amount\",\"side\":\"$side\"}]"
+        messages.push(feed_event(entry, 100 + i)?)
+        counter += 1
+        for event in messages {
+            group.apply(event)?
+            let _ = first.apply(event)?
+            let _ = second.apply(event)?
+        }
+        let .Some(xbook) = group.get_view(a) else { fail Error.Schema("missing first") }
+        let .Some(ybook) = group.get_view(b) else { fail Error.Schema("missing second") }
+        compare_books(xbook, first)
+        compare_books(ybook, second)
+        bits = bits / 10 + bits % 10 * 1000000000000000000
+    }
+}
