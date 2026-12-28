@@ -122,3 +122,22 @@ pub fn PriceGroup.frame(g: PriceGroup, rid: u64, subscribe: bool) -> str {
     }
     "{\"op\":\"$op\",\"subscriptions\":[${std.text.join(keys, ",")}],\"rid\":\"$rid\"}"
 }
+
+/// A per-connection load target for deciding where to put new subscriptions.
+/// Existing interests stay on their socket. Bursts within five seconds count
+/// once, and sixty quiet seconds restore the full capacity.
+@derive(Copy)
+pub struct PriceCapacity { priv limit: u64 = 64, priv loss: Option<u64> = .None }
+pub fn PriceCapacity.target(c: PriceCapacity) -> u64 needs { std.sys.Clock } {
+    let .Some(last) = c.loss else { return 64 }
+    let now = std.sys.Clock.now()
+    if now >= last && now - last >= 60000000000 { return 64 }
+    c.limit
+}
+pub fn PriceCapacity.record_loss(mut c: PriceCapacity) needs { std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    if c.loss is .Some(last) && (now < last || now - last < 5000000000) { return }
+    let current = c.target()
+    c.limit = std.num.max(1, current / 2)
+    c.loss = .Some(now)
+}

@@ -83,7 +83,7 @@ pub fn Subscription.matches(q: Subscription, event: MarketEvent) -> bool {
         .Unknown { .. } => false,
     }
 }
-priv fn process_price(mut rejected: Vec<PriceKey>, mut pending: Option<PricePending>, mut due: bool, group: PriceGroup, raw: str) -> FeedStep fails { Error } {
+priv fn process_price(mut sequences: Vec<ChannelSequence>, mut rejected: Vec<PriceKey>, mut pending: Option<PricePending>, mut due: bool, group: PriceGroup, raw: str) -> FeedStep fails { Error } {
     if pending is .Some(before) {
         let p = before.clone()
         if p.accept(raw)? is .Some(ack) {
@@ -104,13 +104,20 @@ priv fn process_price(mut rejected: Vec<PriceKey>, mut pending: Option<PricePend
             return FeedStep {}
         }
     }
-    if PriceEvent.decode(raw)? is .Some(event) && group.matches(event) {
-        for key in rejected {
-            if key.channel == event.channel && key.symbol == std.text.lower(event.symbol) { return FeedStep {} }
-        }
-        return FeedStep { events: [.Price(event.clone())] }
+    let .Some(event) = PriceEvent.decode(raw)? else { return FeedStep {} }
+    // Count before local filtering. The sequence belongs to the channel,
+    // including other symbols and snapshots hidden by the event selector.
+    let step = FeedStep { dropped: event.dropped ?? 0 }
+    let channel = event.channel.wire()
+    if sequence_gap(mut sequences, channel, event.sequence) is .Some(prev) {
+        step.events.push(.SequenceGap { channel: channel.clone(), previous: prev, current: event.sequence })
     }
-    FeedStep {}
+    if !group.matches(event) { return step }
+    for key in rejected {
+        if key.channel == event.channel && key.symbol == std.text.lower(event.symbol) { return step }
+    }
+    step.events.push(.Price(event.clone()))
+    step
 }
 priv fn receive_frame(mut d: FeedDriver, raw: str) -> FeedStep needs { std.sys.Clock } fails { Error } {
     let now = std.sys.Clock.now()
@@ -156,7 +163,7 @@ priv fn receive_frame(mut d: FeedDriver, raw: str) -> FeedStep needs { std.sys.C
             }
         },
         .Prices(group, _) => {
-            let out = process_price(mut d.rejected, mut d.pending, mut d.subscribe_due, group, raw)?
+            let out = process_price(mut d.sequences, mut d.rejected, mut d.pending, mut d.subscribe_due, group, raw)?
             d.alive = now
             return out
         },

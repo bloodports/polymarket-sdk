@@ -203,3 +203,47 @@ test "a terminal price disconnect bypasses unused reconnect budget and releases 
         assert FeedMetrics.exits() == 1 && handles.cancelled()
     }
 }
+
+test "a price sequence includes filtered snapshots, resets per socket and reports server loss exactly once" {
+    let a = PriceSubscription { query: .Equity { symbol: "aapl", events: .Updates }, provider: .Pyth }
+    let b = PriceSubscription { query: .Equity { symbol: "nvda", events: .Updates }, provider: .Pyth }
+    let handles = feed_client()?.subscribe([.Prices(a), .Prices(b)])?
+    defer handles.close()
+    provide { std.sys.Clock.Test } {
+        assert handles.connections() == 1
+        assert (try handles.driver(1)) is .Err(.Invalid(_))
+        let d = handles.driver(0)?
+        let initial = r#"{"v":1,"seq":1,"ts":9,"channel":"price.equity","snapshot":true,"payload":{"symbol":"AAPL","source":"pyth","data":[]}}"#
+        let update = r#"{"v":1,"seq":4,"ts":12,"channel":"price.equity","dropped":2,"payload":{"symbol":"NVDA","timestamp":11,"source":"pyth","value":2,"full_accuracy_value":"2.00"}}"#
+        assert d.receive(initial)?.events.is_empty()
+        let missed = d.receive(update)?
+        assert missed.dropped == 2 && missed.events.len() == 2
+        assert missed.events[0] is .SequenceGap { channel: "price.equity", previous: 1, current: 4 }
+        assert missed.events[1] is .Price(_)
+        let fresh = handles.driver(0)?
+        assert fresh.receive(update)?.events.len() == 1
+        handles.cancel()
+        assert (try handles.driver(0)) is .Err(.Cancelled)
+    }
+}
+test "price capacity halves once per five seconds until sixty seconds of recovery" {
+    provide { std.sys.Clock.Test } {
+        let c = PriceCapacity {}
+        assert c.target() == 64
+        for n in [32u64, 16u64, 8u64, 4u64, 2u64, 1u64, 1u64] {
+            c.record_loss()
+            std.sys.Clock.TestControl.advance(std.time.millis(4999))
+            c.record_loss()
+            assert c.target() == n
+            std.sys.Clock.TestControl.advance(std.time.millis(1))
+        }
+        let q = PriceSubscription { query: .Crypto(["ethusd", "btcusd"]), provider: .Pyth }
+        let handles = feed_client()?.subscribe([.Prices(q)], c.target())?
+        defer handles.close()
+        assert handles.connections() == 2
+        std.sys.Clock.TestControl.advance(std.time.seconds(55))
+        assert c.target() == 64
+        c.record_loss()
+        assert c.target() == 32
+    }
+}

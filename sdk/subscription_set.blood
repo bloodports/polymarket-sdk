@@ -26,6 +26,13 @@ pub linear struct Subscriptions {
     priv feeds: Vec<Feed>, priv stop: std.tasks.CancelSource,
 }
 pub fn Subscriptions.connections(s: Subscriptions) -> u64 { s.feeds.len() }
+/// Start an independent protocol driver for an offline replay or a host-owned
+/// connection. Keep a fresh driver per socket, including across reconnects.
+pub fn Subscriptions.driver(s: Subscriptions, index: u64) -> FeedDriver needs { std.sys.Clock } fails { Error } {
+    if s.cancelled() { fail .Cancelled }
+    if index >= s.feeds.len() { fail .Invalid("feed index") }
+    FeedDriver.start(s.feeds[index])
+}
 pub fn Subscriptions.cancel(s: Subscriptions) { s.stop.cancel() }
 pub fn Subscriptions.cancelled(s: Subscriptions) -> bool { s.stop.is_cancelled() }
 pub fn Subscriptions.close(move s: Subscriptions) {
@@ -38,7 +45,7 @@ priv fn credentials_for_stream(client: Client) -> Credentials fails { Error } {
     let .Some(account) = client.account else { fail .Invalid("user and price streams require an authenticated client") }
     account.credentials()
 }
-priv fn plan_feeds(client: Client, topics: Vec<Topic>) -> Vec<Feed> fails { Error } {
+priv fn plan_feeds(client: Client, topics: Vec<Topic>, price_limit: u64 = 64) -> Vec<Feed> fails { Error } {
     if topics.is_empty() { fail .Invalid("empty subscriptions") }
     let markets: Vec<Subscription> = []
     let sports = false
@@ -76,7 +83,7 @@ priv fn plan_feeds(client: Client, topics: Vec<Topic>) -> Vec<Feed> fails { Erro
     }
     if !prices.is_empty() {
         let keys = credentials_for_stream(client)?
-        for group in price_groups(prices)? {
+        for group in price_groups(prices, price_limit)? {
             feeds.push(Feed { route: .Prices(group.clone(), keys.clone()), endpoint: client.env.socket(.Realtime) })
         }
     }
@@ -85,8 +92,8 @@ priv fn plan_feeds(client: Client, topics: Vec<Topic>) -> Vec<Feed> fails { Erro
     if feeds.len() > 64 { fail .Invalid("more than 64 simultaneous sockets per subscription set") }
     feeds
 }
-pub fn Client.subscribe(client: Client, topics: Vec<Topic>) -> Subscriptions fails { Error } {
-    let feeds = plan_feeds(client, topics)?
+pub fn Client.subscribe(client: Client, topics: Vec<Topic>, price_limit: u64 = 64) -> Subscriptions fails { Error } {
+    let feeds = plan_feeds(client, topics, price_limit)?
     Subscriptions { feeds, stop: std.tasks.CancelSource.new() }
 }
 
