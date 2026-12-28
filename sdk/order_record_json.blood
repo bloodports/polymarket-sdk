@@ -1,0 +1,73 @@
+namespace polymarket
+
+// Unsigned integer strings carry full uint256 values. A round trip must not
+// change any amount, ID or timestamp in the signed fields.
+priv fn order_digits(n: std.json.DocNode, key: str) -> str fails { Error } {
+    let v = nonempty_string(n, key)?
+    if !digits(v) || (v.len() > 1 && v.starts_with("0")) { fail .Schema(key.clone()) }
+    v
+}
+priv fn order_integer(n: std.json.DocNode, key: str) -> u64 fails { Error } {
+    let v = order_digits(n, key)?
+    std.num.parse_u64(v) catch { _ => fail .Schema(key.clone()) }
+}
+priv fn order_wallet(value: u64) -> WalletKind fails { Error } {
+    match value {
+        0 => .Eoa, 1 => .Proxy, 2 => .Safe, 3 => .Deposit,
+        _ => fail .Schema("signatureType"),
+    }
+}
+priv fn posting_type(name: str) -> OrderType fails { Error } {
+    match name {
+        "GTC" => .Gtc, "GTD" => .Gtd, "FOK" => .Fok, "FAK" => .Fak,
+        _ => fail .Schema("orderType"),
+    }
+}
+
+/// Read the portable TypeScript SignedOrder shape, without owner API key.
+/// HTTP submission bodies use a separate envelope. Only restore trusted data.
+pub fn OrderRecord.parse(input: std.Redacted<str>) -> OrderRecord fails { Error } {
+    let doc = document(input.expose())?
+    let n = doc.root()
+    if !n.is_object() { fail .Schema("order record") }
+    let names: Vec<str> = []
+    let fields = n.fields()
+    while fields.next(n) is .Some(kv) {
+        let name = kv.key_str()
+        if names.contains(name) { fail .Schema("duplicate order field") }
+        names.push(name)
+    }
+    let side: Side = match nonempty_string(n, "side")? {
+        "BUY" => .Buy, "SELL" => .Sell, _ => fail .Schema("order side"),
+    }
+    let post_only = if n.get("postOnly").is_some() { boolean(n, "postOnly")? } else { false }
+    let record = OrderRecord {
+        builder: BuilderCode.parse(nonempty_string(n, "builder")?)?,
+        expiration_s: wire_uint(n, "expiration")?,
+        maker: Address.parse(nonempty_string(n, "maker")?)?,
+        maker_amount: Units.parse(order_digits(n, "makerAmount")?)?,
+        metadata: Bytes32.parse(nonempty_string(n, "metadata")?)?,
+        order_type: posting_type(nonempty_string(n, "orderType")?)?, post_only,
+        salt: order_integer(n, "salt")?, side,
+        signature: std.Redacted.new(nonempty_string(n, "signature")?),
+        signature_type: order_wallet(wire_uint(n, "signatureType")?)?,
+        signer: Address.parse(nonempty_string(n, "signer")?)?,
+        taker_amount: Units.parse(order_digits(n, "takerAmount")?)?,
+        timestamp_ms: order_integer(n, "timestamp")?, token_id: AssetId.parse(nonempty_string(n, "tokenId")?)?,
+    }
+    check_record(record)?
+    record
+}
+
+/// Serialize only the portable signed fields. Preserve integer strings and
+/// omit postOnly when disabled, following the unified TypeScript client.
+pub fn OrderRecord.json(r: OrderRecord) -> std.Redacted<str> fails { Error } {
+    check_record(r)?
+    let out = "{\"builder\":\"${r.builder.text()}\",\"expiration\":${r.expiration_s},\"maker\":\"${r.maker.text()}\","
+    out.push("\"makerAmount\":\"${r.maker_amount.text()}\",\"metadata\":\"${r.metadata.text()}\",\"orderType\":\"${r.order_type.wire()}\",")
+    if r.post_only { out.push("\"postOnly\":true,") }
+    out.push("\"salt\":\"${r.salt}\",\"side\":\"${r.side.wire()}\",\"signature\":\"${r.signature.expose()}\",")
+    out.push("\"signatureType\":${r.signature_type.signature_type()},\"signer\":\"${r.signer.text()}\",")
+    out.push("\"takerAmount\":\"${r.taker_amount.text()}\",\"timestamp\":\"${r.timestamp_ms}\",\"tokenId\":\"${r.token_id.text()}\"}")
+    std.Redacted.new(move out)
+}

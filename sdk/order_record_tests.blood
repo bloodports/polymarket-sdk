@@ -13,7 +13,9 @@ test "portable order records restore owner and session envelopes in their origin
             let order = cache.prepare_limit(c, w, sample_limit()?)?
             let signed = order.attach(std.Redacted.new(FAKE_SIG.clone()))?
             let r = signed.record()
-            let restored = r.restore(c, w, false)?
+            let serialized = r.json()?
+            assert !serialized.expose().contains("\"owner\"")
+            let restored = OrderRecord.parse(serialized)?.restore(c, w, false)?
             assert restored.signing_digest()? == signed.signing_digest()?
             assert restored.signature().eq_str(signed.signature().expose())
             assert restored.typed_data()? == signed.typed_data()?
@@ -74,5 +76,34 @@ test "order restoration rejects malformed metadata, ownership, amounts and posti
         assert r.restore(c, w, false)?.review().exchange == c.standard_exchange
         r.maker_amount = Units.parse("0")?
         assert (try r.restore(c, w, false)) is .Err(.Invalid(_))
+    }
+}
+
+test "portable order JSON keeps integer strings across order types and rejects ambiguous fields" (n: u64) {
+    provide { BloodKeccak } {
+        let r = golden(.Eoa)?.attach(std.Redacted.new(FAKE_SIG.clone()))?.record()
+        r.timestamp_ms = n
+        r.salt = n % 9007199254740992
+        r.maker_amount = Units.maximum()
+        r.side = .Sell
+        for kind in [OrderType.Gtc, .Gtd, .Fok, .Fak] {
+            r.order_type = kind
+            r.expiration_s = if kind == .Gtd { 1700000180 } else { 0 }
+            r.post_only = kind == .Gtd
+            let raw = r.json()?
+            let other = OrderRecord.parse(raw)?
+            assert other.json()?.eq_str(raw.expose())
+            assert other.maker_amount == Units.maximum() && other.timestamp_ms == n
+            assert other.post_only == r.post_only && other.order_type == kind
+        }
+        let text = r.json()?.expose().clone()
+        let duplicate = "{\"salt\":\"0\",${text[1..text.len()]}"
+        assert (try OrderRecord.parse(std.Redacted.new(move duplicate))).is_err()
+        assert (try order_wallet(4)).is_err()
+        assert (try posting_type("BAD")).is_err()
+        for invalid in [r#"{"salt":"01"}"#, r#"{"salt":1}"#, r#"{"salt":"-3"}"#, r#"{"salt":"18446744073709551616"}"#] {
+            let doc = document(invalid)?
+            assert (try order_integer(doc.root(), "salt")).is_err()
+        }
     }
 }
