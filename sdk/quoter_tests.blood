@@ -47,6 +47,12 @@ priv layer QuoterSocket(mode: u64): SessionSocket, SocketStats {
             if mode == 2 { return .None }
             return .Some(r#"{"type":"auth","success":true}"#)
         }
+        if mode == 7 {
+            if i == 1 { return .Some(r#"{"type":"ACK_RFQ_QUOTE","rfq_id":"stale","quote_id":"old"}"#) }
+            if i == 2 { return .Some(r#"{"type":"auth","success":true}"#) }
+            if i == 3 { return .Some(QUOTE_INPUT.clone()) }
+            return .None
+        }
         if mode == 3 { fail .Transport("socket lost") }
         if mode == 4 { return .Some(r#"{"type":"RFQ_ERROR","request_type":"RFQ_QUOTE_CANCEL","error":"missing id","code":"INVALID_QUOTE"}"#) }
         if mode == 5 { return .Some(r#"{"type":"RFQ_ERROR","request_type":"RFQ_QUOTE_CANCEL","rfq_id":"r","quote_id":"q","error":"no","code":"INVALID_QUOTE"}"#) }
@@ -128,5 +134,42 @@ test "RFQ quote terms select complementary outcomes and round collateral up and 
     for bad in ["0","1","0.0000001"] {
         ask.price = amount(bad)?
         assert (try q.terms(ask)).is_err()
+    }
+}
+test "RFQ notifications hide stale acknowledgements and expose requested units" {
+    provide { QuoterSocket(7), std.sys.Clock.Test } {
+        let session = open_rfq_session(demo_wallet()?, rfq_creds())?
+        defer session.close()
+        let .Some(.Request(q)) = session.next()? else { fail Error.Schema("missing request") }
+        assert q.market.side() == .Yes && q.size.unit() == "notional" && q.size.value().text() == "3"
+        let shares = RfqSize.Shares(amount("1.234567")?)
+        assert shares.unit() == "shares" && shares.value().text() == "1.234567"
+        assert session.next()?.is_none()
+    }
+}
+test "RFQ overflow and cancellation close once and never leave a pending acknowledgement" {
+    provide { std.sys.Clock.Test, std.tasks.Tasks.Deterministic } {
+        let w = demo_wallet()?
+        let r = QuoteReference { rfq_id: "r", quote_id: "q" }
+        provide { QuoterSocket(0) } {
+            let session = open_rfq_session(w, rfq_creds(), 1)?
+            assert (try session.cancel_quote(r)) is .Err(.Transport("RFQ event queue full"))
+            session.close()
+            assert SocketStats.closes() == 1
+        }
+        for i in 0..3 {
+            provide { QuoterSocket(0) } {
+                let session = RfqSession.new(w)?
+                if i > 0 { session.connect(rfq_creds())? }
+                scope {
+                    std.tasks.scope_token().cancel()
+                    if i == 0 { assert (try session.connect(rfq_creds())) is .Err(.Cancelled) }
+                    if i == 1 { assert (try session.next()) is .Err(.Cancelled) }
+                    if i == 2 { assert (try session.cancel_quote(r)) is .Err(.Cancelled) }
+                }
+                assert session.closed() && SocketStats.closes() == SocketStats.sends()
+                assert SocketStats.sends() == (if i == 0 { 0 } else { 1 })
+            }
+        }
     }
 }

@@ -7,7 +7,7 @@ pub struct RfqSession {
     priv wallet: Wallet, priv socket: Option<u64> = .None, priv queue: Vec<RfqEvent> = [],
     priv capacity: u64,
 }
-pub fn RfqSession.new(w: Wallet, capacity: u64 = 4096) -> RfqSession fails { Error } {
+pub fn RfqSession.new(w: Wallet, capacity: u64 = 1024) -> RfqSession fails { Error } {
     rfq_owner(w)?
     if capacity == 0 { fail .Invalid("RFQ event capacity") }
     RfqSession { wallet: w.clone(), capacity }
@@ -24,6 +24,7 @@ priv fn quoter_id(s: RfqSession) -> u64 fails { Error } {
 }
 priv fn next_quoter(id: u64, start: u64, timeout_ms: u64) -> Option<RfqEvent> needs { SessionSocket, std.sys.Clock } fails { Error } {
     loop {
+        if std.tasks.scope_cancelled() { fail .Cancelled }
         let .Some(raw) = socket_read(id, start, timeout_ms)? else { return .None }
         // The unified quoter ignores malformed and unrecognized wire messages.
         if (try RfqEvent.decode(raw)) is .Ok(event) {
@@ -40,10 +41,15 @@ priv fn next_quoter(id: u64, start: u64, timeout_ms: u64) -> Option<RfqEvent> ne
     }
 }
 priv fn push_rfq(mut s: RfqSession, event: RfqEvent) fails { Error } {
+    if event.event_type().is_none() { return }
     if s.queue.len() >= s.capacity { fail .Transport("RFQ event queue full") }
     s.queue.push(event.clone())
 }
 pub fn RfqSession.connect(mut s: RfqSession, credentials: Credentials) needs { SessionSocket, std.sys.Clock } fails { Error } {
+    if std.tasks.scope_cancelled() {
+        s.close()
+        fail .Cancelled
+    }
     if !s.closed() { return }
     let body = quoter_auth(s.wallet, credentials)?
     let id = SessionSocket.open(.Quoter)?
@@ -60,19 +66,24 @@ pub fn RfqSession.connect(mut s: RfqSession, credentials: Credentials) needs { S
         }
     }
 }
-pub fn open_rfq_session(w: Wallet, credentials: Credentials, capacity: u64 = 4096) -> RfqSession needs { SessionSocket, std.sys.Clock } fails { Error } {
+pub fn open_rfq_session(w: Wallet, credentials: Credentials, capacity: u64 = 1024) -> RfqSession needs { SessionSocket, std.sys.Clock } fails { Error } {
     let s = RfqSession.new(w, capacity)?
     s.connect(credentials)?
     s
 }
 pub fn RfqSession.next(mut s: RfqSession, timeout_ms: u64 = 30000) -> Option<RfqEvent> needs { SessionSocket, std.sys.Clock } fails { Error } {
+    errdefer s.close()
+    if std.tasks.scope_cancelled() { fail .Cancelled }
     if !s.queue.is_empty() {
         let event = s.queue.remove(0) catch { _ => fail .Schema("RFQ queue") }
         return .Some(event)
     }
     let id = quoter_id(s)?
-    errdefer s.close()
-    next_quoter(id, std.sys.Clock.now(), timeout_ms)?
+    let started = std.sys.Clock.now()
+    loop {
+        let .Some(event) = next_quoter(id, started, timeout_ms)? else { return .None }
+        if event.event_type().is_some() { return .Some(event) }
+    }
 }
 priv enum AwaitRfq { Quote(str), Cancel(QuoteReference), Respond(QuoteReference, Decision) }
 priv fn matches_rfq(p: AwaitRfq, e: RfqEvent) -> bool {
@@ -97,14 +108,12 @@ priv fn quoter_roundtrip(mut s: RfqSession, message: std.Redacted<str>, expect: 
     let id = quoter_id(s)?
     let started = std.sys.Clock.now()
     errdefer s.close()
+    if std.tasks.scope_cancelled() { fail .Cancelled }
     SessionSocket.send(id, message)?
     loop {
         let .Some(e) = next_quoter(id, started, 30000)? else { fail .Timeout("RFQ acknowledgement") }
         if matches_rfq(expect, e) { return e.clone() }
-        match e {
-            .Request(_) | .Confirmation(_) | .Execution(_) | .Trade(_) => push_rfq(mut s, e)?,
-            _ => {},
-        }
+        push_rfq(mut s, e)?
     }
 }
 priv fn quoter_ack(e: RfqEvent) -> QuoteReference fails { Error } {
@@ -116,6 +125,10 @@ priv fn quoter_ack(e: RfqEvent) -> QuoteReference fails { Error } {
 }
 pub fn RfqSession.quote(mut s: RfqSession, c: Contracts, q: QuoteRequest, offer: QuoteOffer) -> QuoteReference needs { SessionSocket, TypedSigner, EthereumHash, std.sys.Random, std.sys.Clock } fails { Error } {
     let _ = quoter_id(s)?
+    if std.tasks.scope_cancelled() {
+        s.close()
+        fail .Cancelled
+    }
     let body = q.signed_quote(c, s.wallet, offer)?
     quoter_ack(quoter_roundtrip(mut s, body, .Quote(q.market.id.clone()))?)?
 }

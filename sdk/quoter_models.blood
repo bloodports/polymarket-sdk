@@ -14,6 +14,15 @@ pub struct QuoteRequest {
     pub size: RfqSize, pub deadline_ms: u64,
 }
 pub enum RfqSize { Notional(Decimal), Shares(Decimal) }
+pub fn RfqSize.unit(size: RfqSize) -> str {
+    match size { .Notional(_) => "notional", .Shares(_) => "shares" }
+}
+pub fn RfqSize.value(size: RfqSize) -> Decimal {
+    match size { .Notional(v) | .Shares(v) => v.clone() }
+}
+/// The current protocol only quotes YES. A sell request still references
+/// that same outcome, independently of the maker's settlement asset.
+pub fn RfqMarket.side(_market: RfqMarket) -> BinaryOutcome { .Yes }
 pub struct Confirmation {
     pub market: RfqMarket, pub quote_id: str, pub signer: Address, pub maker: Address,
     pub signature_type: u64, pub yes: AssetId, pub no: AssetId, pub fill_size: Decimal,
@@ -31,14 +40,22 @@ pub enum RfqEvent {
     Confirmation(Confirmation), DecisionAck(QuoteReference, Decision), Execution(RfqStatus),
     Trade(ComboTrade), Rejected(QuoterProblem), Unknown(str),
 }
+/// Business events delivered to the quoter. The lower-level decoder also
+/// recognizes handshakes, command acknowledgements and rejection messages.
+pub fn RfqEvent.event_type(event: RfqEvent) -> Option<str> {
+    match event {
+        .Request(_) => .Some("quote_request"), .Confirmation(_) => .Some("confirmation_request"),
+        .Execution(_) => .Some("execution_update"), .Trade(_) => .Some("trade"), _ => .None,
+    }
+}
 priv fn rfq_market(n: std.json.DocNode) -> RfqMarket fails { Error } {
-    if required(n, "side")? != "YES" { fail .Schema("RFQ side") }
+    if nonempty_string(n, "side")? != "YES" { fail .Schema("RFQ side") }
     let direction: Side = match wire_string(n, "direction")? {
         "BUY" => .Buy, "SELL" => .Sell, _ => fail .Schema("RFQ direction"),
     }
     let combo = ComboId.parse(wire_string(n, "condition_id")?) catch { _ => fail .Schema("RFQ condition") }
     RfqMarket {
-        id: required(n, "rfq_id")?, condition: combo, direction,
+        id: nonempty_string(n, "rfq_id")?, condition: combo, direction,
         legs: collect(field(n, "leg_position_ids")?, { k => try candidate_position(k) })?,
     }
 }
@@ -49,24 +66,24 @@ priv fn quote_request(n: std.json.DocNode) -> QuoteRequest fails { Error } {
         "notional" => .Notional(amount), "shares" => .Shares(amount), _ => fail .Schema("RFQ size unit"),
     }
     QuoteRequest {
-        market: rfq_market(n)?, requester: required(n, "requestor_public_id")?,
+        market: rfq_market(n)?, requester: nonempty_string(n, "requestor_public_id")?,
         yes: asset(wire_string(n, "yes_position_id")?)?, no: asset(wire_string(n, "no_position_id")?)?,
-        size, deadline_ms: integer(n, "submission_deadline")?,
+        size, deadline_ms: wire_uint(n, "submission_deadline")?,
     }
 }
 priv fn confirmation_request(n: std.json.DocNode) -> Confirmation fails { Error } {
     Confirmation {
-        market: rfq_market(n)?, quote_id: required(n, "quote_id")?, signer: address_field(n, "signer_address")?,
-        maker: address_field(n, "maker_address")?, signature_type: integer(n, "signature_type")?,
+        market: rfq_market(n)?, quote_id: nonempty_string(n, "quote_id")?, signer: address_field(n, "signer_address")?,
+        maker: address_field(n, "maker_address")?, signature_type: wire_uint(n, "signature_type")?,
         yes: asset(wire_string(n, "yes_position_id")?)?, no: asset(wire_string(n, "no_position_id")?)?,
-        fill_size: wire_e6(n, "fill_size_e6")?, price: wire_e6(n, "price_e6")?, confirm_by_ms: integer(n, "confirm_by")?,
+        fill_size: wire_e6(n, "fill_size_e6")?, price: wire_e6(n, "price_e6")?, confirm_by_ms: wire_uint(n, "confirm_by")?,
     }
 }
 pub fn Confirmation.reference(c: Confirmation) -> QuoteReference {
     QuoteReference { rfq_id: c.market.id.clone(), quote_id: c.quote_id.clone() }
 }
 priv fn quote_reference(n: std.json.DocNode) -> QuoteReference fails { Error } {
-    QuoteReference { rfq_id: required(n, "rfq_id")?, quote_id: required(n, "quote_id")? }
+    QuoteReference { rfq_id: nonempty_string(n, "rfq_id")?, quote_id: nonempty_string(n, "quote_id")? }
 }
 pub fn RfqEvent.decode(text: str) -> RfqEvent fails { Error } {
     let doc = document(text)?
@@ -78,19 +95,19 @@ pub fn RfqEvent.decode(text: str) -> RfqEvent fails { Error } {
         "ACK_RFQ_QUOTE_CANCEL" => .Canceled(quote_reference(n)?),
         "RFQ_CONFIRMATION_REQUEST" => .Confirmation(confirmation_request(n)?),
         "ACK_RFQ_CONFIRMATION_RESPONSE" => {
-            let decision: Decision = match required(n, "decision")? {
+            let decision: Decision = match nonempty_string(n, "decision")? {
                 "CONFIRM" => .Confirm, "DECLINE" => .Decline, _ => fail .Schema("RFQ decision"),
             }
             .DecisionAck(quote_reference(n)?, decision)
         },
-        "RFQ_EXECUTION_UPDATE" => .Execution(RfqStatus.decode(text, required(n, "rfq_id")?)?),
+        "RFQ_EXECUTION_UPDATE" => .Execution(RfqStatus.decode(text, nonempty_string(n, "rfq_id")?)?),
         "RFQ_TRADE" => .Trade(ComboTrade {
-            market: rfq_market(n)?, requester: required(n, "requester_id")?,
-            price: wire_e6(n, "price_e6")?, size: wire_e6(n, "size_e6")?, executed_at_ms: integer(n, "executed_at")?,
+            market: rfq_market(n)?, requester: nonempty_string(n, "requester_id")?,
+            price: wire_e6(n, "price_e6")?, size: wire_e6(n, "size_e6")?, executed_at_ms: wire_uint(n, "executed_at")?,
         }),
         "RFQ_ERROR" => .Rejected(QuoterProblem {
-            code: wire_string(n, "code")?, message: wire_string(n, "error")?, error_id: optional(n, "error_id")?,
-            request_type: optional(n, "request_type")?, rfq_id: optional(n, "rfq_id")?, quote_id: optional(n, "quote_id")?,
+            code: wire_string(n, "code")?, message: wire_string(n, "error")?, error_id: optional_string(n, "error_id")?,
+            request_type: optional_string(n, "request_type")?, rfq_id: optional_string(n, "rfq_id")?, quote_id: optional_string(n, "quote_id")?,
         }),
         other => .Unknown(other.clone()),
     }
