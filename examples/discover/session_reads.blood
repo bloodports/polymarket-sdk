@@ -1,27 +1,36 @@
 namespace discover.session_reads
 
-priv struct Exchange { target: str, request: str, response: str }
-priv service Counter { fn total() -> u64 }
-priv fn response(rows: Vec<Exchange>, i: u64, malformed: bool, path: str, request: str, auth: polymarket.PerpsCredentials) -> polymarket.Response fails { polymarket.Error } {
+pub struct Exchange { pub target: str, pub request: str, pub response: str }
+@derive(Copy)
+pub enum Fault { None, Malformed, Http, Rejected }
+pub service Counter { fn total() -> u64 }
+priv fn response(rows: Vec<Exchange>, i: u64, fault: Fault, path: str, request: str, auth: polymarket.PerpsCredentials) -> polymarket.Response fails { polymarket.Error } {
     if auth.proxy.text() != discover.perps_replay.PROXY || auth.secret.expose() != "stub only" { fail .Signing }
     if i >= rows.len() || rows[i].target != path || rows[i].request != request {
         fail .Transport("unexpected session request $path")
     }
-    let body = if malformed && i + 1 == rows.len() { "{}" } else { rows[i].response.clone() }
-    polymarket.Response { status: 200, body }
+    if i + 1 == rows.len() {
+        match fault {
+            .Malformed => return polymarket.Response { status: 200, body: "{}" },
+            .Http => return polymarket.Response { status: 422, body: "{\"error\":\"invalid request\"}" },
+            .Rejected => return polymarket.Response { status: 200, body: "{\"status\":\"err\",\"error\":\"refused\"}" },
+            .None => {},
+        }
+    }
+    polymarket.Response { status: 200, body: rows[i].response.clone() }
 }
-priv layer Replay(rows: Vec<Exchange>, malformed: bool): polymarket.PerpsReads, polymarket.PerpsWrites, polymarket.PerpsSnapshotReads, Counter {
+pub layer Replay(rows: Vec<Exchange>, fault: Fault): polymarket.PerpsReads, polymarket.PerpsWrites, polymarket.PerpsSnapshotReads, Counter {
     let count: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
     fn total() -> u64 { count.load(.SeqCst) }
     fn get(target: str, auth: polymarket.PerpsCredentials) -> polymarket.Response fails { polymarket.Error } {
-        response(rows, count.fetch_add(1, .SeqCst), malformed, target, "", auth)?
+        response(rows, count.fetch_add(1, .SeqCst), fault, target, "", auth)?
     }
     fn send(method: polymarket.Method, path: str, body: std.Redacted<str>, auth: polymarket.PerpsCredentials) -> polymarket.Response fails { polymarket.Error } {
         if method != .Post { fail .Transport("method") }
-        response(rows, count.fetch_add(1, .SeqCst), malformed, path, body.expose(), auth)?
+        response(rows, count.fetch_add(1, .SeqCst), fault, path, body.expose(), auth)?
     }
     fn snapshot(body: std.Redacted<str>, auth: polymarket.PerpsCredentials) -> polymarket.Response fails { polymarket.Error } {
-        response(rows, count.fetch_add(1, .SeqCst), malformed, "/v1/info/position-snapshots", body.expose(), auth)?
+        response(rows, count.fetch_add(1, .SeqCst), fault, "/v1/info/position-snapshots", body.expose(), auth)?
     }
 }
 
@@ -179,8 +188,7 @@ priv fn project(result: Sample) -> str fails { polymarket.Error } {
     }
 }
 
-pub fn sample(row: std.json.DocNode, malformed: bool = false) -> Sample fails { polymarket.Error } {
-    let op = discover.replay.read(row, "operation")?
+pub fn exchanges(row: std.json.DocNode) -> Vec<Exchange> fails { polymarket.Error } {
     let entries: Vec<Exchange> = []
     let requests = discover.replay.need(row.get("requests"))?
     let items = requests.elems()
@@ -189,7 +197,13 @@ pub fn sample(row: std.json.DocNode, malformed: bool = false) -> Sample fails { 
         let request = if q.get("body").is_some() { discover.replay.read(q, "body")? } else { "" }
         entries.push(Exchange { target: discover.replay.read(q, "target")?, request, response })
     }
-    provide { Replay(entries.clone(), malformed), std.sys.Clock.Test } {
+    entries
+}
+
+pub fn sample(row: std.json.DocNode, fault: Fault = .None) -> Sample fails { polymarket.Error } {
+    let op = discover.replay.read(row, "operation")?
+    let entries = exchanges(row)?
+    provide { Replay(entries.clone(), fault), std.sys.Clock.Test } {
         let result = call(op, discover.replay.need(row.get("params"))?)?
         if Counter.total() != entries.len() { fail .Transport("unconsumed exchanges") }
         return result
@@ -205,7 +219,19 @@ pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malforme
         let op = discover.replay.read(row, "operation")?
         let result = project(sample(row)?)?
         if result != discover.replay.read(row, "expected")? { fail .Schema("mismatched $op $result") }
-        if !((try sample(row, true)) is .Err(.Schema(_))) { fail .Schema("missing schema error $op") }
+        let failures = discover.replay.need(row.get("failures"))?
+        let cases = failures.elems()
+        while cases.next(failures) is .Some(entry) {
+            let category = discover.replay.need(entry.as_str())?
+            let matched = match category {
+                "api 422" => (try sample(row, .Http)) is .Err(.AccountStatus(422)),
+                "schema" => (try sample(row, .Malformed)) is .Err(.Schema(_)),
+                "rejected" => (try sample(row, .Rejected)) is .Err(.PerpsRejected(.Other)),
+                _ => false,
+            }
+            if !matched { fail .Schema("expected $op $category") }
+            result.push(" | $category")
+        }
         lines.push("$op $result\n")
     }
     lines

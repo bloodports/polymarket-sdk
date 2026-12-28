@@ -38,8 +38,8 @@ function canonical(target) {
   url.searchParams.sort()
   return url.href
 }
-for (const { operation: op, requests, params, expected } of fixtures) {
-  const run = async malformed => {
+for (const { operation: op, requests, params, expected, failures } of fixtures) {
+  const run = async fault => {
     let count = 0
     const fetch = async (input, init) => {
       const row = requests[count++]
@@ -49,7 +49,12 @@ for (const { operation: op, requests, params, expected } of fixtures) {
       if (row.body) assert.deepEqual(await req.json(), JSON.parse(row.body))
       assert.equal(req.headers.get("polymarket-proxy"), proxy)
       assert.equal(req.headers.get("polymarket-secret"), credentials.secret)
-      return Response.json(malformed && count === requests.length ? {} : row.response)
+      if (count === requests.length) {
+        if (fault === "schema") return Response.json({})
+        if (fault === "api 422") return Response.json({ error: "invalid request" }, { status: 422 })
+        if (fault === "rejected") return Response.json({ status: "err", error: "refused" })
+      }
+      return Response.json(row.response)
     }
     const session = new PerpsSession({ chainId: 137, onClose: () => {}, credentials, restUrl: "https://fixture.invalid", wsUrl: "wss://fixture.invalid", fetch })
     try {
@@ -59,7 +64,7 @@ for (const { operation: op, requests, params, expected } of fixtures) {
       return op.startsWith("list") ? result.items : result
     } finally { await session.close() }
   }
-  const value = await run(false)
+  const value = await run()
   if (process.argv.includes("--fields")) {
     if (!["markNotificationsRead","fetchUnreadNotificationsCount"].includes(op)) {
       const selected = op === "listNotifications" ? value : [Array.isArray(value) ? value[0] : value]
@@ -70,6 +75,12 @@ for (const { operation: op, requests, params, expected } of fixtures) {
   }
   const fields = project[op](value)
   assert.equal(fields.join(" "), expected, op)
-  await assert.rejects(() => run(true), error => error.name === "UnexpectedResponseError")
-  console.log(op, fields.join(" "))
+  for (const failure of failures) {
+    await assert.rejects(() => run(failure), error => {
+      if (failure === "schema") return error.name === "UnexpectedResponseError"
+      if (failure === "api 422") return error.name === "RequestRejectedError" && error.status === 422
+      return failure === "rejected" && error.name === "RequestRejectedError" && error.status === 200
+    })
+  }
+  console.log(op, [fields.join(" "), ...failures].join(" | "))
 }

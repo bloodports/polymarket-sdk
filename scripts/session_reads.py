@@ -12,7 +12,7 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 from polymarket._internal.perps_session import PerpsSession
 from polymarket.clients._transport import AsyncTransport
-from polymarket.errors import UnexpectedResponseError
+from polymarket.errors import RequestRejectedError, UnexpectedResponseError
 from polymarket.models.perps.credentials import PerpsCredentials
 from polymarket.models.perps.position_snapshots import PerpsPositionSnapshotFill
 
@@ -71,7 +71,7 @@ def snake(s):
     return re.sub(r"(?<!^)(?=[A-Z])", "_", s).lower()
 
 
-async def run(row, malformed):
+async def run(row, fault=None):
     requests = list(row["requests"])
 
     def fetch(request):
@@ -84,8 +84,14 @@ async def run(row, malformed):
             assert json.loads(request.content) == json.loads(item["body"])
         assert request.headers["POLYMARKET-PROXY"] == CREDENTIALS.proxy
         assert request.headers["POLYMARKET-SECRET"] == CREDENTIALS.secret
-        payload = {} if malformed and not requests else item["response"]
-        return httpx.Response(200, json=payload)
+        if not requests:
+            if fault == "schema":
+                return httpx.Response(200, json={})
+            if fault == "api 422":
+                return httpx.Response(422, json={"error": "invalid request"})
+            if fault == "rejected":
+                return httpx.Response(200, json={"status": "err", "error": "refused"})
+        return httpx.Response(200, json=item["response"])
 
     session = PerpsSession(chain_id=137, credentials=CREDENTIALS, rest_url=BASE, ws_url="wss://fixture.invalid")
     op = row["operation"]
@@ -113,7 +119,7 @@ async def run(row, malformed):
 async def main():
     for row in json.loads(Path("fixtures/session_reads.json").read_text()):
         op = row["operation"]
-        value = await run(row, False)
+        value = await run(row)
         if "--fields" in sys.argv:
             if op not in ["markNotificationsRead","fetchUnreadNotificationsCount"]:
                 selected = value if op == "listNotifications" else [value[0] if isinstance(value, (tuple, list)) else value]
@@ -122,13 +128,16 @@ async def main():
             continue
         text = " ".join(map(fmt, PROJECT[op](value)))
         assert text == row["expected"], (op, text)
-        try:
-            await run(row, True)
-        except UnexpectedResponseError:
-            pass
-        else:
-            raise AssertionError(f"{op} accepted a malformed response")
-        print(op, text)
+        for failure in row["failures"]:
+            try:
+                await run(row, failure)
+            except UnexpectedResponseError:
+                assert failure == "schema"
+            except RequestRejectedError as exc:
+                assert (failure, exc.status) in {("api 422", 422), ("rejected", 200)}
+            else:
+                raise AssertionError(f"{op} accepted {failure}")
+        print(op, " | ".join([text, *row["failures"]]))
 
 
 asyncio.run(main())
