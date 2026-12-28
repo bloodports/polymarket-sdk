@@ -79,6 +79,7 @@ priv layer LastLook(mode: u64): RfqStatusReader, RfqAcceptance, TypedSigner, Rel
         if wire_string(o, "salt")?.is_empty() || integer(o, "side")? != 0 || wire_string(o, "signature")? != EVM_FIXTURE { fail .Signing }
         let attempt = posts.fetch_add(1, .SeqCst)
         if mode == 1 { return Response { status: 400, body: r#"{"code":"EXPIRED_RFQ","message":"expired"}"# } }
+        if attempt == 0 && mode == 5 { fail .Timeout("HTTP") }
         if attempt == 0 && mode == 0 { fail .Transport("interrupted") }
         if attempt == 0 && mode == 2 { return Response { status: 200, body: "{" } }
         Response { status: 200, body: r#"{"rfq_id":"r/1","status":"AWAITING_MAKER_CONFIRMATION","taker_order_hash":"keep"}"# }
@@ -107,8 +108,22 @@ test "RFQ acceptance retries one identical request and polls maker outcome separ
             assert hash == BUILDER_A
         }
         provide { LastLook(1) } {
-            assert accept_combo_quote(c, w, q)? is .Failed { reason: .WindowExpired, .. }
+            let result = accept_combo_quote(c, w, q)?
+            let .Failed { reason: .WindowExpired, error: .Some(problem), .. } = result else { fail Error.Schema("expiry") }
+            assert problem.code == "EXPIRED_RFQ" && problem.message == "expired"
             assert RelayCount.requests() == 1
+        }
+        provide { LastLook(5) } {
+            assert accept_combo_quote(c, w, q)? is .Executing { .. }
+            assert RelayCount.requests() == 2
+        }
+        provide { LastLook(0) } {
+            scope {
+                std.tasks.scope_token().cancel()
+                assert (try accept_combo_quote(c, w, q)) is .Err(.Cancelled)
+                assert (try fetch_rfq_status(w, q.rfq_id)) is .Err(.Cancelled)
+                assert RelayCount.requests() == 0
+            }
         }
         provide { LastLook(2) } {
             assert accept_combo_quote(c, w, q)? is .Failed { reason: .MakerDeclined, .. }

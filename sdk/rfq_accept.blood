@@ -10,6 +10,7 @@ priv fn rfq_salt() -> u64 needs { std.sys.Random } fails { Error } {
     value
 }
 priv fn sign_rfq(c: Contracts, w: Wallet, id: AssetId, side: Side, amounts: OrderAmounts, builder: BuilderCode) -> std.Redacted<str> needs { EthereumHash, TypedSigner, std.sys.Clock, std.sys.Random } fails { Error } {
+    if std.tasks.scope_cancelled() { fail .Cancelled }
     rfq_owner(w)?
     if !digits(id.value) { fail .Invalid("RFQ position id") }
     let m = ExchangeMessage {
@@ -33,14 +34,24 @@ pub fn ComboQuote.signed_acceptance(q: ComboQuote, c: Contracts, w: Wallet) -> s
     std.Redacted.new(move body)
 }
 priv fn post_acceptance(id: str, body: std.Redacted<str>) -> RfqStatus needs { RfqAcceptance } fails { Error } {
+    if std.tasks.scope_cancelled() { fail .Cancelled }
     let r = RfqAcceptance.accept("${rfq_path(id)?}/accept", body, 30000)?
+    // An expired window is a terminal result. Keep the gateway's actual
+    // reason in the result. Never attach the signed request to an error.
+    if r.status >= 400 && r.status < 500 && r.status != 429 {
+        let detail = api_failure_details(r)
+        if detail.code == .Some("EXPIRED_RFQ") && detail.message is .Some(message) {
+            let error = RfqProblem { code: "EXPIRED_RFQ", message: message.clone() }
+            return RfqStatus { id: id.clone(), state: .Expired, error: .Some(error), taker_order_hash: .None, transaction_hash: .None }
+        }
+    }
     RfqStatus.decode(rfq_body(move r)?, id)?
 }
 /// Only RFQ acceptance is idempotent on this gateway. Replay its signed
 /// bytes at most once on an interrupted request or unparseable response.
 priv fn submit_acceptance(id: str, body: std.Redacted<str>) -> RfqStatus needs { RfqAcceptance } fails { Error } {
     post_acceptance(id, body) catch {
-        Error.Transport(_) | Error.Schema(_) => post_acceptance(id, body)?,
+        Error.Transport(_) | Error.Timeout(_) | Error.Schema(_) => post_acceptance(id, body)?,
         _ => ?,
     }
 }
@@ -48,7 +59,7 @@ pub fn accept_combo_quote(c: Contracts, w: Wallet, q: ComboQuote) -> Acceptance 
     let body = q.signed_acceptance(c, w)?
     let s = submit_acceptance(q.rfq_id, body) catch {
         Error.RfqRejected { code: "EXPIRED_RFQ", .. } => return .Failed {
-            id: q.rfq_id.clone(), reason: .WindowExpired, error: .Some(RfqProblem { code: "EXPIRED_RFQ", message: "Window expired" }),
+            id: q.rfq_id.clone(), reason: .WindowExpired, error: .None,
         },
         _ => ?,
     }
