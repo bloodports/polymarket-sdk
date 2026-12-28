@@ -1,0 +1,18 @@
+[
+  {"operation":"createApiKey","mode":"fresh","requests":[{"method":"POST","path":"/auth/api-key","status":200,"body":{"apiKey":"fixture","secret":"dGVzdC1zZWNyZXQ=","passphrase":"mock"}}],"expected":"proof"},
+  {"operation":"createApiKey","mode":"fresh","requests":[{"method":"POST","path":"/auth/api-key","status":400,"body":{"error":"rejected"}}],"expected":"api 400"},
+  {"operation":"createApiKey","mode":"fresh","requests":[{"method":"POST","path":"/auth/api-key","status":403,"body":{"error":"rejected"}}],"expected":"api 403"},
+  {"operation":"createApiKey","mode":"fresh","requests":[{"method":"POST","path":"/auth/api-key","status":422,"body":{"error":"unavailable"}}],"expected":"api 422"},
+  {"operation":"createApiKey","mode":"fresh","requests":[{"method":"POST","path":"/auth/api-key","status":200,"body":{"key":"missing"}}],"expected":"schema"},
+  {"operation":"deriveApiKey","mode":"fresh","requests":[{"method":"GET","path":"/auth/derive-api-key","status":200,"body":{"apiKey":"fixture","secret":"dGVzdC1zZWNyZXQ=","passphrase":"mock"}}],"expected":"proof"},
+  {"operation":"deriveApiKey","mode":"fresh","requests":[{"method":"GET","path":"/auth/derive-api-key","status":403,"body":{"error":"rejected"}}],"expected":"api 403"},
+  {"operation":"deriveApiKey","mode":"fresh","requests":[{"method":"GET","path":"/auth/derive-api-key","status":422,"body":{"error":"unavailable"}}],"expected":"api 422"},
+  {"operation":"deriveApiKey","mode":"fresh","requests":[{"method":"GET","path":"/auth/derive-api-key","status":200,"body":{"key":"missing"}}],"expected":"schema"},
+  {"operation":"createOrDeriveApiKey","mode":"fresh","requests":[{"method":"POST","path":"/auth/api-key","status":200,"body":{"apiKey":"fixture","secret":"dGVzdC1zZWNyZXQ=","passphrase":"mock"}}],"expected":"proof"},
+  {"operation":"createOrDeriveApiKey","mode":"fresh","requests":[{"method":"POST","path":"/auth/api-key","status":400,"body":{"error":"rejected"}},{"method":"GET","path":"/auth/derive-api-key","status":200,"body":{"apiKey":"fixture","secret":"dGVzdC1zZWNyZXQ=","passphrase":"mock"}}],"expected":"proof"},
+  {"operation":"createOrDeriveApiKey","mode":"fresh","requests":[{"method":"POST","path":"/auth/api-key","status":403,"body":{"error":"rejected"}}],"expected":"api 403"},
+  {"operation":"createOrDeriveApiKey","mode":"fresh","requests":[{"method":"POST","path":"/auth/api-key","status":422,"body":{"error":"unavailable"}}],"expected":"api 422"},
+  {"operation":"createOrDeriveApiKey","mode":"fresh","requests":[{"method":"POST","path":"/auth/api-key","status":200,"body":{"key":"missing"}}],"expected":"schema"},
+  {"operation":"createOrDeriveApiKey","mode":"fresh","requests":[{"method":"POST","path":"/auth/api-key","status":400,"body":{"error":"rejected"}},{"method":"GET","path":"/auth/derive-api-key","status":422,"body":{"error":"unavailable"}}],"expected":"api 422"},
+  {"operation":"createOrDeriveApiKey","mode":"fresh","requests":[{"method":"POST","path":"/auth/api-key","status":400,"body":{"error":"rejected"}},{"method":"GET","path":"/auth/derive-api-key","status":200,"body":{"key":"missing"}}],"expected":"schema"}
+]

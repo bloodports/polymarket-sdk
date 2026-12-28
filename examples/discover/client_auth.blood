@@ -63,6 +63,21 @@ priv fn verify(expected: Vec<Request>, nonce: u64) needs { http.ClientStubCtrl }
 }
 
 priv fn action(op: str, nonce: u64, transcript: Vec<Request>) -> str needs { http.ClientStubCtrl, Counter, polymarket.AccountContext, polymarket.CredentialStore, polymarket.WalletSigner, polymarket.KeyExchange, polymarket.AccountSigner, polymarket.AccountHttp, polymarket.AccountCommands, polymarket.BuilderAuthority, std.sys.Clock } fails { polymarket.Error } {
+    let mode: Option<polymarket.KeyMode> = match op {
+        "createApiKey" => .Some(.Create), "deriveApiKey" => .Some(.Derive),
+        "createOrDeriveApiKey" => .Some(.CreateOrDerive), _ => .None,
+    }
+    if mode is .Some(exchange) {
+        let message = polymarket.Attestation {
+            address: polymarket.Address.parse(ADDRESS)?, chain_id: 137, timestamp_s: 1700000000, nonce,
+        }
+        let proof = polymarket.Proof { message, signature: std.Redacted.new(SIGNATURE.clone()) }
+        let v = proof.exchange(exchange)?
+        if Counter.total() != 0 || !v.key.eq_str("fixture") || !v.passphrase.eq_str("mock") || !v.secret.eq_str("dGVzdC1zZWNyZXQ=") {
+            fail .Signing
+        }
+        return "proof"
+    }
     let public = polymarket.Client.production()?
     let auth = public.authenticate(nonce) catch {
         polymarket.Error.AccountStatus(403) => return "denied", _ => ?,
@@ -145,7 +160,7 @@ priv fn action(op: str, nonce: u64, transcript: Vec<Request>) -> str needs { htt
         _ => fail .Invalid("unknown authentication action"),
     }
 }
-priv fn run_case(row: std.json.DocNode, op: str) -> str fails { polymarket.Error } {
+pub fn run_case(row: std.json.DocNode, op: str) -> str fails { polymarket.Error } {
     let fresh = discover.replay.read(row, "mode")? == "fresh"
     let nonce: u64 = if fresh || discover.replay.read(row, "mode")? == "conflict" { 9 } else { 0 }
     let signer = polymarket.Address.parse(ADDRESS)?

@@ -1,0 +1,23 @@
+namespace discover.key_exchange
+
+pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/key_exchange.json")?)?
+    let rows = doc.root()
+    let it = rows.elems()
+    let lines = ""
+    while it.next(rows) is .Some(row) {
+        let op = discover.replay.read(row, "operation")?
+        let result = discover.client_auth.run_case(row, op)?
+        if result != discover.replay.read(row, "expected")? { fail .Schema("L1 key operation $op") }
+        let requests = discover.replay.need(row.get("requests"))?
+        let count = requests.len()
+        lines.push("$op $count $result\n")
+    }
+    lines
+}
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } { std.sys.Stdio.write_out(cases()?)? }
+}
+test "standalone L1 key exchange agrees on header scope fallback and malformed replies" {
+    provide { std.sys.Host } { assert !cases()?.is_empty() }
+}
