@@ -94,3 +94,31 @@ test "small and wide unit conversions agree with unsigned decimal formatting" (s
     let too_large = Decimal.parse("115792089237316195423570985008687907853269984665640564039457584007913129639936")?
     assert (try too_large.units(0)) == .Err(.Precision)
 }
+
+// The full-width path also serves as a reference for mid-walk promotion.
+// Keep the two implementations independent beyond the coefficient parser.
+priv fn wide_marginal(levels: Vec<Level>, wanted: Decimal, buy: bool) -> Price fails { Error } {
+    let residual = magnitude(wanted)?
+    for i in 0..levels.len() {
+        let row = levels[levels.len() - 1 - i]
+        if consume(mut residual, row_depth(row, buy)?)? { return row.price.clone() }
+    }
+    fail .InsufficientLiquidity
+}
+
+test "depth promotes only the remainder and never skips the overflowing row" (seed: u64) {
+    let book = depth_fixture()?
+    let huge = "18446744073709551615"
+    let near = "18446744073709551614"
+    let zeros = ""
+    for _ in 0..(20 + seed % 50) { zeros.push("0") }
+    for last in [huge.clone(), "$huge.001", "0.${zeros}1", "3.00", "0.9999999999999999999"] {
+        book.bids[0].size = Decimal.parse(last)?
+        book.asks[0].size = Decimal.parse(last)?
+        for raw in ["0.3", "0.4", "2.1", "${seed % 10 + 1}.009", near.clone(), "$huge.001", "$near.${zeros}5"] {
+            let d = Decimal.parse(raw)?
+            assert (try book.estimate(.Buy(d.clone()))) == (try wide_marginal(book.asks, d, true))
+            assert (try book.estimate(.Sell(d.clone()))) == (try wide_marginal(book.bids, d, false))
+        }
+    }
+}

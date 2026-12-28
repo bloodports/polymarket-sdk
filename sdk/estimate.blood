@@ -68,6 +68,28 @@ priv fn positive_depth(depth: Depth) -> DepthValue fails { Error } {
     if target.raw == uint.U512.ZERO { fail .Invalid("zero depth") }
     target
 }
+// A failed multiplication or shift promotes the residual and the current
+// level together. No amount has been consumed on that level yet.
+priv fn consume_small(mut left: u64, mut scale: u64, row: Level, buy: bool) -> bool fails { std.Overflow } {
+    let count = significant_places(row.size)
+    let .Some(size) = coefficient64(row.size, count) else { fail std.Overflow {} }
+    let raw = size
+    let places = count
+    if buy {
+        let p = row.price.amount
+        let prec = significant_places(p)
+        let .Some(price) = coefficient64(p, prec) else { fail std.Overflow {} }
+        raw = size.checked_mul(price)?
+        places += prec
+    }
+    let common = std.num.max(places, scale)
+    let target = decimal_shift(left, common - scale)?
+    let taken = decimal_shift(raw, common - places)?
+    if taken >= target { return true }
+    left = target - taken
+    scale = common
+    false
+}
 // Borrow the same levels from a REST book or a ranked live book. Both
 // sources take the identical exact arithmetic and fill-policy path.
 priv trait DepthLevel {
@@ -82,8 +104,22 @@ impl DepthLevel for RankedLevel {
 priv fn depth_price<T: DepthLevel>(rows: Vec<T>, target: DepthValue, buy: bool, fill: Fill) -> Price fails { Error } {
     if rows.is_empty() { fail .InsufficientLiquidity }
     let remaining = target.clone()
-    for i in 0..rows.len() {
-        let row = T.depth_level(rows[rows.len() - 1 - i])
+    let count = rows.len()
+    if (try target.raw.to_u64_checked()) is .Ok(amount) {
+        let left = amount
+        let scale = target.places
+        while count > 0 {
+            let row = T.depth_level(rows[count - 1])
+            let .Ok(filled) = try consume_small(mut left, mut scale, row, buy) else {
+                remaining = DepthValue { raw: uint.U512.from_u64(left), places: scale }
+                break
+            }
+            if filled { return row.price.clone() }
+            count -= 1
+        }
+    }
+    for i in 0..count {
+        let row = T.depth_level(rows[count - 1 - i])
         if consume(mut remaining, row_depth(row, buy)?)? { return row.price.clone() }
     }
     if fill == .Full { fail .InsufficientLiquidity }
