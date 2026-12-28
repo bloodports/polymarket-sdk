@@ -4,6 +4,15 @@ namespace polymarket_frames
 /// Consumers can implement this for a local model without a global registry.
 pub trait FrameModel {
     fn arrow_batch(rows: [Self], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error>
+
+    // Existing custom projections can use Blood's ordinary batch writer.
+    // Override to use records_ipc when the projection needs Decimal256.
+    fn ipc_stream(rows: [Self], end: polymarket.CollectionEnd) -> Result<std.bytes.Bytes, Error> {
+        try {
+            let batch = Self.arrow_batch(rows, end)?
+            batch_ipc(batch)?
+        }
+    }
 }
 impl FrameModel for polymarket.Book {
     fn arrow_batch(rows: [polymarket.Book], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
@@ -34,6 +43,9 @@ impl FrameModel for Row {
     fn arrow_batch(rows: [Row], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
         try records(rows, end)
     }
+    fn ipc_stream(rows: [Row], end: polymarket.CollectionEnd) -> Result<std.bytes.Bytes, Error> {
+        try records_ipc(rows, end)
+    }
 }
 
 /// Convert an already materialized sequence. A list containing one order
@@ -45,4 +57,15 @@ pub fn to_arrow<T: FrameModel>(values: [T], end: polymarket.CollectionEnd = .Com
 /// Preserve both kinds of truncation when converting a collector result.
 pub fn collected<T: FrameModel>(values: polymarket.Collected<T>) -> arrow.RecordBatch fails { Error } {
     to_arrow<T>(values.items, values.end)?
+}
+
+/// Encode a materialized sequence as a single Arrow IPC stream. This
+/// operation does not fetch another page or require filesystem access.
+pub fn to_ipc<T: FrameModel>(values: [T], end: polymarket.CollectionEnd = .Complete) -> std.bytes.Bytes fails { Error } {
+    T.ipc_stream(values, end)?
+}
+
+/// Carry both collection limit flags into the IPC schema.
+pub fn collected_ipc<T: FrameModel>(values: polymarket.Collected<T>) -> std.bytes.Bytes fails { Error } {
+    to_ipc<T>(values.items, values.end)?
 }

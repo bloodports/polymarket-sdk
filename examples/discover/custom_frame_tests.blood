@@ -27,3 +27,15 @@ test "consumer defined frame models work without registration and preserve metad
     assert table.schema().fields[0].name == "market" && table.schema().fields[1].name == "valid"
     assert table.num_rows() == 1 && table.column(1).null_count() == 0
 }
+
+test "consumer defined frame models inherit the standard IPC writer" {
+    let values = polymarket.Collected<Reading> {
+        items: [Reading { market: "M", valid: true }], end: .DepthLimit,
+    }
+    let stream = polymarket_frames.collected_ipc<Reading>(values)?
+    let (schema, batches) = arrow.read_stream(stream.view_of())?
+    assert schema.metadata.len() == 2 && schema.metadata[1].key == "polymarket_limit_reached"
+    assert batches[0].num_rows() == 1 && batches[0].num_columns() == 2
+    let .Binary(ids) = batches[0].column(0) else { fail arrow.Error.TypeMismatch }
+    assert ids.get_str(0)? == .Some("M")
+}

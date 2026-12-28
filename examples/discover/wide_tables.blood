@@ -26,7 +26,7 @@ priv fn wide_rows() -> Vec<polymarket_frames.Row> fails { polymarket.Error, poly
 }
 priv fn wide_sample() -> std.bytes.Bytes fails { polymarket.Error, polymarket_frames.Error, std.Malformed } {
     let rows = wide_rows()?
-    polymarket_frames.records_ipc(rows)?
+    polymarket_frames.to_ipc<polymarket_frames.Row>(rows)?
 }
 
 test "consumer exports mixed Decimal128 and Decimal256 records without exposing binary money" {
