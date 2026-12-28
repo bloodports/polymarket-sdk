@@ -96,3 +96,26 @@ test "perps REST command never resubmits a failed create and classifies a daily 
         }
     }
 }
+
+test "delete action binds the authenticated route and delegates the result type once" {
+    provide { ScheduledCommands(0), ProxySigner, BloodKeccak, std.sys.Random.Fixed, std.sys.Clock.Test } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        let s = PerpsSession.new(137, synthetic_perps()?)?
+        let action = PerpsDelete.AllOrders(.Some(7))
+        assert action.path() == "/v1/trade/orders/all"
+        assert action.operation()?.body() == PerpsOp.cancel_all(.Some(7)).body()
+        let status = s.execute_delete_with(action, { n => try wire_string(n, "status") }, .Some(1700000030000))?
+        assert status == "ok"
+        assert (try s.execute_delete_with(action, { n => try wire_uint(n, "missing") })) is .Err(.Schema(_))
+        assert (try s.cancel_all_orders(.Some(9007199254740992))) is .Err(.Invalid(_))
+        assert (try s.arm_auto_cancel(9007199254740992)) is .Err(.Invalid(_))
+        assert (try s.pause_twap(0)) is .Err(.Invalid(_))
+        assert (try s.cancel_twap(1, .Some(0))) is .Err(.Invalid(_))
+        assert Attempts.count() == 2
+    }
+}
+test "perps schedule receipts require numeric identifiers and millisecond timestamps" {
+    assert (try schedule_receipt(r#"{"twid":"12","ts":3}"#, "twid")) is .Err(.Schema(_))
+    assert (try schedule_receipt(r#"{"twid":12,"ts":"3"}"#, "twid")) is .Err(.Schema(_))
+    assert (try schedule_receipt(r#"{"twid":0,"ts":3}"#, "twid")) is .Err(.Schema(_))
+}

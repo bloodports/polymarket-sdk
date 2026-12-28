@@ -22,7 +22,7 @@ pub fn PerpsOp.cancel_all(instrument_id: Option<u64> = .None) -> PerpsOp {
 }
 pub fn PerpsOp.auto_cancel(cancel_at_ms: Option<u64>) -> PerpsOp needs { std.sys.Clock } fails { Error } {
     if cancel_at_ms is .Some(t) {
-        if t < now_ms()? + 5000 { fail .Invalid("auto-cancel needs at least five seconds") }
+        if t > 9007199254740991 || t < now_ms()? + 5000 { fail .Invalid("auto-cancel needs at least five seconds") }
     }
     let args = OpObject {}
     op_field(mut args, "time", op_number(cancel_at_ms ?? 0))
