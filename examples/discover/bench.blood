@@ -172,3 +172,102 @@ test "benchmark feed, depth and conversion inputs are valid through the public S
     let amount = polymarket.limit_amounts(.HalfCent, .Buy, polymarket.Price.parse("0.335")?, polymarket.Decimal.parse("32.87")?)?
     assert amount.requested.text() == "32870000"
 }
+
+pub fn bench_clob_delta_reuse(mut b: std.perf.Bencher) -> u64 {
+    let wire = change(2, 1127)
+    let decoder = polymarket.MarketDecoder.new()
+    let batch = decoder.decode(wire) catch { e => return failed(e) }
+    let sum = 0u64
+    while b.step() {
+        decoder.decode_into(wire, mut batch) catch { e => return failed(e) }
+        sum = sum.wrapping_add(batch.events[0].timestamp_ms ?? 0)
+    }
+    sum
+}
+
+priv fn replay_into(mut book: polymarket.LiveBook, wires: Vec<str>, mut decoder: polymarket.MarketDecoder, mut batch: polymarket.MarketBatch) -> u64 fails { polymarket.Error } {
+    book.reset()
+    for i in 0..wires.len() {
+        decoder.decode_into(wires[i], mut batch)?
+        if batch.dropped != 0 || book.apply(batch.events[0])? != .Tracking {
+            fail .Schema("interrupted benchmark stream")
+        }
+    }
+    let .Some(seq) = book.sequence() else { fail .Schema("missing cursor") }
+    seq.value
+}
+
+pub fn bench_clob_stream_64_reuse(mut b: std.perf.Bencher) -> u64 {
+    let wires = replay_messages()
+    let book = fresh_book() catch { e => return failed(e) }
+    let decoder = polymarket.MarketDecoder.new()
+    let batch = polymarket.MarketBatch {}
+    let _ = replay_into(mut book, wires, mut decoder, mut batch) catch { e => return failed(e) }
+    let sum = 0u64
+    while b.step() {
+        let seq = replay_into(mut book, wires, mut decoder, mut batch) catch { e => return failed(e) }
+        sum = sum.wrapping_add(seq)
+    }
+    sum
+}
+
+priv fn deletion() -> polymarket.MarketEvent fails { polymarket.Error } {
+    decode_one("{\"event_type\":\"price_change\",\"market\":\"$MARKET\",\"timestamp\":\"1700000000000\",\"price_changes\":[{\"asset_id\":\"$ASSET\",\"side\":\"BUY\",\"price\":\"0.12560\",\"size\":\"0\"}]}")?
+}
+
+priv fn toggle(mut book: polymarket.LiveBook, remove: polymarket.MarketEvent, add: polymarket.MarketEvent) -> u64 fails { polymarket.Error } {
+    if book.apply(remove)? != .Unsequenced || book.level_count(.Buy) != 511 { return unexpected() }
+    if book.apply(add)? != .Unsequenced { return unexpected() }
+    book.level_count(.Buy)
+}
+
+pub fn bench_clob_delete_insert_512(mut b: std.perf.Bencher) -> u64 {
+    let book = populated(512, false) catch { e => return failed(e) }
+    let remove = deletion() catch { e => return failed(e) }
+    let add = decode_one(change(0, 1256)) catch { e => return failed(e) }
+    let sum = 0u64
+    while b.step() {
+        let count = toggle(mut book, remove, add) catch { e => return failed(e) }
+        sum = sum.wrapping_add(count)
+    }
+    sum
+}
+
+priv fn offers() -> polymarket.LiveBook fails { polymarket.Error } {
+    let rows = ""
+    for i in 0..128 {
+        if i != 0 { rows.push(",") }
+        rows.push("{\"price\":\"0.${6127 - i}\",\"size\":\"100.000000\"}")
+    }
+    let snapshot = "{\"event_type\":\"book\",\"market\":\"$MARKET\",\"asset_id\":\"$ASSET\",\"epoch\":\"session\",\"seq\":1,\"timestamp\":\"1700000000000\",\"min_order_size\":\"5\",\"tick_size\":\"0.0001\",\"neg_risk\":false,\"bids\":[],\"asks\":[$rows]}"
+    let book = fresh_book()?
+    let _ = book.apply(decode_one(snapshot)?)?
+    book
+}
+
+pub fn bench_buy_100_levels(mut b: std.perf.Bencher) -> u64 {
+    let book = offers() catch { e => return failed(e) }
+    let amount = polymarket.Decimal.parse("6000") catch { e => return failed(e) }
+    let depth = polymarket.Depth.Buy(move amount)
+    let sum = 0u64
+    while b.step() {
+        let price = book.estimate(depth) catch { e => return failed(e) }
+        let value = price.atoms(4) catch { e => return failed(e) }
+        sum = sum.wrapping_add(value)
+    }
+    sum
+}
+
+test "reusable decoder and book mutation benchmarks check final sizes and sequence" {
+    let book = populated(512, false)?
+    assert toggle(mut book, deletion()?, decode_one(change(0, 1256))?)? == 512
+    assert book.level(.Buy, 255) is .Some(row) && row.size.text() == "103.000001"
+    let decoder = polymarket.MarketDecoder.new()
+    let batch = polymarket.MarketBatch {}
+    let wires = replay_messages()
+    assert replay_into(mut book, wires, mut decoder, mut batch)? == 64
+    assert book.fresh(1700000000064, 0) && book.level_count(.Buy) == 128
+    let ask = offers()?
+    assert ask.estimate(.Buy(polymarket.Decimal.parse("6000")?))?.text() == "0.6099"
+    assert ask.level(.Sell, 99) is .Some(row) && row.price.text() == "0.6099"
+}
