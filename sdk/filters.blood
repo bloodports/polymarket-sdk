@@ -56,8 +56,8 @@ priv fn gamma_query(q: GammaFilters, events: bool) -> Query fails { Error } {
     let n: u64 = d.limit
     p.add("limit", "$n")
     if q.any_state { p.add("closed", "any") } else { p.flag("closed", d.closed) }
-    if d.protocol == .V1 || d.protocol == .Both { p.add("version", "v1") }
-    if d.protocol == .V2 || d.protocol == .Both { p.add("version", "v2") }
+    if d.protocol == .V1 || d.protocol == .Both { p.add("version", ProtocolVersion.V1.wire()) }
+    if d.protocol == .V2 || d.protocol == .Both { p.add("version", ProtocolVersion.V2.wire()) }
     p.maybe("slug", d.slug)
     p.number("tag_id", d.tag_id)
     p.maybe("order", d.order)

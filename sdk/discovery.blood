@@ -255,9 +255,9 @@ pub fn fetch_event(key: Lookup) -> Event needs { Http } fails { Error } {
 /// Both identifiers can be present even when only one book exists.
 pub fn Market.book_asset(m: Market, yes: bool) -> Option<AssetId> {
     let o = if yes { m.yes.clone() } else { m.no.clone() }
-    match m.version {
-        .Some("v2") => o.position,
-        .Some("v1") => o.token,
+    match m.protocol_version() {
+        .Some(.V2) => o.position,
+        .Some(.V1) => o.token,
         .None => if o.token.is_some() { o.token } else { o.position },
         .Some(_) => .None,
     }

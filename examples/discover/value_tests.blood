@@ -602,3 +602,25 @@ test "leaderboard, tip and combo tags preserve source identity" {
     assert unknown.kind() == "group"
     assert polymarket.ComboAction.Unknown("FUTURE").wire() == "FUTURE"
 }
+
+test "discovery response versions stay distinct from request filters and comment parent selectors" {
+    provide { std.sys.Host } {
+        assert strings("ProtocolVersion", { raw =>
+            let value = polymarket.ProtocolVersion.parse(raw)
+            if value is .Unknown(_) { return false }
+            value.wire() == raw
+        })? == 2
+        labels<polymarket.Parent>("CommentParentEntityType", [.Event(4), .Series(3)], { p => p.entity_type() })?
+        assert polymarket.Parent.EventKey("04").entity_type() == "Event"
+        assert polymarket.Parent.SeriesKey("x").entity_type() == "Series"
+        let .Market(m) = discover.catalog_tables.sample("listMarkets")? else { fail polymarket.Error.Schema("market") }
+        let .Event(e) = discover.catalog_tables.sample("fetchEvent")? else { fail polymarket.Error.Schema("event") }
+        assert m.protocol_version() == .Some(.V1) && e.protocol_version() == .Some(.V1)
+        m.version = .Some("v3")
+        assert discover.replay.need(m.protocol_version())?.wire() == "v3"
+        assert m.book_asset(true).is_none() && m.book_asset(false).is_none()
+        e.version = .None
+        m.version = .None
+        assert e.protocol_version().is_none() && m.protocol_version().is_none()
+    }
+}

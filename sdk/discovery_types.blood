@@ -88,3 +88,30 @@ pub fn Team.team_ordering(item: Team) -> Option<TeamOrdering> {
     let .Some(s) = item.ordering else { return .None }
     .Some(TeamOrdering.parse(s))
 }
+
+/// A response declares one version. A discovery filter can request both.
+@derive(Eq, Show)
+pub enum ProtocolVersion {
+    V1, V2, Unknown(str),
+}
+pub fn ProtocolVersion.parse(raw: str) -> ProtocolVersion {
+    match raw {
+        "v1" => .V1, "v2" => .V2,
+        _ => .Unknown(raw.clone()),
+    }
+}
+pub fn ProtocolVersion.wire(value: ProtocolVersion) -> str {
+    match value {
+        .V1 => "v1", .V2 => "v2",
+        .Unknown(s) => s.clone(),
+    }
+}
+
+pub fn Market.protocol_version(item: Market) -> Option<ProtocolVersion> {
+    let .Some(s) = item.version else { return .None }
+    .Some(ProtocolVersion.parse(s))
+}
+pub fn Event.protocol_version(item: Event) -> Option<ProtocolVersion> {
+    let .Some(s) = item.version else { return .None }
+    .Some(ProtocolVersion.parse(s))
+}

@@ -116,17 +116,24 @@ priv fn offset_comments(path: str, offset: u64, limit: u64, roots_only: bool) ->
     let next: Option<CommentCursor> = if has_more && !limit_reached { .Some(.Offset(offset + limit)) } else { .None }
     CommentPage { items, next, has_more, limit_reached }
 }
-priv fn comment_parent(parent: Parent) -> (str, str) fails { Error } {
+pub fn Parent.entity_type(parent: Parent) -> str {
     match parent {
-        .Event(id) => ("Event", "$id"),
-        .Series(id) => ("Series", "$id"),
+        .Event(_) | .EventKey(_) => "Event",
+        .Series(_) | .SeriesKey(_) => "Series",
+    }
+}
+priv fn comment_parent(parent: Parent) -> (str, str) fails { Error } {
+    let kind = parent.entity_type()
+    match parent {
+        .Event(id) => (kind, "$id"),
+        .Series(id) => (kind, "$id"),
         .EventKey(key) => {
             if key.is_empty() { fail .Invalid("event key") }
-            ("Event", key.clone())
+            (kind, key.clone())
         },
         .SeriesKey(key) => {
             if key.is_empty() { fail .Invalid("series key") }
-            ("Series", key.clone())
+            (kind, key.clone())
         },
     }
 }
