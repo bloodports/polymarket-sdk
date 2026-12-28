@@ -48,15 +48,20 @@ pub fn Environment.socket(env: Environment, channel: Channel) -> str {
     }
 }
 
-/// A client is a scoped context. It has no global session, signing authority,
-/// background tasks or implicit connections. Effects grant those separately.
+@derive(Copy, Eq, Show)
+pub enum SignerType { Owner, SessionKey }
 pub struct ClientAccount { priv identity: Wallet, priv keys: Credentials }
 pub fn ClientAccount.signer(a: ClientAccount) -> Address { a.identity.signer.clone() }
 pub fn ClientAccount.wallet(a: ClientAccount) -> Address { a.identity.funder.clone() }
+pub fn ClientAccount.signer_type(a: ClientAccount) -> SignerType {
+    if a.identity.session_key { .SessionKey } else { .Owner }
+}
 pub fn ClientAccount.wallet_type(a: ClientAccount) -> WalletKind { a.identity.kind }
 pub fn ClientAccount.identity(a: ClientAccount) -> Wallet { a.identity.clone() }
 pub fn ClientAccount.credentials(a: ClientAccount) -> Credentials { a.keys.clone() }
 
+/// A client is a scoped context. It has no global session, signing authority,
+/// background tasks or implicit connections. Effects grant those separately.
 pub struct Client { priv env: Environment, priv account: Option<ClientAccount> = .None }
 pub fn Client.new(env: Environment) -> Client { Client { env: env.clone() } }
 pub fn Client.production() -> Client fails { Error } { Client.new(Environment.production()?) }

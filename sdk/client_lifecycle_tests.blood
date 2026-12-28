@@ -1,0 +1,46 @@
+namespace polymarket
+
+test "client gateway capabilities respect the scoped provider without signing" {
+    let client = Client.production()?
+    let wallet = demo_wallet()?
+    let keys = example_keys("dGVzdC1zZWNyZXQ=")
+    provide { PublicGateway } { assert !client.supports_gasless() && !client.has_builder_api_key() }
+    provide { RelayerKey(wallet.signer.clone(), keys.key.clone()) } {
+        assert client.supports_gasless() && !client.has_builder_api_key()
+    }
+    provide { std.sys.Clock.Test, LocalBuilder(keys.clone()), BuilderGateway } {
+        assert client.supports_gasless() && client.has_builder_api_key()
+    }
+    let secure = client.with_account(wallet, keys)?
+    assert secure.account() is .Some(a) && a.signer_type() == .Owner
+    wallet.kind = .Deposit
+    wallet.session_key = true
+    let scoped = client.with_account(wallet, keys)?
+    assert scoped.account() is .Some(b) && b.signer_type() == .SessionKey
+}
+
+test "ending authentication preserves the environment and cannot revoke a replacement key" {
+    let env = Environment.preproduction()?
+    env.set_header(.Rest(.Data), "X-Stage", std.Redacted.new("local"))?
+    let public = Client.new(env)
+    let w = demo_wallet()?
+    let keys = example_keys("dGVzdC1zZWNyZXQ=")
+    provide { BloodHmac(w.clone(), .Some(keys.clone())), KeyCommands, std.sys.Clock.Test } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        assert (try public.clone().end_authentication()) is .Err(.Invalid(_))
+        let other = public.with_account(perps_owner()?, keys)?
+        assert (try other.end_authentication()) is .Err(.Signing)
+        let old = public.with_account(w, keys)?
+        let next = example_keys("bmV4dA==")
+        CredentialStore.activate(next)?
+        assert (try old.end_authentication()) is .Err(.Signing)
+        assert CredentialStore.key().is_some()
+        let current = public.with_account(w, next)?
+        let copy = current.clone()
+        let returned = current.end_authentication()?
+        assert returned.is_public() && returned.environment().name == "preproduction"
+        assert returned.environment().headers(.Rest(.Data)).len() == 1
+        assert AccountContext.current().is_none()
+        assert (try copy.end_authentication()) is .Err(.Signing)
+    }
+}

@@ -76,16 +76,27 @@ pub enum GatewayProof {
 pub service GatewayAuthorizer {
     fn proof(method: Method, path: str, body: std.Redacted<str>) -> GatewayProof fails { Error }
 }
-pub layer PublicGateway: GatewayAuthorizer {
+/// Capabilities describe the active gateway provider, independently of the
+/// wallet's deployment state. Querying them does not contact a signer.
+@derive(Copy, Eq, Show)
+pub enum GatewayKind { Public, Relayer, Builder }
+pub service GatewayInfo { fn kind() -> GatewayKind }
+pub fn Client.supports_gasless(_c: Client) -> bool needs { GatewayInfo } { GatewayInfo.kind() != .Public }
+pub fn Client.has_builder_api_key(_c: Client) -> bool needs { GatewayInfo } { GatewayInfo.kind() == .Builder }
+
+pub layer PublicGateway: GatewayAuthorizer, GatewayInfo {
+    fn kind() -> GatewayKind { .Public }
     fn proof(method: Method, path: str, body: std.Redacted<str>) -> GatewayProof { .Public }
 }
-pub layer RelayerKey(address: Address, key: std.Redacted<str>): GatewayAuthorizer {
+pub layer RelayerKey(address: Address, key: std.Redacted<str>): GatewayAuthorizer, GatewayInfo {
+    fn kind() -> GatewayKind { .Relayer }
     fn proof(method: Method, path: str, body: std.Redacted<str>) -> GatewayProof fails { Error } {
         if key.eq_str("") { fail .Signing }
         .Relayer { address: address.clone(), key: key.clone() }
     }
 }
-pub layer BuilderGateway: GatewayAuthorizer needs { BuilderSigner } {
+pub layer BuilderGateway: GatewayAuthorizer, GatewayInfo needs { BuilderSigner } {
+    fn kind() -> GatewayKind { .Builder }
     fn proof(method: Method, path: str, body: std.Redacted<str>) -> GatewayProof fails { Error } {
         .Builder(BuilderSigner.sign(method, path, body)?)
     }

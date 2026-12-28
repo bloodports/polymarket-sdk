@@ -96,3 +96,18 @@ pub fn Client.authenticate(c: Client, nonce: u64 = 0) -> Authenticated needs { A
     let .Some(keys) = AccountContext.current() else { fail .Signing }
     Authenticated { client: c.with_account(wallet, keys)?, status }
 }
+
+/// Consume this secure snapshot and revoke only its own active key. A stale
+/// snapshot must never delete a key that has since been rotated in the store.
+/// Once revocation starts the store is invalidated even if the request fails.
+pub fn Client.end_authentication(move c: Client) -> Client needs { AccountContext, CredentialStore, AccountSigner, AccountCommands, std.sys.Clock } fails { Error } {
+    let .Some(a) = c.account else { fail .Invalid("expected a secure client") }
+    let identity = AccountContext.identity()
+    if a.identity.kind != identity.kind || a.identity.session_key != identity.session_key ||
+        !same_address(a.identity.signer, identity.signer) || !same_address(a.identity.funder, identity.funder) { fail .Signing }
+    let .Some(keys) = AccountContext.current() else { fail .Signing }
+    if !a.keys.key.eq_str(keys.key.expose()) || !a.keys.passphrase.eq_str(keys.passphrase.expose()) ||
+        !a.keys.secret.eq_str(keys.secret.expose()) { fail .Signing }
+    end_authentication()?
+    Client.new(c.env)
+}
