@@ -1,0 +1,43 @@
+subscribe 1 custom m21 m42 acks
+subscribe 1 m42 m84 acks
+subscribe 1 custom m21 m42 m84 acks
+subscribe 1 sports acks
+subscribe 2 custom m21 m42 sports acks
+subscribe 1 sports acks
+subscribe 1 trades::1 acks
+subscribe 1 bbo::2 acks
+subscribe 1 book::3 acks
+subscribe 1 klines::4::1m acks
+subscribe 1 tickers::all acks
+subscribe 1 statistics::all acks
+subscribe 1 bbo::2 book::3 klines::4::1m statistics::all tickers::all trades::1 acks
+subscribe 3 bbo::2 book::3 custom klines::4::1m m21 m42 sports statistics::all tickers::all trades::1 acks
+subscribe 1 u0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa u0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb acks
+subscribe 1 u* acks
+subscribe 3 custom m21 m42 sports u0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa u0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb acks
+subscribe 1 price.crypto:pyth:btcusd price.crypto:pyth:ethusd acks btcusd ethusd
+subscribe 1 price.equity:pyth:aapl acks aapl
+subscribe 1 chainlink-key price.crypto.twap:chainlink:ethusd acks ethusd
+subscribe 1 chainlink-key price.equity.twap:chainlink:tsla acks tsla
+subscribe 1 price.crypto:pyth:btcusd price.crypto:pyth:ethusd price.equity:pyth:aapl acks aapl btcusd ethusd
+subscribe 1 chainlink-key price.crypto.twap:chainlink:ethusd price.equity.twap:chainlink:tsla acks ethusd tsla
+subscribe 2 chainlink-key price.crypto:pyth:btcusd price.crypto:pyth:ethusd price.equity.twap:chainlink:tsla acks btcusd ethusd tsla
+subscribe 6 bbo::2 book::3 chainlink-key custom klines::4::1m m21 m42 m84 price.crypto.twap:chainlink:ethusd price.crypto:pyth:btcusd price.crypto:pyth:ethusd price.equity.twap:chainlink:tsla price.equity:pyth:aapl sports statistics::all tickers::all trades::1 u0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa u0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb acks aapl btcusd ethusd ethusd tsla
+closeSubscriptions 1 custom m21 m42 acks
+closeSubscriptions 1 sports acks
+closeSubscriptions 1 bbo::2 book::3 klines::4::1m statistics::all tickers::all trades::1 acks
+closeSubscriptions 3 bbo::2 book::3 custom klines::4::1m m21 m42 sports statistics::all tickers::all trades::1 acks
+closeSubscriptions 3 custom m21 m42 sports u0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa u0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb acks
+closeSubscriptions 1 price.crypto:pyth:btcusd price.crypto:pyth:ethusd acks btcusd ethusd
+closeSubscriptions 2 chainlink-key price.crypto:pyth:btcusd price.crypto:pyth:ethusd price.equity.twap:chainlink:tsla price.equity:pyth:aapl acks aapl btcusd ethusd tsla
+closeSubscriptions 6 bbo::2 book::3 chainlink-key custom klines::4::1m m21 m42 price.crypto:pyth:btcusd price.crypto:pyth:ethusd price.equity.twap:chainlink:tsla sports statistics::all tickers::all trades::1 u0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa u0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb acks btcusd ethusd tsla
+subscribe 0 acks
+subscribe invalid
+subscribe invalid
+subscribe invalid
+subscribe invalid
+subscribe invalid
+subscribe invalid
+subscribe invalid
+subscribe 1 price.equity:pyth:aapl acks aapl
+subscribe 1 price.crypto:binance:btcusd price.crypto:binance:ethusd acks btcusd ethusd

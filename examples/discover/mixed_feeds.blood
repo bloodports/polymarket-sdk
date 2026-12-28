@@ -1,0 +1,170 @@
+namespace discover.mixed_feeds
+
+priv fn strings(n: std.json.DocNode, key: str) -> Vec<str> fails { polymarket.Error } {
+    let a = discover.replay.need(n.get(key))?
+    let it = a.elems()
+    let out: Vec<str> = []
+    while it.next(a) is .Some(item) { out.push(discover.replay.need(item.as_str())?) }
+    out
+}
+priv fn topic(n: std.json.DocNode) -> polymarket.Topic fails { polymarket.Error } {
+    let t = discover.replay.read(n, "topic")?
+    if t == "market" {
+        let ids: Vec<polymarket.AssetId> = []
+        let key = if n.get("assetIds").is_some() { "assetIds" } else { "tokenIds" }
+        for item in strings(n, key)? { ids.push(polymarket.AssetId.parse(item)?) }
+        let custom = n.get("customFeatureEnabled") is .Some(b) && b.as_bool() == .Some(true)
+        return .Market(polymarket.Subscription.new(ids, custom)?)
+    }
+    if t == "user" {
+        let ids: Vec<polymarket.ConditionId> = []
+        if n.get("markets").is_some() {
+            for item in strings(n, "markets")? { ids.push(polymarket.ConditionId.parse(item)?) }
+        }
+        return .User(polymarket.UserSubscription.new(ids))
+    }
+    if t == "sports" { return .Sports }
+    if t.starts_with("perps.") {
+        let id = if n.get("instrumentId").is_some() { discover.replay.number(n, "instrumentId")? } else { 0 }
+        let q: polymarket.PerpsTopic = match t {
+            "perps.trades" => .Trades(id), "perps.book" => .Book(id), "perps.bbo" => .BestBidAsk(id),
+            "perps.candles" => {
+                if discover.replay.read(n, "interval")? != "1m" { fail .Schema("fixture interval") }
+                .Candles(id, .Minute)
+            },
+            "perps.tickers" => .Tickers(.None), "perps.statistics" => .Statistics(.None),
+            _ => fail .Schema("perps topic"),
+        }
+        return .Perps(q)
+    }
+    let provider: polymarket.PriceProvider = match discover.replay.read(n, "provider")? {
+        "chainlink" => .Chainlink, "pyth" => .Pyth, "binance" => .Binance, _ => fail .Schema("provider"),
+    }
+    let key: Option<std.Redacted<str>> = if n.get("providerApiKey").is_some() {
+        .Some(std.Redacted.new(discover.replay.read(n, "providerApiKey")?))
+    } else { .None }
+    let query: polymarket.PriceQuery = match t {
+        "prices.crypto" => .Crypto(strings(n, "symbols")?),
+        "prices.crypto.twap" => .CryptoTwap(strings(n, "symbols")?),
+        "prices.equity.twap" => .EquityTwap(discover.replay.read(n, "symbol")?),
+        "prices.equity" => {
+            let types = strings(n, "types")?
+            let events: polymarket.EquityEvents = if types.contains("subscribe") { .Snapshots } else { .Updates }
+            .Equity { symbol: discover.replay.read(n, "symbol")?, events }
+        },
+        _ => fail .Schema("price topic"),
+    }
+    .Prices(polymarket.PriceSubscription { query, provider, provider_api_key: key })
+}
+
+priv fn auth(n: std.json.DocNode) fails { polymarket.Error } {
+    let keys = discover.replay.need(n.get("auth"))?
+    if discover.replay.read(keys, "apiKey")? != "fixture" || discover.replay.read(keys, "passphrase")? != "mock" ||
+        discover.replay.read(keys, "secret")? != "dGVzdC1zZWNyZXQ=" { fail .Signing }
+}
+priv fn inspect(mut driver: polymarket.FeedDriver, mut demand: Vec<str>, mut accepted: Vec<str>) needs { std.sys.Clock, std.sys.Clock.TestControl } fails { polymarket.Error } {
+    let .Some(open) = driver.initial()? else {
+        if driver.feed().channel() != .Sports { fail .Schema("missing initial frame") }
+        demand.push("sports")
+        return
+    }
+    let doc = discover.replay.parse(open.expose())?
+    let first = doc.root()
+    match driver.feed().channel() {
+        .Market => {
+            for id in strings(first, "assets_ids")? { demand.push("m$id") }
+            if discover.replay.raw(first, "custom_feature_enabled")? == "true" { demand.push("custom") }
+        },
+        .User => {
+            auth(first)?
+            if first.get("markets").is_some() {
+                for id in strings(first, "markets")? { demand.push("u$id") }
+            } else { demand.push("u*") }
+        },
+        .Perps => { for channel in strings(first, "chs")? { demand.push(channel.clone()) } },
+        .Realtime => {
+            auth(first)?
+            if first.get("chainlink_api_key").is_some() {
+                if discover.replay.read(first, "chainlink_api_key")? != "test-provider" { fail .Signing }
+                if !demand.contains("chainlink-key") { demand.push("chainlink-key") }
+            }
+            let _ = driver.receive(r#"{"op":"authed","rid":"1"}"#)?
+            std.sys.Clock.TestControl.advance(std.time.millis(110))
+            let message = discover.replay.need(driver.poll()?)?
+            let frame = discover.replay.parse(message.expose())?
+            let rows = discover.replay.need(frame.root().get("subscriptions"))?
+            let it = rows.elems()
+            while it.next(rows) is .Some(q) {
+                let channel = discover.replay.read(q, "channel")?
+                let filter = discover.replay.need(q.get("filter"))?
+                let pair = discover.replay.read(filter, "symbol")?
+                let provider = discover.replay.read(filter, "provider")?
+                demand.push("$channel:$provider:$pair")
+                let ack = "{\"op\":\"subscribed\",\"channel\":\"$channel\",\"rid\":\"2\",\"provider\":\"$provider\"}"
+                let applied = driver.receive(ack)?
+                if applied.events.len() != 1 { fail .Schema("missing acceptance") }
+                let .PriceSubscribed(info) = applied.events[0] else { fail .Schema("price confirmation") }
+                if info.provider != .Some(provider.clone()) || info.channel.wire() != channel { fail .Schema("wrong acceptance") }
+                accepted.push(info.symbol.clone())
+            }
+        },
+        _ => fail .Schema("unexpected socket"),
+    }
+}
+priv fn replay(row: std.json.DocNode, op: str) -> str needs { std.sys.Clock, std.sys.Clock.TestControl } fails { polymarket.Error } {
+    let raw = discover.replay.need(row.get("subscriptions"))?
+    let it = raw.elems()
+    let topics: Vec<polymarket.Topic> = []
+    while it.next(raw) is .Some(n) { topics.push(topic(n)?) }
+    let c = polymarket.Client.production()?
+    if discover.replay.raw(row, "secure")? == "true" {
+        c = c.with_account(discover.clob_replay.wallet()?, discover.gateway_replay.credentials())?
+    }
+    let session = c.open_session()
+    defer session.close()
+    let group = session.subscribe(topics)?
+    defer group.close()
+    let demand: Vec<str> = []
+    let accepted: Vec<str> = []
+    for i in 0..group.connections() {
+        let driver = group.driver(i)?
+        inspect(mut driver, mut demand, mut accepted)?
+    }
+    if op == "closeSubscriptions" {
+        session.close_subscriptions()
+        session.close_subscriptions()
+    } else {
+        group.cancel()
+        group.cancel()
+    }
+    if !group.cancelled() || session.active_subscriptions() != 0 { fail .Schema("close") }
+    if (try group.driver(0)) is .Ok(_) { fail .Schema("stale handle") }
+    demand.sort()
+    accepted.sort()
+    let out = "${group.connections()}"
+    for d in demand { out.push(" $d") }
+    out.push(" acks")
+    for a in accepted { out.push(" $a") }
+    out
+}
+pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/mixed_feeds.json")?)?
+    let rows = doc.root()
+    let it = rows.elems()
+    let lines = ""
+    provide { std.sys.Clock.Test } {
+        while it.next(rows) is .Some(row) {
+            let op = discover.replay.read(row, "operation")?
+            let value = replay(row, op) catch { polymarket.Error.Invalid(_) => "invalid", _ => ? }
+            if value != discover.replay.read(row, "expected")? { fail .Schema("merged watchlist") }
+            lines.push("$op $value\n")
+        }
+    }
+    lines
+}
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } { std.sys.Stdio.write_out(cases()?)? }
+}
+test "mixed subscriptions deliver the requested filters and invalidate drivers on close" {
+    provide { std.sys.Host } { assert !cases()?.is_empty() }
+}

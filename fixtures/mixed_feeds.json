@@ -1,0 +1,936 @@
+[
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "secure": false,
+    "subscriptions": [
+      {
+        "topic": "market",
+        "assetIds": [
+          "42",
+          "21"
+        ],
+        "customFeatureEnabled": true
+      }
+    ],
+    "expected": "1 custom m21 m42 acks"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "secure": false,
+    "subscriptions": [
+      {
+        "topic": "market",
+        "tokenIds": [
+          "84",
+          "42"
+        ]
+      }
+    ],
+    "expected": "1 m42 m84 acks"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "secure": false,
+    "subscriptions": [
+      {
+        "topic": "market",
+        "assetIds": [
+          "42",
+          "21"
+        ],
+        "customFeatureEnabled": true
+      },
+      {
+        "topic": "market",
+        "tokenIds": [
+          "84",
+          "42"
+        ]
+      }
+    ],
+    "expected": "1 custom m21 m42 m84 acks"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "secure": false,
+    "subscriptions": [
+      {
+        "topic": "sports"
+      }
+    ],
+    "expected": "1 sports acks"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "secure": false,
+    "subscriptions": [
+      {
+        "topic": "market",
+        "assetIds": [
+          "42",
+          "21"
+        ],
+        "customFeatureEnabled": true
+      },
+      {
+        "topic": "sports"
+      }
+    ],
+    "expected": "2 custom m21 m42 sports acks"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "secure": false,
+    "subscriptions": [
+      {
+        "topic": "sports"
+      },
+      {
+        "topic": "sports"
+      }
+    ],
+    "expected": "1 sports acks"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "secure": false,
+    "subscriptions": [
+      {
+        "topic": "perps.trades",
+        "instrumentId": 1
+      }
+    ],
+    "expected": "1 trades::1 acks"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "secure": false,
+    "subscriptions": [
+      {
+        "topic": "perps.bbo",
+        "instrumentId": 2
+      }
+    ],
+    "expected": "1 bbo::2 acks"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "secure": false,
+    "subscriptions": [
+      {
+        "topic": "perps.book",
+        "instrumentId": 3
+      }
+    ],
+    "expected": "1 book::3 acks"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "secure": false,
+    "subscriptions": [
+      {
+        "topic": "perps.candles",
+        "instrumentId": 4,
+        "interval": "1m"
+      }
+    ],
+    "expected": "1 klines::4::1m acks"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "secure": false,
+    "subscriptions": [
+      {
+        "topic": "perps.tickers"
+      }
+    ],
+    "expected": "1 tickers::all acks"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "secure": false,
+    "subscriptions": [
+      {
+        "topic": "perps.statistics"
+      }
+    ],
+    "expected": "1 statistics::all acks"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "secure": false,
+    "subscriptions": [
+      {
+        "topic": "perps.trades",
+        "instrumentId": 1
+      },
+      {
+        "topic": "perps.bbo",
+        "instrumentId": 2
+      },
+      {
+        "topic": "perps.book",
+        "instrumentId": 3
+      },
+      {
+        "topic": "perps.candles",
+        "instrumentId": 4,
+        "interval": "1m"
+      },
+      {
+        "topic": "perps.tickers"
+      },
+      {
+        "topic": "perps.statistics"
+      }
+    ],
+    "expected": "1 bbo::2 book::3 klines::4::1m statistics::all tickers::all trades::1 acks"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "secure": false,
+    "subscriptions": [
+      {
+        "topic": "market",
+        "assetIds": [
+          "42",
+          "21"
+        ],
+        "customFeatureEnabled": true
+      },
+      {
+        "topic": "sports"
+      },
+      {
+        "topic": "perps.trades",
+        "instrumentId": 1
+      },
+      {
+        "topic": "perps.bbo",
+        "instrumentId": 2
+      },
+      {
+        "topic": "perps.book",
+        "instrumentId": 3
+      },
+      {
+        "topic": "perps.candles",
+        "instrumentId": 4,
+        "interval": "1m"
+      },
+      {
+        "topic": "perps.tickers"
+      },
+      {
+        "topic": "perps.statistics"
+      }
+    ],
+    "expected": "3 bbo::2 book::3 custom klines::4::1m m21 m42 sports statistics::all tickers::all trades::1 acks"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "secure": true,
+    "subscriptions": [
+      {
+        "topic": "user",
+        "markets": [
+          "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        ]
+      }
+    ],
+    "expected": "1 u0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa u0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb acks"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "secure": true,
+    "subscriptions": [
+      {
+        "topic": "user"
+      }
+    ],
+    "expected": "1 u* acks"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "secure": true,
+    "subscriptions": [
+      {
+        "topic": "market",
+        "assetIds": [
+          "42",
+          "21"
+        ],
+        "customFeatureEnabled": true
+      },
+      {
+        "topic": "user",
+        "markets": [
+          "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        ]
+      },
+      {
+        "topic": "sports"
+      }
+    ],
+    "expected": "3 custom m21 m42 sports u0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa u0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb acks"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "secure": true,
+    "subscriptions": [
+      {
+        "topic": "prices.crypto",
+        "symbols": [
+          "btcusd",
+          "ethusd"
+        ],
+        "provider": "pyth",
+        "onSubscribed": true
+      }
+    ],
+    "expected": "1 price.crypto:pyth:btcusd price.crypto:pyth:ethusd acks btcusd ethusd"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "secure": true,
+    "subscriptions": [
+      {
+        "topic": "prices.equity",
+        "symbol": " AAPL ",
+        "types": [
+          "update"
+        ],
+        "provider": "pyth",
+        "onSubscribed": true
+      }
+    ],
+    "expected": "1 price.equity:pyth:aapl acks aapl"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "secure": true,
+    "subscriptions": [
+      {
+        "topic": "prices.crypto.twap",
+        "symbols": [
+          "ethusd"
+        ],
+        "provider": "chainlink",
+        "providerApiKey": "test-provider",
+        "onSubscribed": true
+      }
+    ],
+    "expected": "1 chainlink-key price.crypto.twap:chainlink:ethusd acks ethusd"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "secure": true,
+    "subscriptions": [
+      {
+        "topic": "prices.equity.twap",
+        "symbol": "TSLA",
+        "provider": "chainlink",
+        "providerApiKey": "test-provider",
+        "onSubscribed": true
+      }
+    ],
+    "expected": "1 chainlink-key price.equity.twap:chainlink:tsla acks tsla"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "secure": true,
+    "subscriptions": [
+      {
+        "topic": "prices.crypto",
+        "symbols": [
+          "btcusd",
+          "ethusd"
+        ],
+        "provider": "pyth",
+        "onSubscribed": true
+      },
+      {
+        "topic": "prices.equity",
+        "symbol": " AAPL ",
+        "types": [
+          "update"
+        ],
+        "provider": "pyth",
+        "onSubscribed": true
+      }
+    ],
+    "expected": "1 price.crypto:pyth:btcusd price.crypto:pyth:ethusd price.equity:pyth:aapl acks aapl btcusd ethusd"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "secure": true,
+    "subscriptions": [
+      {
+        "topic": "prices.equity.twap",
+        "symbol": "TSLA",
+        "provider": "chainlink",
+        "providerApiKey": "test-provider",
+        "onSubscribed": true
+      },
+      {
+        "topic": "prices.crypto.twap",
+        "symbols": [
+          "ethusd"
+        ],
+        "provider": "chainlink",
+        "providerApiKey": "test-provider",
+        "onSubscribed": true
+      }
+    ],
+    "expected": "1 chainlink-key price.crypto.twap:chainlink:ethusd price.equity.twap:chainlink:tsla acks ethusd tsla"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "secure": true,
+    "subscriptions": [
+      {
+        "topic": "prices.crypto",
+        "symbols": [
+          "btcusd",
+          "ethusd"
+        ],
+        "provider": "pyth",
+        "onSubscribed": true
+      },
+      {
+        "topic": "prices.equity.twap",
+        "symbol": "TSLA",
+        "provider": "chainlink",
+        "providerApiKey": "test-provider",
+        "onSubscribed": true
+      }
+    ],
+    "expected": "2 chainlink-key price.crypto:pyth:btcusd price.crypto:pyth:ethusd price.equity.twap:chainlink:tsla acks btcusd ethusd tsla"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "secure": true,
+    "subscriptions": [
+      {
+        "topic": "market",
+        "assetIds": [
+          "42",
+          "21"
+        ],
+        "customFeatureEnabled": true
+      },
+      {
+        "topic": "market",
+        "tokenIds": [
+          "84",
+          "42"
+        ]
+      },
+      {
+        "topic": "user",
+        "markets": [
+          "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        ]
+      },
+      {
+        "topic": "sports"
+      },
+      {
+        "topic": "perps.trades",
+        "instrumentId": 1
+      },
+      {
+        "topic": "perps.bbo",
+        "instrumentId": 2
+      },
+      {
+        "topic": "perps.book",
+        "instrumentId": 3
+      },
+      {
+        "topic": "perps.candles",
+        "instrumentId": 4,
+        "interval": "1m"
+      },
+      {
+        "topic": "perps.tickers"
+      },
+      {
+        "topic": "perps.statistics"
+      },
+      {
+        "topic": "prices.crypto",
+        "symbols": [
+          "btcusd",
+          "ethusd"
+        ],
+        "provider": "pyth",
+        "onSubscribed": true
+      },
+      {
+        "topic": "prices.equity",
+        "symbol": " AAPL ",
+        "types": [
+          "update"
+        ],
+        "provider": "pyth",
+        "onSubscribed": true
+      },
+      {
+        "topic": "prices.crypto.twap",
+        "symbols": [
+          "ethusd"
+        ],
+        "provider": "chainlink",
+        "providerApiKey": "test-provider",
+        "onSubscribed": true
+      },
+      {
+        "topic": "prices.equity.twap",
+        "symbol": "TSLA",
+        "provider": "chainlink",
+        "providerApiKey": "test-provider",
+        "onSubscribed": true
+      }
+    ],
+    "expected": "6 bbo::2 book::3 chainlink-key custom klines::4::1m m21 m42 m84 price.crypto.twap:chainlink:ethusd price.crypto:pyth:btcusd price.crypto:pyth:ethusd price.equity.twap:chainlink:tsla price.equity:pyth:aapl sports statistics::all tickers::all trades::1 u0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa u0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb acks aapl btcusd ethusd ethusd tsla"
+  },
+  {
+    "key": "base/closeSubscriptions",
+    "operation": "closeSubscriptions",
+    "secure": false,
+    "subscriptions": [
+      {
+        "topic": "market",
+        "assetIds": [
+          "42",
+          "21"
+        ],
+        "customFeatureEnabled": true
+      }
+    ],
+    "expected": "1 custom m21 m42 acks"
+  },
+  {
+    "key": "base/closeSubscriptions",
+    "operation": "closeSubscriptions",
+    "secure": false,
+    "subscriptions": [
+      {
+        "topic": "sports"
+      }
+    ],
+    "expected": "1 sports acks"
+  },
+  {
+    "key": "base/closeSubscriptions",
+    "operation": "closeSubscriptions",
+    "secure": false,
+    "subscriptions": [
+      {
+        "topic": "perps.trades",
+        "instrumentId": 1
+      },
+      {
+        "topic": "perps.bbo",
+        "instrumentId": 2
+      },
+      {
+        "topic": "perps.book",
+        "instrumentId": 3
+      },
+      {
+        "topic": "perps.candles",
+        "instrumentId": 4,
+        "interval": "1m"
+      },
+      {
+        "topic": "perps.tickers"
+      },
+      {
+        "topic": "perps.statistics"
+      }
+    ],
+    "expected": "1 bbo::2 book::3 klines::4::1m statistics::all tickers::all trades::1 acks"
+  },
+  {
+    "key": "base/closeSubscriptions",
+    "operation": "closeSubscriptions",
+    "secure": false,
+    "subscriptions": [
+      {
+        "topic": "market",
+        "assetIds": [
+          "42",
+          "21"
+        ],
+        "customFeatureEnabled": true
+      },
+      {
+        "topic": "sports"
+      },
+      {
+        "topic": "perps.trades",
+        "instrumentId": 1
+      },
+      {
+        "topic": "perps.bbo",
+        "instrumentId": 2
+      },
+      {
+        "topic": "perps.book",
+        "instrumentId": 3
+      },
+      {
+        "topic": "perps.candles",
+        "instrumentId": 4,
+        "interval": "1m"
+      },
+      {
+        "topic": "perps.tickers"
+      },
+      {
+        "topic": "perps.statistics"
+      }
+    ],
+    "expected": "3 bbo::2 book::3 custom klines::4::1m m21 m42 sports statistics::all tickers::all trades::1 acks"
+  },
+  {
+    "key": "base/closeSubscriptions",
+    "operation": "closeSubscriptions",
+    "secure": true,
+    "subscriptions": [
+      {
+        "topic": "market",
+        "assetIds": [
+          "42",
+          "21"
+        ],
+        "customFeatureEnabled": true
+      },
+      {
+        "topic": "user",
+        "markets": [
+          "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        ]
+      },
+      {
+        "topic": "sports"
+      }
+    ],
+    "expected": "3 custom m21 m42 sports u0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa u0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb acks"
+  },
+  {
+    "key": "base/closeSubscriptions",
+    "operation": "closeSubscriptions",
+    "secure": true,
+    "subscriptions": [
+      {
+        "topic": "prices.crypto",
+        "symbols": [
+          "btcusd",
+          "ethusd"
+        ],
+        "provider": "pyth",
+        "onSubscribed": true
+      }
+    ],
+    "expected": "1 price.crypto:pyth:btcusd price.crypto:pyth:ethusd acks btcusd ethusd"
+  },
+  {
+    "key": "base/closeSubscriptions",
+    "operation": "closeSubscriptions",
+    "secure": true,
+    "subscriptions": [
+      {
+        "topic": "prices.crypto",
+        "symbols": [
+          "btcusd",
+          "ethusd"
+        ],
+        "provider": "pyth",
+        "onSubscribed": true
+      },
+      {
+        "topic": "prices.equity",
+        "symbol": " AAPL ",
+        "types": [
+          "update"
+        ],
+        "provider": "pyth",
+        "onSubscribed": true
+      },
+      {
+        "topic": "prices.equity.twap",
+        "symbol": "TSLA",
+        "provider": "chainlink",
+        "providerApiKey": "test-provider",
+        "onSubscribed": true
+      }
+    ],
+    "expected": "2 chainlink-key price.crypto:pyth:btcusd price.crypto:pyth:ethusd price.equity.twap:chainlink:tsla price.equity:pyth:aapl acks aapl btcusd ethusd tsla"
+  },
+  {
+    "key": "base/closeSubscriptions",
+    "operation": "closeSubscriptions",
+    "secure": true,
+    "subscriptions": [
+      {
+        "topic": "market",
+        "assetIds": [
+          "42",
+          "21"
+        ],
+        "customFeatureEnabled": true
+      },
+      {
+        "topic": "user",
+        "markets": [
+          "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        ]
+      },
+      {
+        "topic": "sports"
+      },
+      {
+        "topic": "perps.trades",
+        "instrumentId": 1
+      },
+      {
+        "topic": "perps.bbo",
+        "instrumentId": 2
+      },
+      {
+        "topic": "perps.book",
+        "instrumentId": 3
+      },
+      {
+        "topic": "perps.candles",
+        "instrumentId": 4,
+        "interval": "1m"
+      },
+      {
+        "topic": "perps.tickers"
+      },
+      {
+        "topic": "perps.statistics"
+      },
+      {
+        "topic": "prices.crypto",
+        "symbols": [
+          "btcusd",
+          "ethusd"
+        ],
+        "provider": "pyth",
+        "onSubscribed": true
+      },
+      {
+        "topic": "prices.equity.twap",
+        "symbol": "TSLA",
+        "provider": "chainlink",
+        "providerApiKey": "test-provider",
+        "onSubscribed": true
+      }
+    ],
+    "expected": "6 bbo::2 book::3 chainlink-key custom klines::4::1m m21 m42 price.crypto:pyth:btcusd price.crypto:pyth:ethusd price.equity.twap:chainlink:tsla sports statistics::all tickers::all trades::1 u0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa u0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb acks btcusd ethusd tsla"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "secure": false,
+    "subscriptions": [],
+    "expected": "invalid"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "secure": false,
+    "subscriptions": [
+      {
+        "topic": "user",
+        "markets": [
+          "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        ]
+      }
+    ],
+    "expected": "invalid"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "secure": false,
+    "subscriptions": [
+      {
+        "topic": "prices.crypto",
+        "symbols": [
+          "btcusd",
+          "ethusd"
+        ],
+        "provider": "pyth",
+        "onSubscribed": true
+      }
+    ],
+    "expected": "invalid"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "secure": false,
+    "subscriptions": [
+      {
+        "topic": "market",
+        "assetIds": [
+          "42",
+          "21"
+        ],
+        "customFeatureEnabled": true
+      },
+      {
+        "topic": "user",
+        "markets": [
+          "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        ]
+      }
+    ],
+    "expected": "invalid"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "secure": false,
+    "subscriptions": [
+      {
+        "topic": "market",
+        "assetIds": [
+          "42",
+          "21"
+        ],
+        "customFeatureEnabled": true
+      },
+      {
+        "topic": "prices.crypto",
+        "symbols": [
+          "btcusd",
+          "ethusd"
+        ],
+        "provider": "pyth",
+        "onSubscribed": true
+      }
+    ],
+    "expected": "invalid"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "secure": true,
+    "subscriptions": [
+      {
+        "topic": "prices.crypto",
+        "symbols": [],
+        "provider": "pyth",
+        "onSubscribed": true
+      }
+    ],
+    "expected": "invalid"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "secure": true,
+    "subscriptions": [
+      {
+        "topic": "prices.crypto",
+        "symbols": [
+          " BTCUSD "
+        ],
+        "provider": "pyth",
+        "onSubscribed": true
+      }
+    ],
+    "expected": "invalid"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "secure": true,
+    "subscriptions": [
+      {
+        "topic": "prices.equity",
+        "symbol": " ",
+        "types": [
+          "update"
+        ],
+        "provider": "pyth",
+        "onSubscribed": true
+      }
+    ],
+    "expected": "invalid"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "secure": true,
+    "subscriptions": [
+      {
+        "topic": "prices.equity",
+        "symbol": " AAPL ",
+        "types": [
+          "subscribe"
+        ],
+        "provider": "pyth",
+        "onSubscribed": true
+      }
+    ],
+    "expected": "1 price.equity:pyth:aapl acks aapl"
+  },
+  {
+    "key": "subscriptions/subscribe",
+    "operation": "subscribe",
+    "secure": true,
+    "subscriptions": [
+      {
+        "topic": "prices.crypto",
+        "symbols": [
+          "btcusd",
+          "ethusd"
+        ],
+        "provider": "binance",
+        "onSubscribed": true,
+        "providerApiKey": "ignored"
+      }
+    ],
+    "expected": "1 price.crypto:binance:btcusd price.crypto:binance:ethusd acks btcusd ethusd"
+  }
+]
