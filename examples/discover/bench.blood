@@ -469,3 +469,33 @@ pub fn bench_private_perps_1024(mut b: std.perf.Bencher) -> u64 { private_balanc
 pub fn bench_private_rfq_1(mut b: std.perf.Bencher) -> u64 { private_updates(mut b, 1) }
 pub fn bench_private_rfq_64(mut b: std.perf.Bencher) -> u64 { private_updates(mut b, 64) }
 pub fn bench_private_rfq_1024(mut b: std.perf.Bencher) -> u64 { private_updates(mut b, 1024) }
+
+// Cross both sides of the indexing thresholds. Each ID appears twice
+// on the ticker side. Repeated statistics replace all earlier values.
+test "perps ticker joins preserve duplicates on both sides of the index thresholds" (seed: u64) {
+    let count = seed % 9 + 29
+    let size = seed / 9 % 8 + 4
+    let (ticks, _) = quote_bodies(count)
+    let (_, stats) = quote_bodies(size)
+    let id = (seed / 72) % size + 1
+    let duplicate = "{\"instrument_id\":$id,\"volume\":\"0.00100\",\"open_price\":\"2.8888\",\"klines\":[]}"
+    let twice = "${ticks[0..ticks.len()-1]},${ticks[1..ticks.len()]}"
+    let prefix = stats[0..stats.len()-1]
+    let repeated = "$prefix,$duplicate]"
+    let result = polymarket.parse_perps_tickers(twice, repeated)?
+    assert result.len() == 2 * count
+    for i in 0..result.len() {
+        let key = i % count + 1
+        assert result[i].instrument_id == key
+        if key > size {
+            assert result[i].volume_24h.is_none() && result[i].open_price.is_none()
+        } else {
+            let volume = if key == id { "0.00100" } else { "$key.00" }
+            let price = if key == id { "2.8888" } else { "2.5000" }
+            assert result[i].volume_24h is .Some(v) && v.text() == volume
+            assert result[i].open_price is .Some(p) && p.text() == price
+        }
+    }
+    let unused = "{\"instrument_id\":9001,\"volume\":\"bad\",\"open_price\":\"2.0\",\"klines\":[]}"
+    assert (try polymarket.parse_perps_tickers(twice, "$prefix,$duplicate,$unused]")) is .Err(_)
+}
