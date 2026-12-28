@@ -265,3 +265,68 @@ test "private socket state blocks all replay of a command interrupted by a peer 
         assert SocketStats.sends() == 3 && SocketStats.closes() == 1
     }
 }
+
+test "private bursts retain the newest balances in order and count each eviction once" (seed: u64) {
+    let count = seed % 257 + 1
+    let capacity = seed / 257 % 129 + 1
+    let kept = std.num.min(count, capacity)
+    let cut = seed / 33153 % (count + 1)
+    let first = "[$AUTH_OK"
+    let second = "[$SUB_OK"
+    for i in 0..count {
+        let row = event_frame("balances", i + 1, FAKE_BALANCE)
+        if i < cut { first.push(",$row") } else { second.push(",$row") }
+    }
+    first.push("]")
+    second.push("]")
+    let sent: Vec<str> = [AUTH_SENT.clone(), SUB_SENT.clone()]
+    provide { PerpsScript([first, second], sent), PerpsAccountStub, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.Tasks.Deterministic } {
+        let s = connect_perps(137, synthetic_perps()?, capacity: capacity)?
+        assert s.dropped_events() == count - kept && s.malformed_messages() == 0
+        for i in 0..kept {
+            let .Some(.Update(info, .Balance(b))) = s.next(0)? else { fail Error.Schema("balance queue") }
+            assert info.sequence == count - kept + i + 1 && b.balance.text() == "100.00000000000000001"
+        }
+        assert s.next(0)?.is_none() && s.dropped_events() == count - kept
+        s.close()
+        assert SocketStats.closes() == 1
+    }
+}
+
+test "private bursts preserve a missing receipt notice in place and ignore a second acknowledgement" {
+    let before = event_frame("balances", 1, FAKE_BALANCE)
+    let after = event_frame("balances", 2, FAKE_BALANCE)
+    let batch = "[$before,{\"id\":3},$after,{\"id\":3}]"
+    let frames: Vec<str> = [AUTH_OK.clone(), SUB_OK.clone(), batch]
+    let sent: Vec<str> = [AUTH_SENT.clone(), SUB_SENT.clone(), "builderFills"]
+    provide { PerpsScript(frames, sent), PerpsAccountStub, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.Tasks.Deterministic } {
+        let s = connect_perps(137, synthetic_perps()?, builder_fills: true)?
+        defer s.close()
+        assert s.next()? is .Some(.Update(_, .Balance(_)))
+        assert s.next(0)? is .Some(.BuilderFillsUnavailable)
+        assert s.next(0)? is .Some(.Update(_, .Balance(_)))
+        std.sys.Clock.TestControl.advance(std.time.seconds(31))
+        assert s.next(0)?.is_none() && s.dropped_events() == 0
+    }
+}
+
+test "private bursts drain before stale socket recovery and a fresh sequence starts after resync" {
+    let frames: Vec<str> = [
+        AUTH_OK.clone(), event_frame("balances", 8, FAKE_BALANCE), SUB_OK.clone(),
+        r#"{"id":3,"data":{"status":"ok"}}"#, r#"{"id":4,"data":{"status":"ok"}}"#,
+        event_frame("balances", 1, FAKE_BALANCE),
+    ]
+    let sent: Vec<str> = [AUTH_SENT.clone(), SUB_SENT.clone(), AUTH_SENT.clone(), SUB_SENT.clone()]
+    provide { PerpsScript(frames, sent), PerpsAccountStub, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.Tasks.Deterministic } {
+        let s = connect_perps(137, synthetic_perps()?, reconnect_attempts: 1)?
+        std.sys.Clock.TestControl.advance(std.time.millis(65001))
+        assert s.next()? is .Some(.Update(_, .Balance(_)))
+        assert SocketStats.closes() == 0
+        assert s.next()? is .Some(.Reconnect)
+        assert SocketStats.closes() == 1 && SocketStats.sends() == 4
+        let .Some(.Update(info, _)) = s.next()? else { fail Error.Schema("fresh balance") }
+        assert info.sequence == 1
+        s.close()
+        assert SocketStats.closes() == 2
+    }
+}

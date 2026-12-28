@@ -173,3 +173,48 @@ test "RFQ overflow and cancellation close once and never leave a pending acknowl
         }
     }
 }
+
+priv layer QuoterBurst(size: u64): SessionSocket, SocketStats {
+    let step: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    let closed: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    let sent: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn closes() -> u64 { closed.load(.SeqCst) }
+    fn sends() -> u64 { sent.load(.SeqCst) }
+    fn open(channel: Channel) -> u64 fails { Error } {
+        if channel != .Quoter { fail .Transport("unexpected channel") }
+        1
+    }
+    fn close(id: u64) { let _ = closed.fetch_add(1, .SeqCst) }
+    fn send(id: u64, payload: std.Redacted<str>) fails { Error } {
+        if sent.fetch_add(1, .SeqCst) != 0 { fail .Transport("unexpected command") }
+    }
+    fn receive(id: u64, timeout_ms: u64) -> Option<str> fails { Error } {
+        let i = step.fetch_add(1, .SeqCst)
+        if i == size { return .Some(r#"{"type":"auth","success":true}"#) }
+        if i > size { return .None }
+        .Some("{\"type\":\"RFQ_EXECUTION_UPDATE\",\"rfq_id\":\"r$i\",\"status\":\"MINED\"}")
+    }
+}
+test "private bursts deliver RFQ updates in order and close on the first overflow" (seed: u64) {
+    let capacity = seed % 129 + 1
+    let w = demo_wallet()?
+    provide { std.sys.Clock.Test } {
+        provide { QuoterBurst(capacity) } {
+            let s = open_rfq_session(w, rfq_creds(), capacity)?
+            for i in 0..capacity {
+                let .Some(.Execution(update)) = s.next(0)? else { fail Error.Schema("RFQ queue") }
+                assert update.id == "r$i" && update.state is .Mined
+            }
+            assert s.next(0)?.is_none() && !s.closed()
+            s.close()
+            assert SocketStats.closes() == 1 && SocketStats.sends() == 1
+        }
+        provide { QuoterBurst(capacity + 1) } {
+            let s = RfqSession.new(w, capacity)?
+            assert (try s.connect(rfq_creds())) is .Err(.Transport("RFQ event queue full"))
+            assert s.closed() && (try s.next(0)) is .Err(.Transport("RFQ session closed"))
+            s.close()
+            assert SocketStats.closes() == 1 && SocketStats.sends() == 1
+        }
+    }
+}
