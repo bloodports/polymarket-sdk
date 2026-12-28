@@ -22,6 +22,22 @@ The index can lag. `TradingApprovals.missing` contains the requirements still un
 - `execute_transaction` validates the batch before dispatch. Direct EOA execution is sequential. It confirms each preceding call, then returns the last handle. A later failure cannot undo an earlier confirmed transaction. A relayed wallet receives one batch.
 - Read `TransactionHandle.relayer_id()` for the optional relay ID. A direct transaction has a chain hash immediately. A relayed one may acquire a hash upon confirmation. Reconcile uncertain outcomes before issuing another command.
 
+## Review a gasless operation
+
+Use `Transfer.prepare`, `Approve.prepare`, `ApproveAll.prepare` or `prepare_perps_deposit` to build an inspectable `Transaction`. A prepared batch is a linear value in Blood. It has a single owner and cannot be cloned. An inspection function needs no network, clock or signing capability.
+
+```blood
+pub fn preview(tx: polymarket.Transaction, c: polymarket.Contracts) -> polymarket.Transaction fails { polymarket.Error } {
+    let pending = tx.prepare_gasless(c)?
+    defer pending.discard()
+    pending.review()
+}
+```
+
+For a stored collateral plan, use `polymarket.prepare_plan_execution(c, wallet, plan)?`. This checks the wallet, chain and calls. Confirm `plan_hash()`, `plan_scope()` and `review().calls` against the user's instructions. A standalone review can always end with `discard()`.
+
+Only the application can authorize execution. A call to `execute()` consumes the pending value, including on failure. Linearity prevents accidental reuse of the same handle. It cannot stop the host from preparing a separate one from the same input. Reconcile timeouts and lost responses before taking further action. Discarding a local review has no effect on a submitted request.
+
 ## Reproduce the checks
 
 These suites use synthetic signer responses, intercepted HTTP and deterministic RPC replies. No chain access is required. Run `blood --frozen run discover.wallet_approvals.main` for one suite, or follow [the comparison instructions](../CONTRIBUTING.md) to run all pinned clients.

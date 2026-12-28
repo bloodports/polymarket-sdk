@@ -2,7 +2,8 @@ namespace polymarket
 
 /// An immutable snapshot of the instructions to submit. Nonces and deadlines
 /// are resolved at execution, so review does not consume any signing window.
-pub struct RelayExecution {
+/// Each prepared snapshot must be consumed once by execute or discard.
+pub linear struct RelayExecution {
     priv contracts: Contracts, priv tx: Transaction, priv route: RelayRoute,
 }
 priv fn validate_relay(c: Contracts, tx: Transaction) fails { Error } {
@@ -32,8 +33,13 @@ pub fn RelayExecution.plan_scope(run: RelayExecution) -> Option<PlanScope> {
         .Directional(_, false) => .Some(.Directional),
     }
 }
+/// End a review locally. This never signs, submits or cancels an on-chain operation.
+pub fn RelayExecution.discard(move run: RelayExecution) {
+    let RelayExecution { .. } = move run
+}
 /// Consume the reviewed snapshot. If submission times out the outcome may
 /// be unknown. Reconcile with the relayer before creating a new intent.
 pub fn RelayExecution.execute(move run: RelayExecution, policy: RelayPolicy = RelayPolicy {}) -> TransactionHandle needs { RelayReads, RelayCommands, PersonalSigner, TypedSigner, EthereumHash, GasEstimator, std.sys.Clock, std.tasks.Tasks } fails { Error } {
-    submit_relay(run.contracts, run.tx, run.route, policy)?
+    let RelayExecution { contracts, tx, route } = move run
+    submit_relay(contracts, tx, route, policy)?
 }

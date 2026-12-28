@@ -57,3 +57,14 @@ pub fn read_only_predictions(s: polymarket.Predictions) needs { polymarket.Predi
 
 pub fn duplicate_perps(s: polymarket.PerpsSession) -> polymarket.PerpsSession { s.clone() }
 pub fn duplicate_rfq(s: polymarket.RfqSession) -> polymarket.RfqSession { s.clone() }
+
+pub fn reuse_review(move pending: polymarket.RelayExecution) {
+    pending.discard()
+    pending.discard()
+}
+pub fn leak_review(move pending: polymarket.RelayExecution) {
+    let _ = pending.review()
+}
+pub fn duplicate_review(pending: polymarket.RelayExecution) -> polymarket.RelayExecution {
+    pending.clone()
+}

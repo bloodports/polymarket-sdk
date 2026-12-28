@@ -74,7 +74,10 @@ priv fn act(c: polymarket.Contracts, w: polymarket.Wallet, p: std.json.DocNode, 
     let h = if prepare {
         let tx = input.prepare(c, w)?
         let exec = tx.prepare_gasless(c)?
-        if exec.plan_hash().is_some() || exec.review().calls.len() != 1 { fail .Signing }
+        if exec.plan_hash().is_some() || exec.review().calls.len() != 1 {
+            exec.discard()
+            fail .Signing
+        }
         exec.execute(polymarket.RelayPolicy { poll_ms: 1 })?
     } else { polymarket.transfer_erc20(c, w, input)? }
     let .Relayed(id) = h.id else { fail .Signing }

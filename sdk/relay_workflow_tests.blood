@@ -1,21 +1,35 @@
 namespace polymarket
 
+priv fn checked_scope(c: Contracts, w: Wallet, plan: Plan) -> Option<PlanScope> fails { Error } {
+    let pending = prepare_plan_execution(c, w, plan)?
+    defer pending.discard()
+    pending.plan_scope()
+}
+priv fn discard_batch(tx: Transaction, c: Contracts) fails { Error } {
+    let pending = tx.prepare_gasless(c)?
+    pending.discard()
+}
+test "a gasless batch can be reviewed and discarded without transport or signing effects" {
+    let c = Contracts.polygon()?
+    discard_batch(demo_batch(.Deposit)?, c)?
+}
 test "gasless review binds chain and wallet validates every call and snapshots the batch" {
     let c = Contracts.polygon()?
     let tx = demo_batch(.Deposit)?
+    let direct = demo_wallet()?
     let run = tx.prepare_gasless(c)?
     tx.calls[0].data = "0xf"
     let copy = run.review()
     assert copy.calls[0].data == "0x1234" && run.plan_hash().is_none() && run.plan_scope().is_none()
     copy.calls[0].data = "0x"
     assert run.review().calls[0].data == "0x1234"
-    assert (try tx.prepare_gasless(c)) is .Err(.Invalid(_))
+    assert (try discard_batch(tx, c)) is .Err(.Invalid(_))
     tx.calls[0].data = "0x"
     tx.chain_id = 1
-    assert (try tx.prepare_gasless(c)) is .Err(.Invalid(_))
+    assert (try discard_batch(tx, c)) is .Err(.Invalid(_))
     tx.chain_id = 137
-    tx.wallet = demo_wallet()?
-    assert (try tx.prepare_gasless(c)) is .Err(.Invalid(_))
+    tx.wallet = direct
+    assert (try discard_batch(tx, c)) is .Err(.Invalid(_))
     provide { RelayStub(6), RelaySigners, BloodKeccak, std.sys.Clock.Test, std.tasks.Tasks.Deterministic } {
         std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
         assert (try run.execute()) is .Err(.Transport(_))
@@ -27,17 +41,17 @@ test "plan review preserves the original route calls and hash until explicit exe
     let w = demo_batch(.Deposit)?.wallet
     provide { Planner } {
         let p = plan_collateral_return(w)?.plan
+        let directional = plan_collateral_return(w, true)?.plan
+        assert checked_scope(c, w, directional)? == .Some(.Directional)
+        directional.scope = .DirectionalSplit
+        assert checked_scope(c, w, directional)? == .Some(.DirectionalSplit)
+        directional.router_calls[0].value = Units.parse("1")?
+        assert (try checked_scope(c, w, directional)) is .Err(.Invalid(_))
         let run = prepare_plan_execution(c, w, p)?
         p.hash = "0x01"
         p.router_calls[0].data = "0x88"
         assert run.plan_hash() == .Some(BUILDER_A.clone()) && run.plan_scope() == .Some(.Combo)
         assert run.review().calls[0].data == "0xfeedface"
-        let directional = plan_collateral_return(w, true)?.plan
-        assert prepare_plan_execution(c, w, directional)?.plan_scope() == .Some(.Directional)
-        directional.scope = .DirectionalSplit
-        assert prepare_plan_execution(c, w, directional)?.plan_scope() == .Some(.DirectionalSplit)
-        directional.router_calls[0].value = Units.parse("1")?
-        assert (try prepare_plan_execution(c, w, directional)) is .Err(.Invalid(_))
         provide { RelayFixture, RelaySigners, BloodKeccak, std.sys.Clock.Test, std.tasks.Tasks.Deterministic } {
             std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
             assert run.execute()?.relayer_id() == .Some("r/1")

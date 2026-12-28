@@ -72,6 +72,7 @@ priv fn act(op: str, row: std.json.DocNode, p: std.json.DocNode, w: polymarket.W
     let h = if standalone {
         let pending = polymarket.prepare_plan_execution(c, w, report.plan)?
         if pending.plan_hash() != .Some(report.plan.hash.clone()) || pending.plan_scope() != .Some(report.plan.scope) {
+            pending.discard()
             fail .Signing
         }
         pending.execute()?
