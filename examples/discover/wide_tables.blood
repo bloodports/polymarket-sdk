@@ -1,0 +1,44 @@
+namespace discover.frames
+
+// Mixed schema with two different wide field formats and a nested list.
+// The typed quantities, not a binary float, determine each decimal scale.
+priv fn wide_rows() -> Vec<polymarket_frames.Row> fails { polymarket.Error, polymarket_frames.Error, std.Malformed } {
+    let a = polymarket_frames.Row.new()
+    let b = polymarket_frames.Row.new()
+    let c = polymarket_frames.Row.new()
+    let level = polymarket_frames.Row.new()
+    level.add("price", .Price(polymarket.Price.parse("0.4300")?))?
+    level.add("size", .Quantity(polymarket.Decimal.parse("100000000000000000000000000000000000000.000001")?))?
+    a.add("levels", .List([.Struct(move level), .Missing]))?
+    a.add("net", .Signed(polymarket.SignedAmount.parse("-9999999999999999999999999999999999999999999999999999999999999999999999999999")?))?
+    a.add("residual", .Signed(polymarket.SignedAmount.parse("-0.0000000000000000000000000000000000000000000000000000000000000000000000000001")?))?
+    a.add("asset", .Text("700"))?
+    a.add("opaque", .Binary([0, 254]))?
+    a.add("active", .Flag(false))?
+    a.add("count", .Integer(2))?
+    a.add("metric", .Float(1.25))?
+    a.add("day", .Date(std.time.parse_date("2024-02-29")?))?
+    a.add("observed", .EpochMicros(-1))?
+    b.add("levels", .List([]))?
+    b.add("net", .Integer(1))?
+    b.add("residual", .Signed(polymarket.SignedAmount.parse("0.010")?))?
+    [a, b, c]
+}
+priv fn wide_sample() -> std.bytes.Bytes fails { polymarket.Error, polymarket_frames.Error, std.Malformed } {
+    let rows = wide_rows()?
+    polymarket_frames.records_ipc(rows)?
+}
+
+test "consumer exports mixed Decimal128 and Decimal256 records without exposing binary money" {
+    let rows = wide_rows()?
+    assert (try polymarket_frames.records(rows)) is .Err(.DecimalPrecision)
+    let stream = wide_sample()?
+    let .Some(header) = arrow.parse_encapsulated_message(stream.view_of(), 0, arrow.IpcReadOptions {})? else { fail arrow.Error.InvalidHeader }
+    assert header.header_type == 1
+    let bad = polymarket_frames.Row.new()
+    bad.add("residual", .Integer(1))?
+    assert (try polymarket_frames.records_ipc([rows[0].clone(), bad])) is .Err(.DecimalPrecision)
+    let small = polymarket_frames.records_ipc([rows[1].clone()], .ItemLimit)?
+    let (schema, batches) = arrow.read_stream(small.view_of())?
+    assert batches[0].num_rows() == 1 && schema.metadata[0].key == "polymarket_truncated"
+}

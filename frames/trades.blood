@@ -35,12 +35,16 @@ pub fn seconds<T>(rows: [T], select: T -> Option<u64>) -> arrow.Array fails { Er
 
 // Use the SDK's validated numeric types for every extractor.
 priv fn decimal_values<T>(rows: [T], select: T -> Option<str>) -> arrow.Array fails { Error } {
+    let narrow = DecimalPlan {}
+    planned_decimals(rows, select, mut narrow)?
+}
+priv fn planned_decimals<T>(rows: [T], select: T -> Option<str>, mut plan: DecimalPlan) -> arrow.Array fails { Error } {
     let col = Decimals {}
     for row in rows {
         if select(row) is .Some(v) { append_decimal(mut col, v.clone())? }
         else { col.cells.push(.None) }
     }
-    finish_decimals(move col)?
+    encode_decimals(move col, mut plan)?
 }
 priv fn direction(side: polymarket.TradeSide) -> str {
     match side { .Buy => "BUY", .Sell => "SELL", .Unknown(name) => name.clone() }

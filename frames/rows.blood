@@ -58,7 +58,7 @@ priv fn add_cell(mut col: Column, index: u64, cell: Cell) fails { Error } {
     fill(mut col, index)
     col.cells.push(cell.clone())
 }
-priv fn nested_rows(cells: Vec<Cell>, depth: u64) -> arrow.Array fails { Error } {
+priv fn nested_rows(cells: Vec<Cell>, depth: u64, mut plan: DecimalPlan) -> arrow.Array fails { Error } {
     let rows: Vec<Row> = []
     let valid = arrow.NullBuilder.new()
     for cell in cells {
@@ -70,11 +70,11 @@ priv fn nested_rows(cells: Vec<Cell>, depth: u64) -> arrow.Array fails { Error }
             valid.append_null()
         }
     }
-    let table = records_table(rows, depth)?
+    let table = records_table(rows, depth, mut plan)?
     table.nested(valid.finish())?
 }
 
-priv fn nested_lists(cells: Vec<Cell>, depth: u64) -> arrow.Array fails { Error } {
+priv fn nested_lists(cells: Vec<Cell>, depth: u64, mut plan: DecimalPlan) -> arrow.Array fails { Error } {
     // All non-null elements share one Arrow child type. Flatten in row
     // order and keep a distinct validity bit for null versus empty lists.
     let values = Column { name: "item" }
@@ -93,13 +93,13 @@ priv fn nested_lists(cells: Vec<Cell>, depth: u64) -> arrow.Array fails { Error 
         } else { valid.append_null() }
         offsets.push_u32_le(count.to_u32())
     }
-    let data = build_column(mut values, count, depth)?
+    let data = build_column(mut values, count, depth, mut plan)?
     let field = arrow.Field.new("item", data.data_type(), true)
     let list = arrow.ListArray.from_parts(move field, false, arrow.Buffer.from_bytes(move offsets), move data, valid.finish(), 0, cells.len()) catch { e => fail .Arrow(e) }
     .List(move list)
 }
 
-priv fn build_column(mut col: Column, count: u64, depth: u64) -> arrow.Array fails { Error } {
+priv fn build_column(mut col: Column, count: u64, depth: u64, mut plan: DecimalPlan) -> arrow.Array fails { Error } {
     if depth > arrow.MAX_NESTING_DEPTH { fail .Arrow(.DepthLimit) }
     if col.kind != .Empty { fill(mut col, count) }
     match col.kind {
@@ -132,7 +132,7 @@ priv fn build_column(mut col: Column, count: u64, depth: u64) -> arrow.Array fai
             }
             b.finish()
         },
-        .Decimal => decimal_values(col.cells, { v =>
+        .Decimal => planned_decimals(col.cells, { v =>
             match v {
                 .Quantity(q) => .Some(q.text()),
                 .Signed(s) => .Some(s.text()),
@@ -141,7 +141,7 @@ priv fn build_column(mut col: Column, count: u64, depth: u64) -> arrow.Array fai
                 .Flag(ok) => .Some(if ok { "1" } else { "0" }),
                 _ => .None,
             }
-        })?,
+        }, mut plan)?,
         .Time => {
             let times: Vec<Option<i64>> = []
             for v in col.cells {
@@ -174,13 +174,13 @@ priv fn build_column(mut col: Column, count: u64, depth: u64) -> arrow.Array fai
             }
             b.finish()
         },
-        .List => nested_lists(col.cells, depth + 1)?,
-        .Struct => nested_rows(col.cells, depth + 1)?,
+        .List => nested_lists(col.cells, depth + 1, mut plan)?,
+        .Struct => nested_rows(col.cells, depth + 1, mut plan)?,
         .Empty => missing_column(count),
     }
 }
 
-priv fn records_table(rows: [Row], depth: u64) -> Table fails { Error } {
+priv fn records_table(rows: [Row], depth: u64, mut plan: DecimalPlan) -> Table fails { Error } {
     let indices = Map.new<str, u64>()
     let columns: Vec<Column> = []
     for i in 0..rows.len() {
@@ -196,7 +196,7 @@ priv fn records_table(rows: [Row], depth: u64) -> Table fails { Error } {
     }
     let table = Table.new()
     for i in 0..columns.len() {
-        let values = build_column(mut columns[i], rows.len(), depth)?
+        let values = build_column(mut columns[i], rows.len(), depth, mut plan)?
         table.add(columns[i].name, move values)?
     }
     table
@@ -205,6 +205,17 @@ priv fn records_table(rows: [Row], depth: u64) -> Table fails { Error } {
 /// Preserve first-seen field order and pad absent fields with Arrow nulls.
 /// Project explicitly typed values only. No global type registry or JSON round trip.
 pub fn records(rows: [Row], end: polymarket.CollectionEnd = .Complete) -> arrow.RecordBatch fails { Error } {
-    let table = records_table(rows, 0)?
+    let narrow = DecimalPlan {}
+    let table = records_table(rows, 0, mut narrow)?
     table.finish(end)?
+}
+
+/// Export a complete, uncompressed Arrow stream. A decimal that needs
+/// 39 to 76 digits is encoded as Decimal256, even in a list or struct.
+/// For a Blood RecordBatch use records instead (38 digits maximum).
+pub fn records_ipc(rows: [Row], end: polymarket.CollectionEnd = .Complete) -> std.bytes.Bytes fails { Error } {
+    let plan = DecimalPlan { wide: true }
+    let table = records_table(rows, 0, mut plan)?
+    let batch = table.finish(end)?
+    projected_ipc(batch, plan)?
 }

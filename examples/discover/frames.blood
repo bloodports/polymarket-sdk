@@ -209,6 +209,11 @@ priv fn project(mode: str) -> arrow.RecordBatch needs { std.sys.Fs } fails { std
 pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error, polymarket_frames.Error, arrow.Error } {
     provide { std.sys.Host } {
         let mode = std.sys.Env.arg(0) ?? "book"
+        if mode == "wide" {
+            let wide = wide_sample()?
+            std.sys.Stdio.write_out(wide.view_of())?
+            return
+        }
         let batch = project(mode)?
         let bytes = arrow.write_stream(batch.schema(), [batch.clone()])?
         std.sys.Stdio.write_out(bytes.view_of())?

@@ -56,8 +56,30 @@ class Snapshot(BaseModel):
     matrix: list[list[int]] | None = None
 
 
+class ExactLedger(BaseModel):
+    levels: list[Quote | None] | None = None
+    net: Decimal | None = None
+    residual: Decimal | None = None
+    asset: str | None = None
+    opaque: bytes | None = None
+    active: bool | None = None
+    count: int | None = None
+    metric: float | None = None
+    day: date | None = None
+    observed: datetime | None = None
+
+
 def cases():
     epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
+    yield "wide", [
+        ExactLedger(
+            levels=[Quote(price=Decimal("0.4300"), size=Decimal("1" + "0" * 38 + ".000001")), None],
+            net=Decimal("-" + "9" * 76), residual=Decimal("-1e-76"), asset="700", opaque=b"\x00\xfe",
+            active=False, count=2, metric=1.25, day=date(2024, 2, 29), observed=epoch - timedelta(microseconds=1),
+        ),
+        ExactLedger(levels=[], net=Decimal(1), residual=Decimal("0.010")),
+        ExactLedger(),
+    ]
     yield "calendar", [
         Observed(payload=b"\x00\xff\xc3(", day=date(1969, 12, 31), observed=epoch - timedelta(microseconds=1)),
         Observed(payload=b"", day=date(2024, 2, 29), observed=epoch + timedelta(seconds=1)),
@@ -300,6 +322,18 @@ def check(mode, models):
     pd.testing.assert_frame_equal(df, reference, check_exact=True)
     if df.attrs != reference.attrs:
         raise AssertionError(f"{mode} pandas metadata")
+    if mode == "wide":
+        # The pinned Polars reader cannot accept precision above 38 digits.
+        # Its Python adapter rejects this before crossing the Rust boundary.
+        try:
+            export(mode, models, to_polars)
+        except TypeError as exc:
+            if "decimal256" not in str(exc):
+                raise
+        else:
+            raise AssertionError("revisit the Decimal256 Polars gate")
+        print("wide Decimal256, PyArrow and pandas exact, Polars rejected")
+        return
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         assert_frame_equal(pl.from_arrow(actual), export(mode, models, to_polars), check_exact=True)
