@@ -41,63 +41,70 @@ priv fn series(s: polymarket.Series) -> str fails { polymarket.Error } {
     "${s.id} ${need(s.title)?} ${need(s.volume)?.text()} ${s.tags[0].id}"
 }
 
-priv fn call(op: str) -> str needs { polymarket.Http } fails { polymarket.Error } {
+// The differential field checker consumes the same typed results as the
+// offline suite. It never needs a second implementation of a request.
+pub enum Sample {
+    Market(polymarket.Market), Event(polymarket.Event), Tag(polymarket.Tag), RelatedTag(polymarket.RelatedTag),
+    Series(polymarket.Series), Team(polymarket.Team), Sport(polymarket.Sport), Types(Vec<str>),
+    Profile(polymarket.Profile), Clarification(polymarket.Clarification), Results(polymarket.Results),
+}
+priv fn call(op: str) -> Sample needs { polymarket.Http } fails { polymarket.Error } {
     match op {
-        "fetchMarket" => market(polymarket.fetch_market(.Id(510))?)?,
-        "fetchEvent" => event(polymarket.fetch_event(.Id(22))?)?,
+        "fetchMarket" => .Market(polymarket.fetch_market(.Id(510))?),
+        "fetchEvent" => .Event(polymarket.fetch_event(.Id(22))?),
         "listMarkets" => {
             let page = polymarket.list_markets()?
             if page.items.len() != 1 || page.next != .Some("m+/=") { fail .Schema("keyset markets") }
-            market(page.items[0])?
+            .Market(page.items[0].clone())
         },
         "listEvents" => {
             let page = polymarket.list_events()?
             if page.items.len() != 1 || page.next != .Some("e+/=") { fail .Schema("keyset events") }
-            event(page.items[0])?
+            .Event(page.items[0].clone())
         },
-        "fetchMarketTags" => reference(polymarket.tags_for(.Market(510))?[0])?,
-        "fetchEventTags" => reference(polymarket.tags_for(.Event(22))?[0])?,
+        "fetchMarketTags" => .Tag(polymarket.tags_for(.Market(510))?[0].clone()),
+        "fetchEventTags" => .Tag(polymarket.tags_for(.Event(22))?[0].clone()),
         "listTags" => {
             let q = polymarket.TagQuery { include_template: .Some(true), page: polymarket.Offset { limit: 2 } }
-            tag(q.fetch()?.items[0])?
+            .Tag(q.fetch()?.items[0].clone())
         },
         "fetchTag" => {
             let q = polymarket.TagDetail { key: .Slug("one"), locale: .Some("de") }
-            tag(q.fetch()?)?
+            .Tag(q.fetch()?)
         },
         "fetchRelatedTags" => {
             let q = polymarket.Relations { key: .Id(9), omit_empty: .Some(true), status: .Some(.Active) }
-            let r = q.links()?[0]
-            "${r.id} ${need(r.related_id)?} ${need(r.rank)?}"
+            let r = q.links()?[0].clone()
+            .RelatedTag(r)
         },
         "fetchRelatedTagResources" => {
             let q = polymarket.Relations { key: .Slug("world") }
-            tag(q.tags(.Some("en"))?[0])?
+            .Tag(q.tags(.Some("en"))?[0].clone())
         },
         "listSeries" => {
             let q = polymarket.SeriesQuery { slugs: ["f", "g"], recurrence: .Some(.Weekly) }
-            series(q.fetch()?.items[0])?
+            .Series(q.fetch()?.items[0].clone())
         },
-        "fetchSeries" => series(polymarket.series_by_id("40", .Some("fr"))?)?,
+        "fetchSeries" => .Series(polymarket.series_by_id("40", .Some("fr"))?),
         "listTeams" => {
             let q = polymarket.TeamQuery { leagues: ["red", "blue"], provider_ids: [1, 2] }
-            let t = q.fetch()?.items[0]
-            "${t.id} ${need(t.name)?} ${need(t.ordering)?}"
+            let t = q.fetch()?.items[0].clone()
+            .Team(t)
         },
         "listSports" => {
-            let sport = polymarket.list_sports()?[0]
-            "${sport.id} ${sport.sport} ${need(sport.series)?}"
+            let sport = polymarket.list_sports()?[0].clone()
+            .Sport(sport)
         },
-        "fetchSportsMarketTypes" => std.text.join(polymarket.sports_market_types()?, " "),
+        "fetchSportsMarketTypes" => .Types(polymarket.sports_market_types()?),
         "fetchPublicProfile" => {
             let a = polymarket.Address.parse("0x1111111111111111111111111111111111111111")?
             let p = polymarket.public_profile(a)?
-            "${need(p.name)?} ${need(p.proxy_wallet)?} ${p.users[0].id}"
+            .Profile(p)
         },
         "listMarketClarifications" => {
             let q = polymarket.ClarificationQuery { market_ids: ["510", "511"] }
-            let c = q.fetch()?.items[0]
-            "${c.id} ${need(c.market_id)?} ${need(c.event_id)?} ${need(c.state)?}"
+            let c = q.fetch()?.items[0].clone()
+            .Clarification(c)
         },
         "search" => {
             let q = polymarket.Search {
@@ -106,14 +113,32 @@ priv fn call(op: str) -> str needs { polymarket.Http } fails { polymarket.Error 
             }
             let result = polymarket.search("up or down", q)?
             if result.next != .Some(2) { fail .Schema("pagination") }
-            "${need(result.total)?} ${result.events[0].id} ${need(result.tags[0].event_count)?} ${need(result.profiles[0].name)?}"
+            .Results(result)
         },
         _ => fail .Invalid("unknown Gamma vector"),
     }
 }
 
-priv fn project(op: str, path: str, body: str) -> str fails { polymarket.Error } {
+pub fn sample(op: str, path: str, body: str) -> Sample fails { polymarket.Error } {
     provide { Gamma(path.clone(), body.clone()) } { return call(op)? }
+}
+priv fn project(op: str, path: str, body: str) -> str fails { polymarket.Error } {
+    match sample(op, path, body)? {
+        .Market(m) => market(m)?,
+        .Event(e) => event(e)?,
+        .Tag(t) => {
+            if op == "fetchMarketTags" || op == "fetchEventTags" { return reference(t)? }
+            tag(t)?
+        },
+        .RelatedTag(r) => "${r.id} ${need(r.related_id)?} ${need(r.rank)?}",
+        .Series(v) => series(v)?,
+        .Team(t) => "${t.id} ${need(t.name)?} ${need(t.ordering)?}",
+        .Sport(s) => "${s.id} ${s.sport} ${need(s.series)?}",
+        .Types(v) => std.text.join(v, " "),
+        .Profile(p) => "${need(p.name)?} ${need(p.proxy_wallet)?} ${p.users[0].id}",
+        .Clarification(c) => "${c.id} ${need(c.market_id)?} ${need(c.event_id)?} ${need(c.state)?}",
+        .Results(r) => "${need(r.total)?} ${r.events[0].id} ${need(r.tags[0].event_count)?} ${need(r.profiles[0].name)?}",
+    }
 }
 pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
     let raw = std.sys.Fs.read_text("fixtures/gamma.json")?

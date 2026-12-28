@@ -3,6 +3,7 @@ import inspect
 import json
 from pathlib import Path
 import re
+import sys
 from urllib.parse import parse_qs, urlsplit
 
 from polymarket._internal.actions import gamma
@@ -83,4 +84,7 @@ for row in fixtures["cases"]:
         pass
     else:
         raise AssertionError(f"{op} accepted null")
-    print(op, output)
+    if "--fields" in sys.argv:
+        print(json.dumps({"operation": op, "value": item.model_dump(mode="json")}))
+    else:
+        print(op, output)

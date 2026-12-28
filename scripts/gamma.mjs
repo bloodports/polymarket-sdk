@@ -51,5 +51,6 @@ for (const row of fixtures.cases) {
       : project[kind](item)
   assert.equal(fields.join(" "), row.expected, op)
   await assert.rejects(() => invoke(null), error => error.name === "ZodError")
-  console.log(op, fields.join(" "))
+  if (process.argv.includes("--fields")) console.log(JSON.stringify({ operation: op, value: item }))
+  else console.log(op, fields.join(" "))
 }
