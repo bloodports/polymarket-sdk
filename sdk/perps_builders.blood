@@ -73,17 +73,43 @@ priv fn builder_terms(address: Address, cap: Decimal, approved: Decimal) -> Opti
     if fee_rate.normalized() == "0" { return .None }
     .Some(PerpsBuilderTerms { address: address.clone(), fee_rate })
 }
+// The API returns one current record per builder. When replicas overlap,
+// use the newest version and refuse two distinct grants at the same version.
+priv fn latest_grant(rows: Vec<BuilderApproval>, addr: Address) -> Option<BuilderApproval> fails { Error } {
+    let latest: Option<BuilderApproval> = .None
+    for row in rows {
+        if !same_address(row.builder, addr) { continue }
+        if latest is .Some(saved) {
+            if !same_address(row.trader, saved.trader) { fail .Schema("inconsistent approval owner") }
+            if row.version == saved.version && row.max_fee_rate.compare(saved.max_fee_rate) != .Equal {
+                fail .Schema("conflicting approval version")
+            }
+            if row.version <= saved.version { continue }
+        }
+        latest = .Some(row.clone())
+    }
+    latest
+}
 priv fn resolve_builder(s: PerpsSession, addr: Address) -> Option<PerpsBuilderTerms> needs { PerpsReads } fails { Error } {
     let max = builder_cap(s, addr, true)?
-    for entry in s.fetch_builder_approvals(.Some(addr.clone()))? {
-        if same_address(entry.builder, addr) { return builder_terms(addr, max, entry.max_fee_rate)? }
-    }
-    .None
+    let rows = s.fetch_builder_approvals(.Some(addr.clone()))?
+    let .Some(grant) = latest_grant(rows, addr)? else { return .None }
+    builder_terms(addr, max, grant.max_fee_rate)?
 }
 priv fn configured_builder(s: PerpsSession) -> Option<Address> {
     match s.options.builder {
         .Resolve(a) => .Some(a.clone()), .Explicit(b) => .Some(b.address.clone()), .None => .None,
     }
+}
+/// Reconcile the current builder after a consent change or an uncertain
+/// response. Never replay a signature to probe the committed version.
+pub fn PerpsSession.refresh_builder_fee(mut s: PerpsSession) -> Option<PerpsBuilderTerms> needs { PerpsReads } fails { Error } {
+    ensure_perps(s)?
+    let .Some(addr) = configured_builder(s) else { return .None }
+    s.options.builder = .Resolve(addr.clone())
+    s.builder = .None
+    s.builder = resolve_builder(s, addr)?
+    s.builder.clone()
 }
 /// Builder approval is signed by the wallet owner. The perps proxy signing
 /// address used by ordinary order commands is deliberately not reused here.
@@ -92,13 +118,13 @@ pub fn PerpsSession.approve_builder_fee(mut s: PerpsSession, owner: Address, rat
     if rate.scale() > 28 { fail .Invalid("builder fee rate") }
     let target = if builder.is_some() { builder.clone() } else { configured_builder(s) }
     let .Some(addr) = target else { fail .Invalid("builder address required") }
+    if same_address(owner, addr) { fail .Invalid("builder must differ from trader") }
+    let rows = s.fetch_builder_approvals(.Some(addr.clone()))?
     let version: u64 = 1
-    for row in s.fetch_builder_approvals(.Some(addr.clone()))? {
-        if same_address(row.builder, addr) {
-            if row.version >= 9007199254740991 { fail .Invalid("approval version overflow") }
-            version = row.version + 1
-            break
-        }
+    if latest_grant(rows, addr)? is .Some(row) {
+        if !same_address(row.trader, owner) { fail .Schema("approval trader") }
+        if row.version >= 9007199254740991 { fail .Invalid("approval version overflow") }
+        version = row.version + 1
     }
     let args = OpObject {}
     op_field(mut args, "builder", op_text(addr.text()))
@@ -106,10 +132,18 @@ pub fn PerpsSession.approve_builder_fee(mut s: PerpsSession, owner: Address, rat
     op_field(mut args, "approval_version", op_number(version))
     let op = perps_command("approveBuilder", op_object(args))
     let payload = op.signed(s.chain_id, owner, PerpsStamp.fresh()?)?
+    // Once dispatched the previously granted rate can be stale even if the
+    // acknowledgement is lost. Never keep charging it on a later order.
+    if configured_builder(s) is .Some(previous) {
+        if same_address(previous, addr) {
+            s.options.builder = .Resolve(addr.clone())
+            s.builder = .None
+        }
+    }
     let response = PerpsWrites.send(.Post, "/v1/account/builder-approvals", payload, s.auth)?
     let doc = document(account_body(move response)?)?
     let approval = builder_approval(doc.root())?
-    if !same_address(approval.builder, addr) || approval.version != version || rate.normalized() != approval.max_fee_rate.normalized() {
+    if !same_address(approval.trader, owner) || !same_address(approval.builder, addr) || approval.version != version || rate.normalized() != approval.max_fee_rate.normalized() {
         fail .Schema("unrelated builder approval")
     }
     if approval.max_fee_rate.normalized() == "0" {
@@ -120,8 +154,9 @@ pub fn PerpsSession.approve_builder_fee(mut s: PerpsSession, owner: Address, rat
             }
         }
     } else {
-        let cap = builder_cap(s, addr, false)?
         s.options.builder = .Resolve(addr.clone())
+        s.builder = .None
+        let cap = builder_cap(s, addr, false)?
         s.builder = builder_terms(addr, cap, approval.max_fee_rate)?
     }
     approval

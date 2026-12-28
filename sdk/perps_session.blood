@@ -61,6 +61,7 @@ pub fn PerpsSession.close(mut s: PerpsSession) needs { SessionSocket } {
     s.queue = []
 }
 priv fn ensure_perps(s: PerpsSession) fails { Error } {
+    if std.tasks.scope_cancelled() { fail .Cancelled }
     if s.ended { fail .Transport("perps session closed") }
 }
 priv fn perps_id(s: PerpsSession) -> u64 fails { Error } {

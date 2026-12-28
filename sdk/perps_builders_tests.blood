@@ -1,0 +1,64 @@
+namespace polymarket
+
+priv fn grant(version: u64, rate: str) -> BuilderApproval fails { Error } {
+    BuilderApproval {
+        trader: demo_account(1)?, builder: demo_account(2)?, max_fee_rate: Decimal.parse(rate)?,
+        version, timestamp_ms: 10, sequence: 12,
+    }
+}
+
+test "perps builder consent refuses ambiguous versions or traders" {
+    let address = demo_account(2)?
+    let older = grant(1, "0.0010")?
+    let current = grant(2, "0.003")?
+    assert latest_grant([older.clone(), current.clone()], address)? is .Some(x) && x.version == 2
+    assert latest_grant([current.clone(), older.clone()], address)? is .Some(x) && x.version == 2
+    assert latest_grant([older.clone(), grant(1, "0.001")?], address)? is .Some(x) && x.version == 1
+    assert latest_grant([older.clone()], demo_account(3)?)?.is_none()
+    assert (try latest_grant([older.clone(), grant(1, "0")?], address)) is .Err(.Schema(_))
+    current.trader = demo_account(3)?
+    assert (try latest_grant([older, current], address)) is .Err(.Schema(_))
+}
+
+priv layer UncertainGrant(wrong_owner: bool): PerpsWrites {
+    fn send(method: Method, path: str, body: std.Redacted<str>, auth: PerpsCredentials) -> Response fails { Error } {
+        if !wrong_owner { fail .Timeout("lost ack") }
+        Response { status: 200, body: r#"{"trader":"0x0000000000000000000000000000000000000003","builder":"0x0000000000000000000000000000000000000002","max_fee_rate":"0","approval_version":5,"timestamp":8,"sequence":9}"# }
+    }
+}
+
+test "perps lost consent receipts invalidate cached rates until read-only reconciliation" {
+    let owner = demo_account(1)?
+    let builder = demo_account(2)?
+    let terms = PerpsBuilderTerms { address: builder.clone(), fee_rate: amount("0.001")? }
+    for wrong in [true, false] {
+        let session = PerpsSession.new(137, synthetic_perps()?, builder: .Explicit(terms.clone()))?
+        provide { PerpsAccountStub, std.sys.Clock.Test, std.sys.Random.Fixed, BloodKeccak, ProxySigner } {
+            std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+            assert (try session.revoke_builder_fee(owner, .Some(owner.clone()))) is .Err(.Invalid(_))
+            assert session.builder_attribution().is_some()
+            provide { UncertainGrant(wrong) } {
+                let res = try session.revoke_builder_fee(owner)
+                if wrong { assert res is .Err(.Schema(_)) }
+                else { assert res is .Err(.Timeout(_)) }
+            }
+            assert session.builder_attribution().is_none()
+            assert session.refresh_builder_fee()? is .Some(fee) && fee.fee_rate.text() == "0.0008"
+            assert session.builder_attribution().is_some()
+            let _ = session.revoke_builder_fee(owner)?
+            assert session.refresh_builder_fee()?.is_none()
+        }
+    }
+}
+
+test "cancelled private scopes refuse reads and receipts before any transport call" {
+    let session = PerpsSession.new(137, synthetic_perps()?)?
+    provide { PerpsAccountStub, std.tasks.Tasks.Deterministic } {
+        scope {
+            std.tasks.scope_token().cancel()
+            assert (try session.fetch_balances()) is .Err(.Cancelled)
+            assert (try session.mark_notifications_read(.Ids(["skip"]))) is .Err(.Cancelled)
+            assert (try session.refresh_builder_fee()) is .Err(.Cancelled)
+        }
+    }
+}
