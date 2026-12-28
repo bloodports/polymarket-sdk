@@ -1,6 +1,8 @@
 namespace polymarket
 
-/// Missing includes the interval after a disconnect. Never expose stale levels.
+/// Missing includes the interval after a disconnect. Unsequenced means
+/// the baseline snapshot lacked a cursor. Later changes can establish a
+/// cursor for detecting new gaps without proving that the baseline was fresh.
 @derive(Copy, Eq, Show)
 pub enum BookState { Missing, Unsequenced, Tracking, Gap, Resolved }
 
@@ -25,6 +27,8 @@ pub fn LiveBook.new(market: ConditionId, id: AssetId) -> LiveBook {
 pub fn LiveBook.market(b: LiveBook) -> ConditionId { b.market.clone() }
 pub fn LiveBook.asset_id(b: LiveBook) -> AssetId { b.id.clone() }
 pub fn LiveBook.state(b: LiveBook) -> BookState { b.state }
+/// Most recent cursor, including one learned from a change after an
+/// unsequenced snapshot. Check fresh before using the whole depth.
 pub fn LiveBook.sequence(b: LiveBook) -> Option<Sequence> { b.cursor.clone() }
 pub fn LiveBook.timestamp_ms(b: LiveBook) -> Option<u64> { b.updated }
 
@@ -104,7 +108,8 @@ priv fn apply_change(mut b: LiveBook, c: Change, time: Option<u64>) fails { Erro
     b.updated = time
     b.details.hash = c.hash.clone()
     b.cursor = c.sequence.clone()
-    if b.cursor.is_some() { b.state = .Tracking }
+    // A sequenced change does not describe the untouched levels on a
+    // cached snapshot. Only a sequenced snapshot can establish Tracking.
 }
 
 priv fn LiveBook.has_depth(b: LiveBook) -> bool { b.state is .Tracking | .Unsequenced }
@@ -151,7 +156,10 @@ pub fn LiveBook.apply(mut b: LiveBook, event: MarketEvent) -> BookState fails { 
             // the cursor explicitly when the transport reconnects.
             if b.cursor is .Some(previous) {
                 let .Some(next) = sequence else { return b.state }
-                if previous.compare(next) == .Stale { return b.state }
+                // An equal counter on an unsequenced baseline fills in
+                // the missing snapshot anchor. An older one loses updates.
+                let anchor = b.state == .Unsequenced && previous == next
+                if !anchor && previous.compare(next) == .Stale { return b.state }
             }
             b.bids = ranked(bids, true)?
             b.asks = ranked(asks, false)?

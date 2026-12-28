@@ -33,3 +33,26 @@ test "queued absolute updates never rewind the cursor" (seed: u64) {
     assert b.best_bid() is .Some(level) && level.size.text() == "$n"
     assert b.sequence() is .Some(seq) && seq.value == n
 }
+
+test "a cursor from a change cannot certify untouched levels of a cached snapshot" (seed: u64) {
+    let n = 10 + seed % 1000000
+    let b = local_book()?
+    let cached = feed_event(r#""event_type":"book","asset_id":"1","bids":[{"price":"0.4","size":"7"}],"asks":[]"#, 1)?
+    assert b.apply(cached)? == .Unsequenced
+    assert b.apply(delta(n, "0.5", "2", "SELL")?)? == .Unsequenced
+    assert b.sequence() is .Some(s) && s.value == n
+    assert b.best_bid() is .Some(bid) && bid.size.text() == "7"
+    assert !b.fresh(100 + n, 0)
+    assert b.apply(snapshot()?)? == .Unsequenced
+    assert b.sequence() is .Some(s) && s.value == n
+    assert b.apply(delta(n + 1, "0.6", "3", "SELL")?)? == .Unsequenced
+    let same = feed_event("\"event_type\":\"book\",\"asset_id\":\"1\",\"epoch\":\"a\",\"seq\":${n + 1},\"bids\":[],\"asks\":[]", 101 + n)?
+    assert b.apply(same)? == .Tracking
+    assert b.fresh(101 + n, 0) && b.best_bid().is_none() && b.best_ask().is_none()
+    assert b.apply(delta(n + 2, "0.6", "1", "SELL")?)? == .Tracking && b.fresh(102 + n, 0)
+    b.reset()
+    assert b.apply(cached)? == .Unsequenced
+    assert b.apply(delta(n, "0.5", "2", "SELL")?)? == .Unsequenced
+    assert b.apply(delta(n + 2, "0.6", "3", "SELL")?)? == .Gap
+    assert b.sequence().is_none() && b.best_bid().is_none()
+}
