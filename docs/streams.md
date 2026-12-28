@@ -56,6 +56,19 @@ Maintain one `LiveBook.new(condition, asset)` for each asset. Pass each message 
 
 If a watch closes, overflows or fails, reset the book yourself. The queue is no longer available to deliver a final loss notification. Use `defer book.reset()` when a book can outlive its read loop. Rebuilding depth requires a new snapshot. Never apply the first delta after a gap to old levels.
 
+A dedicated reader can apply messages and handle terminal failures in one call.
+
+```blood
+pub fn update(mut book: polymarket.LiveBook, watch: polymarket.StreamWatch) -> bool fails { polymarket.Error } {
+    match book.read(watch, .Some(100))? {
+        .Message(.Tracking) => return true,
+        .Message(_) | .Idle | .Closed => return false,
+    }
+}
+```
+
+Omit the timeout to wait indefinitely. Pass `.Some(0)` to check the queue without waiting. `.Idle` preserves the most recent depth. `.Closed` clears it. A terminal reader error, including `StreamOverflow`, invalidates depth before returning the error. A resolved book stays resolved. Only one reader should consume a watch. When multiplexing assets, use `watch.next()` once and pass each message to every affected book through `apply_message`.
+
 Check `book.fresh(now_ms, maximum_age_ms)` before relying on depth. It requires a sequenced book and a timestamp no later than the supplied clock. Read `book.level_count(.Buy)` for standing bids and `book.level_count(.Sell)` for asks. `book.level(.Sell, 0)` returns the best ask. Rank increases away from the touch, and an unavailable rank returns `.None`. This rank order differs from the HTTP book's wire order.
 
 Use `book.info()` for snapshot metadata. Tick and last-trade changes update it without refreshing the depth timestamp. A new snapshot replaces metadata and an invalidation clears it. The optional hash is only the latest wire identifier and is cleared by an update without a corresponding hash.

@@ -1,0 +1,58 @@
+namespace polymarket
+
+priv const OPEN_DEPTH: str = r#"{"event_type":"book","market":"0xa467b14d51f01b957109d9cbb1d6c124fab2a089d52ed8f471d23c2812e743b7","asset_id":"1","epoch":"a","seq":7,"timestamp":"100","bids":[{"price":"0.51","size":"40"}],"asks":[]}"#
+
+test "consuming market depth distinguishes inactivity from loss and cancellation" {
+    provide { std.sys.Clock.Test } {
+        let pool = Client.production()?.stream_pool()?
+        defer pool.close()
+        let w = pool.subscribe([market_interest("1")?])?
+        defer w.close()
+        let conn = open_shared_feed(pool, 1)?
+        defer release_shared_feed(move conn)
+        let _ = conn.initial()?
+        conn.written()
+        let b = local_book()?
+        assert b.read(w, .Some(0))? == .Idle && b.state() == .Missing
+        let _ = conn.receive(OPEN_DEPTH)?
+        assert b.read(w)? == .Message(.Tracking) && b.fresh(102, 2)
+        assert b.read(w, .Some(1))? == .Idle && b.fresh(103, 3)
+        assert (try b.read(w, .Some(std.u64.MAX))) is .Err(.Invalid(_))
+        assert b.best_bid() is .Some(bid) && bid.price.text() == "0.51"
+        conn.dropped(1)
+        assert b.read(w, .Some(0))? == .Message(.Gap)
+        assert b.best_bid().is_none() && !b.fresh(103, 3)
+        let _ = conn.receive(OPEN_DEPTH)?
+        assert b.read(w, .Some(0))? == .Message(.Tracking)
+        w.cancel()
+        assert b.read(w)? == .Closed && b.state() == .Missing && b.sequence().is_none()
+        assert b.best_bid().is_none() && b.read(w, .Some(0))? == .Closed
+    }
+}
+
+test "a terminated reader cannot leave a tradeable snapshot after overflow" {
+    provide { std.sys.Clock.Test } {
+        for ended in [false, true] {
+            let pool = Client.production()?.stream_pool()?
+            defer pool.close()
+            let w = pool.subscribe([market_interest("1")?], 1)?
+            defer w.close()
+            let conn = open_shared_feed(pool, 1)?
+            defer release_shared_feed(move conn)
+            let _ = conn.initial()?
+            conn.written()
+            let b = local_book()?
+            let _ = conn.receive(OPEN_DEPTH)?
+            assert b.read(w)? == .Message(.Tracking)
+            if ended {
+                let event = feed_event(r#""event_type":"market_resolved","id":"7","assets_ids":["1"]"#, 101)?
+                assert b.apply(event)? == .Resolved
+            }
+            conn.dropped(2)
+            conn.dropped(3)
+            assert w.closed() && (try b.read(w, .Some(0))) is .Err(.StreamOverflow(1))
+            assert b.best_bid().is_none() && b.state() == (if ended { BookState.Resolved } else { .Gap })
+            assert (try b.read(w)) is .Err(.StreamOverflow(1)) && b.info().is_none()
+        }
+    }
+}

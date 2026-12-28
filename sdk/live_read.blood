@@ -1,0 +1,23 @@
+namespace polymarket
+
+/// An idle poll says nothing about the age of the last quote. A message
+/// carries the resulting state, including when it concerned another asset.
+@derive(Copy, Eq, Show)
+pub enum BookRead { Message(BookState), Idle, Closed }
+
+/// Read and apply one item from the market watch that owns this book.
+/// None waits for an item. Some(0) polls immediately. Closure clears
+/// depth, and a terminal watch error invalidates it before propagating.
+pub fn LiveBook.read(mut b: LiveBook, watch: StreamWatch, timeout_ms: Option<u64> = .None) -> BookRead fails { Error } {
+    if timeout_ms is .Some(ms) && ms > std.u64.MAX / 1000000 { fail .Invalid("stream timeout overflow") }
+    errdefer {
+        if b.state != .Resolved { invalidate(mut b, .Gap) }
+    }
+    let item = if timeout_ms is .Some(ms) { watch.poll(ms)? } else { watch.next()? }
+    if item is .Some(message) { return .Message(b.apply_message(message)?) }
+    // A terminal error can race a poll timeout. Observe the fault instead
+    // of converting it to an ordinary local close.
+    if watch_status(watch)? { return .Idle }
+    if b.state != .Resolved { b.reset() }
+    .Closed
+}
