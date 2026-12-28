@@ -3,6 +3,10 @@ namespace polymarket_frames
 /// Convert already collected prices, preserving the original interval and observation order.
 /// A resolution of zero denotes an exact tick. The timestamp unit on input is seconds.
 pub fn history(values: [polymarket.Point], end: polymarket.CollectionEnd = .Complete) -> arrow.RecordBatch fails { Error } {
+    let narrow = DecimalPlan {}
+    history_batch(values, end, mut narrow)?
+}
+priv fn history_batch(values: [polymarket.Point], end: polymarket.CollectionEnd, mut plan: DecimalPlan) -> arrow.RecordBatch fails { Error } {
     let t = Table.new()
     if values.is_empty() { return t.finish(end)? }
     let prices = Decimals {}
@@ -14,7 +18,7 @@ pub fn history(values: [polymarket.Point], end: polymarket.CollectionEnd = .Comp
         resolutions.push(ordinal(value.resolution_seconds)?)
     }
     t.add("timestamp", utc_column(times)?)?
-    t.add("price", finish_decimals(move prices)?)?
+    t.add("price", encode_decimals(move prices, mut plan)?)?
     t.add("resolution_seconds", arrow.Array.from_i64s(resolutions))?
     t.finish(end)?
 }

@@ -18,10 +18,24 @@ impl FrameModel for polymarket.Book {
     fn arrow_batch(rows: [polymarket.Book], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
         try books(rows, end)
     }
+    fn ipc_stream(rows: [polymarket.Book], end: polymarket.CollectionEnd) -> Result<std.bytes.Bytes, Error> {
+        try {
+            let plan = DecimalPlan { wide: true }
+            let batch = depth_batch(rows, end, mut plan)?
+            projected_ipc(batch, plan)?
+        }
+    }
 }
 impl FrameModel for polymarket.Point {
     fn arrow_batch(rows: [polymarket.Point], end: polymarket.CollectionEnd) -> Result<arrow.RecordBatch, Error> {
         try history(rows, end)
+    }
+    fn ipc_stream(rows: [polymarket.Point], end: polymarket.CollectionEnd) -> Result<std.bytes.Bytes, Error> {
+        try {
+            let plan = DecimalPlan { wide: true }
+            let batch = history_batch(rows, end, mut plan)?
+            projected_ipc(batch, plan)?
+        }
     }
 }
 impl FrameModel for polymarket.Trade {

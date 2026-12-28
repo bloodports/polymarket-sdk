@@ -187,10 +187,14 @@ priv fn project(mode: str) -> arrow.RecordBatch needs { std.sys.Fs } fails { std
     }
     if mode == "history" {
         let page = polymarket.parse_history(std.sys.Fs.read_text("fixtures/history.json")?)?
-        return polymarket_frames.history(page.items)?
+        return discover.ipc.checked<polymarket.Point>(page.items)?
     }
     let b = polymarket.parse_book(std.sys.Fs.read_text("fixtures/book.json")?)?
-    if mode == "book" { return polymarket_frames.book(b)? }
+    if mode == "book" {
+        let batch = polymarket_frames.book(b)?
+        discover.ipc.same(batch, polymarket_frames.book_ipc(b)?)?
+        return batch
+    }
     if mode == "empty" { return polymarket_frames.books([])? }
     let next = b.clone()
     next.timestamp_ms = .None
@@ -202,7 +206,7 @@ priv fn project(mode: str) -> arrow.RecordBatch needs { std.sys.Fs } fails { std
     }]
     if mode == "unattributed" { return polymarket_frames.books([next])? }
     if mode == "books" || mode == "limited" {
-        return polymarket_frames.books([b, next], if mode == "limited" { .DepthLimit } else { .Complete })?
+        return discover.ipc.checked<polymarket.Book>([b, next], if mode == "limited" { .DepthLimit } else { .Complete })?
     }
     fail polymarket.Error.Invalid("use book, books, limited, unattributed, empty, history, trade, trades, position, positions, binary, absent, activities, credits, directions or combo")
 }
@@ -416,5 +420,19 @@ test "perpetuals history frames preserve overlapping trade IDs and millisecond t
         let oversized = items[0].clone()
         oversized.id = std.u64.MAX
         assert (try polymarket_frames.to_arrow<polymarket.PerpsTrade>([oversized])) is .Err(.IntegerRange)
+    }
+}
+
+test "typed order book and history IPC streams preserve wide decimal prices" {
+    provide { std.sys.Host } {
+        let value = polymarket.parse_book(std.sys.Fs.read_text("fixtures/book.json")?)?
+        value.bids[0].size = polymarket.Decimal.parse("100000000000000000000000000000000000000.001")?
+        assert (try polymarket_frames.book(value)) is .Err(.DecimalPrecision)
+        assert polymarket_frames.book_ipc(value)?.len() > 0
+        assert polymarket_frames.to_ipc<polymarket.Book>([value])?.len() > 0
+        let tiny = polymarket.Price.parse("0.0000000000000000000000000000000000000000000000000000000000001")?
+        let point = polymarket.Point { price: tiny, timestamp_s: 1710000000, resolution_seconds: 10 }
+        assert (try polymarket_frames.history([point.clone()])) is .Err(.DecimalPrecision)
+        assert polymarket_frames.to_ipc<polymarket.Point>([point])?.len() > 0
     }
 }
