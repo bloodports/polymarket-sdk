@@ -235,6 +235,8 @@ Subscribe to `.Sports` once per connection. No subscription frame is required. T
 
 Check expanded results first, then slug patches. Keep the namespaces of the two score keys separate. The top-level `details.id` is never a substitute for either key. Store an opaque metadata ID verbatim, including leading zeros. On all three events, `details.live_state` keeps the source object in `raw_json`. For tennis, `tennis` exposes the two point strings, serving side and tiebreak flag. Points and server may be null at match end. Unknown serving sides retain the original string.
 
+A provider can add new shapes to `id`, `metadataGameId` or `liveState` without invalidating an expanded result or slug patch. Inspect `details.unparsed` for `.Id(raw)`, `.MetadataGameId(raw)` and `.LiveState(raw)`. Each carries the JSON for that field. A missing or null value stays absent. The slugless variant requires the observed field types because it relies on these extensions to identify the game.
+
 The [sports specification](https://docs.polymarket.com/api-reference/wss/sports.md) requires a slug. The public socket also sent slugless tennis and cricket scores on 2026-12-28. Neither pinned client delivered those messages. The score variant is a Blood extension based on that observation. The server can change this undocumented format. Match all three variants when upgrading an exhaustive consumer. See [synthetic replays](../fixtures/sports_stream.json) for accepted and rejected examples.
 
 ## Track readiness and loss

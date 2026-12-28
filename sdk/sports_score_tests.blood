@@ -61,3 +61,22 @@ test "sports scores fan out to each sports topic and preserve opaque keys" (seed
         assert tennis.dropped == 0 && tennis.events[0] is .SportsScore(_)
     }
 }
+
+test "sports results and patches isolate additive wire fields and keep their source JSON" {
+    let full = r#"{"id":"event:002","gameId":21,"leagueAbbreviation":"utr","status":"Live","live":true,"ended":false,"score":"2-3","metadataGameId":78,"liveState":{"sport":"tennis","tennis":{"homePoints":30}}}"#
+    let game = SportsResult.decode(full)?
+    assert game.game_id == 21 && game.details.id.is_none() && game.details.metadata_game_id.is_none()
+    assert game.details.live_state.is_none() && game.details.unparsed.len() == 3
+    assert game.details.unparsed[0] == .Id(r#""event:002""#)
+    assert game.details.unparsed[1] == .MetadataGameId("78")
+    assert game.details.unparsed[2] == .LiveState(r#"{"sport":"tennis","tennis":{"homePoints":30}}"#)
+    let one = r#"{"slug":"match","id":47,"metadataGameId":"078","liveState":["future"]}"#
+    let .SportsPatch(patch) = sports_event(one)? else { fail Error.Schema("expected patch") }
+    assert patch.details.id == .Some(47) && patch.details.metadata_game_id == .Some("078")
+    assert patch.details.unparsed.len() == 1 && patch.details.unparsed[0] == .LiveState(r#"["future"]"#)
+    let plain = r#"{"slug":"match","id":null,"metadataGameId":null,"liveState":null}"#
+    let .SportsPatch(empty) = sports_event(plain)? else { fail Error.Schema("expected patch") }
+    assert empty.details.unparsed.is_empty()
+    let wrong = std.text.replace(full, r#""live":true"#, r#""live":"yes""#)
+    assert (try sports_event(wrong)) is .Err(.Schema(_))
+}

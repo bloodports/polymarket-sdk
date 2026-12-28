@@ -14,10 +14,15 @@ pub struct TennisState {
 pub struct SportsLiveState {
     pub sport: str, pub tennis: Option<TennisState>, pub raw_json: str,
 }
+/// Optional provider fields have changed shape. Each value is the exact
+/// JSON for that field, including delimiters if it is a string or object.
+@derive(Eq, Show)
+pub enum SportsExtra { Id(str), MetadataGameId(str), LiveState(str) }
 pub struct SportsDetails {
     pub id: Option<u64> = .None,
     pub metadata_game_id: Option<str> = .None,
     pub live_state: Option<SportsLiveState> = .None,
+    pub unparsed: Vec<SportsExtra> = [],
 }
 /// Score updates observed on the public sports socket without a slug
 /// or all of the fields required for the unified SDK's full result.
@@ -49,6 +54,39 @@ priv fn sports_state(n: std.json.DocNode) -> Option<SportsLiveState> fails { Err
     }
     let raw_json = std.bytes.to_str(state.raw_bytes()) catch { _ => fail .Schema("liveState") }
     .Some(SportsLiveState { sport, tennis, raw_json })
+}
+
+priv fn extra_json(n: std.json.DocNode, key: str) -> str fails { Error } {
+    let value = field(n, key)?
+    std.bytes.to_str(value.raw_bytes()) catch { _ => fail .Schema(key.clone()) }
+}
+// The established game and patch contracts do not depend on these extra
+// fields. Preserve an unexpected representation without discarding the
+// other fields. The slugless extension requires its own schema to match.
+priv fn sports_details(n: std.json.DocNode, strict: bool) -> SportsDetails fails { Error } {
+    let unparsed: Vec<SportsExtra> = []
+    let id = optional_uint(n, "id") catch {
+        Error.Schema(_) if !strict => {
+            unparsed.push(.Id(extra_json(n, "id")?))
+            .None
+        },
+        _ => ?,
+    }
+    let metadata_game_id = optional_string(n, "metadataGameId") catch {
+        Error.Schema(_) if !strict => {
+            unparsed.push(.MetadataGameId(extra_json(n, "metadataGameId")?))
+            .None
+        },
+        _ => ?,
+    }
+    let live_state = sports_state(n) catch {
+        Error.Schema(_) if !strict => {
+            unparsed.push(.LiveState(extra_json(n, "liveState")?))
+            .None
+        },
+        _ => ?,
+    }
+    SportsDetails { id, metadata_game_id, live_state, unparsed }
 }
 
 /// The expanded game snapshot accepted by the unified SDKs.
@@ -104,10 +142,6 @@ pub fn sports_event(text: str) -> RealtimeEvent fails { Error } {
     let period = optional_string(n, "period")?
     let elapsed = optional_string(n, "elapsed")?
     let turn = optional_string(n, "turn")?
-    let details = SportsDetails {
-        id: optional_uint(n, "id")?, metadata_game_id: optional_string(n, "metadataGameId")?,
-        live_state: sports_state(n)?,
-    }
     if game_id is .Some(id) && league is .Some(code) && status is .Some(state) &&
        live is .Some(running) && ended is .Some(done) && score is .Some(points) {
         let finished_ms: Option<u64> = match finished_at {
@@ -117,11 +151,12 @@ pub fn sports_event(text: str) -> RealtimeEvent fails { Error } {
         return .Sports(SportsResult {
             game_id: id, slug, league: code.clone(), status: state.clone(), live: running, ended: done,
             score: points.clone(), sportradar_id, home_team, away_team, period, elapsed, turn,
-            last_update, finished_at, finished_ms, details,
+            last_update, finished_at, finished_ms, details: sports_details(n, false)?,
         })
     }
     if slug.is_none() && league is .Some(code) && !code.is_empty() &&
        live is .Some(running) && ended is .Some(done) && score is .Some(points) {
+        let details = sports_details(n, true)?
         let key: SportsScoreKey = if game_id is .Some(id) { .Game(id) }
         else if details.metadata_game_id is .Some(value) && !value.is_empty() { .Metadata(value.clone()) }
         else { fail .Schema("missing sports game identity") }
@@ -134,7 +169,7 @@ pub fn sports_event(text: str) -> RealtimeEvent fails { Error } {
     if key.is_empty() { fail .Schema("empty sports slug") }
     .SportsPatch(SportsPatch {
         slug: key.clone(), game_id, league, status, live, ended, score, sportradar_id, home_team, away_team,
-        period, elapsed, turn, last_update, finished_at, details,
+        period, elapsed, turn, last_update, finished_at, details: sports_details(n, false)?,
     })
 }
 pub fn SportsResult.decode(text: str) -> SportsResult fails { Error } {
