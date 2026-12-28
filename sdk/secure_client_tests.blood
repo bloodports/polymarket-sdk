@@ -1,0 +1,42 @@
+namespace polymarket
+
+test "ready client resolves an owner wallet before authentication and honors environment polling" {
+    let addr = demo_account(1)?
+    let keys = example_keys("dGVzdC1zZWNyZXQ=")
+    let env = Environment.production()?
+    env.relayer_poll_ms = 1
+    let c = Client.new(env)
+    provide { BloodKeccak, std.tasks.Tasks.Deterministic, std.sys.Clock.Test, Keys, AttestStub, RelayStub(1) } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        let owner = c.resolve_wallet(addr)?
+        assert owner.funder == Wallet.derive(env.contracts, addr, .Uups)?.funder
+        provide { BloodHmac(owner, .Some(keys.clone())) } {
+            let ready = c.authenticate_ready()?
+            assert ready.status == .Reused && ready.ready.setup() is .Existing
+            assert ready.client.is_secure() && RelayCount.requests() == 0
+        }
+        let wrong = c.resolve_wallet(addr, .Some(addr.clone()))?
+        wrong.kind = .Safe
+        provide { BloodHmac(wrong, .Some(keys.clone())) } {
+            assert (try c.authenticate_ready()) is .Err(.Invalid("wallet classification"))
+        }
+        env.relayer_max_polls = 0
+        provide { BloodHmac(demo_wallet()?, .Some(keys.clone())) } {
+            assert (try Client.new(env).authenticate_ready()) is .Err(.Invalid(_))
+        }
+    }
+    provide { BloodKeccak, std.tasks.Tasks.Deterministic, std.sys.Clock.Test, Keys, AttestStub, RelayStub(8) } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        let w = Wallet.derive(c.environment().contracts, addr, .Safe)?
+        provide { BloodHmac(w, .Some(keys.clone())) } {
+            assert (try c.authenticate_ready()) is .Err(.Invalid(_))
+            assert CredentialStore.key().is_none() && RelayCount.requests() == 0
+        }
+        let wallet = c.resolve_wallet(addr)?
+        provide { BloodHmac(wallet, .Some(keys.clone())) } {
+            let outcome = c.authenticate_ready()?
+            assert outcome.ready.setup() is .Deployed(_)
+            assert RelayCount.requests() == 1
+        }
+    }
+}

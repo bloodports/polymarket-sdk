@@ -1,0 +1,32 @@
+namespace polymarket
+
+/// Resolve the wallet before installing the matching account provider. Omitting
+/// the address checks for a deployed UUPS wallet first. No command is sent.
+pub fn Client.resolve_wallet(c: Client, signer: Address, wallet: Option<Address> = .None) -> Wallet needs { EthereumHash, RelayReads } fails { Error } {
+    if wallet is .Some(funder) { return Wallet.classify(c.env.contracts, signer, funder)? }
+    default_wallet(c.env.contracts, signer)?
+}
+
+pub struct ReadyClient {
+    pub client: Client, pub status: Authentication, pub ready: ReadyWallet,
+}
+/// High-level secure-client workflow. May request deployment of the owner's
+/// default beacon wallet through RelayCommands. For access without deployment
+/// use Client.authenticate, which does not require the command capability.
+pub fn Client.authenticate_ready(c: Client, nonce: u64 = 0, policy: Option<RelayPolicy> = .None) -> ReadyClient needs { AccountContext, CredentialStore, WalletSigner, KeyExchange, AccountSigner, AccountHttp, std.sys.Clock, RelayReads, RelayCommands, EthereumHash, std.tasks.Tasks } fails { Error } {
+    let identity = AccountContext.identity()
+    let resolved = Wallet.classify(c.env.contracts, identity.signer, identity.funder)?
+    if identity.kind != resolved.kind || identity.session_key != resolved.session_key {
+        fail .Invalid("wallet classification")
+    }
+    let polling = policy ?? RelayPolicy { poll_ms: c.env.relayer_poll_ms, max_polls: c.env.relayer_max_polls }
+    validate_relay_policy(polling)?
+    let auth = c.authenticate(nonce)?
+    let ready = setup_gasless_wallet(c.env.contracts, resolved, polling) catch {
+        err => {
+            CredentialStore.invalidate()
+            fail err
+        },
+    }
+    ReadyClient { client: auth.client, status: auth.status, ready }
+}
