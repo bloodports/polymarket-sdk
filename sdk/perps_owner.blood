@@ -40,36 +40,54 @@ priv fn with_perps_label(raw: std.Redacted<str>, label: Option<str>) -> std.Reda
     std.Redacted.new("${body[0..body.len() - 1]},\"label\":${std.json.encode(s)}}")
 }
 priv fn owner_payload(signer: Address, typed: str, op: str, salt: u32, timestamp: u64) -> std.Redacted<str> needs { TypedSigner } fails { Error } {
+    if std.tasks.scope_cancelled() { fail .Cancelled }
     let sig = TypedSigner.sign_typed_data(signer, typed)?
     check_signature(sig)?
     std.Redacted.new("{\"op\":$op,\"salt\":$salt,\"sig\":\"${sig.expose()}\",\"ts\":$timestamp}")
 }
 priv fn owner_command(method: Method, path: str, payload: std.Redacted<str>) -> str needs { PerpsOwnerCommands } fails { Error } {
+    if std.tasks.scope_cancelled() { fail .Cancelled }
     account_body(PerpsOwnerCommands.execute(method, path, payload)?)?
 }
+// Owner commands return a single object, never a batch of acknowledgements.
+priv fn owner_receipt(body: str) -> std.json.Doc fails { Error } {
+    let doc = document(body)?
+    if ack_error(doc.root())? is .Some(code) { fail perps_rejection(code) }
+    doc
+}
 pub fn validate_perps_credentials(owner: Address, credentials: PerpsCredentials) -> PerpsCredentials needs { PerpsKeyring, PerpsReads, std.sys.Clock } fails { Error } {
+    if std.tasks.scope_cancelled() { fail .Cancelled }
     if credentials.secret.expose().is_empty() || credentials.expires_at_ms == 0 { fail .Invalid("perps credentials") }
     if !PerpsKeyring.has_proxy(credentials.proxy)? { fail .Signing }
+    if std.tasks.scope_cancelled() { fail .Cancelled }
     let response = PerpsReads.get("/v1/account/credentials", credentials)?
     let doc = document(account_body(move response)?)?
     if !same_address(address_field(doc.root(), "address")?, owner) { fail .Schema("perps credential owner") }
     let keys = field(doc.root(), "keys")?
     let it = array(keys)?
+    // Validate the entire registry, including unrelated proxies. A malformed
+    // entry after the selected one must not become invisible to the decoder.
+    let matched: Option<u64> = .None
     while it.next(keys) is .Some(k) {
-        if !same_address(address_field(k, "proxy")?, credentials.proxy) { continue }
-        // The server currently returns nanoseconds. Also accept milliseconds.
-        let expiry = integer(k, "expiry")?
-        let expires_at_ms = if expiry > 9007199254740991 { expiry / 1000000 } else { expiry }
-        if expires_at_ms <= now_ms()? { fail .Schema("expired perps credentials") }
-        return PerpsCredentials { proxy: credentials.proxy.clone(), secret: credentials.secret.clone(), expires_at_ms }
+        let proxy = address_field(k, "proxy")?
+        let expiry = wire_uint(k, "expiry")?
+        if expiry == 0 { fail .Schema("proxy expiry") }
+        if k.get("label").is_some() { let _ = wire_string(k, "label")? }
+        if matched.is_none() && same_address(proxy, credentials.proxy) {
+            // The server currently returns nanoseconds. Also accept milliseconds.
+            matched = .Some(if expiry > 9007199254740991 { expiry / 1000000 } else { expiry })
+        }
     }
-    fail .Schema("perps proxy missing")
+    let .Some(expires_at_ms) = matched else { fail .Schema("perps proxy missing") }
+    if expires_at_ms <= now_ms()? { fail .Schema("expired perps credentials") }
+    PerpsCredentials { proxy: credentials.proxy.clone(), secret: credentials.secret.clone(), expires_at_ms }
 }
 pub fn create_perps_credentials(c: Contracts, owner: Address, request: CreatePerpsProxy = CreatePerpsProxy {}) -> PerpsCredentials needs { PerpsKeyring, PerpsOwnerCommands, PerpsReads, TypedSigner, std.sys.Clock, std.sys.Random } fails { Error } {
     let stamp = PerpsStamp.fresh()?
     if c.chain_id == 0 || request.label == .Some("") || request.expires_in_ms == 0 || request.expires_in_ms > 9007199254740991 - stamp.timestamp_ms {
         fail .Invalid("perps proxy request")
     }
+    if std.tasks.scope_cancelled() { fail .Cancelled }
     let proxy = PerpsKeyring.create_proxy()?
     if same_address(owner, proxy) { fail .Invalid("perps proxy address must be distinct") }
     let expires_at_ms = stamp.timestamp_ms + request.expires_in_ms
@@ -101,5 +119,5 @@ pub fn PerpsOp.delete_proxy(proxy: Address) -> PerpsOp {
 pub fn revoke_perps_credentials(c: Contracts, owner: Address, proxy: Address) needs { PerpsOwnerCommands, TypedSigner, EthereumHash, std.sys.Clock, std.sys.Random } fails { Error } {
     let op = PerpsOp.delete_proxy(proxy)
     let body = op.signed(c.chain_id, owner, PerpsStamp.fresh()?)?
-    perps_ok(owner_command(.Delete, "/v1/account/proxy", body)?)?
+    let _ = owner_receipt(owner_command(.Delete, "/v1/account/proxy", body)?)?
 }

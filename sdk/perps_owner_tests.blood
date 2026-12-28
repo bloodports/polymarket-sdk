@@ -14,6 +14,8 @@ priv layer OwnerStub(mode: u64): PerpsKeyring, PerpsOwnerCommands, PerpsReads, T
             2 => r#"{"address":"0x0000000000000000000000000000000000000002","keys":[]}"#,
             3 => r#"{"address":"0x0000000000000000000000000000000000000001","keys":[]}"#,
             4 => r#"{"address":"0x0000000000000000000000000000000000000001","keys":[{"proxy":"0x0000000000000000000000000000000000000002","expiry":1700000000000}]}"#,
+            8 => r#"{"address":"0x0000000000000000000000000000000000000001","keys":[{"proxy":"0x0000000000000000000000000000000000000002","expiry":1700000040000},{"proxy":"0x0000000000000000000000000000000000000003","expiry":null}]}"#,
+            9 => r#"{"address":"0x0000000000000000000000000000000000000001","keys":[{"proxy":"0x0000000000000000000000000000000000000002","expiry":1700000040999999999,"label":"demo"}]}"#,
             5 => r#"{"address":"0x0000000000000000000000000000000000000001","keys":[{"proxy":"0x0000000000000000000000000000000000000002","expiry":1700000040000}]}"#,
             _ => r#"{"address":"0x0000000000000000000000000000000000000001","keys":[{"proxy":"0x0000000000000000000000000000000000000002","expiry":1700000040000000000}]}"#,
         }
@@ -160,5 +162,38 @@ test "perps owner digests agree with ox and eth-account for proxy, revoke and ui
         assert reg.signing_digest()? == "0x9ef0b10d2d154d236530b241fe527c3a223976ece4a10eb34fc17a60c18297e0"
         assert PerpsOp.delete_proxy(proxy).signing_digest(137, stamp)? == "0x6f918176cf6cefaf0416d33c2ea92e7289aecaec66f7ee49511801cd8bf03a2a"
         assert withdraw.signing_digest()? == "0x03e7a9fd653a89ad27644065bdfb278a860032fea35d87df82da81f317132545"
+    }
+}
+
+test "perps credentials validate all keys and floor nanosecond expiries without rounding" {
+    for mode in [8u64, 9u64] {
+        provide { OwnerStub(mode), std.sys.Clock.Test } {
+            let creds = synthetic_perps()?
+            creds.proxy = demo_account(2)?
+            let result = try validate_perps_credentials(demo_account(1)?, creds)
+            if mode == 8 { assert result is .Err(.Schema(_)) }
+            else { assert result is .Ok(saved) && saved.expires_at_ms == 1700000040999 }
+        }
+    }
+    assert (try owner_receipt(r#"[{"status":"ok"}]"#)) is .Err(.Schema(_))
+}
+
+test "cancelling a perps owner scope prevents key use and command dispatch" {
+    provide { OwnerStub(7), BloodKeccak, std.sys.Clock.Test, std.sys.Random.Fixed, std.tasks.Tasks.Deterministic } {
+        let c = Contracts.polygon()?
+        let w = perps_owner()?
+        let proxy = demo_account(2)?
+        let credentials = synthetic_perps()?
+        let funds = Units.parse("12345")?
+        scope {
+            std.tasks.scope_token().cancel()
+            assert (try create_perps_credentials(c, w.signer)) is .Err(.Cancelled)
+            assert (try validate_perps_credentials(w.signer, credentials)) is .Err(.Cancelled)
+            assert (try revoke_perps_credentials(c, w.signer, proxy)) is .Err(.Cancelled)
+            assert (try withdraw_from_perps(c, w, funds)) is .Err(.Cancelled)
+            let stamp = PerpsStamp { salt: 42, timestamp_ms: 1700000000000 }
+            assert (try PerpsOp.delete_proxy(proxy).signed(137, w.signer, stamp)) is .Err(.Cancelled)
+        }
+        assert Attempts.count() == 0
     }
 }

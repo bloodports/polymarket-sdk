@@ -76,6 +76,7 @@ priv fn perps_command(name: str, args: OpArg, group: Option<str> = .None) -> Per
 @derive(Copy)
 pub struct PerpsStamp { pub timestamp_ms: u64, pub salt: u32 }
 pub fn PerpsStamp.fresh() -> PerpsStamp needs { std.sys.Random, std.sys.Clock } fails { Error } {
+    if std.tasks.scope_cancelled() { fail .Cancelled }
     let bs = std.sys.Random.bytes(4) catch { _ => fail .Signing }
     if bs.len() != 4 { fail .Signing }
     let n: u64 = 0
@@ -91,8 +92,10 @@ pub fn PerpsOp.typed_data(op: PerpsOp, chain_id: u64, stamp: PerpsStamp) -> str 
     "{\"domain\":$domain,\"message\":$message,\"primaryType\":\"Op\",\"types\":$types}"
 }
 pub fn PerpsOp.signed(op: PerpsOp, chain_id: u64, proxy: Address, stamp: PerpsStamp, expires_at_ms: Option<u64> = .None) -> std.Redacted<str> needs { EthereumHash, TypedSigner } fails { Error } {
+    if std.tasks.scope_cancelled() { fail .Cancelled }
     let payload = op.typed_data(chain_id, stamp)?
     let signature = TypedSigner.sign_typed_data(proxy, payload)?
+    if std.tasks.scope_cancelled() { fail .Cancelled }
     check_signature(signature)?
     let body = "{\"op\":${op.body},\"salt\":${stamp.salt},\"sig\":\"${signature.expose()}\",\"ts\":${stamp.timestamp_ms}"
     if expires_at_ms is .Some(exp) { body.push(",\"exp\":$exp") }

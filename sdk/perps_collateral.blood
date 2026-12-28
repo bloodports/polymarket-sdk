@@ -31,9 +31,8 @@ pub fn transfer_perps_collateral(c: Contracts, wallet: Wallet, q: CollateralTran
     let op = PerpsOp.internal_transfer(c, wallet, q)?
     let raw = op.signed(c.chain_id, wallet.signer, PerpsStamp.fresh()?)?
     let body = owner_command(.Post, "/v1/account/internal-transfer", with_perps_label(raw, q.label))?
-    perps_ok(body)?
-    let doc = document(body)?
-    integer(doc.root(), "transfer_id")?
+    let doc = owner_receipt(body)?
+    wire_uint(doc.root(), "transfer_id")?
 }
 
 /// Unlike collateral transfers and proxy registration, the Withdraw
@@ -70,7 +69,6 @@ pub fn withdraw_from_perps(c: Contracts, wallet: Wallet, amount: Units) -> u64 n
     let op = "{\"type\":\"withdraw\",\"args\":$args}"
     let signed = owner_payload(q.owner, q.typed_data(), op, q.salt, q.timestamp_s)?
     let body = owner_command(.Post, "/v1/account/withdraw", signed)?
-    perps_ok(body)?
-    let doc = document(body)?
-    integer(doc.root(), "withdraw_id")?
+    let doc = owner_receipt(body)?
+    wire_uint(doc.root(), "withdraw_id")?
 }
