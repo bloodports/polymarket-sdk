@@ -4,6 +4,7 @@ namespace polymarket
 /// connection must use a fresh driver, including after a reconnect.
 pub struct FeedDriver {
     priv feed: Feed, priv ping: u64, priv alive: u64,
+    priv perps_id: u64 = 1,
     priv rejected: Vec<PriceKey> = [],
     priv pending: Option<PricePending> = .None, priv subscribe_due: bool = false,
     priv last_request: u64, priv sequences: Vec<ChannelSequence> = [],
@@ -135,9 +136,10 @@ priv fn receive_frame(mut d: FeedDriver, raw: str) -> FeedStep needs { std.sys.C
             } else { step.events.push(sports_event(raw)?) }
         },
         .Perps(q) => {
-            let decoded = q.decode(raw)?
+            let batch = q.decode_batch(raw)?
             d.alive = now
-            if decoded is .Some(event) {
+            step.dropped = batch.dropped
+            for event in batch.events {
                 let info = event.info
                 if sequence_gap(mut d.sequences, info.channel, info.sequence) is .Some(prev) {
                     step.events.push(.SequenceGap { channel: info.channel.clone(), previous: prev, current: info.sequence })

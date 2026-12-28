@@ -1,8 +1,8 @@
 namespace polymarket
 
-/// A change replaces all interests on one CLOB connection. A stop request
+/// A change replaces all interests on one connection. A stop request
 /// ends this subscription set and cancels its siblings.
-pub enum FeedChange { Keep, Stop, Markets(Vec<Subscription>), User(UserSubscription) }
+pub enum FeedChange { Keep, Stop, Markets(Vec<Subscription>), User(UserSubscription), Perps(Vec<PerpsTopic>) }
 
 /// Keep the latest desired state outside the socket. On every initial poll
 /// (including reconnects), return all desired interests or Keep for the
@@ -26,6 +26,14 @@ pub fn FeedDriver.refresh(mut d: FeedDriver, initial: bool) -> Option<Vec<str>> 
         .Stop => return .None,
         .Markets(q) => d.replace_markets(q)?,
         .User(q) => d.replace_user(q)?,
+        .Perps(topics) => {
+            if initial {
+                if !(d.feed.route is .Perps(_)) { fail .Invalid("expected a perps connection") }
+                d.feed.route = .Perps(PerpsSubscription.new(topics)?)
+                return .Some([])
+            }
+            d.replace_perps(topics)?
+        },
     }
     if initial { return .Some([]) }
     .Some(frames)

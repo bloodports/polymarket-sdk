@@ -36,8 +36,11 @@ pub fn PerpsSubscription.new(topics: Vec<PerpsTopic>) -> PerpsSubscription fails
 }
 pub fn PerpsSubscription.frame(q: PerpsSubscription, id: u64, subscribe: bool) -> str fails { Error } {
     if id == 0 { fail .Invalid("subscription id zero is reserved for heartbeat") }
+    perps_channel_frame(q.channels, id, subscribe)
+}
+priv fn perps_channel_frame(channels: Vec<str>, id: u64, subscribe: bool) -> str {
     let req = if subscribe { "sub" } else { "unsub" }
-    "{\"id\":$id,\"req\":\"$req\",\"chs\":${std.json.encode(q.channels)}}"
+    "{\"id\":$id,\"req\":\"$req\",\"chs\":${std.json.encode(channels)}}"
 }
 pub struct PerpsQuote {
     pub instrument_id: u64, pub bid: Decimal, pub bid_size: Decimal, pub ask: Decimal, pub ask_size: Decimal,
@@ -89,15 +92,79 @@ priv fn perps_market_data(topic: PerpsTopic, n: std.json.DocNode, info: PerpsEve
         .Candles(id, interval) => .Candles { instrument_id: id, interval, candles: collect(n, { row => try candle(row) })? },
     }
 }
-pub fn PerpsSubscription.decode(q: PerpsSubscription, text: str) -> Option<PerpsMarketEvent> fails { Error } {
-    let doc = document(text)?
-    let root = doc.root()
-    let .Some(ch) = optional(root, "ch")? else { return .None }
+priv fn live_perps_topic(topic: PerpsTopic, ch: str, root: std.json.DocNode) -> bool fails { Error } {
+    let prefix = match topic {
+        .Tickers(_) => "tickers::",
+        .Statistics(_) => "statistics::",
+        _ => return false,
+    }
+    if !ch.starts_with(prefix) { return false }
+    let suffix = ch[prefix.len()..ch.len()]
+    if suffix != "all" && !digits(suffix) { return false }
+    match topic {
+        .Tickers(.Some(id)) | .Statistics(.Some(id)) => integer(field(root, "data")?, "iid")? == id,
+        _ => true,
+    }
+}
+priv fn decode_perps_market(q: PerpsSubscription, root: std.json.DocNode) -> Option<PerpsMarketEvent> fails { Error } {
+    let .Some(ch) = optional_string(root, "ch")? else { return .None }
     for i in 0..q.channels.len() {
-        if q.channels[i] != ch { continue }
+        if q.channels[i] != ch && !live_perps_topic(q.topics[i], ch, root)? { continue }
         let info = event_info(root)?
         let data = perps_market_data(q.topics[i], field(root, "data")?, info)?
         return .Some(PerpsMarketEvent { info, data })
     }
     .None
+}
+
+pub fn PerpsSubscription.decode(q: PerpsSubscription, text: str) -> Option<PerpsMarketEvent> fails { Error } {
+    let doc = document(text)?
+    decode_perps_market(q, doc.root())?
+}
+pub struct PerpsMarketBatch { pub events: Vec<PerpsMarketEvent> = [], pub dropped: u64 = 0 }
+priv fn accept_perps_market(mut out: PerpsMarketBatch, q: PerpsSubscription, n: std.json.DocNode) {
+    match try decode_perps_market(q, n) {
+        .Ok(.Some(e)) => out.events.push(e.clone()),
+        .Ok(.None) => (),
+        .Err(_) => { out.dropped += 1 },
+    }
+}
+pub fn PerpsSubscription.decode_batch(q: PerpsSubscription, text: str) -> PerpsMarketBatch fails { Error } {
+    let doc = document(text)?
+    let n = doc.root()
+    let out = PerpsMarketBatch {}
+    if n.is_array() {
+        let it = n.elems()
+        while it.next(n) is .Some(item) { accept_perps_market(mut out, q, item) }
+    } else { accept_perps_market(mut out, q, n) }
+    out
+}
+
+/// Add newly requested channels before withdrawing old ones. Reusing an
+/// unchanged channel preserves its sequence across watchlist changes.
+pub fn FeedDriver.replace_perps(mut d: FeedDriver, topics: Vec<PerpsTopic>) -> Vec<str> fails { Error } {
+    let .Perps(old) = d.feed.route else { fail .Invalid("expected a perps connection") }
+    let next = PerpsSubscription.new(topics)?
+    let add = only_in(next.channels, old.channels)
+    let remove = only_in(old.channels, next.channels)
+    let frames: Vec<str> = []
+    let id = d.perps_id
+    if !add.is_empty() {
+        if id == 18446744073709551615 { fail .Invalid("perps request id exhausted") }
+        id += 1
+        frames.push(perps_channel_frame(add, id, true))
+    }
+    if !remove.is_empty() {
+        if id == 18446744073709551615 { fail .Invalid("perps request id exhausted") }
+        id += 1
+        frames.push(perps_channel_frame(remove, id, false))
+    }
+    let keep: Vec<ChannelSequence> = []
+    for state in d.sequences {
+        if next.channels.contains(state.name) { keep.push(state.clone()) }
+    }
+    d.sequences = keep
+    d.perps_id = id
+    d.feed.route = .Perps(next)
+    frames
 }

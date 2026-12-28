@@ -47,3 +47,42 @@ test "market events also read token aliases and mixed case sides" {
     let event = parse_frame(frame)?[0]
     assert event.update is .Changes(rows) && rows[0].side == .Buy && rows[0].asset_id.text() == "1"
 }
+
+priv layer PerpsWatch: RealtimeControl {
+    fn poll(channel: Channel, initial: bool) -> FeedChange fails { Error } {
+        if initial { return .Perps([.Book(7), .Tickers(.Some(1))]) }
+        .Perps([.Book(7), .Tickers(.Some(1)), .Tickers(.None)])
+    }
+    fn dropped(channel: Channel, count: u64) {}
+}
+test "perps watch changes retain sequence state for unchanged interests and isolate damaged batch entries" {
+    let handle = Client.production()?.subscribe([.Perps(.Trades(2)), .Sports])?
+    defer handle.close()
+    provide { PerpsWatch, std.sys.Clock.Test } {
+        let driver = handle.driver(1)?
+        let sports = handle.driver(0)?
+        assert (try sports.refresh(true)) is .Err(.Invalid(_))
+        assert (try sports.replace_perps([.Book(1)])) is .Err(.Invalid(_))
+        assert driver.refresh(true)? is .Some(no_delta) && no_delta.is_empty()
+        let .Some(frame) = driver.initial()? else { fail Error.Schema("initial") }
+        assert frame.eq_str(r#"{"id":1,"req":"sub","chs":["book::7","tickers::1"]}"#)
+        let book = r#"{"b":[],"a":[]}"#
+        let ticker = r#"{"iid":1,"idx":"1","mark":"2","last":"3","mid":"4","oi":"5","fr":"-0.1","nxf":78}"#
+        assert driver.receive(event_frame("tickers::all", 2, ticker))?.events.len() == 1
+        let first = event_frame("book::7", 1, book)
+        let batch = driver.receive("[$first,{\"ch\":\"book::7\"},{\"ch\":\"future\"}]")?
+        assert batch.dropped == 1 && batch.events.len() == 1
+        let .Some(changes) = driver.refresh(false)? else { fail Error.Schema("delta") }
+        assert changes.len() == 2
+        assert changes[0] == r#"{"id":2,"req":"sub","chs":["tickers::all"]}"#
+        assert changes[1] == r#"{"id":3,"req":"unsub","chs":["tickers::1"]}"#
+        assert driver.refresh(false)? is .Some(same) && same.is_empty()
+        assert driver.receive(event_frame("tickers::1", 1, ticker))?.events.len() == 1
+        let data = driver.receive(event_frame("book::7", 3, book))?
+        assert data.events[0] is .SequenceGap { previous: 1, current: 3, .. }
+        let _ = driver.replace_perps([.Trades(2)])?
+        assert driver.receive(first)?.events.is_empty()
+        let _ = driver.replace_perps([.Book(7)])?
+        assert driver.receive(first)?.events.len() == 1
+    }
+}
