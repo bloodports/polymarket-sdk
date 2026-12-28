@@ -1,0 +1,68 @@
+namespace polymarket
+
+priv layer DiscoveryWindows(final_search: str, final_comments: str): Http {
+    fn get(api: Api, path: str) -> Response fails { Error } {
+        if api != .Gamma { fail .Transport("unexpected service") }
+        let body = match path {
+            "/public-search?q=A%2BB&limit_per_type=2&page=98&search_tags=true" =>
+                r#"{"events":[{"id":"1"}],"tags":[{"id":"3"},{"id":"4"}],"pagination":{"hasMore":true,"totalResults":206}}"#,
+            "/public-search?q=A%2BB&limit_per_type=2&page=99&search_tags=true" =>
+                r#"{"pagination":{"hasMore":true}}"#,
+            "/public-search?q=A%2BB&limit_per_type=2&page=100&search_tags=true" => final_search.clone(),
+            "/comments/user_address/0x0000000000000000000000000000000000000001?ascending=false&limit=1&offset=199&order=id" =>
+                r#"[{"id":"reply","parentCommentID":"a"}]"#,
+            "/comments/user_address/0x0000000000000000000000000000000000000001?ascending=false&limit=1&offset=200&order=id" =>
+                final_comments.clone(),
+            _ => fail .Transport(path.clone()),
+        }
+        Response { status: 200, body }
+    }
+}
+
+test "discovery window groups search categories without losing empty results" {
+    let q = Search { page: 98, limit: 2, search_tags: .Some(true) }
+    assert (try q.pages("  ")) is .Err(.Invalid(_))
+    let pages = q.pages(" A+B ")?
+    q.search_tags = .Some(false)
+    provide { DiscoveryWindows(r#"{"profiles":[{"name":"n"}]}"#, "[]") } {
+        assert pages.collect(.Some(0))?.end == .NotRequested
+        let one = pages.collect(.Some(1))?
+        assert one.items.len() == 1 && one.end == .ItemLimit
+        assert one.items[0].events.len() == 1 && one.items[0].tags.len() == 2
+        let full = pages.collect(.None)?
+        assert full.items.len() == 3 && full.end == .Complete
+        assert full.items[0].total == .Some(206)
+        assert full.items[1].events.is_empty() && full.items[1].has_more
+        assert full.items[2].profiles[0].name == .Some("n")
+        assert pages.next()? is .Some(p) && p.next == .Some(99)
+        assert pages.next()? is .Some(p) && p.next == .Some(100)
+    }
+    provide { DiscoveryWindows("[]", "[]") } {
+        assert (try pages.next()) is .Err(.Schema(_))
+    }
+    provide { DiscoveryWindows(r#"{"pagination":{"hasMore":true}}"#, "[]") } {
+        let last = pages.collect(.None)?
+        assert last.items.len() == 1 && last.end == .DepthLimit
+        assert pages.next()? is .Some(p) && p.limit_reached && p.has_more && p.next.is_none()
+        assert pages.next()?.is_none()
+        assert pages.collect(.None)?.items.is_empty()
+    }
+}
+test "discovery window counts user replies through the comments offset boundary" {
+    let user = Address.parse("0x0000000000000000000000000000000000000001")?
+    assert (try user_comment_pages(user, Offset { offset: 201 })) is .Err(.Invalid(_))
+    let pages = user_comment_pages(user, Offset { offset: 199, limit: 1 }, .Some("id"), .Some(false))?
+    provide { DiscoveryWindows("{}", "[]") } {
+        let exact = pages.collect(.Some(1))?
+        assert exact.end == .Complete && exact.items[0].parent_comment == .Some("a")
+        assert pages.next()? is .Some(p) && p.next is .Some(.Offset(200))
+    }
+    provide { DiscoveryWindows("{}", "[{}]") } {
+        assert (try pages.next()) is .Err(.Schema(_))
+    }
+    provide { DiscoveryWindows("{}", r#"[{"id":"b"}]"#) } {
+        assert pages.collect(.Some(1))?.end == .DepthLimit
+        assert pages.next()? is .Some(p) && p.has_more && p.limit_reached && p.items[0].id == "b"
+        assert pages.next()?.is_none()
+    }
+}

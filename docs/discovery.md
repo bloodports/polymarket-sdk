@@ -17,6 +17,14 @@ pub fn first_tags() -> polymarket.Collected<polymarket.Tag> needs { polymarket.H
 
 `.next()?` yields a `Slice<T>` and advances. A short slice ends the traversal. An exactly full last slice can require an empty follow-up request. `.collect(.Some(n))?` checks for extra rows on a copy. Inspect `.end` to distinguish a complete set from the prefix of a longer one. The server applies a maximum page size of 50 for series and 100 for these other listings. Offsets can shift when listings change.
 
+## Respect server depth limits
+
+- `Search.pages(text)?` keeps results grouped by page. `Search.limit` applies to each category in each request. `pages.collect(.Some(3))?` returns up to three `Results` objects. Each has separate event, profile and tag lists. An empty category, or even an entirely empty page with `has_more`, does not end the search.
+- `user_comment_pages(user, q, order, ascending)?` counts replies and top-level comments toward the page size. `CommentQuery.pages(parent)?` counts only top-level comments for offset pagination. Both expose the same `CommentPages` traversal and collect individual comments.
+- Search stops after page 100 and offset comments stop when the next offset would exceed 200. If a final accessible page still reports `has_more`, the SDK returns that page with `limit_reached` and no usable continuation. The next call yields `.None`. A collection reports `.DepthLimit`. Narrow the query to investigate more results. This follows the TypeScript cap for search even when the pinned Python client would request another page.
+
+Read [collection semantics](market-data.md#collect-a-bounded-sample) before choosing an item cap. Collecting an exact boundary can trigger one more request.
+
 ## Trace a result
 
 Each number is a one-based row in its fixture. **G** is [gamma.json](../fixtures/gamma.json) under `cases`, **C** is [community.json](../fixtures/community.json). The other columns point into [gamma_queries.json](../fixtures/gamma_queries.json) and [gamma_failures.json](../fixtures/gamma_failures.json). The response cases include HTTP and schema rejections. An empty query column means the primary case covers the full input.

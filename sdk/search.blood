@@ -16,9 +16,12 @@ pub struct Results {
     pub events: Vec<Event>, pub profiles: Vec<Profile>, pub tags: Vec<Tag>,
     pub has_more: bool, pub next: Option<u64>, pub total: Option<u64>, pub limit_reached: bool,
 }
-pub fn Search.path(q: Search, text: str) -> str fails { Error } {
+priv fn validate_search(q: Search, text: str) fails { Error } {
     if text.trim().is_empty() || q.limit == 0 { fail .Invalid("search query or limit") }
     if q.events_status is .Some(s) && s.is_empty() { fail .Invalid("events status") }
+}
+pub fn Search.path(q: Search, text: str) -> str fails { Error } {
+    validate_search(q, text)?
     let page: u64 = q.page
     let p = Query {}
     p.add("q", text.trim())
@@ -64,4 +67,41 @@ pub fn search(text: str, q: Search = Search {}) -> Results needs { Http } fails 
         has_more: more, total, limit_reached: more && page >= 100,
         next: if more && page < 100 { .Some(page + 1) } else { .None },
     }
+}
+
+pub struct SearchPages {
+    priv text: str,
+    priv query: Search,
+    priv done: bool = false,
+}
+/// Keep the text, category filters and per-category limit fixed on every page.
+pub fn Search.pages(q: Search, text: str) -> SearchPages fails { Error } {
+    validate_search(q, text)?
+    SearchPages { text: text.trim().clone(), query: q.clone() }
+}
+/// Return one grouped result even when a category is empty. Expose a depth
+/// boundary on the final accessible page without requesting page 101.
+pub fn SearchPages.next(mut pages: SearchPages) -> Option<Results> needs { Http } fails { Error } {
+    if pages.done { return .None }
+    let result = search(pages.text, pages.query)?
+    if result.next is .Some(next) {
+        let .Some(n) = PageSize.check(next) else { fail .Pagination("search page out of range") }
+        pages.query.page = n
+    } else { pages.done = true }
+    .Some(result)
+}
+/// The limit counts grouped result pages. Each contains events, profiles
+/// and tags. No category is flattened or silently dropped.
+pub fn SearchPages.collect(source: SearchPages, limit: Option<u64>) -> Collected<Results> needs { Http } fails { Error } {
+    let pages = source.clone()
+    let c = Collector.new<Results>(limit)
+    while c.pending() {
+        let .Some(page) = pages.next()? else {
+            c.append([], .Final)?
+            break
+        }
+        let edge: PageBoundary = if page.limit_reached { .DepthLimit } else if page.has_more { .More } else { .Final }
+        c.append([page], edge)?
+    }
+    c.finish()?
 }

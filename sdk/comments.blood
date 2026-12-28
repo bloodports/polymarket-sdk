@@ -201,8 +201,9 @@ pub fn comments_by_user(user: Address, q: Offset = Offset {}) -> Slice<Comment> 
     Slice { items: r.items, next }
 }
 
+priv enum CommentSource { Thread(Parent), User(Address) }
 pub struct CommentPages {
-    priv parent: Parent, priv query: CommentQuery, priv walk: Walk,
+    priv source: CommentSource, priv query: CommentQuery, priv walk: Walk,
 }
 priv fn comment_key(cursor: Option<CommentCursor>) -> Option<str> {
     match cursor {
@@ -214,13 +215,31 @@ priv fn comment_key(cursor: Option<CommentCursor>) -> Option<str> {
 /// Freeze the parent and filters for the lifetime of the traversal.
 /// Deliver the boundary page before stopping at the offset cap.
 pub fn CommentQuery.pages(q: CommentQuery, parent: Parent) -> CommentPages fails { Error } {
+    comment_pages(.Thread(parent.clone()), q)?
+}
+/// Count all messages, including replies, against the user address page size.
+/// The final accessible page may have has_more but no usable next offset.
+pub fn user_comment_pages(user: Address, q: Offset = Offset {}, order: Option<str> = .None, ascending: Option<bool> = .None) -> CommentPages fails { Error } {
+    if q.offset > 200 { fail .Invalid("comments offset") }
+    let query = CommentQuery {
+        limit: q.limit, order: order.clone(), ascending, cursor: .Some(.Offset(q.offset)),
+    }
+    comment_pages(.User(user.clone()), query)?
+}
+priv fn comment_pages(move source: CommentSource, q: CommentQuery) -> CommentPages fails { Error } {
     let walk = Walk.new()
     if q.cursor.is_some() { let _ = walk.advance(comment_key(q.cursor))? }
-    CommentPages { parent: parent.clone(), query: q.clone(), walk }
+    CommentPages { source, query: q.clone(), walk }
 }
 pub fn CommentPages.next(mut pages: CommentPages) -> Option<CommentPage> needs { Http } fails { Error } {
     if pages.walk.done { return .None }
-    let page = comments(pages.parent, pages.query)?
+    let page = match pages.source {
+        .Thread(parent) => comments(parent, pages.query)?,
+        .User(user) => {
+            let q = Offset { limit: pages.query.limit, offset: comment_offset(pages.query.cursor)? }
+            user_comments(user, q, pages.query.order, pages.query.ascending)?
+        },
+    }
     let _ = pages.walk.advance(comment_key(page.next))?
     pages.query.cursor = page.next.clone()
     .Some(page)
