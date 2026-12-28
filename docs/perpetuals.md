@@ -71,6 +71,28 @@ and the [internal transfer fixtures](../fixtures/owner_transfer.json) cover
 the TypeScript-only operation. Native tests compare typed payloads, digests,
 request bodies and non-secret session state using intercepted transports.
 
+### Inspect a proxy registry
+
+Use `PerpsCredentialsInfo.decode(body, owner)` on saved data or
+`fetch_perps_credentials_info(owner, credentials)` with an authorized
+`PerpsReads` provider. Both check the account address and every key.
+`registry.find(proxy)` selects the first matching address. This is metadata
+only. Session resumption also verifies the private key provider and clock.
+
+Each key carries an optional label, `expiry_wire` and `expires_at_ms`. The
+server currently sends nanoseconds. Like the unified SDK, treat positive
+integers above 9,007,199,254,740,991 as nanoseconds and divide by one million.
+Blood floors the original integer. For example, `1700000040999999999`
+becomes `1700000040999`. JavaScript number conversion can advance it to
+`1700000041000`. Keep the integer token until after conversion.
+
+The [22 boundary cases](../fixtures/proxy_expiry.json) record the exact input
+and each client's projected milliseconds. A null result means the decoder
+rejected that input. Blood requires a positive unsigned 64-bit JSON integer.
+Python can accept zero or a negative timestamp and rejects dates outside its
+datetime range. The TypeScript client can accept integral decimal and
+exponent literals after JSON number conversion.
+
 ## Private account reads
 
 Provide `PerpsReads` for account queries. Position snapshots also use
@@ -216,6 +238,28 @@ Use `event_type()` for routing and `resync_reason()` for recovery. The
 [correlation tests](../examples/discover/session_events.blood) use synthetic
 keys, a fixed clock and a scripted socket. They exercise every private update
 variant, server resync and a local sequence gap.
+
+### Decode a saved acknowledgement
+
+| Incoming payload | Decoder | Decision |
+| --- | --- | --- |
+| Single command | `PerpsCommandAck.decode(body)` | Use `.check()` to reduce a private reason to a safe error. |
+| Session handshake or subscription | `PerpsCommandAck.session(body)` | Validate a single reply or every element of a nonempty array. Select the first rejection. |
+| Individual post result | `OrderAck.decode_post(body)` | Success requires an order ID. A refusal retains the client ID for correlation and drops any exchange ID or attribution. |
+| Individual cancel result | `OrderAck.decode_cancel(body)` | A rejected cancel requires a nonempty code. Match supplied IDs to the original request before retry decisions. |
+
+An order acknowledgement describes one item. Successful parsing alone does
+not imply acceptance. Check `status()`, then reconcile ambiguous outcomes.
+Do not log an order's `error` field or raw command response.
+
+The [54 saved replies](../fixtures/perps_ack.json) compare Blood to the
+TypeScript schemas and record Python's projection separately. Each result
+lists status, order ID, client ID, builder rate and rejection text. A dash
+marks an absent field. Null means schema rejection. Python accepts some
+coerced identifiers, normalizes empty error messages and may retain more
+fields on refusal. Blood follows TypeScript here. A signed
+`ReportedBuilderTerms.fee_rate` from the exchange cannot be reused as the
+unsigned `PerpsBuilderTerms.fee_rate` in a request.
 
 ### Margin and leverage
 
