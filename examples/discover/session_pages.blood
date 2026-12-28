@@ -1,0 +1,171 @@
+namespace discover.session_pages
+
+priv fn ids<T>(rows: Vec<T>, key: T -> str) -> str {
+    if rows.is_empty() { return "-" }
+    let parts: Vec<str> = []
+    for row in rows { parts.push(key(row)) }
+    std.text.join(parts, ",")
+}
+
+priv fn bounds(p: std.json.DocNode) -> polymarket.LedgerWindow fails { polymarket.Error } {
+    let start = discover.replay.number(p, "start")?
+    let end = discover.replay.number(p, "end")?
+    polymarket.LedgerWindow.new(.Some(start), .Some(end))?
+}
+
+priv fn history(s: polymarket.PerpsSession, op: str, p: std.json.DocNode) -> str needs { polymarket.PerpsReads, std.sys.Clock } fails { polymarket.Error } {
+    let pages: Vec<str> = []
+    let window = bounds(p)?
+    match op {
+        "listFundingPayments" => {
+            let q = polymarket.PaymentsQuery { window, instrument_id: .Some(discover.replay.number(p, "instrumentId")?) }
+            loop {
+                let page = s.list_funding_payments(q)?
+                pages.push(ids(page.items, { v => "${v.id}" }))
+                let .Some(next) = page.next else { break }
+                q = next.clone()
+            }
+        },
+        "listDeposits" => {
+            if discover.replay.read(p, "depositStatus")? != "confirmed" { fail .Schema("deposit status") }
+            let q = polymarket.DepositsQuery { window, status: .Some(.Confirmed) }
+            loop {
+                let page = s.list_deposits(q)?
+                pages.push(ids(page.items, { v => v.amount.text() }))
+                let .Some(next) = page.next else { break }
+                q = next.clone()
+            }
+        },
+        "listWithdrawals" => {
+            let q = polymarket.WithdrawalsQuery { window, status: .Some(discover.replay.read(p, "withdrawalStatus")?) }
+            loop {
+                let page = s.list_withdrawals(q)?
+                pages.push(ids(page.items, { v => "${v.id}" }))
+                let .Some(next) = page.next else { break }
+                q = next.clone()
+            }
+        },
+        "listInternalTransfers" => {
+            loop {
+                let page = s.list_internal_transfers(window)?
+                pages.push(ids(page.items, { v => "${v.id}" }))
+                let .Some(next) = page.next else { break }
+                window = next.clone()
+            }
+        },
+        "listEquityHistory" | "listPnlHistory" => {
+            let interval: polymarket.CandleInterval = match discover.replay.read(p, "interval")? {
+                "1h" => .Hour,
+                "4h" => .FourHours,
+                _ => fail .Schema("interval"),
+            }
+            let q = polymarket.PerformanceQuery { start_ms: discover.replay.need(window.start_ms)?, end_ms: window.end_ms, interval }
+            loop {
+                let page = if op == "listEquityHistory" { s.list_equity_history(q)? } else { s.list_pnl_history(q)? }
+                pages.push(ids(page.items, { v => "${v.timestamp_ms}" }))
+                let .Some(next) = page.next else { break }
+                q = next
+            }
+        },
+        _ => fail .Schema("history operation"),
+    }
+    std.text.join(pages, "|")
+}
+
+priv fn call(s: polymarket.PerpsSession, op: str, p: std.json.DocNode) -> str needs { polymarket.PerpsReads, polymarket.PerpsWrites, std.sys.Clock } fails { polymarket.Error } {
+    let pages: Vec<str> = []
+    match op {
+        "listFills" => {
+            let w = bounds(p)?
+            if discover.replay.read(p, "sort")? != "desc" { fail .Schema("fill order") }
+            let q = polymarket.PerpsFillsQuery {
+                sort: .Some(.Descending), instrument_id: .Some(discover.replay.number(p, "instrumentId")?.to_u32()),
+                start_ms: w.start_ms, end_ms: w.end_ms,
+            }
+            loop {
+                let page = s.list_fills(q)?
+                pages.push(ids(page.items, { v => "${v.trade_id}" }))
+                if page.next.is_none() { break }
+                q.cursor = page.next.clone()
+            }
+        },
+        "listNotifications" => {
+            let q = polymarket.NoticeQuery {
+                limit: .Some(discover.replay.number(p, "limit")?), since_seq: .Some(discover.replay.number(p, "sinceSeq")?),
+            }
+            loop {
+                let page = s.list_notifications(q)?
+                pages.push(ids(page.items, { v => v.notification.id.clone() }))
+                let .Some(next) = page.next else { break }
+                q = next.clone()
+            }
+        },
+        "listBuilderEarnings" => {
+            let w = bounds(p)?
+            let q = polymarket.PerpsEarningsFilter {
+                start_ms: w.start_ms, end_ms: w.end_ms, as_of_sequence: .Some(discover.replay.number(p, "asOfSequence")?),
+            }
+            let cursor: Option<str> = .None
+            loop {
+                let page = s.list_builder_earnings(q, cursor)?
+                pages.push(ids(page.items, { v => v.id.clone() }))
+                if page.next.is_none() { break }
+                cursor = page.next.clone()
+            }
+        },
+        "markNotificationsRead" => {
+            if p.get("upTo") is .Some(entry) {
+                let id = discover.replay.read(entry, "id")?
+                let timestamp_ms = discover.replay.number(entry, "timestamp")?
+                s.mark_notifications_read(.Through { id, timestamp_ms })?
+            } else {
+                let nodes = discover.replay.need(p.get("ids"))?
+                let it = nodes.elems()
+                let keys: Vec<str> = []
+                while it.next(nodes) is .Some(node) { keys.push(discover.replay.need(node.as_str())?) }
+                s.mark_notifications_read(.Ids(keys))?
+            }
+            return "ok"
+        },
+        _ => return history(s, op, p)?,
+    }
+    std.text.join(pages, "|")
+}
+
+priv fn run_case(row: std.json.DocNode) -> str fails { polymarket.Error } {
+    let entries = discover.session_reads.exchanges(row)?
+    let op = discover.replay.read(row, "operation")?
+    let params = discover.replay.need(row.get("params"))?
+    provide { discover.session_reads.Replay(entries.clone(), .None), std.sys.Clock.Test } {
+        let session = polymarket.PerpsSession.new(137, discover.perps_replay.credentials()?)?
+        let result = match try call(session, op, params) {
+            .Ok(value) => value.clone(),
+            .Err(.Pagination(_)) => "pagination",
+            .Err(.Invalid(_)) => "invalid",
+            .Err(e) => fail e,
+        }
+        if discover.session_reads.Counter.total() != entries.len() { fail .Transport("unexpected page count") }
+        return result
+    }
+}
+
+pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/session_pages.json")?)?
+    let rows = doc.root()
+    let it = rows.elems()
+    let lines = ""
+    while it.next(rows) is .Some(row) {
+        let op = discover.replay.read(row, "operation")?
+        let result = run_case(row)?
+        if result != discover.replay.read(row, "expected")? { fail .Schema("page mismatch $op $result") }
+        lines.push("$op $result\n")
+    }
+    lines
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } { std.sys.Stdio.write_out(cases()?)? }
+}
+test "perpetuals cursor chains preserve filters, overlap and progress errors" {
+    provide { std.sys.Host } { assert !cases()?.is_empty() }
+}

@@ -496,4 +496,11 @@ node scripts/perps_failures.mjs "$ts" > build/ts-perps_failures.txt
 blood --frozen run discover.perps_failures.main > build/blood-perps_failures.txt
 diff -u fixtures/perps_failures-ts.txt build/ts-perps_failures.txt
 diff -u fixtures/perps_failures-py.txt build/py-perps_failures.txt
+
+(cd "$ts" && node_modules/.bin/tsup packages/client/src/websockets/perps/session.ts --format esm --out-dir .compare/session_pages --no-dts)
+node scripts/session_pages.mjs "$ts" > build/ts-session_pages.txt
+"$py/.venv/bin/python" scripts/session_pages.py > build/py-session_pages.txt
+blood --frozen run discover.session_pages.main > build/blood-session_pages.txt
+diff -u build/ts-session_pages.txt build/py-session_pages.txt
+diff -u build/ts-session_pages.txt build/blood-session_pages.txt
 scripts/evidence --record

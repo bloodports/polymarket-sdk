@@ -1,0 +1,909 @@
+[
+  {
+    "operation": "listFills",
+    "scenario": "trade-id continuation",
+    "params": {
+      "instrumentId": 7,
+      "start": 2,
+      "end": 22,
+      "sort": "desc"
+    },
+    "requests": [
+      {
+        "target": "/v1/account/fills?start_timestamp=2&end_timestamp=22&instrument_id=7&sort=desc",
+        "response": {
+          "data": [
+            {
+              "trade_id": 41234567,
+              "order_id": 21,
+              "instrument_id": 7,
+              "side": "long",
+              "price": "65",
+              "quantity": "1",
+              "taker": false,
+              "fee": "-0.000000000000000029",
+              "builder_fee": "0.000000000000000001",
+              "fee_asset": "USDC",
+              "previous_size": "-4",
+              "previous_entry_price": "90",
+              "pnl": "25",
+              "liquidation": true,
+              "adl": false,
+              "liquidation_details": {
+                "mark": "65.0001",
+                "method": "market",
+                "liquidated_user": "traderX"
+              },
+              "timestamp": 16,
+              "hash": "0xbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbc",
+              "builder": {
+                "address": "0x0000000000000000000000000000000000000002",
+                "fee_rate": "0.001"
+              },
+              "coid": "00abcdef00abcdef00abcdef00abcdef"
+            }
+          ],
+          "more": true
+        }
+      },
+      {
+        "target": "/v1/account/fills?start_timestamp=2&end_timestamp=22&instrument_id=7&sort=desc&cursor=41234567",
+        "response": {
+          "data": [
+            {
+              "trade_id": 41234566,
+              "order_id": 21,
+              "instrument_id": 7,
+              "side": "long",
+              "price": "65",
+              "quantity": "1",
+              "taker": false,
+              "fee": "-0.000000000000000029",
+              "builder_fee": "0.000000000000000001",
+              "fee_asset": "USDC",
+              "previous_size": "-4",
+              "previous_entry_price": "90",
+              "pnl": "25",
+              "liquidation": true,
+              "adl": false,
+              "liquidation_details": {
+                "mark": "65.0001",
+                "method": "market",
+                "liquidated_user": "traderX"
+              },
+              "timestamp": 15,
+              "hash": "0xbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbc",
+              "builder": {
+                "address": "0x0000000000000000000000000000000000000002",
+                "fee_rate": "0.001"
+              },
+              "coid": "00abcdef00abcdef00abcdef00abcdef"
+            }
+          ],
+          "more": true
+        }
+      },
+      {
+        "target": "/v1/account/fills?start_timestamp=2&end_timestamp=22&instrument_id=7&sort=desc&cursor=41234566",
+        "response": {
+          "data": [],
+          "more": true
+        }
+      }
+    ],
+    "expected": "41234567|41234566|-"
+  },
+  {
+    "operation": "listNotifications",
+    "scenario": "server cursor and filters",
+    "params": {
+      "limit": 10,
+      "sinceSeq": 80
+    },
+    "requests": [
+      {
+        "target": "/v1/account/notifications?limit=10&since_seq=80",
+        "response": {
+          "items": [
+            {
+              "ts": 42,
+              "read_at": null,
+              "notification": {
+                "type": "liquidation_warning",
+                "id": "01950000-1234-7123-8123-000000000001",
+                "margin_type": "cross",
+                "mark_price": "80000.123",
+                "affected_instruments": [
+                  1,
+                  3
+                ],
+                "instrument_id": null
+              }
+            }
+          ],
+          "unread": 2,
+          "durable_source_seq": 87,
+          "has_more": true,
+          "next_cursor": "nxt"
+        }
+      },
+      {
+        "target": "/v1/account/notifications?cursor=nxt&limit=10&since_seq=80",
+        "response": {
+          "items": [
+            {
+              "ts": 41,
+              "read_at": 52,
+              "notification": {
+                "type": "position_opened",
+                "id": "01950000-1234-7123-8123-000000000002",
+                "instrument_id": 7,
+                "side": "short",
+                "size": "2.005",
+                "avg_price": "14.90",
+                "leverage": 4,
+                "order_type": "market"
+              }
+            }
+          ],
+          "has_more": false,
+          "next_cursor": null,
+          "durable_source_seq": 87,
+          "unread": 2
+        }
+      }
+    ],
+    "expected": "01950000-1234-7123-8123-000000000001|01950000-1234-7123-8123-000000000002"
+  },
+  {
+    "operation": "listBuilderEarnings",
+    "scenario": "opaque cursor only",
+    "params": {
+      "start": 0,
+      "end": 500,
+      "asOfSequence": 99
+    },
+    "requests": [
+      {
+        "target": "/v1/account/builder-earnings?start_timestamp=0&end_timestamp=500&as_of_sequence=99",
+        "response": {
+          "start_timestamp": 0,
+          "end_timestamp": 500,
+          "as_of_sequence": 99,
+          "data": [
+            {
+              "earning_id": "earn-1",
+              "trade_id": 2,
+              "order_id": 5,
+              "instrument_id": 7,
+              "trader": "0x0000000000000000000000000000000000000001",
+              "buy": false,
+              "price": "80000",
+              "quantity": "0.01",
+              "side": "maker",
+              "timestamp": 50,
+              "sequence": 97,
+              "notional": "800",
+              "fee_asset": "USDC",
+              "fee": "-0.01",
+              "builder_fee": "0.02",
+              "total_fee": "0.01",
+              "fee_rate": "0.000025",
+              "client_order_id": "00abcdef00abcdef00abcdef00abcdef"
+            }
+          ],
+          "more": true,
+          "cursor": "A/B="
+        }
+      },
+      {
+        "target": "/v1/account/builder-earnings?cursor=A%2FB%3D",
+        "response": {
+          "start_timestamp": 0,
+          "end_timestamp": 500,
+          "as_of_sequence": 99,
+          "data": [
+            {
+              "earning_id": "earn-2",
+              "trade_id": 2,
+              "order_id": 5,
+              "instrument_id": 7,
+              "trader": "0x0000000000000000000000000000000000000001",
+              "buy": false,
+              "price": "80000",
+              "quantity": "0.01",
+              "side": "maker",
+              "timestamp": 50,
+              "sequence": 97,
+              "notional": "800",
+              "fee_asset": "USDC",
+              "fee": "-0.01",
+              "builder_fee": "0.02",
+              "total_fee": "0.01",
+              "fee_rate": "0.000025",
+              "client_order_id": "00abcdef00abcdef00abcdef00abcdef"
+            }
+          ],
+          "more": false
+        }
+      }
+    ],
+    "expected": "earn-1|earn-2"
+  },
+  {
+    "operation": "listBuilderEarnings",
+    "scenario": "repeated cursor",
+    "params": {
+      "start": 0,
+      "end": 500,
+      "asOfSequence": 99
+    },
+    "requests": [
+      {
+        "target": "/v1/account/builder-earnings?start_timestamp=0&end_timestamp=500&as_of_sequence=99",
+        "response": {
+          "start_timestamp": 0,
+          "end_timestamp": 500,
+          "as_of_sequence": 99,
+          "data": [
+            {
+              "earning_id": "earn-1",
+              "trade_id": 2,
+              "order_id": 5,
+              "instrument_id": 7,
+              "trader": "0x0000000000000000000000000000000000000001",
+              "buy": false,
+              "price": "80000",
+              "quantity": "0.01",
+              "side": "maker",
+              "timestamp": 50,
+              "sequence": 97,
+              "notional": "800",
+              "fee_asset": "USDC",
+              "fee": "-0.01",
+              "builder_fee": "0.02",
+              "total_fee": "0.01",
+              "fee_rate": "0.000025",
+              "client_order_id": "00abcdef00abcdef00abcdef00abcdef"
+            }
+          ],
+          "more": true,
+          "cursor": "A/B="
+        }
+      },
+      {
+        "target": "/v1/account/builder-earnings?cursor=A%2FB%3D",
+        "response": {
+          "start_timestamp": 0,
+          "end_timestamp": 500,
+          "as_of_sequence": 99,
+          "data": [
+            {
+              "earning_id": "earn-1",
+              "trade_id": 2,
+              "order_id": 5,
+              "instrument_id": 7,
+              "trader": "0x0000000000000000000000000000000000000001",
+              "buy": false,
+              "price": "80000",
+              "quantity": "0.01",
+              "side": "maker",
+              "timestamp": 50,
+              "sequence": 97,
+              "notional": "800",
+              "fee_asset": "USDC",
+              "fee": "-0.01",
+              "builder_fee": "0.02",
+              "total_fee": "0.01",
+              "fee_rate": "0.000025",
+              "client_order_id": "00abcdef00abcdef00abcdef00abcdef"
+            }
+          ],
+          "more": true,
+          "cursor": "A/B="
+        }
+      }
+    ],
+    "expected": "pagination"
+  },
+  {
+    "operation": "listFundingPayments",
+    "scenario": "inclusive boundary",
+    "params": {
+      "instrumentId": 7,
+      "start": 10,
+      "end": 100
+    },
+    "requests": [
+      {
+        "target": "/v1/account/funding?start_timestamp=10&end_timestamp=100&instrument_id=7",
+        "response": {
+          "data": [
+            {
+              "id": 81,
+              "instrument_id": 7,
+              "size": "-0.5000",
+              "funding_rate": "0.00025",
+              "funding_asset": "USDC",
+              "funding": "-1.00009",
+              "timestamp": 90
+            }
+          ],
+          "more": true
+        }
+      },
+      {
+        "target": "/v1/account/funding?start_timestamp=10&end_timestamp=90&instrument_id=7",
+        "response": {
+          "data": [
+            {
+              "id": 81,
+              "instrument_id": 7,
+              "size": "-0.5000",
+              "funding_rate": "0.00025",
+              "funding_asset": "USDC",
+              "funding": "-1.00009",
+              "timestamp": 90
+            },
+            {
+              "id": 82,
+              "instrument_id": 7,
+              "size": "-0.5000",
+              "funding_rate": "0.00025",
+              "funding_asset": "USDC",
+              "funding": "0.001",
+              "timestamp": 90
+            }
+          ],
+          "more": true
+        }
+      },
+      {
+        "target": "/v1/account/funding?start_timestamp=10&end_timestamp=90&instrument_id=7",
+        "response": {
+          "data": [
+            {
+              "id": 81,
+              "instrument_id": 7,
+              "size": "-0.5000",
+              "funding_rate": "0.00025",
+              "funding_asset": "USDC",
+              "funding": "-1.00009",
+              "timestamp": 90
+            },
+            {
+              "id": 82,
+              "instrument_id": 7,
+              "size": "-0.5000",
+              "funding_rate": "0.00025",
+              "funding_asset": "USDC",
+              "funding": "0.001",
+              "timestamp": 90
+            }
+          ],
+          "more": true
+        }
+      },
+      {
+        "target": "/v1/account/funding?start_timestamp=10&end_timestamp=89&instrument_id=7",
+        "response": {
+          "data": [],
+          "more": false
+        }
+      }
+    ],
+    "expected": "81|82|-|-"
+  },
+  {
+    "operation": "listDeposits",
+    "scenario": "inclusive boundary",
+    "params": {
+      "start": 10,
+      "end": 100,
+      "depositStatus": "confirmed"
+    },
+    "requests": [
+      {
+        "target": "/v1/account/deposits?start_timestamp=10&end_timestamp=100&deposit_status=confirmed",
+        "response": {
+          "data": [
+            {
+              "hash": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "asset": "USDC",
+              "amount": "9900000000000000000001",
+              "status": "confirmed",
+              "from": "0x0000000000000000000000000000000000000001",
+              "to": "0x0000000000000000000000000000000000000002",
+              "confirmations": 9,
+              "required_confirmations": 5,
+              "created_timestamp": 20,
+              "confirmed_timestamp": 35
+            }
+          ],
+          "more": true
+        }
+      },
+      {
+        "target": "/v1/account/deposits?start_timestamp=10&end_timestamp=35&deposit_status=confirmed",
+        "response": {
+          "data": [
+            {
+              "hash": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "asset": "USDC",
+              "amount": "9900000000000000000001",
+              "status": "confirmed",
+              "from": "0x0000000000000000000000000000000000000001",
+              "to": "0x0000000000000000000000000000000000000002",
+              "confirmations": 9,
+              "required_confirmations": 5,
+              "created_timestamp": 20,
+              "confirmed_timestamp": 35
+            },
+            {
+              "hash": "0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+              "asset": "USDC",
+              "amount": "7",
+              "status": "confirmed",
+              "from": "0x0000000000000000000000000000000000000001",
+              "to": "0x0000000000000000000000000000000000000002",
+              "confirmations": 9,
+              "required_confirmations": 5,
+              "created_timestamp": 20,
+              "confirmed_timestamp": 35
+            }
+          ],
+          "more": true
+        }
+      },
+      {
+        "target": "/v1/account/deposits?start_timestamp=10&end_timestamp=35&deposit_status=confirmed",
+        "response": {
+          "data": [
+            {
+              "hash": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "asset": "USDC",
+              "amount": "9900000000000000000001",
+              "status": "confirmed",
+              "from": "0x0000000000000000000000000000000000000001",
+              "to": "0x0000000000000000000000000000000000000002",
+              "confirmations": 9,
+              "required_confirmations": 5,
+              "created_timestamp": 20,
+              "confirmed_timestamp": 35
+            },
+            {
+              "hash": "0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+              "asset": "USDC",
+              "amount": "7",
+              "status": "confirmed",
+              "from": "0x0000000000000000000000000000000000000001",
+              "to": "0x0000000000000000000000000000000000000002",
+              "confirmations": 9,
+              "required_confirmations": 5,
+              "created_timestamp": 20,
+              "confirmed_timestamp": 35
+            }
+          ],
+          "more": true
+        }
+      },
+      {
+        "target": "/v1/account/deposits?start_timestamp=10&end_timestamp=34&deposit_status=confirmed",
+        "response": {
+          "data": [],
+          "more": false
+        }
+      }
+    ],
+    "expected": "9900000000000000000001|7|-|-"
+  },
+  {
+    "operation": "listWithdrawals",
+    "scenario": "inclusive boundary",
+    "params": {
+      "start": 10,
+      "end": 100,
+      "withdrawalStatus": "confirmed"
+    },
+    "requests": [
+      {
+        "target": "/v1/account/withdrawals?start_timestamp=10&end_timestamp=100&withdrawal_status=confirmed",
+        "response": {
+          "data": [
+            {
+              "withdraw_id": 2,
+              "hash": "0xbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbc",
+              "asset": "USDC",
+              "amount": "129",
+              "fee": "0.2",
+              "status": "confirmed",
+              "to": "0x0000000000000000000000000000000000000001",
+              "confirmations": 9,
+              "required_confirmations": 8,
+              "created_timestamp": 41,
+              "confirmed_timestamp": 50
+            }
+          ],
+          "more": true
+        }
+      },
+      {
+        "target": "/v1/account/withdrawals?start_timestamp=10&end_timestamp=50&withdrawal_status=confirmed",
+        "response": {
+          "data": [
+            {
+              "withdraw_id": 2,
+              "hash": "0xbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbc",
+              "asset": "USDC",
+              "amount": "129",
+              "fee": "0.2",
+              "status": "confirmed",
+              "to": "0x0000000000000000000000000000000000000001",
+              "confirmations": 9,
+              "required_confirmations": 8,
+              "created_timestamp": 41,
+              "confirmed_timestamp": 50
+            },
+            {
+              "withdraw_id": 3,
+              "hash": "0xbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbc",
+              "asset": "USDC",
+              "amount": "129",
+              "fee": "0.2",
+              "status": "confirmed",
+              "to": "0x0000000000000000000000000000000000000001",
+              "confirmations": 9,
+              "required_confirmations": 8,
+              "created_timestamp": 41,
+              "confirmed_timestamp": 50
+            }
+          ],
+          "more": true
+        }
+      },
+      {
+        "target": "/v1/account/withdrawals?start_timestamp=10&end_timestamp=50&withdrawal_status=confirmed",
+        "response": {
+          "data": [
+            {
+              "withdraw_id": 2,
+              "hash": "0xbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbc",
+              "asset": "USDC",
+              "amount": "129",
+              "fee": "0.2",
+              "status": "confirmed",
+              "to": "0x0000000000000000000000000000000000000001",
+              "confirmations": 9,
+              "required_confirmations": 8,
+              "created_timestamp": 41,
+              "confirmed_timestamp": 50
+            },
+            {
+              "withdraw_id": 3,
+              "hash": "0xbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbc",
+              "asset": "USDC",
+              "amount": "129",
+              "fee": "0.2",
+              "status": "confirmed",
+              "to": "0x0000000000000000000000000000000000000001",
+              "confirmations": 9,
+              "required_confirmations": 8,
+              "created_timestamp": 41,
+              "confirmed_timestamp": 50
+            }
+          ],
+          "more": true
+        }
+      },
+      {
+        "target": "/v1/account/withdrawals?start_timestamp=10&end_timestamp=49&withdrawal_status=confirmed",
+        "response": {
+          "data": [],
+          "more": false
+        }
+      }
+    ],
+    "expected": "2|3|-|-"
+  },
+  {
+    "operation": "listInternalTransfers",
+    "scenario": "full overlap and narrower read",
+    "params": {
+      "start": 10,
+      "end": 100
+    },
+    "requests": [
+      {
+        "target": "/v1/account/internal-transfers?start_timestamp=10&end_timestamp=100",
+        "response": {
+          "data": [
+            {
+              "transfer_id": 1,
+              "type": "collateral",
+              "asset": "USDC",
+              "amount": "2.510",
+              "direction": "out",
+              "counterparty": "0x0000000000000000000000000000000000000002",
+              "created_timestamp": 90,
+              "label": "test 💧"
+            }
+          ],
+          "more": true
+        }
+      },
+      {
+        "target": "/v1/account/internal-transfers?start_timestamp=10&end_timestamp=91",
+        "response": {
+          "data": [
+            {
+              "transfer_id": 1,
+              "type": "collateral",
+              "asset": "USDC",
+              "amount": "2.510",
+              "direction": "out",
+              "counterparty": "0x0000000000000000000000000000000000000002",
+              "created_timestamp": 90,
+              "label": "test 💧"
+            }
+          ],
+          "more": true
+        }
+      },
+      {
+        "target": "/v1/account/internal-transfers?start_timestamp=90&end_timestamp=91",
+        "response": {
+          "data": [
+            {
+              "transfer_id": 1,
+              "type": "collateral",
+              "asset": "USDC",
+              "amount": "2.510",
+              "direction": "out",
+              "counterparty": "0x0000000000000000000000000000000000000002",
+              "created_timestamp": 90,
+              "label": "test 💧"
+            },
+            {
+              "transfer_id": 2,
+              "type": "collateral",
+              "asset": "USDC",
+              "amount": "2.510",
+              "direction": "out",
+              "counterparty": "0x0000000000000000000000000000000000000002",
+              "created_timestamp": 90,
+              "label": "test 💧"
+            }
+          ],
+          "more": false
+        }
+      },
+      {
+        "target": "/v1/account/internal-transfers?start_timestamp=10&end_timestamp=90",
+        "response": {
+          "data": [
+            {
+              "transfer_id": 3,
+              "type": "collateral",
+              "asset": "USDC",
+              "amount": "2.510",
+              "direction": "out",
+              "counterparty": "0x0000000000000000000000000000000000000002",
+              "created_timestamp": 89,
+              "label": "test 💧"
+            }
+          ],
+          "more": false
+        }
+      }
+    ],
+    "expected": "1|2|3"
+  },
+  {
+    "operation": "listInternalTransfers",
+    "scenario": "saturated millisecond",
+    "params": {
+      "start": 10,
+      "end": 100
+    },
+    "requests": [
+      {
+        "target": "/v1/account/internal-transfers?start_timestamp=10&end_timestamp=100",
+        "response": {
+          "data": [
+            {
+              "transfer_id": 1,
+              "type": "collateral",
+              "asset": "USDC",
+              "amount": "2.510",
+              "direction": "out",
+              "counterparty": "0x0000000000000000000000000000000000000002",
+              "created_timestamp": 90,
+              "label": "test 💧"
+            }
+          ],
+          "more": true
+        }
+      },
+      {
+        "target": "/v1/account/internal-transfers?start_timestamp=10&end_timestamp=91",
+        "response": {
+          "data": [
+            {
+              "transfer_id": 1,
+              "type": "collateral",
+              "asset": "USDC",
+              "amount": "2.510",
+              "direction": "out",
+              "counterparty": "0x0000000000000000000000000000000000000002",
+              "created_timestamp": 90,
+              "label": "test 💧"
+            }
+          ],
+          "more": true
+        }
+      },
+      {
+        "target": "/v1/account/internal-transfers?start_timestamp=90&end_timestamp=91",
+        "response": {
+          "data": [
+            {
+              "transfer_id": 1,
+              "type": "collateral",
+              "asset": "USDC",
+              "amount": "2.510",
+              "direction": "out",
+              "counterparty": "0x0000000000000000000000000000000000000002",
+              "created_timestamp": 90,
+              "label": "test 💧"
+            },
+            {
+              "transfer_id": 2,
+              "type": "collateral",
+              "asset": "USDC",
+              "amount": "2.510",
+              "direction": "out",
+              "counterparty": "0x0000000000000000000000000000000000000002",
+              "created_timestamp": 90,
+              "label": "test 💧"
+            }
+          ],
+          "more": true
+        }
+      }
+    ],
+    "expected": "pagination"
+  },
+  {
+    "operation": "listInternalTransfers",
+    "scenario": "missing timestamp",
+    "params": {
+      "start": 10,
+      "end": 100
+    },
+    "requests": [
+      {
+        "target": "/v1/account/internal-transfers?start_timestamp=10&end_timestamp=100",
+        "response": {
+          "data": [],
+          "more": true
+        }
+      }
+    ],
+    "expected": "pagination"
+  },
+  {
+    "operation": "listEquityHistory",
+    "scenario": "inclusive upper bound",
+    "params": {
+      "start": 0,
+      "end": 7200000,
+      "interval": "1h"
+    },
+    "requests": [
+      {
+        "target": "/v1/account/equity?start_timestamp=0&end_timestamp=7200000&interval=1h",
+        "response": {
+          "data": [
+            [
+              0,
+              "10000"
+            ],
+            [
+              3600000,
+              "9999.00001"
+            ]
+          ],
+          "more": true
+        }
+      },
+      {
+        "target": "/v1/account/equity?start_timestamp=7200000&end_timestamp=7200000&interval=1h",
+        "response": {
+          "data": [
+            [
+              7200000,
+              "9998.00001"
+            ]
+          ],
+          "more": true
+        }
+      }
+    ],
+    "expected": "0,3600000|7200000"
+  },
+  {
+    "operation": "listPnlHistory",
+    "scenario": "four hour interval",
+    "params": {
+      "start": 0,
+      "end": 1700000000000,
+      "interval": "4h"
+    },
+    "requests": [
+      {
+        "target": "/v1/account/pnl?start_timestamp=0&end_timestamp=1700000000000&interval=4h",
+        "response": {
+          "data": [
+            [
+              0,
+              "-9.00000000000000001"
+            ]
+          ],
+          "more": true
+        }
+      },
+      {
+        "target": "/v1/account/pnl?start_timestamp=14400000&end_timestamp=1700000000000&interval=4h",
+        "response": {
+          "data": [
+            [
+              14400000,
+              "10.20"
+            ]
+          ],
+          "more": false
+        }
+      }
+    ],
+    "expected": "0|14400000"
+  },
+  {
+    "operation": "markNotificationsRead",
+    "scenario": "read through a timestamp",
+    "params": {
+      "upTo": {
+        "id": "01950000-1234-7123-8123-000000000001",
+        "timestamp": 42
+      }
+    },
+    "requests": [
+      {
+        "target": "/v1/account/notifications/read",
+        "body": "{\"before\":\"eyJ0cyI6NDIsImlkIjoiMDE5NTAwMDAtMTIzNC03MTIzLTgxMjMtMDAwMDAwMDAwMDAxIn0\"}",
+        "response": {
+          "status": "ok"
+        }
+      }
+    ],
+    "expected": "ok"
+  },
+  {
+    "operation": "markNotificationsRead",
+    "scenario": "empty notification set",
+    "params": {
+      "ids": []
+    },
+    "requests": [],
+    "expected": "invalid"
+  },
+  {
+    "operation": "listNotifications",
+    "scenario": "zero limit",
+    "params": {
+      "limit": 0,
+      "sinceSeq": 80
+    },
+    "requests": [],
+    "expected": "invalid"
+  }
+]
