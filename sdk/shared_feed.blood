@@ -5,7 +5,7 @@ namespace polymarket
 priv fn apply_route(mut driver: FeedDriver, feed: Feed) -> Vec<str> fails { Error } {
     if driver.feed.channel() != feed.channel() { fail .Invalid("stream channel change") }
     match feed.route {
-        .Market(_, queries) => driver.replace_markets(queries)?,
+        .Market(all, restricted) => replace_market_filters(mut driver, all.clone(), restricted.clone())?,
         .User(query, _) => driver.replace_user(query)?,
         .Sports => [],
         .Perps(query) => driver.replace_perps(query.topics)?,

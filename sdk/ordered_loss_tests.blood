@@ -33,7 +33,7 @@ test "a malformed sibling after a new snapshot cannot leave the shared book curr
 test "ordered losses use positions after filtering and group adjacent invalid entries" {
     provide { std.sys.Clock.Test } {
         let q = Subscription.new([AssetId.parse("1")?], true)?
-        let feed = Feed { route: .Market(q.clone(), [q]), endpoint: "fixture" }
+        let feed = Feed { route: .Market(q, .None), endpoint: "fixture" }
         let d = FeedDriver.start(feed)
         let s = d.receive("[null,$OPENING,{},null,$BEST_TWO,false,$BEST_ONE,$INCOMPLETE_CHANGE]")?
         assert s.events.len() == 2 && s.dropped == 5

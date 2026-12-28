@@ -11,7 +11,8 @@ pub enum RealtimeEvent {
     SequenceGap { channel: str, previous: u64, current: u64 },
 }
 priv enum Route {
-    Market(Subscription, Vec<Subscription>), User(UserSubscription, Credentials), Sports,
+    // Wire union, then the optional subset eligible for custom events.
+    Market(Subscription, Option<Subscription>), User(UserSubscription, Credentials), Sports,
     Perps(PerpsSubscription), Prices(PriceGroup, Credentials),
 }
 pub struct Feed {
@@ -75,8 +76,8 @@ priv fn plan_feeds(client: Client, topics: Vec<Topic>, price_limit: u64 = 64) ->
     }
     let feeds: Vec<Feed> = []
     if !markets.is_empty() {
-        let q = Subscription.combine(markets)?
-        feeds.push(Feed { route: .Market(q, markets), endpoint: client.env.socket(.Market), defaults: client.env.headers(Channel.Market.endpoint()) })
+        let (q, restricted) = market_filters(markets)?
+        feeds.push(Feed { route: .Market(q, restricted), endpoint: client.env.socket(.Market), defaults: client.env.headers(Channel.Market.endpoint()) })
     }
     if sports { feeds.push(Feed { route: .Sports, endpoint: client.env.socket(.Sports), defaults: client.env.headers(Channel.Sports.endpoint()) }) }
     if !perps.is_empty() {

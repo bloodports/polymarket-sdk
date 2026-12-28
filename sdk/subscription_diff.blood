@@ -19,6 +19,24 @@ pub fn Subscription.combine(queries: Vec<Subscription>) -> Subscription fails { 
     Subscription { ids, custom }
 }
 
+// The server enables custom events on the connection. A best quote or
+// resolution still needs a reader requesting that asset with custom=true.
+// The ordinary union suffices when the watchlist is uniform.
+priv fn market_filters(queries: Vec<Subscription>) -> (Subscription, Option<Subscription>) fails { Error } {
+    let all = Subscription.combine(queries)?
+    if !all.custom || queries.len() == 1 { return (all, .None) }
+    let mixed = for q in queries { if !q.custom { break true } } else { false }
+    if !mixed { return (all, .None) }
+    let ids = std.Set.new<str>()
+    for q in queries {
+        if q.custom {
+            for id in q.ids.items_view() { let _ = ids.insert_str_view(id) }
+        }
+    }
+    if ids.len() == all.ids.len() { return (all, .None) }
+    (all, .Some(Subscription { ids, custom: true }))
+}
+
 priv fn unmatched_assets(left: Subscription, right: Subscription) -> Vec<str> {
     let result: Vec<str> = []
     for id in left.ids.items_view() {
@@ -60,10 +78,13 @@ pub fn FeedDriver.feed(d: FeedDriver) -> Feed { d.feed.clone() }
 /// Apply the returned frames in order before receiving more events. On a
 /// failed write, discard the socket and send initial() on a fresh driver.
 pub fn FeedDriver.replace_markets(mut d: FeedDriver, queries: Vec<Subscription>) -> Vec<str> fails { Error } {
+    let (all, restricted) = market_filters(queries)?
+    replace_market_filters(mut d, move all, move restricted)?
+}
+priv fn replace_market_filters(mut d: FeedDriver, move next: Subscription, move restricted: Option<Subscription>) -> Vec<str> fails { Error } {
     let .Market(old, _) = d.feed.route else { fail .Invalid("expected a market connection") }
-    let next = Subscription.combine(queries)?
     let frames = old.changes(next)
-    d.feed.route = .Market(next, queries.clone())
+    d.feed.route = .Market(next, restricted)
     frames
 }
 pub fn FeedDriver.replace_user(mut d: FeedDriver, query: UserSubscription) -> Vec<str> fails { Error } {

@@ -5,7 +5,7 @@ test "market interests replace additions first and toggle custom frames on a ret
     let b = Subscription.new([AssetId.parse("2")?, AssetId.parse("3")?], true)?
     let c = Subscription.new([AssetId.parse("2")?], false)?
     assert (try Subscription.combine([])) is .Err(.Invalid(_))
-    let feed = Feed { route: .Market(a.clone(), [a.clone()]), endpoint: "fixture" }
+    let feed = Feed { route: .Market(a.clone(), .None), endpoint: "fixture" }
     provide { std.sys.Clock.Test } {
         let d = FeedDriver.start(feed)
         assert d.replace_markets([a.clone(), a])?.is_empty()

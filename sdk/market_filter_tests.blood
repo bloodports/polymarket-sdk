@@ -54,3 +54,58 @@ test "a shared market driver never widens custom event filters after a large rep
         assert driver.receive(wire)?.events.is_empty()
     }
 }
+
+priv fn market_frame_eligible(queries: Vec<Subscription>, wire: str) -> bool fails { Error } {
+    let rows = parse_frame(wire)?
+    assert rows.len() == 1
+    for q in queries { if q.matches(rows[0]) { return true } }
+    false
+}
+
+test "a shared market connection admits exactly the union of individual event filters" (seed: u64) {
+    let wires: Vec<str> = [
+        "{\"event_type\":\"best_bid_ask\",\"asset_id\":\"1\",\"market\":\"$BUILDER_A\",\"best_bid\":\"0.50\"}",
+        "{\"event_type\":\"best_bid_ask\",\"asset_id\":\"2\",\"market\":\"$BUILDER_A\",\"best_bid\":\"0.30\"}",
+        "{\"event_type\":\"tick_size_change\",\"market\":\"$BUILDER_A\",\"asset_id\":\"1\",\"old_tick_size\":\"0.1\",\"new_tick_size\":\"0.01\"}",
+        "{\"event_type\":\"market_resolved\",\"market\":\"$BUILDER_A\",\"id\":\"90\",\"assets_ids\":[\"1\",\"2\"],\"winning_asset_id\":\"2\",\"winning_outcome\":\"Down\"}",
+        "{\"event_type\":\"new_market\",\"market\":\"$BUILDER_A\",\"id\":\"91\",\"condition_id\":\"$BUILDER_A\",\"assets_ids\":[\"5\",\"6\"],\"outcomes\":[\"Up\",\"Down\"]}",
+        "{\"event_type\":\"price_change\",\"market\":\"$BUILDER_A\",\"price_changes\":[{\"asset_id\":\"2\",\"price\":\"0.4\",\"size\":\"0\",\"side\":\"sell\"},{\"asset_id\":\"1\",\"price\":\"0.6\",\"size\":\"5\",\"side\":\"buy\"}]}",
+    ]
+    let first = Subscription.new([AssetId.parse("1")?], false)?
+    let handle = Client.production()?.subscribe([.Market(first)])?
+    defer handle.close()
+    provide { std.sys.Clock.Test } {
+        let driver = handle.driver(0)?
+        for step in 0..5 {
+            let queries: Vec<Subscription> = []
+            for i in 0..(1 + (seed % 11 + step) % 7) {
+                let id = 1 + (seed / 13 + step + i * 3) % 5
+                let custom = (seed / 7 + step * 5 + i * 7) % 4 < 2
+                queries.push(Subscription.new([AssetId.parse("$id")?], custom)?)
+            }
+            let _ = driver.replace_markets(queries)?
+            for wire in wires {
+                let expected = market_frame_eligible(queries, wire)?
+                let step_result = driver.receive(wire)?
+                assert step_result.dropped == 0
+                assert step_result.events.len() == if expected { 1 } else { 0 }
+            }
+        }
+    }
+}
+
+test "custom asset membership changes even when a shared market sends no wire update" {
+    let a = Subscription.new([AssetId.parse("1")?], true)?
+    let b = Subscription.new([AssetId.parse("2")?], false)?
+    let handle = Client.production()?.subscribe([.Market(a), .Market(b)])?
+    defer handle.close()
+    provide { std.sys.Clock.Test } {
+        let driver = handle.driver(0)?
+        let one = "{\"event_type\":\"best_bid_ask\",\"market\":\"$BUILDER_A\",\"asset_id\":\"1\",\"best_bid\":\"0.55\"}"
+        let two = "{\"event_type\":\"best_bid_ask\",\"market\":\"$BUILDER_A\",\"asset_id\":\"2\",\"best_bid\":\"0.45\"}"
+        assert driver.receive(one)?.events.len() == 1 && driver.receive(two)?.events.is_empty()
+        let swapped: Vec<Subscription> = [Subscription.new([AssetId.parse("1")?], false)?, Subscription.new([AssetId.parse("2")?], true)?]
+        assert driver.replace_markets(swapped)?.is_empty()
+        assert driver.receive(one)?.events.is_empty() && driver.receive(two)?.events.len() == 1
+    }
+}

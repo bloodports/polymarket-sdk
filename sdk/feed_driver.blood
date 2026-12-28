@@ -83,9 +83,11 @@ pub fn Subscription.matches(q: Subscription, event: MarketEvent) -> bool {
         .Unknown { .. } => false,
     }
 }
-priv fn market_match(queries: Vec<Subscription>, event: MarketEvent) -> bool {
-    for q in queries { if q.matches(event) { return true } }
-    false
+priv fn market_match(all: Subscription, restricted: Option<Subscription>, event: MarketEvent) -> bool {
+    if restricted is .Some(subset) && (event.update is .Best { .. } || event.update is .Resolved { .. }) {
+        return subset.matches(event)
+    }
+    all.matches(event)
 }
 priv fn receive_frame(mut d: FeedDriver, raw: str, mut decoder: MarketDecoder) -> FeedStep needs { std.sys.Clock } fails { Error } {
     let now = std.sys.Clock.now()
@@ -132,7 +134,7 @@ priv fn receive_frame(mut d: FeedDriver, raw: str, mut decoder: MarketDecoder) -
             step.events.reserve(events.len())
             for event in move events { step.events.push(.User(move event)) }
         },
-        .Market(_, queries) => {
+        .Market(all, restricted) => {
             let MarketBatch { events, dropped, loss_positions } = decoder.decode(raw)?
             step.dropped = dropped
             step.events.reserve(events.len())
@@ -141,7 +143,7 @@ priv fn receive_frame(mut d: FeedDriver, raw: str, mut decoder: MarketDecoder) -
                 if dropped > 0 {
                     note_loss(mut step.loss_positions, step.events.len(), loss_count(loss_positions, dropped, next))
                 }
-                if market_match(queries, event) { step.events.push(.Market(move event)) }
+                if market_match(all, restricted, event) { step.events.push(.Market(move event)) }
                 next += 1
             }
             if dropped > 0 {
