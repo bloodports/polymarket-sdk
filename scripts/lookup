@@ -207,10 +207,49 @@ def compare_paginators(rows, ts, py):
     return len(inventory)
 
 
+def replay_catalog():
+    """Only allow commands with a literal suite name from the offline build."""
+    commands = {}
+    pattern = re.compile(r"build/replays ([a-z0-9_]+)(?: (build/[a-z_]+-cursors\.json))? >\s*(build/blood[-\w]*\.txt)$")
+    for command in source("scripts/compare"):
+        if not command.startswith("build/replays "):
+            continue
+        match = pattern.fullmatch(command)
+        if not match:
+            raise SystemExit(f"unrecognized replay: {command}")
+        suite, cursors, output = match.groups()
+        if suite in commands or (cursors and cursors != f"build/{suite}-cursors.json"):
+            raise SystemExit(f"duplicate or mismatched replay: {suite}")
+        commands[suite] = (cursors, output)
+    runner = "examples/discover/replays.blood"
+    allowed = re.findall(r'^\s*"([a-z0-9_]+)" =>', "\n".join(source(runner)), re.M)
+    if sorted(allowed) != sorted(commands):
+        raise SystemExit("fixture replay entry points and scripts/compare disagree")
+    return commands
+
+
+def replay_calls(commands, refs):
+    cases = defaultdict(list)
+    for case in refs:
+        suite, number = case.split(":")
+        cases[suite].append(int(number))
+    for suite, rows in sorted(cases.items()):
+        fixture = f"fixtures/{suite}.json"
+        if suite not in commands or not (ROOT / fixture).is_file():
+            raise SystemExit(f"no replay for {suite}")
+        cursors, output = commands[suite]
+        yield {
+            "suite": suite, "rows": sorted(set(rows)), "fixture": fixture, "output": output,
+            "argv": ["build/replays", suite], "reference_cursors": cursors,
+            "standalone_argv": ["blood", "--frozen", "run", f"discover.{suite}.main"],
+        }
+
+
 def catalog():
     public, tests, models = symbols()
     pagination = paginators(public, models)
     refs, differences = cases()
+    commands = replay_catalog()
     fields = json.loads((ROOT / "docs/typescript-fields.json").read_text())
     seen = set()
     for row in table("methods.csv") + table("standalone.csv"):
@@ -230,6 +269,7 @@ def catalog():
             "status": row.get("status", row.get("coverage")),
             "guide": guide, "test": evidence(tests, row["evidence"]), "cases": refs.get(key, []),
             "differences": [item for ref in refs.get(key, []) for item in differences[ref]],
+            "replays": list(replay_calls(commands, refs.get(key, []))),
             "field_count": sum(len(values.split()) for values in fields.get(key, {}).values()),
         }
     unknown = (refs.keys() | fields.keys() | pagination.keys()) - seen
@@ -312,6 +352,9 @@ def select(rows, term, group, effect, strict=False):
         rows = [r for r in rows if any(effect in f["needs"] for f in r["blood"])]
     if not term:
         return rows
+    if ":" in term:
+        # Never treat a missing row like "gamma:4" as a prefix for "gamma:40".
+        return [r for r in rows if term in r["cases"] or term in r["differences"]]
     exact = [r for r in rows if term in names(r)]
     if exact or strict:
         return exact
@@ -341,6 +384,8 @@ def describe(row):
     if row["cases"]:
         print(f'  {len(row["cases"])} comparison rows  {", ".join(row["cases"][:4])}' +
               (" …" if len(row["cases"]) > 4 else ""))
+    for replay in row["replays"]:
+        print(f'  {" ".join(replay["argv"])}  {replay["fixture"]}  rows {", ".join(map(str, replay["rows"]))}')
     if row["differences"]:
         print("  Review " + ", ".join(sorted({k.rsplit(":", 1)[0] for k in row["differences"]})))
 
@@ -417,7 +462,7 @@ def describe_value(row):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("name", nargs="?", help="upstream spelling, Blood symbol, qualified ID or substring")
+    parser.add_argument("name", nargs="?", help="upstream spelling, Blood symbol, SUITE:ROW, qualified ID or substring")
     parser.add_argument("--group", help="e.g. data, trading, perps-session or ./actions")
     parser.add_argument("--needs", help="filter by a direct provider in the public signature")
     parser.add_argument("--paginators", action="store_true", help="limit results to paginated operations")

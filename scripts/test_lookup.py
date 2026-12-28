@@ -202,6 +202,34 @@ class LookupTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 list(LOOKUP["native_variants"](row, constants, {"New": None}))
 
+    def test_reverse_fixture_lookup_is_exact(self):
+        for needle in ("market_failures:66", "market_failures:66:ts"):
+            self.assertIn("data/fetchOrderBook", {r["id"] for r in self.find(needle)})
+        self.assertEqual(self.find("gamma:0"), [])
+        self.assertEqual(self.find("gamma:4:"), [])
+        self.assertEqual(self.find("gamma:4;bad"), [])
+        row, = self.find("discovery/listEvents")
+        queries, = [r for r in row["replays"] if r["suite"] == "gamma_queries"]
+        self.assertEqual(queries["argv"], ["build/replays", "gamma_queries"])
+        self.assertEqual(queries["reference_cursors"], "build/gamma_queries-cursors.json")
+        self.assertEqual(queries["standalone_argv"][-1], "discover.gamma_queries.main")
+
+    def test_replays_cover_every_linked_comparison_row(self):
+        self.assertEqual(len(LOOKUP["replay_catalog"]()), 76)
+        suites = set()
+        for row in self.rows:
+            covered = set()
+            for group in row["replays"]:
+                suite = group["suite"]
+                suites.add(suite)
+                self.assertEqual(group["fixture"], f"fixtures/{suite}.json")
+                self.assertEqual(group["output"], f"build/blood-{suite}.txt")
+                covered.update(f"{suite}:{i}" for i in group["rows"])
+            self.assertEqual(covered, set(row["cases"]))
+        self.assertEqual(len(suites), 72)
+        with self.assertRaises(SystemExit):
+            list(LOOKUP["replay_calls"]({}, ["absent:1"]))
+
     def test_unknown_method(self):
         self.assertEqual(self.find("does-not-exist"), [])
 
