@@ -1,26 +1,45 @@
-// Public per-call controls from client/src/ServiceClient.test.ts.
+// Public and authenticated per-call controls from client/src/ServiceClient.test.ts.
 // The transport is synthetic. The retry policy and error translation are real.
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 
-const { createPublicClient } = await import(resolve(process.argv[2], ".compare/client_auth/clients.js"))
+const { createPublicClient } = await import(resolve(process.argv[2], ".compare/trading/clients.js"))
+const { authenticateWith } = await import(resolve(process.argv[2], ".compare/trading/workflow.js"))
+const address = "0x" + "0".repeat(39) + "1"
+const creds = { key: "fixture", secret: "dGVzdC1zZWNyZXQ=", passphrase: "mock" }
+const signer = {
+  getAddress: async () => address,
+  signTypedData: async () => { throw Error("unexpected wallet access") },
+}
+Date.now = () => 1700000000000
 globalThis.fetch = () => { throw new Error("external fetch forbidden") }
 
 async function run({ operation: op, retries, timeout, cancel, steps }) {
   const controller = new AbortController()
-  let calls = 0, notices = 0
+  const signed = op.endsWith("Scoring")
+  let calls = 0, notices = 0, signature
   const fetch = async (input, init) => {
     const req = new Request(input, init)
+    if (signed && req.url === "https://clob.polymarket.com/auth/api-keys") return Response.json({ apiKeys: [creds.key] })
     const step = steps[calls++]
     assert.ok(step)
-    const batch = op === "fetchMidpoints"
+    const batch = op === "fetchMidpoints" || op === "fetchOrdersScoring"
     const tag = op === "fetchTag"
-    const url = tag ? "https://gamma-api.polymarket.com/tags/7"
+    const url = signed
+      ? "https://clob.polymarket.com" + (batch ? "/orders-scoring" : "/order-scoring?order_id=7")
+      : tag ? "https://gamma-api.polymarket.com/tags/7"
       : "https://clob.polymarket.com" + (batch ? "/midpoints" : "/midpoint?token_id=7")
     assert.equal(req.method, batch ? "POST" : "GET")
     assert.equal(req.url, url)
-    if (batch) assert.deepEqual(await req.json(), [{ token_id: "7" }])
+    if (batch) assert.deepEqual(await req.json(), signed ? ["7"] : [{ token_id: "7" }])
+    if (signed) {
+      assert.equal(req.headers.get("poly_api_key"), creds.key)
+      const mac = req.headers.get("poly_signature")
+      assert.ok(mac)
+      signature ??= mac
+      assert.equal(mac, signature)
+    }
     const { status, body, type, proxy, retry, remaining } = step
     if (status === "network") throw new TypeError("connection reset")
     if (status === "timeout") return new Promise(() => {})
@@ -29,20 +48,29 @@ async function run({ operation: op, retries, timeout, cancel, steps }) {
     if (retry !== undefined) headers["retry-after"] = String(retry)
     if (remaining !== undefined) headers["poly-ratelimit-remaining"] = String(remaining)
     if (cancel === "backoff") setImmediate(() => controller.abort())
-    const ok = tag ? { id: "7" } : batch ? { 7: "0.5" } : { mid: "0.5" }
+    const ok = signed ? (batch ? { 7: true } : { scoring: true }) : tag ? { id: "7" } : batch ? { 7: "0.5" } : { mid: "0.5" }
     const raw = type ? body : JSON.stringify(body ?? (status === 200 ? ok : { error: "Busy now" }))
     return new Response(raw, { headers, status })
   }
-  const client = createPublicClient({ fetch, onRateLimitUpdate() { notices++ } })
+  const c = createPublicClient({ fetch, onRateLimitUpdate() { notices++ } })
+  const client = signed
+    ? await c.beginAuthentication({ wallet: address, credentials: creds }, signer).then(authenticateWith(signer))
+    : c
   let outcome
   try {
     if (cancel === "before") controller.abort()
-    const params = op === "fetchTag" ? { id: "7" } : op === "fetchMidpoint" ? { assetId: "7" } : [{ assetId: "7" }]
+    const params = signed
+      ? (op === "fetchOrderScoring" ? { orderId: "7" } : { orderIds: ["7"] })
+      : op === "fetchTag" ? { id: "7" } : op === "fetchMidpoint" ? { assetId: "7" } : [{ assetId: "7" }]
     await client[op](params, { retries, timeout, signal: controller.signal })
     outcome = "ok"
   } catch (e) {
     switch (e.name) {
       case "RequestRejectedError": {
+        if (signed) {
+          outcome = "api " + e.status
+          break
+        }
         const kind = e.message.includes("blocked by Cloudflare") ? "cloudflare"
           : e.message.includes("unexpected HTML") ? "html"
             : e.message.includes("unreadable response") ? "unknown"

@@ -20,6 +20,8 @@ priv fn steps(row: std.json.DocNode, op: str) -> Vec<Step> fails { polymarket.Er
             if kind == "application/json" { discover.replay.raw(r, "body")? } else { discover.replay.read(r, "body")? }
         } else if status != 200 { r#"{"error":"Busy now"}"# } else {
             match op {
+                "fetchOrderScoring" => r#"{"scoring":true}"#,
+                "fetchOrdersScoring" => r#"{"7":true}"#,
                 "fetchTag" => r#"{"id":"7"}"#,
                 "fetchMidpoint" => r#"{"mid":"0.5"}"#,
                 _ => r#"{"7":"0.5"}"#,
@@ -32,7 +34,10 @@ priv fn steps(row: std.json.DocNode, op: str) -> Vec<Step> fails { polymarket.Er
     replies
 }
 
-priv layer Script(replies: Vec<Step>, policy: polymarket.ReadPolicy, stop: bool): polymarket.ReadTransport, polymarket.ReadDelay, polymarket.RateUpdates, Counts {
+priv shareable service Answers {
+    fn next(timeout_ms: Option<u64>) -> polymarket.ReadReply fails { polymarket.Error }
+}
+priv layer Script(replies: Vec<Step>, policy: polymarket.ReadPolicy, stop: bool): Answers, polymarket.ReadDelay, polymarket.RateUpdates, Counts {
     let issued: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
     let events: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
     fn calls() -> u64 { issued.load(.SeqCst) }
@@ -41,17 +46,9 @@ priv layer Script(replies: Vec<Step>, policy: polymarket.ReadPolicy, stop: bool)
         if stop { fail .Cancelled }
     }
     fn observed(limit: polymarket.RateLimit) { let _ = events.fetch_add(1, .SeqCst) }
-    fn attempt(request: polymarket.ReadRequest, timeout_ms: Option<u64>) -> polymarket.ReadReply fails { polymarket.Error } {
+    fn next(timeout_ms: Option<u64>) -> polymarket.ReadReply fails { polymarket.Error } {
         let index = issued.fetch_add(1, .SeqCst)
         if index >= replies.len() || timeout_ms != policy.timeout_ms { fail .Schema("request budget") }
-        match request {
-            .Get { api: .Gamma, path: "/tags/7" } => {},
-            .Get { api: .Clob, path: "/midpoint?token_id=7" } => {},
-            .BatchPost { route: .Midpoints, body } => {
-                if body != r#"[{"token_id":"7"}]"# { fail .Schema("batch payload changed") }
-            },
-            _ => fail .Schema("request target"),
-        }
         let step = replies[index]
         if step.failure == .Some("network") { fail .Transport("connection reset") }
         if step.failure == .Some("timeout") { fail .Timeout("HTTP") }
@@ -63,9 +60,42 @@ priv layer Script(replies: Vec<Step>, policy: polymarket.ReadPolicy, stop: bool)
     }
 }
 
-priv fn request(op: str) -> str needs { polymarket.Http, polymarket.BatchHttp } fails { polymarket.Error } {
+priv layer Public: polymarket.ReadTransport needs { Answers } {
+    fn attempt(request: polymarket.ReadRequest, timeout_ms: Option<u64>) -> polymarket.ReadReply fails { polymarket.Error } {
+        match request {
+            .Get { api: .Gamma, path: "/tags/7" } => {},
+            .Get { api: .Clob, path: "/midpoint?token_id=7" } => {},
+            .BatchPost { route: .Midpoints, body } => {
+                if body != r#"[{"token_id":"7"}]"# { fail .Schema("batch payload changed") }
+            },
+            _ => fail .Schema("request target"),
+        }
+        Answers.next(timeout_ms)?
+    }
+}
+
+priv layer Signed: polymarket.AccountReadTransport needs { Answers } {
+    fn attempt(read: polymarket.AccountRead, timestamp_s: u64, auth: polymarket.Authorization, builder: Option<polymarket.BuilderProof>, timeout_ms: Option<u64>) -> polymarket.ReadReply fails { polymarket.Error } {
+        if builder.is_some() || !auth.api_key.eq_str("fixture") || timestamp_s != 1700000000 { fail .Signing }
+        let input = match read {
+            .Get("/order-scoring?order_id=7") => "1700000000GET/order-scoring",
+            .Scores(body) => {
+                if !body.eq_str(r#"["7"]"#) { fail .Schema("batch payload changed") }
+                "1700000000POST/orders-scoring[\"7\"]"
+            },
+            _ => fail .Schema("request target"),
+        }
+        let proof = discover.clob_replay.credentials().hmac(input)?
+        if !auth.signature.eq_str(proof.expose()) { fail .Signing }
+        Answers.next(timeout_ms)?
+    }
+}
+
+priv fn request(op: str) -> str needs { polymarket.Http, polymarket.BatchHttp, polymarket.AccountHttp, polymarket.AccountSigner, polymarket.ScoringHttp, std.sys.Clock } fails { polymarket.Error } {
     let token = polymarket.AssetId.parse("7")?
     match op {
+        "fetchOrderScoring" => { let _ = polymarket.order_scoring("7")? },
+        "fetchOrdersScoring" => { let _ = polymarket.orders_scoring(["7"])? },
         "fetchTag" => { let _ = polymarket.fetch_tag(.Id(7))? },
         "fetchMidpoint" => { let _ = polymarket.fetch_midpoint(token)? },
         "fetchMidpoints" => { let _ = polymarket.fetch_midpoints([token])? },
@@ -84,6 +114,7 @@ priv fn outcome(e: polymarket.Error) -> str fails { polymarket.Error } {
         return "api ${info.status} $description ${info.code ?? "-"} $retry"
     }
     match e {
+        .AccountStatus(code) => "api $code",
         .RateLimited { .. } => "limited $retry",
         .Transport(_) => "transport",
         .Timeout(_) => "timeout",
@@ -102,7 +133,13 @@ priv fn run_case(row: std.json.DocNode, op: str) -> str fails { polymarket.Error
     }
     let cancel = if row.get("cancel").is_some() { discover.replay.read(row, "cancel")? } else { "" }
     let script = steps(row, op)?
-    provide { Script(script, policy, cancel == "backoff"), polymarket.RetryingReads(policy), std.tasks.Tasks.Deterministic } {
+    let wallet = discover.clob_replay.wallet()?
+    let creds = discover.clob_replay.credentials()
+    provide {
+        Script(script, policy, cancel == "backoff"), Public, Signed, std.sys.Clock.Test, std.tasks.Tasks.Deterministic,
+        polymarket.RetryingReads(policy), polymarket.BloodHmac(wallet, .Some(creds)), polymarket.RetryingAccountReads(policy),
+    } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
         let result = scope {
             if cancel == "before" { std.tasks.scope_token().cancel() }
             request(op) catch { e => outcome(e)? }
