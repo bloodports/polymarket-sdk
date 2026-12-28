@@ -1,0 +1,88 @@
+namespace discover.relay_inspection
+
+priv fn project(op: str, arg: str, a: polymarket.Address) -> str needs { polymarket.RelayReads, polymarket.RelayCommands } fails { polymarket.Error } {
+    match op {
+        "fetchExecuteParams" => {
+            let kind: polymarket.RelayType = match arg {
+                "PROXY" => .Proxy, "SAFE" => .Safe, "SAFE-CREATE" => .SafeCreate, "WALLET" => .Wallet,
+                "WALLET-CREATE" => .WalletCreate, _ => fail .Invalid("relayer fixture type"),
+            }
+            let p = polymarket.fetch_execute_params(a, kind)?
+            "${p.address.text()} ${p.nonce.text()}"
+        },
+        "isWalletDeployed" => {
+            let kind: polymarket.WalletKind = match arg {
+                "EOA" => .Eoa, "GNOSIS_SAFE" => .Safe, "POLY_PROXY" => .Proxy, "DEPOSIT_WALLET" => .Deposit,
+                _ => fail .Invalid("wallet fixture type"),
+            }
+            let w = polymarket.Wallet { signer: a.clone(), funder: a.clone(), kind }
+            "${polymarket.is_wallet_deployed(w)?}"
+        },
+        "fetchTransaction" => {
+            let tx = polymarket.fetch_relay_transaction(arg)?
+            let cause = match tx.error_msg { .Some(m) => "${m.expose()}", .None => "-" }
+            "${tx.id} ${tx.state.wire()} ${tx.hash ?? "-"} $cause"
+        },
+        "deployDepositWallet" => {
+            let w = polymarket.Wallet { signer: a.clone(), funder: a.clone(), kind: .Eoa }
+            let h = polymarket.deploy_deposit_wallet(polymarket.Contracts.polygon()?, w)?
+            let .Relayed(id) = h.id else { fail .Schema("deployment id") }
+            "$id ${h.hash ?? "-"}"
+        },
+        _ => fail .Invalid("unknown relay fixture"),
+    }
+}
+
+priv fn replay(row: std.json.DocNode) -> str fails { polymarket.Error } {
+    let conf = http.ClientStubConfig.empty()
+    let owner = polymarket.Address.parse(discover.offline_wallet.ADDRESS)?
+    let op = discover.replay.read(row, "operation")?
+    let route = discover.replay.read(row, "route")?
+    let arg = discover.replay.read(row, "arg")?
+    let status = discover.replay.number(row, "status")?
+    let body = discover.replay.raw(row, "body")?
+    let method: http.Method = if row.get("wire").is_some() { .Post } else { .Get }
+    provide {
+        http.Client.Stub(move conf), polymarket.RelayerKey(owner, std.Redacted.new("local")),
+        polymarket_native.RelayQueries, polymarket_native.RelaySubmissions,
+    } {
+        if route != "-" {
+            let url = "https://relayer-v2.polymarket.com$route"
+            http.ClientStubCtrl.on(method, .Url(url), status.to_u16(), body)
+        }
+        let out = project(op, arg, owner) catch {
+            polymarket.Error.Schema(_) => "schema",
+            polymarket.Error.AccountStatus(code) => "rejected:$code",
+            e => fail e,
+        }
+        if out != discover.replay.read(row, "out")? { fail .Schema("relay fixture $op $arg") }
+        let sent = http.ClientStubCtrl.requests()
+        let count: u64 = if route == "-" { 0 } else { 1 }
+        if sent.len() != count || http.ClientStubCtrl.open_body_count() != 0 { fail .Transport("relay request count") }
+        for req in sent {
+            let h = req.headers
+            if h.get("RELAYER_API_KEY") != .Some("local") || h.get("RELAYER_API_KEY_ADDRESS") != .Some(owner.text()) ||
+                h.contains("POLY_API_KEY") || h.contains("POLY_SIGNATURE") { fail .Signing }
+            if method == .Post {
+                let .Json { data: raw } = req.body else { fail .Transport("missing deployment") }
+                if raw != discover.replay.raw(row, "wire")? { fail .Transport("deployment payload") }
+            }
+        }
+        return "$op $arg $route $out"
+    }
+}
+
+pub fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/relay_inspection.json")?)?
+    let rows = doc.root()
+    let it = rows.elems()
+    let lines = ""
+    while it.next(rows) is .Some(row) { lines.push("${replay(row)?}\n") }
+    lines
+}
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } { std.sys.Stdio.write_out(cases()?)? }
+}
+test "relayer inspection actions and deposit envelopes match all three SDKs offline" {
+    provide { std.sys.Host } { assert !cases()?.is_empty() }
+}

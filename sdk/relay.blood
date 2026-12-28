@@ -8,6 +8,13 @@ priv fn validate_relay_policy(p: RelayPolicy) fails { Error } {
     if p.max_polls == 0 || p.poll_ms > 86400000 || p.retries > 10 { fail .Invalid("relay policy") }
 }
 pub enum RelayState { New, Mined, Executed, Confirmed, Failed, Invalid, Unknown(str) }
+pub fn RelayState.wire(s: RelayState) -> str {
+    match s {
+        .New => "STATE_NEW", .Mined => "STATE_MINED", .Executed => "STATE_EXECUTED",
+        .Confirmed => "STATE_CONFIRMED", .Failed => "STATE_FAILED", .Invalid => "STATE_INVALID",
+        .Unknown(name) => name.clone(),
+    }
+}
 pub struct RelayTransaction {
     pub id: str, pub hash: Option<str>, pub state: RelayState,
     /// Optional relayer diagnostics may contain account details.

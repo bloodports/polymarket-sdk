@@ -551,4 +551,9 @@ node scripts/key_exchange.mjs "$ts" > build/ts-key_exchange.txt
 blood --frozen run discover.key_exchange.main > build/blood-key_exchange.txt
 diff -u build/ts-key_exchange.txt build/py-key_exchange.txt
 diff -u build/ts-key_exchange.txt build/blood-key_exchange.txt
+node scripts/relay_inspection.mjs "$ts" > build/ts-relay_inspection.txt
+"$py/.venv/bin/python" -B scripts/relay_inspection.py > build/py-relay_inspection.txt
+blood --frozen run discover.relay_inspection.main > build/blood-relay_inspection.txt
+diff -u build/ts-relay_inspection.txt build/py-relay_inspection.txt
+diff -u build/ts-relay_inspection.txt build/blood-relay_inspection.txt
 scripts/evidence --record
