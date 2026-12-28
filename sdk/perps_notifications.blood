@@ -9,6 +9,17 @@ pub enum PerpsNotice {
     Liquidated { instrument_id: u64, side: PerpsSide, closed: Decimal, pnl: Option<SignedAmount>, margin: str, backstop: bool },
     Deleveraged { instrument_id: u64, side: PerpsSide, closed: Decimal, price: Decimal, pnl: SignedAmount, margin: str },
 }
+/// Stable wire discriminator for dispatchers spanning all notification variants.
+pub fn PerpsNotice.kind(value: PerpsNotice) -> str {
+    match value {
+        .Changed { kind, .. } => kind.clone(),
+        .Closed { .. } => "position_closed",
+        .Canceled { .. } => "limit_order_canceled",
+        .IsolatedWarning { .. } | .CrossWarning { .. } => "liquidation_warning",
+        .Liquidated { .. } => "position_liquidated",
+        .Deleveraged { .. } => "position_deleveraged",
+    }
+}
 pub struct PerpsNotification { pub id: str, pub notice: PerpsNotice }
 pub struct NoticeEntry { pub notification: PerpsNotification, pub read_ms: Option<u64>, pub timestamp_ms: u64 }
 pub struct NoticeQuery {
@@ -19,50 +30,52 @@ pub struct NoticePage {
     pub next: Option<NoticeQuery>, pub skipped_unknown: u64,
 }
 priv fn unsigned_node(n: std.json.DocNode) -> u64 fails { Error } {
-    std.num.parse_u64(scalar(n)?) catch { _ => fail .Schema("unsigned integer") }
+    let .Some(v) = n.as_u64() else { fail .Schema("unsigned integer") }
+    v
 }
 priv fn perps_notice(n: std.json.DocNode) -> Option<PerpsNotification> fails { Error } {
     let kind = wire_string(n, "type")?
     let notice: PerpsNotice = match kind {
         "position_opened" | "position_increased" | "position_reduced" => {
-            let leverage = integer(n, "leverage")?
+            let leverage = wire_uint(n, "leverage")?
             if leverage == 0 { fail .Schema("notification leverage") }
             .Changed {
-                kind: kind.clone(), instrument_id: integer(n, "instrument_id")?, side: perps_side(required(n, "side")?),
-                size: amount(required(n, "size")?)?, average: amount(required(n, "avg_price")?)?,
-                leverage, order_type: optional(n, "order_type")?,
+                kind: kind.clone(), instrument_id: wire_uint(n, "instrument_id")?, side: perps_side(nonempty_string(n, "side")?),
+                size: amount(nonempty_string(n, "size")?)?, average: amount(nonempty_string(n, "avg_price")?)?,
+                leverage, order_type: wire_optional_string(n, "order_type")?,
             }
         },
         "position_closed" => .Closed {
-            instrument_id: integer(n, "instrument_id")?, side: perps_side(required(n, "side")?), size: amount(required(n, "size")?)?,
-            average: amount(required(n, "avg_price")?)?, pnl: signed(required(n, "pnl")?)?, order_type: optional(n, "order_type")?,
+            instrument_id: wire_uint(n, "instrument_id")?, side: perps_side(nonempty_string(n, "side")?), size: amount(nonempty_string(n, "size")?)?,
+            average: amount(nonempty_string(n, "avg_price")?)?, pnl: signed(nonempty_string(n, "pnl")?)?, order_type: wire_optional_string(n, "order_type")?,
         },
         "limit_order_canceled" => .Canceled {
-            instrument_id: integer(n, "instrument_id")?, side: perps_side(required(n, "side")?),
-            size: amount(required(n, "size")?)?, price: amount(required(n, "price")?)?,
+            instrument_id: wire_uint(n, "instrument_id")?, side: perps_side(nonempty_string(n, "side")?),
+            size: amount(nonempty_string(n, "size")?)?, price: amount(nonempty_string(n, "price")?)?,
         },
         "liquidation_warning" => {
-            let mark = amount(required(n, "mark_price")?)?
-            match required(n, "margin_type")? {
+            let mark = amount(nonempty_string(n, "mark_price")?)?
+            match nonempty_string(n, "margin_type")? {
                 "cross" => {
                     if !field(n, "instrument_id")?.is_null() { fail .Schema("cross liquidation instrument") }
                     .CrossWarning { mark, affected: collect(field(n, "affected_instruments")?, { i => try unsigned_node(i) })? }
                 },
                 "isolated" => .IsolatedWarning {
-                    instrument_id: integer(n, "instrument_id")?, mark, liquidation_price: amount(required(n, "liq_price")?)?,
+                    instrument_id: wire_uint(n, "instrument_id")?, mark, liquidation_price: amount(nonempty_string(n, "liq_price")?)?,
                 },
                 _ => fail .Schema("margin type"),
             }
         },
         "position_liquidated" => .Liquidated {
-            instrument_id: integer(n, "instrument_id")?, side: perps_side(required(n, "side")?),
-            closed: amount(required(n, "size_closed")?)?, pnl: optional_signed(n, "pnl")?,
-            margin: required(n, "margin_type")?, backstop: boolean(n, "via_backstop")?,
+            instrument_id: wire_uint(n, "instrument_id")?, side: perps_side(nonempty_string(n, "side")?),
+            closed: amount(nonempty_string(n, "size_closed")?)?,
+            pnl: if field(n, "pnl")?.is_null() { .None } else { .Some(signed(nonempty_string(n, "pnl")?)?) },
+            margin: nonempty_string(n, "margin_type")?, backstop: boolean(n, "via_backstop")?,
         },
         "position_deleveraged" => .Deleveraged {
-            instrument_id: integer(n, "instrument_id")?, side: perps_side(required(n, "side")?),
-            closed: amount(required(n, "size_closed")?)?, price: amount(required(n, "price")?)?,
-            pnl: signed(required(n, "pnl")?)?, margin: required(n, "margin_type")?,
+            instrument_id: wire_uint(n, "instrument_id")?, side: perps_side(nonempty_string(n, "side")?),
+            closed: amount(nonempty_string(n, "size_closed")?)?, price: amount(nonempty_string(n, "price")?)?,
+            pnl: signed(nonempty_string(n, "pnl")?)?, margin: nonempty_string(n, "margin_type")?,
         },
         _ => return .None,
     }
@@ -79,22 +92,32 @@ pub fn NoticePage.decode(body: str, q: NoticeQuery) -> NoticePage fails { Error 
     let items: Vec<NoticeEntry> = []
     let skipped_unknown: u64 = 0
     while it.next(rows) is .Some(row) {
-        let v = field(row, "notification")?
+        // Probe only the discriminator first. An unknown notification must
+        // not block the rest of the page or change the durable sequence.
+        let .Some(v) = row.get("notification") else {
+            skipped_unknown += 1
+            continue
+        }
+        if (try wire_string(v, "type")) is .Err(_) {
+            skipped_unknown += 1
+            continue
+        }
         let .Some(notification) = perps_notice(v)? else {
             skipped_unknown += 1
             continue
         }
-        let _ = field(row, "read_at")?
-        items.push(NoticeEntry { notification: notification.clone(), read_ms: optional_uint(row, "read_at")?, timestamp_ms: integer(row, "ts")? })
+        items.push(NoticeEntry { notification: notification.clone(), read_ms: wire_nullable_uint(row, "read_at")?, timestamp_ms: wire_uint(row, "ts")? })
     }
     let next: Option<NoticeQuery> = .None
-    if boolean(n, "has_more")? {
-        if optional(n, "next_cursor")? is .Some(cursor) {
+    let more = boolean(n, "has_more")?
+    if !field(n, "next_cursor")?.is_null() {
+        let cursor = wire_string(n, "next_cursor")?
+        if more {
             if cursor.is_empty() || q.cursor == .Some(cursor.clone()) { fail .Pagination("invalid notification cursor") }
-            next = .Some(NoticeQuery { limit: q.limit, since_seq: q.since_seq, cursor: .Some(cursor.clone()) })
+            next = .Some(NoticeQuery { limit: q.limit, since_seq: q.since_seq, cursor: .Some(cursor) })
         }
     }
-    NoticePage { items, skipped_unknown, next, unread: integer(n, "unread")?, durable_source_seq: integer(n, "durable_source_seq")? }
+    NoticePage { items, skipped_unknown, next, unread: wire_uint(n, "unread")?, durable_source_seq: wire_uint(n, "durable_source_seq")? }
 }
 pub enum ReadNotices { Ids(Vec<str>), Through { id: str, timestamp_ms: u64 } }
 pub fn ReadNotices.payload(q: ReadNotices) -> str fails { Error } {

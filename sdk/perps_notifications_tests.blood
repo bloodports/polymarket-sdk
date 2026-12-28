@@ -1,0 +1,31 @@
+namespace polymarket
+
+test "perps notifications skip unrecognized discriminators but reject bad known payloads" {
+    let q = NoticeQuery { limit: .Some(8), since_seq: .Some(12) }
+    let raw = r#"{"items":[null,{},{"notification":{}},{"notification":{"type":"future_event"}},{"ts":24,"read_at":25,"notification":{"id":"01950000-1234-7123-8123-000000000001","type":"position_closed","instrument_id":0,"side":"short","size":"2.55","avg_price":"1.0","pnl":"-0.987"}}],"unread":1,"durable_source_seq":80,"has_more":true,"next_cursor":"more"}"#
+    let page = NoticePage.decode(raw, q)?
+    assert page.skipped_unknown == 4 && page.items.len() == 1
+    assert page.items[0].notification.notice.kind() == "position_closed"
+    assert page.items[0].read_ms == .Some(25) && page.durable_source_seq == 80
+    let .Some(next) = page.next else { fail Error.Pagination("expected continuation") }
+    assert (try NoticePage.decode(raw, next)) is .Err(.Pagination(_))
+    for bad in [
+        r#"{"items":[{"ts":2,"read_at":null,"notification":{"type":"position_closed"}}],"unread":1,"durable_source_seq":1,"has_more":false,"next_cursor":null}"#,
+        r#"{"items":[],"unread":1,"durable_source_seq":1,"has_more":true}"#,
+        r#"{"items":[],"unread":1,"durable_source_seq":1,"has_more":false,"next_cursor":2}"#,
+    ] { assert (try NoticePage.decode(bad, q)) is .Err(.Schema(_)) }
+}
+
+test "all perps notification variants expose their original type" {
+    let a = amount("1")?
+    let changed = PerpsNotice.Changed { kind: "position_reduced", instrument_id: 0, side: .Short, size: a.clone(), average: a.clone(), leverage: 3, order_type: .None }
+    assert changed.kind() == "position_reduced"
+    let canceled = PerpsNotice.Canceled { instrument_id: 1, side: .Long, price: a.clone(), size: a.clone() }
+    let isolated = PerpsNotice.IsolatedWarning { instrument_id: 1, mark: a.clone(), liquidation_price: a.clone() }
+    let cross = PerpsNotice.CrossWarning { mark: a.clone(), affected: [1] }
+    let liquidated = PerpsNotice.Liquidated { instrument_id: 1, side: .Long, margin: "cross", closed: a.clone(), pnl: .None, backstop: false }
+    let reduced = PerpsNotice.Deleveraged { instrument_id: 1, side: .Long, margin: "isolated", closed: a.clone(), price: a.clone(), pnl: signed("-0.5")? }
+    assert cross.kind() == isolated.kind() && isolated.kind() == "liquidation_warning"
+    assert canceled.kind() == "limit_order_canceled"
+    assert liquidated.kind() == "position_liquidated" && reduced.kind() == "position_deleveraged"
+}
