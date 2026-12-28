@@ -23,7 +23,7 @@ priv fn rest_reply(s: PerpsSession, method: Method, path: str, op: PerpsOp, expi
 }
 
 priv fn checked_command(n: std.json.DocNode) fails { Error } {
-    if ack_error(n)? is .Some(code) { fail perps_rejection(code) }
+    command_ack(n)?.check()?
 }
 priv fn rest_perps(s: PerpsSession, method: Method, route: str, op: PerpsOp, expiry: Option<u64>) -> str needs { PerpsWrites, EthereumHash, TypedSigner, std.sys.Clock, std.sys.Random } fails { Error } {
     let body = rest_reply(s, method, "/v1/trade/$route", op, expiry)?

@@ -206,14 +206,7 @@ priv fn perps_exchange(mut s: PerpsSession, request: u64, frame: std.Redacted<st
     exchange_wait(mut s, request, frame, { _ => false }, mut matched)?
 }
 priv fn perps_ok(body: str) fails { Error } {
-    let doc = document(body)?
-    let n = doc.root()
-    if n.at(0).is_some() {
-        let it = array(n)?
-        while it.next(n) is .Some(item) {
-            if ack_error(item)? is .Some(code) { fail perps_rejection(code) }
-        }
-    } else if ack_error(n)? is .Some(code) { fail perps_rejection(code) }
+    PerpsCommandAck.session(body)?.check()?
 }
 
 priv fn open_private_socket(mut s: PerpsSession, resync: bool) needs { SessionSocket, std.sys.Clock } fails { Error } {

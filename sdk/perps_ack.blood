@@ -1,0 +1,34 @@
+namespace polymarket
+
+/// A command response can echo private input. Only deliberately unwrap
+/// rejection text in a trusted process. check() returns a printable error.
+pub enum PerpsCommandAck { Accepted, Rejected(std.Redacted<str>) }
+
+priv fn command_ack(n: std.json.DocNode) -> PerpsCommandAck fails { Error } {
+    let .Some(reason) = ack_error(n)? else { return .Accepted }
+    if reason.is_empty() { fail .Schema("empty perps rejection") }
+    .Rejected(std.Redacted.new(move reason))
+}
+pub fn PerpsCommandAck.decode(body: str) -> PerpsCommandAck fails { Error } {
+    let doc = document(body)?
+    command_ack(doc.root())?
+}
+/// Session greetings and subscriptions can return a non-empty array.
+/// Validate every item before selecting the first server rejection.
+pub fn PerpsCommandAck.session(body: str) -> PerpsCommandAck fails { Error } {
+    let doc = document(body)?
+    let n = doc.root()
+    if !n.is_array() { return command_ack(n)? }
+    if n.len() == 0 { fail .Schema("empty perps session acknowledgement") }
+    let it = array(n)?
+    let selected: PerpsCommandAck = .Accepted
+    while it.next(n) is .Some(item) {
+        let ack = command_ack(item)?
+        if selected is .Accepted && ack is .Rejected(_) { selected = move ack }
+    }
+    selected
+}
+
+pub fn PerpsCommandAck.check(ack: PerpsCommandAck) fails { Error } {
+    if ack is .Rejected(reason) { fail perps_rejection(reason.expose()) }
+}

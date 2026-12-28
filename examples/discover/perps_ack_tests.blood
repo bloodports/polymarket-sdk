@@ -1,0 +1,23 @@
+namespace discover.perps_acknowledgements
+
+test "perps command acknowledgements redact errors and distinguish schema failure from refusal" {
+    let ok = polymarket.PerpsCommandAck.decode(r#"{"status":"ok"}"#)?
+    ok.check()?
+    let refusal = polymarket.PerpsCommandAck.decode(r#"{"status":"err","error":"private detail"}"#)?
+    assert refusal is .Rejected(detail) && detail.eq_str("private detail")
+    assert (try refusal.check()) is .Err(.PerpsRejected(.Other))
+    let bare = polymarket.PerpsCommandAck.decode(r#"{"status":"err"}"#)?
+    assert bare is .Rejected(reason) && reason.eq_str("Perps command was rejected.")
+    for raw in [r#"{"status":"err","error":""}"#, r#"{"status":"err","error":0}"#, r#"{"status":"unknown"}"#, "{}", "[]"] {
+        assert (try polymarket.PerpsCommandAck.decode(raw)) is .Err(.Schema(_))
+    }
+}
+test "perps command session replies validate the entire batch before selecting the first rejection" {
+    polymarket.PerpsCommandAck.session(r#"{"status":"ok"}"#)?.check()?
+    polymarket.PerpsCommandAck.session(r#"[{"status":"ok"},{"status":"ok"}]"#)?.check()?
+    let raw = r#"[{"status":"ok"},{"status":"err","error":"order_in_flight"},{"status":"err","error":"auto_cancel_daily_limit_reached"}]"#
+    assert (try polymarket.PerpsCommandAck.session(raw)?.check()) is .Err(.PerpsRejected(.OrderInFlight))
+    for value in ["[]", r#"[{"status":"err"},{}]"#, r#"[{"status":"ok"},{"status":"err","error":null}]"#] {
+        assert (try polymarket.PerpsCommandAck.session(value)) is .Err(.Schema(_))
+    }
+}

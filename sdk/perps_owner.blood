@@ -52,7 +52,7 @@ priv fn owner_command(method: Method, path: str, payload: std.Redacted<str>) -> 
 // Owner commands return a single object, never a batch of acknowledgements.
 priv fn owner_receipt(body: str) -> std.json.Doc fails { Error } {
     let doc = document(body)?
-    if ack_error(doc.root())? is .Some(code) { fail perps_rejection(code) }
+    command_ack(doc.root())?.check()?
     doc
 }
 pub fn validate_perps_credentials(owner: Address, credentials: PerpsCredentials) -> PerpsCredentials needs { PerpsKeyring, PerpsReads, std.sys.Clock } fails { Error } {
