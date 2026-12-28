@@ -21,12 +21,14 @@ async function run({ operation: op, retries, timeout, cancel, steps }) {
   const controller = new AbortController()
   const approvals = op === "fetchTradingApprovalsState"
   const registry = op === "fetchSessionKeys"
+  const split = op === "planDirectionalSplit"
+  const plan = op === "planCollateralReturn" || split
   const signed = registry || op.endsWith("Scoring")
   let calls = 0, notices = 0, signature
   const fetch = async (input, init) => {
     const req = new Request(input, init)
-    if (signed && req.url === "https://clob.polymarket.com/auth/api-keys") return Response.json({ apiKeys: [creds.key] })
-    if (registry && req.url.startsWith("https://relayer-v2.polymarket.com/deployed?")) {
+    if ((signed || plan) && req.url === "https://clob.polymarket.com/auth/api-keys") return Response.json({ apiKeys: [creds.key] })
+    if ((registry || plan) && req.url.startsWith("https://relayer-v2.polymarket.com/deployed?")) {
       assert.equal(new URL(req.url).searchParams.get("address").toLowerCase(), deposit)
       return Response.json({ deployed: true })
     }
@@ -34,12 +36,19 @@ async function run({ operation: op, retries, timeout, cancel, steps }) {
     assert.ok(step)
     const batch = op === "fetchMidpoints" || op === "fetchOrdersScoring"
     const tag = op === "fetchTag"
-    const url = approvals ? "https://data-api.polymarket.com/v2/approvals?user=" + address : registry ? "https://clob.polymarket.com/v1/user/session-signers" : signed
+    const url = plan ? "https://combos-rfq-collateral-return.polymarket.com" +
+      (split ? "/v1/positions/plan" : "/v1/collateral-return/plan") : approvals ? "https://data-api.polymarket.com/v2/approvals?user=" + address : registry ? "https://clob.polymarket.com/v1/user/session-signers" : signed
       ? "https://clob.polymarket.com" + (batch ? "/orders-scoring" : "/order-scoring?order_id=7")
       : tag ? "https://gamma-api.polymarket.com/tags/7"
       : "https://clob.polymarket.com" + (batch ? "/midpoints" : "/midpoint?token_id=7")
-    assert.equal(req.method, batch ? "POST" : "GET")
+    assert.equal(req.method, batch || plan ? "POST" : "GET")
     assert.equal(req.url, url)
+    if (plan) {
+      assert.equal(req.headers.get("relayer_api_key"), "relay-key")
+      assert.equal(req.headers.get("poly_api_key"), null)
+      const expected = split ? { wallet: deposit, operation: "split", scope: "directional", max_pusd_input: "2.5" } : { wallet: deposit }
+      assert.equal(await req.text(), JSON.stringify(expected))
+    }
     if (batch) assert.deepEqual(await req.json(), signed ? ["7"] : [{ token_id: "7" }])
     if (signed) {
       assert.equal(req.headers.get("poly_api_key"), creds.key)
@@ -61,7 +70,7 @@ async function run({ operation: op, retries, timeout, cancel, steps }) {
     return new Response(raw, { headers, status })
   }
   const c = createPublicClient({ fetch, onRateLimitUpdate() { notices++ } })
-  const client = registry ? await createSecureClient({
+  const client = registry || plan ? await createSecureClient({
     fetch, signer, wallet: deposit, credentials: creds, apiKey: relayerApiKey({ address, key: "relay-key" }),
     onRateLimitUpdate() { notices++ },
   }) : signed
@@ -70,7 +79,7 @@ async function run({ operation: op, retries, timeout, cancel, steps }) {
   let outcome
   try {
     if (cancel === "before") controller.abort()
-    const params = approvals ? { user: address } : signed
+    const params = plan ? (split ? { maxSpend: 2.5 } : {}) : approvals ? { user: address } : signed
       ? (op === "fetchOrderScoring" ? { orderId: "7" } : { orderIds: ["7"] })
       : op === "fetchTag" ? { id: "7" } : op === "fetchMidpoint" ? { assetId: "7" } : [{ assetId: "7" }]
     const options = { retries, timeout, signal: controller.signal }
@@ -80,7 +89,7 @@ async function run({ operation: op, retries, timeout, cancel, steps }) {
   } catch (e) {
     switch (e.name) {
       case "RequestRejectedError": {
-        if (signed) {
+        if (signed || plan) {
           outcome = "api " + e.status
           break
         }

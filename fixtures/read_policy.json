@@ -1020,5 +1020,395 @@
       }
     ],
     "expected": "cancelled 1 0"
+  },
+  {
+    "operation": "planCollateralReturn",
+    "steps": [
+      {
+        "status": 200,
+        "remaining": 2,
+        "body": {
+          "plan_hash": "0xabababababababababababababababababababababababababababababababab",
+          "chain_id": 137,
+          "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+          "block_number": "74000000",
+          "starting_pusd": "10.000000",
+          "net_pusd_out": "1.000000",
+          "final_pusd": "11.000000",
+          "operations": [
+            {
+              "kind": "merge",
+              "condition_id": "0x03ababababababababababababababababababababababababababababab0100",
+              "amount": "1000000"
+            },
+            {
+              "kind": "extract",
+              "position_id": "123",
+              "condition_index": 2,
+              "amount": "500000"
+            }
+          ],
+          "operation_count": 2,
+          "truncated": true,
+          "estimated_cost": 175000,
+          "required_pusd_input": "0.000000",
+          "required_positions": [
+            {
+              "position_id": "123",
+              "amount": "2000000"
+            }
+          ],
+          "position_summary": {
+            "consumed": [],
+            "created": []
+          },
+          "candidate_position_ids": [
+            "123"
+          ],
+          "router_call": {
+            "to": "0x12121212006e4CD160D18e3f00711DA5c3372600",
+            "data": "0xdeadbeef"
+          }
+        }
+      }
+    ],
+    "expected": "ok 1 0"
+  },
+  {
+    "operation": "planCollateralReturn",
+    "timeout": false,
+    "steps": [
+      {
+        "status": 503
+      }
+    ],
+    "expected": "api 503 1 0"
+  },
+  {
+    "operation": "planCollateralReturn",
+    "steps": [
+      {
+        "status": "network"
+      },
+      {
+        "status": 429,
+        "retry": 0,
+        "remaining": 0
+      },
+      {
+        "status": 200,
+        "remaining": 7,
+        "body": {
+          "plan_hash": "0xabababababababababababababababababababababababababababababababab",
+          "chain_id": 137,
+          "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+          "block_number": "74000000",
+          "starting_pusd": "10.000000",
+          "net_pusd_out": "1.000000",
+          "final_pusd": "11.000000",
+          "operations": [
+            {
+              "kind": "merge",
+              "condition_id": "0x03ababababababababababababababababababababababababababababab0100",
+              "amount": "1000000"
+            },
+            {
+              "kind": "extract",
+              "position_id": "123",
+              "condition_index": 2,
+              "amount": "500000"
+            }
+          ],
+          "operation_count": 2,
+          "truncated": true,
+          "estimated_cost": 175000,
+          "required_pusd_input": "0.000000",
+          "required_positions": [
+            {
+              "position_id": "123",
+              "amount": "2000000"
+            }
+          ],
+          "position_summary": {
+            "consumed": [],
+            "created": []
+          },
+          "candidate_position_ids": [
+            "123"
+          ],
+          "router_call": {
+            "to": "0x12121212006e4CD160D18e3f00711DA5c3372600",
+            "data": "0xdeadbeef"
+          }
+        }
+      }
+    ],
+    "expected": "ok 3 0"
+  },
+  {
+    "operation": "planCollateralReturn",
+    "retries": 1,
+    "steps": [
+      {
+        "status": 429,
+        "retry": 0,
+        "remaining": 0
+      },
+      {
+        "status": 429,
+        "retry": 0,
+        "remaining": 1
+      }
+    ],
+    "expected": "limited 0 2 0"
+  },
+  {
+    "operation": "planCollateralReturn",
+    "retries": 0,
+    "steps": [
+      {
+        "status": "network"
+      }
+    ],
+    "expected": "transport 1 0"
+  },
+  {
+    "operation": "planCollateralReturn",
+    "timeout": 20,
+    "retries": 1,
+    "steps": [
+      {
+        "status": "timeout"
+      }
+    ],
+    "expected": "timeout 1 0"
+  },
+  {
+    "operation": "planCollateralReturn",
+    "steps": [
+      {
+        "status": 429,
+        "retry": 7,
+        "remaining": 0
+      }
+    ],
+    "expected": "limited 7 1 0"
+  },
+  {
+    "operation": "planCollateralReturn",
+    "cancel": "before",
+    "steps": [],
+    "expected": "cancelled 0 0"
+  },
+  {
+    "operation": "planCollateralReturn",
+    "cancel": "backoff",
+    "retries": 2,
+    "steps": [
+      {
+        "status": 429,
+        "retry": 1
+      }
+    ],
+    "expected": "cancelled 1 0"
+  },
+  {
+    "operation": "planDirectionalSplit",
+    "steps": [
+      {
+        "status": 200,
+        "remaining": 2,
+        "body": {
+          "plan_hash": "0xabababababababababababababababababababababababababababababababab",
+          "chain_id": 137,
+          "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+          "block_number": "74000000",
+          "starting_pusd": "10.000000",
+          "net_pusd_out": "-2.000000",
+          "final_pusd": "8.000000",
+          "operations": [
+            {
+              "kind": "split_directional",
+              "event_id": "0x044f3ac2e5a585735d4292855e9eb6b238000600000000000000000000000000",
+              "low_line": 1,
+              "high_line": 2,
+              "amount": "2000000",
+              "pusd_out": "0",
+              "pusd_in": "2000000",
+              "source_merge": {
+                "transaction_hash": "0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+                "log_index": 3,
+                "original_amount": "5000000",
+                "outstanding_amount": "2000000"
+              }
+            }
+          ],
+          "operation_count": 1,
+          "truncated": false,
+          "estimated_cost": 175000,
+          "required_pusd_input": "2.000000",
+          "required_positions": [],
+          "position_summary": {
+            "consumed": [],
+            "created": []
+          },
+          "candidate_position_ids": [],
+          "scope": "directional_split",
+          "router_calls": [
+            {
+              "to": "0x12121212006e4CD160D18e3f00711DA5c3372600",
+              "data": "0xdeadbeef"
+            },
+            {
+              "to": "0x12121212006e4CD160D18e3f00711DA5c3372600",
+              "data": "0xfeedface"
+            }
+          ]
+        }
+      }
+    ],
+    "expected": "ok 1 0"
+  },
+  {
+    "operation": "planDirectionalSplit",
+    "timeout": false,
+    "steps": [
+      {
+        "status": 503
+      }
+    ],
+    "expected": "api 503 1 0"
+  },
+  {
+    "operation": "planDirectionalSplit",
+    "steps": [
+      {
+        "status": "network"
+      },
+      {
+        "status": 429,
+        "retry": 0,
+        "remaining": 0
+      },
+      {
+        "status": 200,
+        "remaining": 7,
+        "body": {
+          "plan_hash": "0xabababababababababababababababababababababababababababababababab",
+          "chain_id": 137,
+          "wallet": "0x94bf330955a0b957662feaf878de77bf25f76cd9",
+          "block_number": "74000000",
+          "starting_pusd": "10.000000",
+          "net_pusd_out": "-2.000000",
+          "final_pusd": "8.000000",
+          "operations": [
+            {
+              "kind": "split_directional",
+              "event_id": "0x044f3ac2e5a585735d4292855e9eb6b238000600000000000000000000000000",
+              "low_line": 1,
+              "high_line": 2,
+              "amount": "2000000",
+              "pusd_out": "0",
+              "pusd_in": "2000000",
+              "source_merge": {
+                "transaction_hash": "0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+                "log_index": 3,
+                "original_amount": "5000000",
+                "outstanding_amount": "2000000"
+              }
+            }
+          ],
+          "operation_count": 1,
+          "truncated": false,
+          "estimated_cost": 175000,
+          "required_pusd_input": "2.000000",
+          "required_positions": [],
+          "position_summary": {
+            "consumed": [],
+            "created": []
+          },
+          "candidate_position_ids": [],
+          "scope": "directional_split",
+          "router_calls": [
+            {
+              "to": "0x12121212006e4CD160D18e3f00711DA5c3372600",
+              "data": "0xdeadbeef"
+            },
+            {
+              "to": "0x12121212006e4CD160D18e3f00711DA5c3372600",
+              "data": "0xfeedface"
+            }
+          ]
+        }
+      }
+    ],
+    "expected": "ok 3 0"
+  },
+  {
+    "operation": "planDirectionalSplit",
+    "retries": 1,
+    "steps": [
+      {
+        "status": 429,
+        "retry": 0,
+        "remaining": 0
+      },
+      {
+        "status": 429,
+        "retry": 0,
+        "remaining": 1
+      }
+    ],
+    "expected": "limited 0 2 0"
+  },
+  {
+    "operation": "planDirectionalSplit",
+    "retries": 0,
+    "steps": [
+      {
+        "status": "network"
+      }
+    ],
+    "expected": "transport 1 0"
+  },
+  {
+    "operation": "planDirectionalSplit",
+    "timeout": 20,
+    "retries": 1,
+    "steps": [
+      {
+        "status": "timeout"
+      }
+    ],
+    "expected": "timeout 1 0"
+  },
+  {
+    "operation": "planDirectionalSplit",
+    "steps": [
+      {
+        "status": 429,
+        "retry": 7,
+        "remaining": 0
+      }
+    ],
+    "expected": "limited 7 1 0"
+  },
+  {
+    "operation": "planDirectionalSplit",
+    "cancel": "before",
+    "steps": [],
+    "expected": "cancelled 0 0"
+  },
+  {
+    "operation": "planDirectionalSplit",
+    "cancel": "backoff",
+    "retries": 2,
+    "steps": [
+      {
+        "status": 429,
+        "retry": 1
+      }
+    ],
+    "expected": "cancelled 1 0"
   }
 ]

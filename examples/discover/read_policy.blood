@@ -94,9 +94,24 @@ priv layer Signed: polymarket.AccountReadTransport needs { Answers } {
     }
 }
 
-priv fn request(op: str, wallet: polymarket.Wallet) -> str needs { polymarket.Http, polymarket.BatchHttp, polymarket.AccountHttp, polymarket.AccountSigner, polymarket.ScoringHttp, std.sys.Clock } fails { polymarket.Error } {
+priv layer Plans: polymarket.PlanReadTransport needs { Answers } {
+    fn attempt(route: polymarket.PlanRoute, body: std.Redacted<str>, proof: polymarket.GatewayProof, timeout_ms: Option<u64>) -> polymarket.ReadReply fails { polymarket.Error } {
+        let .Relayer { address, key } = proof else { fail .Signing }
+        if address.text() != discover.offline_wallet.ADDRESS || !key.eq_str("relay-key") { fail .Signing }
+        let expected = match route {
+            .CollateralReturn => r#"{"wallet":"0x94bf330955a0b957662feaf878de77bf25f76cd9"}"#,
+            .Positions => r#"{"wallet":"0x94bf330955a0b957662feaf878de77bf25f76cd9","operation":"split","scope":"directional","max_pusd_input":"2.5"}"#,
+        }
+        if !body.eq_str(expected) { fail .Schema("plan payload changed") }
+        Answers.next(timeout_ms)?
+    }
+}
+
+priv fn request(op: str, wallet: polymarket.Wallet) -> str needs { polymarket.Http, polymarket.BatchHttp, polymarket.AccountHttp, polymarket.AccountSigner, polymarket.ScoringHttp, polymarket.PlanReader, std.sys.Clock } fails { polymarket.Error } {
     let token = polymarket.AssetId.parse("7")?
     match op {
+        "planCollateralReturn" => { let _ = polymarket.plan_collateral_return(wallet)? },
+        "planDirectionalSplit" => { let _ = polymarket.plan_directional_split(wallet, polymarket.Decimal.parse("2.5")?)? },
         "fetchSessionKeys" => { let _ = polymarket.fetch_session_keys(wallet)? },
         "fetchOrderScoring" => { let _ = polymarket.order_scoring("7")? },
         "fetchOrdersScoring" => { let _ = polymarket.orders_scoring(["7"])? },
@@ -133,19 +148,22 @@ priv fn run_case(row: std.json.DocNode, op: str) -> str fails { polymarket.Error
     let retry = if row.get("retries").is_some() { discover.replay.number(row, "retries")? } else { 2 }
     let .Some(retries) = polymarket.ReadRetries.check(retry) else { return "invalid 0 0" }
     let policy = polymarket.ReadPolicy { retries }
+    let planning = op == "planCollateralReturn" || op == "planDirectionalSplit"
+    if planning { policy.timeout_ms = .Some(120000) }
     if row.get("timeout") is .Some(t) {
         policy.timeout_ms = if t.as_bool() == .Some(false) { .None } else { .Some(discover.replay.number(row, "timeout")?) }
     }
     let cancel = if row.get("cancel").is_some() { discover.replay.read(row, "cancel")? } else { "" }
     let script = steps(row, op)?
     let wallet = discover.clob_replay.wallet()?
-    if op == "fetchSessionKeys" {
+    if planning || op == "fetchSessionKeys" {
         wallet.kind = .Deposit
         wallet.funder = polymarket.Address.parse("0x94bf330955a0b957662feaf878de77bf25f76cd9")?
     }
     let creds = discover.clob_replay.credentials()
     provide {
         Script(script, policy, cancel == "backoff"), Public, Signed, std.sys.Clock.Test, std.tasks.Tasks.Deterministic,
+        Plans, polymarket.RelayerKey(wallet.signer, std.Redacted.new("relay-key")), polymarket.RetryingPlanReads(.Some(policy)),
         polymarket.RetryingReads(policy), polymarket.BloodHmac(wallet, .Some(creds)), polymarket.RetryingAccountReads(policy),
     } {
         std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
