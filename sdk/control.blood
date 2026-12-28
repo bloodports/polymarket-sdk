@@ -43,13 +43,25 @@ pub fn FeedDriver.refresh(mut d: FeedDriver, initial: bool) -> Option<Vec<str>> 
     .Some(frames)
 }
 
-pub struct UserBatch { pub events: Vec<UserEvent> = [], pub dropped: u64 = 0 }
+pub struct UserBatch {
+    pub events: Vec<UserEvent> = [],
+    pub dropped: u64 = 0,
+    pub loss_positions: Vec<u64> = [],
+}
+/// Count damaged or unsupported rows before the i-th matching user event.
+/// Use events.len() to include trailing losses, even when no event matched.
+pub fn UserBatch.loss_before(batch: UserBatch, i: u64) -> u64 {
+    loss_count(batch.loss_positions, batch.dropped, i)
+}
 priv fn accept_user(mut batch: UserBatch, q: UserSubscription, n: std.json.DocNode) {
     match try user_event(n) {
         .Ok(.Some(event)) => {
             if q.matches(event) { batch.events.push(event.clone()) }
         },
-        _ => { batch.dropped += 1 },
+        _ => {
+            note_loss(mut batch.loss_positions, batch.events.len(), 1)
+            batch.dropped += 1
+        },
     }
 }
 /// Filter without losing valid siblings. Unsupported or malformed events

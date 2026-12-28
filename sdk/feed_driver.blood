@@ -116,7 +116,8 @@ priv fn receive_frame(mut d: FeedDriver, raw: str, mut decoder: MarketDecoder) -
             }
         },
         .User(q, _) => {
-            let UserBatch { events, dropped } = q.decode_batch(raw)?
+            let UserBatch { events, dropped, loss_positions } = q.decode_batch(raw)?
+            step.loss_positions = move loss_positions
             step.dropped = dropped
             step.events.reserve(events.len())
             for event in move events { step.events.push(.User(move event)) }

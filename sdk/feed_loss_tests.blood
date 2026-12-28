@@ -1,0 +1,26 @@
+namespace polymarket
+
+priv fn loss_order(market: str) -> str {
+    "{\"event_type\":\"order\",\"market\":\"$market\",\"asset_id\":\"3\",\"owner\":\"x\",\"id\":\"id\",\"type\":\"PLACEMENT\",\"side\":\"buy\",\"original_size\":\"10\",\"size_matched\":\"1\",\"price\":\"0.51\",\"timestamp\":\"12\"}"
+}
+test "user loss positions survive filtering and preserve the order of valid account messages" {
+    let q = UserSubscription.new([ConditionId.parse(BUILDER_A)?])
+    let valid = loss_order(BUILDER_A)
+    let other = loss_order("0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+    let mixed = "[null,$valid,{},$other,{\"event_type\":\"trade\"},$valid,false]"
+    let batch = q.decode_batch(mixed)?
+    assert batch.events.len() == 2 && batch.dropped == 4
+    assert batch.loss_before(0) == 1 && batch.loss_before(1) == 2
+    assert batch.loss_before(2) == 1 && batch.loss_before(3) == 0
+    let clean = q.decode_batch("[$valid,$other]")?
+    assert clean.events.len() == 1 && clean.loss_positions.is_empty() && clean.loss_before(0) == 0
+    let feeds = plan_feeds(feed_client()?, [.User(q)])?
+    provide { std.sys.Clock.Test } {
+        let driver = FeedDriver.start(feeds[0])
+        let step = driver.receive(mixed)?
+        assert step.events.len() == 2 && step.dropped == 4
+        for i in 0..4 { assert step.loss_before(i) == batch.loss_before(i) }
+        let lost = driver.receive("[{},null,$other]")?
+        assert lost.events.is_empty() && lost.loss_before(0) == 2
+    }
+}
