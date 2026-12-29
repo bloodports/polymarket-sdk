@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-SUITE = "examples/discover/bench.blood"
+SUITES = ("examples/discover/bench.blood", "examples/discover/bench_pairs.blood")
 PREFIX = "discover.bench.bench_"
 COUNTERS = ("median_ns", "p95_ns", "allocs", "heap_bytes", "buffer_copies")
 
@@ -68,7 +68,7 @@ def main():
               "--warmup-ms", str(args.warmup_ms)]
     if args.k:
         config.extend(["-k", args.k])
-    cmd = ["blood", "--frozen", "bench", SUITE, *config]
+    cmd = ["blood", "--frozen", "bench", *SUITES, *config]
     (ROOT / "build").mkdir(exist_ok=True)
     records = []
     with tempfile.TemporaryDirectory(dir=ROOT / "build") as directory:
