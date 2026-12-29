@@ -1,0 +1,117 @@
+namespace measure
+
+priv fn side(s: polymarket.TradeSide) -> str {
+    match s { .Buy => "BUY", .Sell => "SELL", .Unknown(x) => x.clone() }
+}
+priv fn price(p: Option<polymarket.Price>) -> Option<str> {
+    if p is .Some(v) { .Some(v.text()) } else { .None }
+}
+priv fn amount(p: Option<polymarket.Decimal>) -> Option<str> {
+    if p is .Some(v) { .Some(v.text()) } else { .None }
+}
+priv fn cursor(mut row: Vec<Option<str>>, s: Option<polymarket.Sequence>) {
+    if s is .Some(value) {
+        row.push(.Some(value.epoch.clone()))
+        row.push(.Some("${value.value}"))
+    } else {
+        row.push(.None)
+        row.push(.None)
+    }
+}
+priv fn levels(mut row: Vec<Option<str>>, depth: Vec<polymarket.Level>) {
+    row.push(.Some("${depth.len()}"))
+    for level in depth {
+        row.push(.Some(level.price.text()))
+        row.push(.Some(level.size.text()))
+    }
+}
+priv fn project(i: u64, e: polymarket.MarketEvent) -> str fails { polymarket.Error } {
+    let row: Vec<Option<str>> = [.Some("$i"), .None, e.market.clone()]
+    if e.condition_id() is .Some(c) { row.push(.Some(c.text())) } else { row.push(.None) }
+    if e.timestamp_ms is .Some(t) { row.push(.Some("$t")) } else { row.push(.None) }
+    match e.update {
+        .Snapshot { asset_id, bids, asks, sequence, info } => {
+            row[1] = .Some("book")
+            row.push(.Some(asset_id.text()))
+            cursor(mut row, sequence)
+            row.push(info.hash.clone())
+            row.push(price(info.tick))
+            row.push(amount(info.minimum))
+            row.push(price(info.last_trade))
+            if info.neg_risk is .Some(b) { row.push(.Some("$b")) } else { row.push(.None) }
+            levels(mut row, bids)
+            levels(mut row, asks)
+        },
+        .Changes(changes) => {
+            row[1] = .Some("price_change")
+            for c in changes {
+                row.push(.Some(c.asset_id.text()))
+                row.push(.Some(side(c.side)))
+                row.push(.Some(c.price.text()))
+                row.push(.Some(c.size.text()))
+                cursor(mut row, c.sequence)
+                row.push(c.hash.clone())
+                row.push(price(c.best_bid))
+                row.push(price(c.best_ask))
+            }
+        },
+        .Best { asset_id, bid, ask, spread } => {
+            row[1] = .Some("best_bid_ask")
+            row.push(.Some(asset_id.text()))
+            row.push(price(bid))
+            row.push(price(ask))
+            row.push(price(spread))
+        },
+        .Trade { asset_id, side: dir, price: p, size, fee_bps, transaction_hash } => {
+            row[1] = .Some("last_trade_price")
+            row.push(.Some(asset_id.text()))
+            row.push(.Some(side(dir)))
+            row.push(.Some(p.text()))
+            row.push(amount(size))
+            row.push(amount(fee_bps))
+            row.push(transaction_hash.clone())
+        },
+        .Listed { id, question, details } => {
+            row[1] = .Some("new_market")
+            row.push(.Some(id.clone()))
+            row.push(question.clone())
+            row.push(details.slug.clone())
+            row.push(.Some("${details.announcement.assets.len()}"))
+            for a in details.announcement.assets { row.push(.Some(a.text())) }
+            for o in details.outcomes { row.push(.Some(o.clone())) }
+        },
+        .Tick { asset_id, old, current } => {
+            row[1] = .Some("tick_size_change")
+            row.push(.Some(asset_id.text()))
+            row.push(price(old))
+            row.push(.Some(current.text()))
+        },
+        .Resolved { id, winner, outcome, .. } => {
+            row[1] = .Some("market_resolved")
+            row.push(.Some(id.clone()))
+            row.push(winner.clone())
+            row.push(outcome.clone())
+        },
+        .Unknown { .. } => fail .Schema("unrecognized market frame"),
+    }
+    std.json.encode(row)
+}
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } {
+        let lines = std.text.split(std.sys.Fs.read_text("frames.ndjson")?, "\n")
+        let decoder = polymarket.MarketDecoder.new()
+        let batch = polymarket.MarketBatch {}
+        let strict: Vec<polymarket.MarketEvent> = []
+        for i in 0..lines.len() {
+            if lines[i] == "PONG" { continue }
+            decoder.decode_into(lines[i], mut batch)?
+            decoder.parse_frame_into(lines[i], mut strict)?
+            if batch.dropped != 0 || batch.events.len() != strict.len() { fail .Schema("missing event") }
+            for j in 0..strict.len() {
+                let live = project(i, batch.events[j])?
+                if live != project(i, strict[j])? { fail .Schema("live and inspection diverged") }
+                std.sys.Stdio.write_out("$live\n")?
+            }
+        }
+    }
+}

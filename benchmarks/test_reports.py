@@ -297,5 +297,103 @@ class IngestTimingTests(unittest.TestCase):
                 self.module["verify"](data)
 
 
+class EventProjectionTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.events = run_path(str(HERE / "compare-events.py"))
+
+    def scenario(self):
+        snapshot = {"event_type": "book", "asset_id": "1", "market": "m", "timestamp": "100",
+                    "neg_risk": False, "tick_size": "0.01", "last_trade_price": "", "hash": "e" * 40,
+                    "bids": [{"price": "0.100", "size": "2.0"}], "asks": []}
+        edit = {"event_type": "price_change", "market": "m", "timestamp": "101", "price_changes": [
+            {"asset_id": "1", "side": "buy", "price": "0.20", "size": "24",
+             "seq": 7, "epoch": "a", "best_bid": "0.20", "best_ask": ""},
+            {"asset_id": "2", "side": "sell", "price": "0.80", "size": "24",
+             "seq": "07", "epoch": "a"},
+        ]}
+        frames = ["PONG", json.dumps([snapshot, edit])]
+        book = ["1", "book", "m", "m", "100", "1", None, None, "e" * 40, "0.01", None, None,
+                "false", "1", "0.100", "2.0", "0"]
+        delta = ["1", "price_change", "m", "m", "101", "1", "BUY", "0.20", "24", "a", "7",
+                 None, "0.20", None, "2", "SELL", "0.80", "24", "a", "7", None, None, None]
+        reports = {k: [json.dumps(book), json.dumps(delta)] for k in ("blood", "typescript", "python")}
+        return frames, reports
+
+    def test_complete_ordered_arrays_and_heartbeat(self):
+        self.assertEqual(len(self.events["fixtures"]()), 7)
+        summary = self.events["compare"](*self.scenario())
+        self.assertEqual(summary["counts"], {"frames": 2, "events": 2, "heartbeats": 1, "levels": 1, "changes": 2})
+        self.assertEqual(summary["event_types"], {"book": 1, "price_change": 1})
+
+    def test_missing_or_misordered_rows_are_not_matches(self):
+        for case in ("missing", "extra", "reorder", "header", "timestamp", "price", "absent", "cursor"):
+            frames, reports = self.scenario()
+            with self.subTest(case=case), self.assertRaises(ValueError):
+                if case == "missing":
+                    reports["python"].pop()
+                elif case == "extra":
+                    reports["typescript"].append(reports["typescript"][0])
+                elif case == "reorder":
+                    reports["blood"].reverse()
+                elif case == "absent":
+                    del reports["python"]
+                else:
+                    index = {"header": 3, "timestamp": 4, "price": 7, "cursor": 10}[case]
+                    row = json.loads(reports["typescript"][1])
+                    row[index] = "incorrect"
+                    reports["typescript"][1] = json.dumps(row)
+                self.events["compare"](frames, reports)
+
+    def test_common_projection_mistakes_cannot_hide_wire_changes(self):
+        for index, field, value in (
+            (0, 8, None), (0, 9, "0.02"), (0, 12, None), (0, 14, "0.1"), (0, 15, "2"),
+            (1, 7, "0.2"), (1, 17, "25"), (1, 15, "BUY"), (1, 10, "8"), (1, 12, None), (1, 18, ""),
+        ):
+            frames, reports = self.scenario()
+            with self.subTest(index=index, field=field), self.assertRaisesRegex(ValueError, "Wire depth differs"):
+                for lines in reports.values():
+                    row = json.loads(lines[index])
+                    row[field] = value
+                    lines[index] = json.dumps(row)
+                self.events["compare"](frames, reports)
+
+    def test_book_and_change_boundary_differences_are_exact_and_scoped(self):
+        frames, rows, differences = self.events["boundary_cases"]()
+        reports = {sdk: [json.dumps(row) for row in events] for sdk, events in rows.items()}
+        check = self.events["compare_boundaries"]
+        summary = check(frames, reports)
+        self.assertEqual(summary["events"], 32)
+        self.assertEqual([x["field"] for x in differences], ["seq", "seq", "hash", "hash"])
+        self.assertEqual(rows["blood"], rows["typescript"])
+        self.assertEqual(sum(x != y for x, y in zip(rows["blood"], rows["python"])), 8)
+        with self.assertRaisesRegex(ValueError, "Blood and python disagree"):
+            self.events["compare"](frames, reports)
+        with self.assertRaisesRegex(ValueError, "Invalid boundary inputs"):
+            check(frames[::-1], reports)
+        for case in differences:
+            for offset in (0, 1):
+                i = 2 * case["frame"] + offset
+                altered = copy.deepcopy(reports)
+                altered["python"][i] = reports["blood"][i]
+                with self.subTest(frame=case["frame"], offset=offset), self.assertRaisesRegex(ValueError, "python boundary"):
+                    check(frames, altered)
+
+    def test_optional_metadata_requires_complete_safe_sequence_and_lowercase_hash(self):
+        metadata = self.events["wire_metadata"]
+        for value in (None, -1, "2.1", "1e4", 2**53, 1.1, True, "７"):
+            self.assertEqual(metadata(dict(epoch="a", seq=value, hash="F"*40)), [None, None, None])
+        for epoch in (None, "", 1):
+            self.assertEqual(metadata(dict(epoch=epoch, seq=1)), [None, None, None])
+        for value in (0, 2**53 - 1):
+            self.assertEqual(metadata(dict(epoch="a", seq="00"+str(value), hash="f"*40)),
+                             ["a", str(value), "f"*40])
+
+    def test_reject_empty_or_unrelated_input_before_projection(self):
+        for frames in ([], ["[]"], ["PONG"], ['{"event_type":"order"}'], ['[{"event_type":"book"},null]']):
+            with self.subTest(frames=frames), self.assertRaises(ValueError):
+                self.events["compare"](frames, self.scenario()[1])
+
+
 if __name__ == "__main__":
     unittest.main()
