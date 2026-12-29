@@ -55,7 +55,7 @@ blood --frozen run discover.main
 blood --frozen run discover.pool.main -- --pair
 ```
 
-[Discovery](examples/discover/main.blood) selects an open market from Gamma and checks that the returned CLOB book matches its condition. [The paired reader](examples/discover/pool.blood) follows two outcome tokens on a shared socket. It waits for a common sequence and rejects books older than 30 seconds. [`LiveBooks.checked_pair`](docs/streams.md#find-out-why-a-pair-is-unavailable) reports which condition failed.
+[Discovery](examples/discover/main.blood) selects an open market from Gamma and checks that the returned CLOB book matches its condition. [The paired reader](docs/streams.md#read-a-live-pair) watches up to five markets on one socket. It returns the first two-sided pair at a shared revision and rejects books older than 30 seconds. [`LiveBooks.checked_pair`](docs/streams.md#find-out-why-a-pair-is-unavailable) reports which condition failed.
 
 Both commands use read-only public data. Behind an HTTPS proxy, discovery can use curl. On a trusted HTTP CONNECT network, the example also offers `blood --frozen run discover.pool.main -- --pair --system-proxy`. That option uses the host’s OpenSSL with certificate and hostname verification. Review the [WebSocket proxy options](docs/streams.md#public-feeds-over-a-proxy) first.
 

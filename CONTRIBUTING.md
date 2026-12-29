@@ -41,7 +41,7 @@ Run `scripts/check-consumer` in a Git checkout to test installation and the READ
 
 The default and offline checks also compile the [borrowed reads](examples/discover/levels.blood) and [strict callback examples](examples/discover/bench_callbacks.blood) from the development branch and run their tests. The remote install check targets the older API in the README.
 
-The consumer check also compiles the pooled WebSocket examples and runs them against synthetic peers. Only `--pair direct`, `--pair proxy` or `--pair system-proxy` connects the [paired reader](docs/streams.md#read-a-live-pair) to a live public stream. A slow market may time out. Keep that option out of CI.
+The consumer check also compiles the pooled WebSocket examples and runs them against synthetic peers. Only `--pair direct`, `--pair proxy` or `--pair system-proxy` connects the [paired reader](docs/streams.md#read-a-live-pair) to a live public stream. If none of the markets supplies fresh, aligned depth, the live example can time out. Keep that option out of CI.
 
 Batch small local commits before pushing. The hosted matrix checks the main branch and pull requests. Please include the compiler version, the commands you ran and any checks you skipped with the reason. Keep the Git history free of local compiler installations, dependency checkouts, captures with private headers and build products.
 

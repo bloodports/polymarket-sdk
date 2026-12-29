@@ -242,7 +242,9 @@ Run the [consumer test](../examples/discover/levels.blood) with `blood --frozen 
 
 ### Read a live pair
 
-The [public pair reader](../examples/discover/pool_pair.blood) looks at the first five open markets by 24-hour volume and chooses the first eligible binary market. It subscribes to both assets together, waits for a shared revision and closes its pool before printing the two levels and midpoints. A higher volume makes recent depth more likely. Both timestamps still have to pass the age check.
+The [public pair reader](../examples/discover/pool_pair.blood) requests five open markets by 24-hour volume. It skips markets with missing book identifiers and those marked inactive, closed, archived or unavailable for orders or books. A busy market can still have an empty bid side. The example subscribes to both assets of every eligible market on **one socket**.
+
+After each message the reader checks the candidates in page order. It returns the first pair with two-sided depth, a common revision and two fresh timestamps. Both tokens must belong to the same condition. The reader closes its watch and pool before printing the question, the market's own outcome labels and the two midpoints. To require one particular market, call `opening_pair(client, market, max_age_ms)` in the example. It never substitutes a different market.
 
 ```bash
 blood --frozen run discover.pool.main -- --pair
@@ -250,7 +252,7 @@ blood --frozen run discover.pool.main -- --pair
 
 On an HTTP CONNECT network, append `--proxy` or opt into the [example's system TLS adapter](#try-system-tls-in-the-example) with `--system-proxy`. To compile and test this path as an independent Git consumer, use `scripts/check-consumer --pair direct` or choose `proxy` or `system-proxy` explicitly. Omit `--pair` for the offline mock peer.
 
-The example gives up after 20 seconds, eight seconds of inactivity or 256 messages. Each quote must be at most 30 seconds old according to the host's UTC clock. Unsequenced initial books, one-sided depth or a slow market can legitimately produce no pair. When the reader times out after receiving data it reports the last reason it withheld a quote. A loss stops this short example. These time and message limits are example choices.
+The example gives up after 20 seconds, eight seconds of inactivity or 256 messages. Each quote must be at most 30 seconds old according to the host's UTC clock. Unsequenced initial books, one-sided depth or a slow market can legitimately produce no pair. An idle or message-limit timeout includes the last candidate's failure reason when available. The outer deadline may expire first. Duplicate token assignments or a dropped message stop this short example. These time and message limits are example choices.
 
 ### Choose a reconnect budget
 
