@@ -40,7 +40,7 @@ test "shared socket receives masked deltas and closes on last watch after a part
         defer first.close()
         provide { SharedLoopback("ws://127.0.0.1:$port/ws/market") } {
             scope {
-                let server = fork { serve_frames(listener, expected, message) ?? false }
+                let server = fork { serve_frames(listener, expected, message, send_damage: true) ?? false }
                 let runner = fork { try pool.run(0, true) }
                 let updates = try shared_updates(pool, first, b)
                 if !(updates is .Ok(true)) { pool.cancel() }

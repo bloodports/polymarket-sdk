@@ -41,7 +41,7 @@ test "session sockets enforce TLS and close explicitly or when their effect scop
             let port = std.sys.Net.local_port(listener)?
             let name = if channel == .Quoter { "quoter" } else { "perps" }
             let results = scope {
-                let peer = fork { serve_frames(listener, ["local probe"], r#"{"event_type":"fixture"}"#, .None, name) ?? false }
+                let peer = fork { serve_frames(listener, ["local probe"], r#"{"event_type":"fixture"}"#, header: name.clone()) ?? false }
                 let result = try socket_roundtrip(port, channel, channel == .Quoter)
                 (result, std.tasks.Task.join_ok(move peer))
             }
@@ -81,7 +81,7 @@ test "private close codes survive a loopback close and invalidate the socket ID"
         let network = SessionNetwork.trusted(env)
         network.config = http.WsDialConfig { allow_insecure: true, allow_private_ips: true }
         scope {
-            let server = fork { serve_frames(listener, ["probe"], "", .Some([3u8, 240u8])) ?? false }
+            let server = fork { serve_frames(listener, ["probe"], "", close: .Some([3u8, 240u8])) ?? false }
             provide { PrivateSessions(network) } {
                 let outcome = try private_close_probe()
                 let closed = std.tasks.Task.join_ok(move server)
