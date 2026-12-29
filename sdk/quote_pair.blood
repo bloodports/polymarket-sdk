@@ -61,24 +61,40 @@ pub struct QuotePairView {
     pub second: OutcomeQuoteView,
 }
 
-priv fn outcome_view(book: LiveBook, leg: PairLeg, time: u64) -> OutcomeQuoteView from { book } fails { PairUnavailable } {
-    let .Some(bid) = book.level_view(.Buy, 0) else { fail .IncompleteDepth(leg) }
-    let .Some(ask) = book.level_view(.Sell, 0) else { fail .IncompleteDepth(leg) }
-    OutcomeQuoteView { book, timestamp_ms: time, bid, ask }
+priv fn quoted_levels(book: LiveBook, time: u64) -> Option<OutcomeQuoteView> from { book } {
+    let .Some(bid) = book.level_view(.Buy, 0) else { return .None }
+    let .Some(ask) = book.level_view(.Sell, 0) else { return .None }
+    .Some(OutcomeQuoteView { book, timestamp_ms: time, bid, ask })
 }
 
-priv fn owned_outcome(q: OutcomeQuoteView) -> OutcomeQuote {
-    OutcomeQuote {
-        asset_id: q.book.asset_id(), timestamp_ms: q.timestamp_ms,
-        top: TopOfBook { bid: q.bid.to_owned(), ask: q.ask.to_owned() },
-    }
+priv fn outcome_view(book: LiveBook, leg: PairLeg, time: u64) -> OutcomeQuoteView from { book } fails { PairUnavailable } {
+    let .Some(quote) = quoted_levels(book, time) else { fail .IncompleteDepth(leg) }
+    quote
+}
+
+/// Borrow both best levels and their depth timestamp until the next mutation.
+/// Require recent, sequenced, two-sided depth. Supply Unix time in milliseconds.
+pub fn LiveBook.fresh_top_view(book: LiveBook, now_ms: u64, max_age_ms: u64) -> Option<OutcomeQuoteView> from { book } {
+    if !book.fresh(now_ms, max_age_ms) { return .None }
+    let .Some(time) = book.updated else { return .None }
+    quoted_levels(book, time)
+}
+
+/// Retain just the two levels across updates.
+pub fn OutcomeQuoteView.to_top_of_book(q: OutcomeQuoteView) -> TopOfBook {
+    TopOfBook { bid: q.bid.to_owned(), ask: q.ask.to_owned() }
+}
+
+/// Retain this outcome with its asset identifier and depth timestamp.
+pub fn OutcomeQuoteView.to_outcome_quote(q: OutcomeQuoteView) -> OutcomeQuote {
+    OutcomeQuote { asset_id: q.book.asset_id(), timestamp_ms: q.timestamp_ms, top: q.to_top_of_book() }
 }
 
 /// Copy the quotes and common revision when they must outlive this read.
 pub fn QuotePairView.to_quote_pair(pair: QuotePairView) -> QuotePair {
     QuotePair {
         condition_id: pair.first.book.market(), sequence: pair.sequence.to_owned(),
-        first: owned_outcome(pair.first), second: owned_outcome(pair.second),
+        first: pair.first.to_outcome_quote(), second: pair.second.to_outcome_quote(),
     }
 }
 

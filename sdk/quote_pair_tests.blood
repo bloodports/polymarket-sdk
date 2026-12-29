@@ -110,6 +110,8 @@ test "a paired view lends both books and can retain one owned quote across updat
     let .Some(level) = pair.second.book.level_view(.Buy, 1) else { fail Error.Schema("missing deeper bid") }
     assert level.size.text() == "40" && level.price.text() == "0.2"
     let kept = pair.to_quote_pair()
+    assert pair.first.to_outcome_quote() == kept.first && pair.second.to_top_of_book() == kept.second.top
+    assert pair.second.midpoint()?.text() == "0.5" && pair.second.spread()?.text() == "0.4"
     assert kept == books.checked_pair(b, a, 100, 0)?
     books.apply(delta(8, "0.40", "5.00", "BUY")?)?
     assert (try books.checked_pair_view(a, b, 108, 10)) is .Err(.NoSharedSequence)

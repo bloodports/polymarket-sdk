@@ -21,8 +21,8 @@ pub fn LiveBook.top_of_book(b: LiveBook) -> Option<TopOfBook> {
 /// Require two sides and an unbroken sequence with a recent depth timestamp.
 /// Both arguments are milliseconds. Supply the current Unix time in now_ms.
 pub fn LiveBook.fresh_top(b: LiveBook, now_ms: u64, max_age_ms: u64) -> Option<TopOfBook> {
-    if !b.fresh(now_ms, max_age_ms) { return .None }
-    b.top_of_book()
+    let .Some(quote) = b.fresh_top_view(now_ms, max_age_ms) else { return .None }
+    .Some(quote.to_top_of_book())
 }
 
 priv fn compact_quote(value: u64, places: u64) -> Decimal fails { Error } {
@@ -47,16 +47,25 @@ priv fn quote_places(bid: Price, ask: Price) -> u64 {
 
 /// Exact arithmetic mean, including half ticks. The result can be off grid.
 pub fn TopOfBook.midpoint(t: TopOfBook) -> Price fails { Error } {
-    let places = quote_places(t.bid.price, t.ask.price)
+    quote_midpoint(t.bid.price, t.ask.price)?
+}
+
+/// Exact arithmetic mean without copying either input level.
+pub fn OutcomeQuoteView.midpoint(q: OutcomeQuoteView) -> Price fails { Error } {
+    quote_midpoint(q.bid.price, q.ask.price)?
+}
+
+priv fn quote_midpoint(left: Price, right: Price) -> Price fails { Error } {
+    let places = quote_places(left, right)
     // Prices are in [0,1]. At 18 places even 5 * (bid + ask) is at
     // most 10^19, which fits a u64. Preserve wider prices unchanged.
     if places <= 18 {
-        let x = t.bid.price.atoms(places)?
-        let y = t.ask.price.atoms(places)?
+        let x = left.atoms(places)?
+        let y = right.atoms(places)?
         return Price { amount: compact_quote(5 * (x + y), places + 1)? }
     }
-    let bid = decimal_coefficient(t.bid.price.amount, places)?
-    let ask = decimal_coefficient(t.ask.price.amount, places)?
+    let bid = decimal_coefficient(left.amount, places)?
+    let ask = decimal_coefficient(right.amount, places)?
     // Divide by two by multiplying by five and adding one fractional place.
     let mean = bid.add(ask).mul(std.bigint.BigInt.from_u64(5))
     Price { amount: from_coefficient(mean, places + 1)?.magnitude }
@@ -64,14 +73,23 @@ pub fn TopOfBook.midpoint(t: TopOfBook) -> Price fails { Error } {
 
 /// Ask minus bid. A locked market returns zero and a crossed market is negative.
 pub fn TopOfBook.spread(t: TopOfBook) -> SignedAmount fails { Error } {
-    let places = quote_places(t.bid.price, t.ask.price)
+    quote_spread(t.bid.price, t.ask.price)?
+}
+
+/// Ask minus bid, including a negative spread for crossed quotes.
+pub fn OutcomeQuoteView.spread(q: OutcomeQuoteView) -> SignedAmount fails { Error } {
+    quote_spread(q.bid.price, q.ask.price)?
+}
+
+priv fn quote_spread(left: Price, right: Price) -> SignedAmount fails { Error } {
+    let places = quote_places(left, right)
     if places <= 18 {
-        let x = t.bid.price.atoms(places)?
-        let y = t.ask.price.atoms(places)?
+        let x = left.atoms(places)?
+        let y = right.atoms(places)?
         let n = std.num.max(x, y) - std.num.min(x, y)
         return SignedAmount { negative: x > y, magnitude: compact_quote(n, places)? }
     }
-    let bid = decimal_coefficient(t.bid.price.amount, places)?
-    let ask = decimal_coefficient(t.ask.price.amount, places)?
+    let bid = decimal_coefficient(left.amount, places)?
+    let ask = decimal_coefficient(right.amount, places)?
     from_coefficient(ask.sub(bid), places)?
 }
