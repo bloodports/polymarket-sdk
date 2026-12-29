@@ -50,6 +50,14 @@ priv fn load_side(mut rows: RankedSide, levels: Vec<Level>, bid: bool) fails { E
 priv fn RankedSide.locate(rows: RankedSide, key: u64, price: Price, bid: bool) -> (u64, bool) {
     let lo: u64 = 0
     let hi = rank_count(rows)
+    // Changes at or through the best price need no search. A tied prefix
+    // can still belong to a different rank, so check the full price first.
+    if hi != 0 {
+        let best = rows.order[hi - 1].key
+        if key == best {
+            if rows.compare_at(hi - 1, key, price) == .Equal { return (hi - 1, true) }
+        } else if (key > best) == bid { return (hi, false) }
+    }
     while lo < hi {
         let mid = lo + (hi - lo) / 2
         let order = rows.compare_at(mid, key, price)
