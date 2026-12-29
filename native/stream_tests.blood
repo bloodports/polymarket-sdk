@@ -272,3 +272,28 @@ test "configured market streams reject insecure origins before a handshake" {
         assert (try polymarket.stream(sub, 0)) is .Err(.Invalid(_))
     }
 }
+
+// Force a heap-backed message. A clone of an inline string or a literal
+// would not distinguish payload ownership from an avoidable allocation.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn transferred_text(move message: http.WsEvent) -> str fails { polymarket.Error } {
+    let frame = incoming(.Some(move message))?
+    match move frame {
+        .Text(text) => move text,
+        _ => fail .Schema("text expected"),
+    }
+}
+
+test "WebSocket adapters move a full text payload without allocating a second buffer" {
+    let payload = "start:"
+    for _ in 0..4096 { payload.push("0123456789abcdef") }
+    payload.push(":end")
+    let original = payload.clone()
+    let received = transferred_text(.Message(.Text(move payload)))?
+    assert received == original && received.len() == 65546
+    assert incoming(.Some(.Ping([])))? is .Wait
+    assert incoming(.Some(.Pong([])))? is .Wait
+    assert incoming(.Some(.Message(.Binary([1, 2, 3]))))? is .Binary
+    assert (try incoming(.None)) is .Err(.SocketClosed(1006))
+    assert (try incoming(.Some(.Closed(.Clean(.NoStatus))))) is .Err(.SocketClosed(1005))
+}
