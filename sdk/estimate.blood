@@ -11,11 +11,6 @@ pub enum Fill { Full, Partial }
 // instead of rounding a marginal order across the next level.
 priv struct DepthValue { raw: uint.U512, places: u64 }
 
-priv fn significant_places(d: Decimal) -> u64 {
-    let places = d.scale()
-    while places > 0 && d.value.byte(d.point + places) == 48 { places -= 1 }
-    places
-}
 priv fn magnitude(d: Decimal) -> DepthValue fails { Error } {
     let places = significant_places(d)
     if coefficient64(d, places) is .Some(n) {

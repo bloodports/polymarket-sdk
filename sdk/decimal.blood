@@ -1,23 +1,37 @@
 namespace polymarket
 
+priv fn significant_places(d: Decimal) -> u64 {
+    let places = d.scale()
+    while places > 0 && d.value.byte(d.point + places) == 48 { places -= 1 }
+    places
+}
+
+// Keep one whole digit even for zero. Exclude the decimal point when
+// there are no significant fractional places.
+priv fn whole_start(d: Decimal) -> u64 {
+    let i = 0u64
+    while i + 1 < d.point && d.value.byte(i) == 48 { i += 1 }
+    i
+}
+priv fn numeric_end(d: Decimal) -> u64 {
+    let places = significant_places(d)
+    if places > 0 { d.point + 1 + places } else { d.point }
+}
+
 /// Canonical numeric spelling, independent of the original wire scale.
 pub fn Decimal.normalized(d: Decimal) -> str {
-    let start: u64 = 0
-    while start + 1 < d.point && d.value.byte(start) == 48 { start += 1 }
-    let end = d.value.len()
-    while end > d.point + 1 && d.value.byte(end - 1) == 48 { end -= 1 }
-    if end == d.point + 1 { end -= 1 }
-    d.value[start..end].clone()
+    d.value[whole_start(d)..numeric_end(d)].clone()
 }
 
 /// Compare values numerically. Decimal equality retains the spelling and scale.
 pub fn Decimal.compare(a: Decimal, b: Decimal) -> std.Ordering {
-    let x = a.normalized()
-    let y = b.normalized()
-    let whole_x = x.find(".") ?? x.len()
-    let whole_y = y.find(".") ?? y.len()
+    let x = whole_start(a)
+    let y = whole_start(b)
+    let whole_x = a.point - x
+    let whole_y = b.point - y
     if whole_x != whole_y { return whole_x.cmp(whole_y) }
-    x.cmp(y)
+    // At equal whole widths the canonical digit spans sort lexically.
+    a.value[x..numeric_end(a)].cmp(b.value[y..numeric_end(b)])
 }
 
 pub struct SignedAmount { pub negative: bool, pub magnitude: Decimal }
