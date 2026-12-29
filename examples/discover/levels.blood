@@ -174,3 +174,69 @@ test "a retained quote owns the decoded identifiers after the paired books are g
     assert saved.sequence.epoch == "44f4502d-3344-4008-ad80-ba388c515cc4"
     assert saved.second.top.ask.size.text() == "3.250001"
 }
+
+/// Compute both metrics from the same depth revision. The result owns
+/// only the derived values. Neither level needs to survive the next frame.
+pub fn fresh_metrics(book: polymarket.LiveBook, now_ms: u64, max_age_ms: u64)
+    -> Option<(polymarket.Price, polymarket.SignedAmount)> fails { polymarket.Error } {
+    let .Some(q) = book.fresh_top_view(now_ms, max_age_ms) else { return .None }
+    .Some((q.midpoint()?, q.spread()?))
+}
+
+priv fn copied_metrics(book: polymarket.LiveBook, now_ms: u64, max_age_ms: u64)
+    -> Option<(polymarket.Price, polymarket.SignedAmount)> fails { polymarket.Error } {
+    let .Some(q) = book.fresh_top(now_ms, max_age_ms) else { return .None }
+    .Some((q.midpoint()?, q.spread()?))
+}
+
+priv fn two_sides(wide: bool) -> polymarket.LiveBook fails { polymarket.Error } {
+    let bid = if wide { "0.49750000000000000000000" } else { "0.4975" }
+    let ask = if wide { "0.50000000000000000000000" } else { "0.5000" }
+    let book = polymarket.LiveBook.new(polymarket.ConditionId.parse(MARKET)?, polymarket.AssetId.parse(LEFT)?)
+    let ids = "\"market\":\"$MARKET\",\"asset_id\":\"$LEFT\",\"epoch\":\"first\",\"seq\":4"
+    let bids = "\"bids\":[{\"price\":\"$bid\",\"size\":\"12\"}]"
+    let asks = "\"asks\":[{\"price\":\"$ask\",\"size\":\"5\"}]"
+    let decoder = polymarket.MarketDecoder.new()
+    let _ = book.ingest("{\"event_type\":\"book\",\"timestamp\":\"1000\",$ids,$bids,$asks}", mut decoder)?
+    book
+}
+
+priv fn consume_metrics(book: polymarket.LiveBook, own: bool) -> u64 fails { polymarket.Error } {
+    let result = if own { copied_metrics(book, 1005, 250)? } else { fresh_metrics(book, 1005, 250)? }
+    let .Some((mid, spread)) = result else { fail .Schema("missing quote") }
+    if spread.negative { fail .Schema("unexpected crossed benchmark") }
+    mid.atoms(7)? + spread.magnitude.atoms(7)?
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn padded_metrics(book: polymarket.LiveBook) -> u64 fails { polymarket.Error } {
+    consume_metrics(book, false)?
+}
+
+test "fresh metrics keep half ticks and handle padded prices within a zero allocation budget" {
+    for wide in [false, true] {
+        let book = two_sides(wide)?
+        assert padded_metrics(book)? == 5012500
+        assert consume_metrics(book, true)? == 5012500
+        assert fresh_metrics(book, 999, 10)?.is_none() && fresh_metrics(book, 1011, 10)?.is_none()
+        let .Some((mid, spread)) = fresh_metrics(book, 1010, 10)? else { fail polymarket.Error.Schema("fresh quote") }
+        book.reset()
+        assert fresh_metrics(book, 1000, 0)?.is_none()
+        assert mid.text() == "0.49875" && spread.text() == "0.0025"
+    }
+}
+
+priv fn timed_top(mut b: std.perf.Bencher, wide: bool, own: bool) -> u64 {
+    let book = two_sides(wide) catch { _ => { assert false; return 0 } }
+    let sum = 0u64
+    while b.step() {
+        let result = consume_metrics(book, own) catch { _ => { assert false; return 0 } }
+        sum = sum.wrapping_add(result)
+    }
+    sum
+}
+
+pub fn bench_top_view(mut b: std.perf.Bencher) -> u64 { timed_top(mut b, false, false) }
+pub fn bench_top_copy(mut b: std.perf.Bencher) -> u64 { timed_top(mut b, false, true) }
+pub fn bench_top_view_wide(mut b: std.perf.Bencher) -> u64 { timed_top(mut b, true, false) }
+pub fn bench_top_copy_wide(mut b: std.perf.Bencher) -> u64 { timed_top(mut b, true, true) }

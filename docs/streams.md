@@ -127,6 +127,24 @@ This [inspection example](../examples/discover/bench_callbacks.blood) counts row
 
 The single-market native adapter reuses a decoder through `Heartbeat.receive_reusing`. A text `PONG` refreshes the heartbeat without calling the observer. A valid array is checked in full, then callbacks run synchronously in order. Returning `false` stops delivery. Cancellation is checked between callbacks. Pass only application text messages to the heartbeat.
 
+#### Read a fresh quote without copying levels
+
+On the development branch after v0.1.0, `LiveBook.fresh_top_view(now_ms, max_age_ms)` returns an `OutcomeQuoteView` only when `fresh_top` would return a quote. A missing side, stale or future timestamp, unsequenced snapshot or gap produces `.None`. The maximum age is inclusive. A crossed quote still has two sides. Its spread is negative.
+
+The view includes `bid`, `ask`, `book` and `timestamp_ms`. `midpoint()` and `spread()` work on the original price strings, including half ticks and inputs wider than 18 significant fractional places. The derived values are owned. This [tested example](../examples/discover/levels.blood) returns them in that order.
+
+```blood
+pub fn fresh_metrics(book: polymarket.LiveBook, now_ms: u64, max_age_ms: u64)
+    -> Option<(polymarket.Price, polymarket.SignedAmount)> fails { polymarket.Error } {
+    let .Some(q) = book.fresh_top_view(now_ms, max_age_ms) else { return .None }
+    .Some((q.midpoint()?, q.spread()?))
+}
+```
+
+End the read before mutating the book. To keep a copy, use `q.to_top_of_book()` for the two levels or `q.to_outcome_quote()` to include the asset ID and depth timestamp. Each leg of a [paired view](#inspect-both-outcomes-before-the-next-update) offers the same methods.
+
+Run `blood --frozen test -k 'fresh metrics' -k 'borrowed quote'` to check the freshness boundary, gaps, precision and ownership.
+
 #### Scan fresh depth without copying levels
 
 On the development branch after v0.1.0, `book.level_view(side, rank)` borrows the same level that `book.level(side, rank)` copies. It returns `.None` for a missing rank. Finish using each view before applying a message, resetting or disconnecting. Blood enforces that lifetime, including when the book comes from `LiveBooks.get_view`. To keep a row, call `level` or `row.to_owned()` before updating the book.

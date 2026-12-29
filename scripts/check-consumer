@@ -128,7 +128,7 @@ def main():
             # The README install pin predates the borrowed reads and strict decoder.
             levels = (ROOT / "examples/discover/levels.blood").read_text()
             streams = (ROOT / "docs/streams.md").read_text()
-            for name in ("bid_size_micros", "paired_ask_micros"):
+            for name in ("fresh_metrics", "bid_size_micros", "paired_ask_micros"):
                 if levels.count(snippet(streams, f"pub fn {name}(")) != 1:
                     raise SystemExit(f"The {name} example differs from its tested source")
             (root / "src/levels.blood").write_text(levels.replace("discover.levels", "quotes.levels"))
