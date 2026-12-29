@@ -35,9 +35,9 @@ The two [dark](artwork/sculpture-dark.png) and [light](artwork/sculpture-light.p
 
 ## Benchmark artwork
 
-[Decoding](campaign/polymarket-benchmarks.png) · [Memory and startup](campaign/polymarket-memory-startup.png) · [Development builds](campaign/polymarket-builds.png)
+[Decoding](campaign/polymarket-benchmarks.png) · [Market replay](campaign/polymarket-replay.png) · [Memory and startup](campaign/polymarket-memory-startup.png) · [Development builds](campaign/polymarket-builds.png)
 
-These three cards show local Linux measurements from the same AMD EPYC host. The asterisk identifies the community Go SDK. Keep the workload labels, units and sampling notes visible when sharing. A different CPU or SDK revision can change the ordering.
+These four cards show local Linux measurements for v0.1.1 on the same AMD EPYC host. The replay compares two Blood releases. The asterisk on the other cards identifies the community Go SDK. Keep the workload labels, units and sampling notes visible when sharing. [Rebuild the cards](../benchmarks/README.md#rebuild-the-cards) to export outlined SVGs and double-resolution PNGs.
 
 ## README
 

@@ -129,26 +129,28 @@ Use the second command to inspect a type and the third to explain a wallet misma
 
 ## Five SDKs on one CPU
 
-How many complete WebSocket frames can each SDK decode per second? These medians come from 15 fresh processes per SDK on one logical CPU of a shared AMD EPYC 9V74. All five produced the same prices, sizes and identifiers on 128 synthetic fixtures.
+How many complete WebSocket frames can each SDK decode per second? We tested [v0.1.1](https://github.com/bloodports/polymarket-sdk/releases/tag/v0.1.1) alongside four [pinned SDKs](benchmarks/README.md#what-each-adapter-calls). The medians come from 15 fresh processes per SDK on one logical CPU of a shared AMD EPYC 9V74. All five produced the same prices, sizes and identifiers on 128 synthetic fixtures.
 
 | Workload | Blood | Go* | Rust | TypeScript | Python |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Best bid and ask | 840,705 | 596,210 | 663,865 | 225,345 | 97,517 |
-| Last trade | 735,222 | 512,723 | 581,957 | 202,563 | 86,231 |
-| Paired price change | 352,484 | 191,642 | 353,748 | 102,453 | 52,379 |
-| 128-level book | 41,678 | 18,297 | 23,961 | 13,538 | 3,230 |
+| Best bid and ask | 1,144,098 | 534,445 | 878,407 | 275,467 | 92,756 |
+| Last trade | 1,129,401 | 504,402 | 759,695 | 227,159 | 90,700 |
+| Paired price change | 607,290 | 265,203 | 360,750 | 116,119 | 47,567 |
+| 128-level book | 61,710 | 16,920 | 23,464 | 14,437 | 3,867 |
 
 \* The Go SDK is a community project. Each SDK performs different validation. A price change contains two edits. A book contains 64 bids and 64 asks. Network, signing and order submission are outside this test.
 
 <p align="center">
-  <a href="assets/campaign/polymarket-benchmarks.png"><img src="assets/campaign/polymarket-benchmarks.png" width="32%" alt="JSON decoding throughput for four kinds of CLOB messages"></a>
-  <a href="assets/campaign/polymarket-memory-startup.png"><img src="assets/campaign/polymarket-memory-startup.png" width="32%" alt="Peak resident memory and process startup"></a>
-  <a href="assets/campaign/polymarket-builds.png"><img src="assets/campaign/polymarket-builds.png" width="32%" alt="Clean builds, rebuilds and cache sizes on two logical CPUs"></a>
+  <a href="assets/campaign/polymarket-benchmarks.png"><img src="assets/campaign/polymarket-benchmarks.png" width="48%" alt="JSON decoding throughput for four kinds of CLOB messages"></a>
+  <a href="assets/campaign/polymarket-replay.png"><img src="assets/campaign/polymarket-replay.png" width="48%" alt="Time to apply price changes and heap allocations in the 64-market replay, v0.1.0 and v0.1.1"></a>
+  <br>
+  <a href="assets/campaign/polymarket-memory-startup.png"><img src="assets/campaign/polymarket-memory-startup.png" width="48%" alt="Peak resident memory and process startup"></a>
+  <a href="assets/campaign/polymarket-builds.png"><img src="assets/campaign/polymarket-builds.png" width="48%" alt="Clean builds, rebuilds and cache sizes on two logical CPUs"></a>
 </p>
 
 [Methods, ranges and raw results](benchmarks/README.md) · [Time from frame to book](docs/performance.md#from-frame-to-applied-book) · [Delivery to 1–512 readers](docs/performance.md#dispatch-to-many-readers)
 
-For the changes in v0.1.1, see [market stream performance](docs/market-performance.md). It covers depth edits, single-frame latency across 64 markets and the cost of retaining quotes.
+The [64-market replay](benchmarks/README.md#compare-two-releases-on-64-markets) compares the two tagged releases from incoming JSON through the last book update. The [development benchmarks](docs/market-performance.md) also cover depth edits and the cost of retaining quotes.
 
 ## Verify changes
 

@@ -1,13 +1,15 @@
 """Validate exported chart geometry, outlined labels and embedded artwork."""
 
+import argparse
 from base64 import b64decode
 from decimal import Decimal
 import json
 from math import ceil, floor, isclose, log10
 from pathlib import Path
 import struct
-import sys
 from xml.etree import ElementTree as xml
+
+from replay import load as load_replay
 
 ROOT = Path(__file__).resolve().parents[2]
 SVG = "{http://www.w3.org/2000/svg}"
@@ -28,6 +30,8 @@ def image(folder, name):
     groups = [e for e in svg.iter() if "id" in e.attrib]
     by_id = {e.get("id"): e for e in groups}
     check(len(by_id) == len(groups) and "plug-drop" in by_id, "lockup or duplicate id")
+    versions = [p.get("aria-label") for p in by_id["release"].findall(SVG + "path")]
+    check(versions == ["sdk v0.1.1", "/", "blood 0.0.26"], "release label")
     [embedded] = [e.get(HREF) for e in svg.iter() if HREF in e.attrib]
     prefix = "data:image/png;base64,"
     art = ROOT / "assets/artwork/sculpture-dark.png"
@@ -56,6 +60,14 @@ def close(element, key, expected):
     check(isclose(float(element.get(key)), expected, abs_tol=0.00006), (key, expected))
 
 
+def bar(group, fraction):
+    rail, shape = group.findall(SVG + "rect")
+    for key in ("x", "y", "height"):
+        close(shape, key, float(rail.get(key)))
+    close(shape, "width", float(rail.get("width")) * fraction)
+    return shape
+
+
 def series(groups, data, metric, prefix=None):
     values = {lang: metrics[metric]["median"] for lang, metrics in data.items()}
     maximum = max(values.values())
@@ -73,15 +85,34 @@ def series(groups, data, metric, prefix=None):
             close(shape, "cx", float(axis.get("x")) + position * float(axis.get("width")))
             close(shape, "cy", float(axis.get("y")))
         else:
-            rail, shape = group.findall(SVG + "rect")
-            for key in ("x", "y", "height"):
-                close(shape, key, float(rail.get(key)))
-            close(shape, "width", float(rail.get("width")) * value / maximum)
+            shape = bar(group, value / maximum)
         check(shape.get("fill") == ("#DC1F3A" if sdk == "Blood" else "#AAAAAA"), sdk)
     return len(values)
 
 
-def main(runtime, builds, folder):
+def stream(groups, report):
+    summary = report["summary"]
+    sides = (("before", "v0.1.0", "#AAAAAA"), ("after", "v0.1.1", "#DC1F3A"))
+    rows = {p: summary["all_changes"][p + "_ns"] for p in ("p50", "p95", "p99")}
+    maximum = max(row[k] for row in rows.values() for k, _, _ in sides)
+    rows["allocs"] = summary["full_replay"]["allocs"]
+    for metric, row in rows.items():
+        scale = max(row["before"], row["after"]) if metric == "allocs" else maximum
+        title, change = [p.get("aria-label") for p in groups[metric].findall(SVG + "path")]
+        check(title == ("all" if metric == "allocs" else metric), metric)
+        check(change.endswith("%"), change)
+        printed = Decimal(change[:-1].replace("−", "-"))
+        measured = 100 * (Decimal(str(row["after"])) / Decimal(str(row["before"])) - 1)
+        check(abs(printed - measured) <= Decimal("0.05"), change)
+        for key, version, color in sides:
+            group = groups[metric + "-" + key]
+            label(group, version, row[key] if metric == "allocs" else row[key] / 1000)
+            shape = bar(group, row[key] / scale)
+            check(shape.get("fill") == color, version)
+    return len(rows) * len(sides)
+
+
+def main(runtime, builds, folder, replay):
     speed, process, dev = (image(folder, k) for k in ("benchmarks", "memory-startup", "builds"))
     observed = json.loads(runtime.read_text())["summary"]
     compiled = json.loads(builds.read_text())["summary"]
@@ -92,10 +123,18 @@ def main(runtime, builds, folder):
     count += series(process, observed, "startup_ms", "startup")
     count += sum(series(dev, compiled, k) for k in ("clean_s", "unchanged_ms", "edit_ms", "disk_mib"))
     check(count == 42, "number of observations")
-    print(f"Checked {count} data labels and positions, 3 outlined SVGs and 6 PNG dimensions.")
+    cards = 3
+    if replay:
+        report = load_replay(replay, json.loads(runtime.read_text()))
+        count += stream(image(folder, "replay"), report)
+        cards += 1
+    print(f"Checked {count} data labels and positions, {cards} outlined SVGs and {2 * cards} PNG dimensions.")
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 4:
-        raise SystemExit("Usage: check.py runtime.json builds.json cards_directory")
-    main(*map(Path, sys.argv[1:]))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("runtime", type=Path)
+    parser.add_argument("builds", type=Path)
+    parser.add_argument("folder", type=Path)
+    parser.add_argument("--replay", type=Path)
+    main(**vars(parser.parse_args()))
