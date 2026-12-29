@@ -6,7 +6,7 @@ Run `scripts/ci` from the repository root. This checks every library function fo
 
 `scripts/type-contracts` asks the pinned compiler to reject [invalid consumer definitions](../scripts/rejected.blood.txt) in a temporary workspace. The check matches every function to its expected diagnostic. It fails on an unexpected success or a stray error, including a missing import. It never runs those definitions.
 
-The negative cases cover leaked groups, pools and readers, double close, consuming a borrowed handle, confusing asset and condition IDs, forged assets, decimals and signed orders, converting unsigned orders directly to signed orders, out-of-range literal page sizes and retry counts, and missing transport and signer effects. Validate runtime input with the corresponding parser or refinement's `.check` method. For example, use `PerpsDepth.check(n)` to check a depth from configuration.
+The negative cases cover leaked groups, pools and readers, double close, consuming a borrowed handle, confusing asset and condition IDs, forged assets, decimals and signed orders, converting unsigned orders directly to signed orders, out-of-range literal page sizes and retry counts, missing transport and signer effects, and borrowed books or levels used after mutation or after their owner goes out of scope. Validate runtime input with the corresponding parser or refinement's `.check` method. For example, use `PerpsDepth.check(n)` to check a depth from configuration.
 
 ## Inspect missed paths
 

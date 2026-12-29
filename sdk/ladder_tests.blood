@@ -67,3 +67,19 @@ test "an exceptional snapshot keeps all levels and releases excess capacity on d
     assert book.bids.order.cap() <= LEVEL_RESERVE_LIMIT && book.bids.levels.cap() <= LEVEL_RESERVE_LIMIT
     assert book.apply(snapshot()?)? == .Tracking && book.level_count(.Buy) == 2
 }
+
+test "borrowed ranks and owned levels agree through edits and a gap" {
+    let book = local_book()?
+    assert book.level_view(.Buy, 0).is_none()
+    assert book.apply(snapshot()?)? == .Tracking
+    let .Some(saved) = book.level(.Sell, 0) else { fail Error.Schema("missing ask") }
+    assert book.level_view(.Sell, 0) is .Some(ask) && ask.to_owned() == saved
+    assert book.level_view(.Buy, 1) is .Some(bid) && bid.price.text() == "0.2"
+    assert book.level_view(.Buy, std.u64.MAX).is_none()
+    assert book.apply(delta(8, "0.60000000000000000000000000001", "3.10", "SELL")?)? == .Tracking
+    assert book.level_view(.Sell, 0) is .Some(next) && next.price.text() == "0.60000000000000000000000000001"
+    assert book.level_view(.Sell, 1) is .Some(previous) && previous.to_owned() == saved
+    assert book.apply(delta(10, "0.7", "0", "SELL")?)? == .Gap
+    assert book.level_view(.Sell, 0).is_none() && book.level_view(.Buy, 0).is_none()
+    assert saved.price.text() == "0.7" && saved.size.text() == "10"
+}

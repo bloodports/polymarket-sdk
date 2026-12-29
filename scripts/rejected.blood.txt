@@ -79,3 +79,21 @@ pub fn escaped_depth(market: polymarket.ConditionId, id: polymarket.AssetId) -> 
     let books = polymarket.LiveBooks.new([(market.clone(), id.clone())])?
     books.get_view(id)
 }
+
+pub fn stale_level(mut book: polymarket.LiveBook) -> bool {
+    let .Some(row) = book.level_view(.Sell, 0) else { return false }
+    book.reset()
+    row.size.is_zero()
+}
+
+pub fn escaped_level(market: polymarket.ConditionId, id: polymarket.AssetId) -> Option<view polymarket.Level> {
+    let book = polymarket.LiveBook.new(market, id)
+    book.level_view(.Buy, 0)
+}
+
+pub fn stale_nested_level(mut books: polymarket.LiveBooks, id: polymarket.AssetId) -> bool {
+    let .Some(book) = books.get_view(id) else { return false }
+    let .Some(row) = book.level_view(.Buy, 0) else { return false }
+    books.disconnected()
+    row.size.is_zero()
+}

@@ -193,12 +193,21 @@ pub fn LiveBook.apply_message(mut b: LiveBook, message: StreamMessage) -> BookSt
 pub fn LiveBook.level_count(b: LiveBook, side: Side) -> u64 {
     if side == .Buy { rank_count(b.bids) } else { rank_count(b.asks) }
 }
-priv fn ranked_at(rows: RankedSide, rank: u64) -> Option<Level> {
+priv fn ranked_at(rows: RankedSide, rank: u64) -> Option<view Level> from { rows } {
     if rank >= rank_count(rows) { return .None }
-    .Some(level_at(rows, rank_count(rows) - 1 - rank).to_owned())
+    .Some(level_at(rows, rank_count(rows) - 1 - rank))
 }
-pub fn LiveBook.level(b: LiveBook, side: Side, rank: u64) -> Option<Level> {
+
+/// Borrow one level until the book's next mutation. Rank zero is best.
+/// Check fresh() separately if you need a recent, sequenced quote.
+pub fn LiveBook.level_view(b: LiveBook, side: Side, rank: u64) -> Option<view Level> from { b } {
     if side == .Buy { ranked_at(b.bids, rank) } else { ranked_at(b.asks, rank) }
+}
+
+/// Copy a level to keep it across updates, resets or disconnects.
+pub fn LiveBook.level(b: LiveBook, side: Side, rank: u64) -> Option<Level> {
+    let .Some(row) = b.level_view(side, rank) else { return .None }
+    .Some(row.to_owned())
 }
 
 pub fn LiveBook.best_bid(b: LiveBook) -> Option<Level> {

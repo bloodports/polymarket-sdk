@@ -107,6 +107,28 @@ Use `book.info()` for snapshot metadata. Tick and last-trade changes update it w
 
 Use `book.estimate(.Buy(collateral))?` or `book.estimate(.Sell(shares), .Partial)?` to price directly against the live depth. The exact marginal-price calculation and fill policies are shared with `Book.estimate`. A missing tick requires the caller to provide one, for example `book.estimate(depth, .Full, .Some(.Cent))?`. A supplied tick conflicting with a feed update fails. Both sequenced and unsequenced snapshots support estimation. Run your own freshness check before using an estimate.
 
+#### Scan fresh depth without copying levels
+
+On the development branch after v0.1.0, `book.level_view(side, rank)` borrows the same level that `book.level(side, rank)` copies. It returns `.None` for a missing rank. Finish using each view before applying a message, resetting or disconnecting. Blood enforces that lifetime, including when the book comes from `LiveBooks.get_view`. To keep a row, call `level` or `row.to_owned()` before updating the book.
+
+This example sums up to `limit` bids in millionths of a share. A stale or unsequenced book returns `.None`. A fresh book with no bids returns `.Some(0)`. A size that cannot be represented exactly or a sum that overflows raises an error.
+
+```blood
+pub fn bid_size_micros(book: polymarket.LiveBook, now_ms: u64, max_age_ms: u64,
+    limit: u64) -> Option<u64> fails { polymarket.Error } {
+    if !book.fresh(now_ms, max_age_ms) { return .None }
+    let total = 0u64
+    for rank in 0..std.num.min(limit, book.level_count(.Buy)) {
+        let .Some(row) = book.level_view(.Buy, rank) else { return .None }
+        let units = row.size.atoms(6)?
+        total = total.checked_add(units) catch { _ => fail .Precision }
+    }
+    .Some(total)
+}
+```
+
+Run the [example and its checks](../examples/discover/levels.blood) with `blood --frozen test -k 'sum fresh bid sizes'`. Compare copying and borrowing the same 32 ranks with `blood --frozen bench examples/discover/levels.blood`. The wide sizes include trailing zeros so both formats represent the same amount.
+
 #### When a missing update becomes visible
 
 Suppose the last snapshot for one outcome has sequence 41. A change at 42 never reaches the reader. Without a loss notification, the reader learns about the gap only when it sees a higher sequence.

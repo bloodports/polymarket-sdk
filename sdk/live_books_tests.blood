@@ -28,6 +28,7 @@ test "indexed books apply complementary levels at the same sequence and isolate 
     group.apply_message(.Event { topic: 0, event: .Market(second_snapshot()?) })?
     let both = feed_event(r#""event_type":"price_change","price_changes":[{"asset_id":"1","epoch":"a","seq":8,"price":"0.4","size":"7","side":"BUY"},{"asset_id":"2","epoch":"a","seq":8,"price":"0.6","size":"7","side":"SELL"},{"asset_id":"4","price":"0.5","size":"1","side":"BUY"}]"#, 101)?
     group.apply(both)?
+    assert group.get_view(b) is .Some(ask_book) && ask_book.level_view(.Sell, 0) is .Some(ask) && ask.price.text() == "0.6"
     assert group.get_view(a) is .Some(x) && x.fresh_top(101, 0) is .Some(left) && left.bid.price.text() == "0.4"
     assert group.get_view(b) is .Some(y) && y.fresh_top(101, 0) is .Some(right) && right.ask.price.text() == "0.6"
     group.apply(delta(10, "0.4", "0", "BUY")?)?

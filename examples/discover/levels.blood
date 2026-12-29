@@ -1,0 +1,72 @@
+namespace discover.levels
+
+/// Sum at most limit standing bids in millionths of a share. Require a
+/// fresh snapshot and reject excess precision or a sum that cannot fit.
+pub fn bid_size_micros(book: polymarket.LiveBook, now_ms: u64, max_age_ms: u64,
+    limit: u64) -> Option<u64> fails { polymarket.Error } {
+    if !book.fresh(now_ms, max_age_ms) { return .None }
+    let total = 0u64
+    for rank in 0..std.num.min(limit, book.level_count(.Buy)) {
+        let .Some(row) = book.level_view(.Buy, rank) else { return .None }
+        let units = row.size.atoms(6)?
+        total = total.checked_add(units) catch { _ => fail .Precision }
+    }
+    .Some(total)
+}
+
+priv fn snapshot(size: str) -> polymarket.LiveBook fails { polymarket.Error } {
+    let market = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    let book = polymarket.LiveBook.new(polymarket.ConditionId.parse(market)?, polymarket.AssetId.parse("1")?)
+    let rows = ""
+    for i in 0..32 {
+        if i != 0 { rows.push(",") }
+        rows.push("{\"price\":\"0.${1000 + i}\",\"size\":\"$size\"}")
+    }
+    let raw = "{\"event_type\":\"book\",\"asset_id\":\"1\",\"market\":\"$market\",\"epoch\":\"a\",\"seq\":7,\"timestamp\":\"1000\",\"bids\":[$rows],\"asks\":[]}"
+    let decoder = polymarket.MarketDecoder.new()
+    let _ = book.ingest(raw, mut decoder)?
+    book
+}
+
+// The same calculation with levels that can outlive the book.
+priv fn owned_size(book: polymarket.LiveBook, now_ms: u64, max_age_ms: u64,
+    limit: u64) -> Option<u64> fails { polymarket.Error } {
+    if !book.fresh(now_ms, max_age_ms) { return .None }
+    let total = 0u64
+    for rank in 0..std.num.min(limit, book.level_count(.Buy)) {
+        let .Some(row) = book.level(.Buy, rank) else { return .None }
+        let units = row.size.atoms(6)?
+        total = total.checked_add(units) catch { _ => fail .Precision }
+    }
+    .Some(total)
+}
+
+test "a consumer can sum fresh bid sizes without rounding or retaining stale levels" {
+    for size in ["2.000001", "2.0000010000000000000000000"] {
+        let book = snapshot(size)?
+        assert bid_size_micros(book, 1010, 10, 2)? == .Some(4000002)
+        assert bid_size_micros(book, 1011, 10, 2)?.is_none()
+        assert bid_size_micros(book, 1000, 0, 100)? == .Some(64000032)
+        assert bid_size_micros(book, 1000, 0, 32)? == owned_size(book, 1000, 0, 32)?
+        book.reset()
+        assert bid_size_micros(book, 1000, 0, 1)?.is_none()
+    }
+    assert (try bid_size_micros(snapshot("0.0000001")?, 1000, 0, 1)) is .Err(.Invalid("precision loss"))
+    assert (try bid_size_micros(snapshot("18446744073709")?, 1000, 0, 2)) is .Err(.Precision)
+}
+
+priv fn timed(mut b: std.perf.Bencher, size: str, own: bool) -> u64 {
+    let book = snapshot(size) catch { _ => { assert false; return 0 } }
+    let sum = 0u64
+    while b.step() {
+        let result = if own { try owned_size(book, 1000, 0, 32) }
+            else { try bid_size_micros(book, 1000, 0, 32) }
+        let .Ok(.Some(total)) = result else { assert false; return 0 }
+        sum = sum.wrapping_add(total)
+    }
+    sum
+}
+pub fn bench_level_view(mut b: std.perf.Bencher) -> u64 { timed(mut b, "2.000001", false) }
+pub fn bench_level_copy(mut b: std.perf.Bencher) -> u64 { timed(mut b, "2.000001", true) }
+pub fn bench_level_view_wide(mut b: std.perf.Bencher) -> u64 { timed(mut b, "2.0000010000000000000000000", false) }
+pub fn bench_level_copy_wide(mut b: std.perf.Bencher) -> u64 { timed(mut b, "2.0000010000000000000000000", true) }

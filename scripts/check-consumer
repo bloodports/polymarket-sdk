@@ -124,6 +124,13 @@ def main():
     with tempfile.TemporaryDirectory(prefix="blood-consumer-") as name:
         root = Path(name)
         populate(root, docs, manifest, args.frames)
+        if not args.remote:
+            # level_view was added after the README's experimental release pin.
+            levels = (ROOT / "examples/discover/levels.blood").read_text()
+            helper = snippet((ROOT / "docs/streams.md").read_text(), "pub fn bid_size_micros(")
+            if levels.count(helper) != 1:
+                raise SystemExit("The depth example differs from its tested source")
+            (root / "src/levels.blood").write_text(levels.replace("discover.levels", "quotes.levels"))
 
         def run(*cmd):
             subprocess.run(cmd, check=True, cwd=root, env=env)
