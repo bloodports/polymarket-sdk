@@ -235,5 +235,67 @@ class ReplayTests(unittest.TestCase):
                 check(expected, changed, 42, 1, 1)
 
 
+class IngestTimingTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.module = run_path(str(HERE / "compare-replay.py"))
+
+    def sample(self):
+        labels = ["initial", "changes_2", "changes_4", "changes_6", "snapshot_pair", "snapshot", "snapshot", "PONG"]
+        times = [100, 10, 20, 30, 75, 60, 61, 5]
+        # Each process has its own distribution. A tail across pooled processes
+        # need not equal the median of the individual process tails.
+        def run(scale):
+            return [{"ns": [t * scale for t in times], "allocs": 23, "heap_bytes": 512, "buffer_copies": 0}
+                    for _ in range(self.module["REPETITIONS"])]
+
+        data = {
+            "format": 1, "markets": self.module["MARKETS"], "seed": self.module["SEED"],
+            "labels": labels, "class_sha256": self.module["label_hash"](labels),
+            "counts": {"frames": len(labels), "lost": 1, "events": self.module["MARKETS"] * 2 + 7, "heartbeats": 1},
+            "pairs": [
+                {"order": ["before", "after"], "before": run(4), "after": run(2)},
+                {"order": ["after", "before"], "before": run(2), "after": run(2)},
+            ],
+        }
+        data["summary"] = self.module["compare"](data)
+        return data
+
+    def test_nearest_rank_and_paired_ingest(self):
+        data = self.sample()
+        self.module["verify"](data)
+        edits = data["summary"]["all_changes"]
+        self.assertEqual(edits["p50_ns"], {"before": 60, "after": 40, "change_pct": -33.333, "lower_pairs": 1})
+        self.assertEqual(edits["n"]["before"], 3 * self.module["REPETITIONS"])
+        self.assertEqual(edits["p99_ns"]["before"], 90)
+        self.assertEqual(data["summary"]["full_replay"]["allocs"]["before"], 23)
+        self.assertNotIn("change_pct", data["summary"]["full_replay"]["buffer_copies"])
+
+    def test_reject_missing_samples_and_inconsistent_timing_reports(self):
+        for case in ("frame", "zero", "count", "class", "trial", "order", "pair", "summary", "counter"):
+            with self.subTest(case=case), self.assertRaises(ValueError):
+                data = self.sample()
+                first = data["pairs"][0]["before"]
+                if case == "frame":
+                    first[0]["ns"].pop()
+                elif case == "zero":
+                    first[0]["ns"][3] = 0
+                elif case == "count":
+                    data["counts"]["events"] += 1
+                elif case == "class":
+                    data["labels"][3] = "changes_2"
+                elif case == "trial":
+                    first.pop()
+                elif case == "order":
+                    data["pairs"][1]["order"].reverse()
+                elif case == "pair":
+                    data["pairs"].pop()
+                elif case == "summary":
+                    data["summary"]["changes_4"]["p99_ns"]["after"] = 0
+                else:
+                    first[1]["allocs"] = -1
+                self.module["verify"](data)
+
+
 if __name__ == "__main__":
     unittest.main()

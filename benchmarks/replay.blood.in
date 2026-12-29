@@ -1,0 +1,72 @@
+namespace measure
+
+// A single native thread in the consumer. Read inputs, prepare storage and
+// validate the result outside the timed calls. No printing during replay.
+priv const REPLAYS: u64 = 31
+priv const WARMUPS: u64 = 4
+
+priv fn append_side(mut out: str, book: polymarket.LiveBook, side: polymarket.Side) fails { polymarket.Error } {
+    for rank in 0..book.level_count(side) {
+        let .Some(level) = book.level(side, rank) else { fail .Schema("rank") }
+        out.push(" ${level.price.text()} ${level.size.text()}")
+    }
+}
+
+@derive(Copy)
+priv struct Stats { allocs: u64, bytes: u64, copies: u64 }
+
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } {
+        let inputs: Vec<(polymarket.ConditionId, polymarket.AssetId)> = []
+        for line in std.text.split(std.sys.Fs.read_text("assets.txt")?, "\n") {
+            let items = std.text.split(line, " ")
+            inputs.push((polymarket.ConditionId.parse(items[0])?, polymarket.AssetId.parse(items[1])?))
+        }
+        let frames = std.text.split(std.sys.Fs.read_text("frames.ndjson")?, "\n")
+        let books = polymarket.LiveBooks.new(inputs)?
+        let decoder = polymarket.MarketDecoder.new()
+        let times = Vec.with_capacity<u64>(REPLAYS * frames.len())
+        let results = Vec.with_capacity<Stats>(REPLAYS)
+        for pass in 0..WARMUPS + REPLAYS {
+            books.reset()
+            let count = 0u64
+            let start = std.perf.heap_allocs()
+            let bytes = std.perf.heap_bytes()
+            let copies = std.perf.buffer_copies()
+            for i in 0..frames.len() {
+                let t = std.perf.now_ns()
+                let row = books.ingest(frames[i], mut decoder)?
+                let elapsed = std.perf.now_ns() - t
+                if row.dropped != 0 { fail .Schema("malformed event") }
+                count += row.decoded
+                if pass >= WARMUPS { times.push(elapsed) }
+            }
+            if pass >= WARMUPS {
+                results.push(Stats {
+                    allocs: std.perf.heap_allocs() - start,
+                    bytes: std.perf.heap_bytes() - bytes,
+                    copies: std.perf.buffer_copies() - copies,
+                })
+            }
+            if count != EXPECTED_EVENTS { fail .Schema("event count") }
+            for item in inputs {
+                let .Some(book) = books.get_view(item.1) else { fail .Schema("missing outcome") }
+                if book.state() != .Tracking { fail .Schema("did not reanchor") }
+            }
+        }
+        for i in 0..REPLAYS {
+            let s = results[i]
+            let output = "sample ${s.allocs} ${s.bytes} ${s.copies}"
+            for j in 0..frames.len() { output.push(" ${times[i * frames.len() + j]}") }
+            std.sys.Stdio.write_out("$output\n")?
+        }
+        for i in 0..inputs.len() {
+            let .Some(book) = books.get_view(inputs[i].1) else { fail .Schema("lost outcome") }
+            for side in [polymarket.Side.Buy, .Sell] {
+                let out = "levels $i"
+                append_side(mut out, book, side)?
+                std.sys.Stdio.write_out("$out\n")?
+            }
+        }
+    }
+}

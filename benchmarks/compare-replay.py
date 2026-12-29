@@ -1,0 +1,226 @@
+#!/usr/bin/env python3
+"""Replay a frozen multi-market scenario through both public LiveBooks APIs."""
+
+import argparse
+from collections import Counter, defaultdict
+from hashlib import sha256
+import gzip
+import json
+import os
+from pathlib import Path
+import platform
+import runpy
+from statistics import median
+import subprocess
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+COMPARE = runpy.run_path(str(HERE / "compare-market.py"))
+READERS = COMPARE["READERS"]
+SIDES = COMPARE["SIDES"]
+digest = READERS["digest"]
+SCENARIO = runpy.run_path(str(HERE / "verify-books.py"))["scenario"]
+SEED, MARKETS, REPETITIONS = 20261229, 64, 31
+
+
+def require(value, why):
+    if not value:
+        raise ValueError(why)
+
+
+def inputs(tmp):
+    """Classify messages on the wire. Duplicates, omitted edits and recovery change their mix."""
+    counts = SCENARIO(tmp, SEED, MARKETS)
+    expected = [s for s in (tmp / "expected.txt").read_text().splitlines() if s.startswith("levels ")]
+    require(len(expected) == MARKETS * 4, "Missing final levels")
+    labels = []
+    for line in (tmp / "frames.ndjson").read_text().splitlines():
+        if line == "PONG":
+            label = "PONG"
+        else:
+            obj = json.loads(line)
+            if isinstance(obj, list):
+                label = "initial" if not labels else "snapshot_pair"
+            elif obj["event_type"] == "book":
+                label = "snapshot"
+            else:
+                require(obj["event_type"] == "price_change", "Unknown event type")
+                label = f"changes_{len(obj['price_changes'])}"
+        labels.append(label)
+    require(len(labels) == counts["frames"], "Frame count")
+    return counts, expected, labels
+
+
+def program(tmp, rev, events):
+    folder = tmp / rev
+    app = folder / "measure"
+    app.mkdir(parents=True)
+    READERS["export"](ROOT, rev, folder, ("sdk",))
+    for source, target in [("workspace.blood.in", "workspace.blood"), ("package.lock", "package.lock"),
+                           ("package.blood.in", "measure/package.blood")]:
+        (folder / target).write_bytes((HERE / source).read_bytes())
+    code = (HERE / "replay.blood.in").read_text().replace("EXPECTED_EVENTS", str(events))
+    (app / "main.blood").write_text(code)
+    for args in (["check"], ["lint"], ["build", "measure.main", "-o", "replay"]):
+        subprocess.run(["blood", "--frozen", *args], cwd=folder, check=True)
+    return folder / "replay"
+
+
+def trial(tmp, binary, expected, n):
+    """Require exact decimal text in the final consumer projection before keeping timings."""
+    rows = subprocess.check_output([binary], cwd=tmp, timeout=90, text=True).splitlines()
+    require(rows[REPETITIONS:] == expected, "Final ranked depth differs")
+    runs = []
+    for row in rows[:REPETITIONS]:
+        head, allocations, heap, copies, *times = row.split()
+        samples = list(map(int, times))
+        require(head == "sample" and len(samples) == n and min(samples) > 0, "Missing measurements")
+        runs.append(dict(allocs=int(allocations), heap_bytes=int(heap), buffer_copies=int(copies), ns=samples))
+    require(len(runs) == REPETITIONS, "Sample count")
+    return runs
+
+
+def summarize(runs, labels):
+    """One process. Pool the timed calls per class, use nearest ranks and keep counters per tape."""
+    require(len(runs) == REPETITIONS, "Wrong replay count")
+    samples = defaultdict(list)
+    for r in runs:
+        require(all(type(r[k]) is int and r[k] >= 0 for k in ("allocs", "heap_bytes", "buffer_copies")),
+                "Invalid allocation counters")
+        require(len(r["ns"]) == len(labels), "Frame timing count")
+        for name, ns in zip(labels, r["ns"]):
+            require(type(ns) is int and ns > 0, "Bad frame timing")
+            samples[name].append(ns)
+            if name.startswith("changes_"):
+                samples["all_changes"].append(ns)
+    summary = {}
+    for name, measurements in samples.items():
+        ordered = sorted(measurements)
+        n = len(ordered)
+        summary[name] = {"n": n, **{f"p{p}_ns": ordered[(n * p + 99) // 100 - 1] for p in (50, 95, 99, 100)}}
+    summary["full_replay"] = dict(
+        **{k: median(r[k] for r in runs) for k in ("allocs", "heap_bytes", "buffer_copies")},
+        summed_ns=median(sum(r["ns"]) for r in runs))
+    return summary
+
+
+def compare(data):
+    pairs = data["pairs"]
+    require(len(pairs) > 0 and len(pairs) % 2 == 0, "Unbalanced pairs")
+    labels = data["labels"]
+    summaries = []
+    for i, pair in enumerate(pairs):
+        require(set(pair) == {"order", *SIDES}, "Incomplete trial")
+        require(pair["order"] == list(SIDES if i % 2 == 0 else reversed(SIDES)), "Wrong order")
+        summaries.append({key: summarize(pair[key], labels) for key in SIDES})
+    results = {}
+    for name, metrics in summaries[0]["before"].items():
+        for field in metrics:
+            a, b = [[s[key][name][field] for s in summaries] for key in SIDES]
+            x, y = median(a), median(b)
+            entry = {"before": x, "after": y, "lower_pairs": sum(v < u for u, v in zip(a, b))}
+            if x:
+                entry["change_pct"] = round(100 * (y / x - 1), 3)
+            results.setdefault(name, {})[field] = entry
+    return results
+
+
+def show(summary):
+    print("Single ingest calls in ns, full replay counters per pass. Lower counts trial pairs.")
+    print(f"{'workload':16s} {'metric':13s} {'baseline':>12s} {'candidate':>12s}  change  lower")
+    for kind in ("all_changes", "changes_2", "changes_4", "changes_6", "initial", "snapshot", "snapshot_pair",
+                 "PONG", "full_replay"):
+        for metric, stats in summary[kind].items():
+            if metric not in ("n", "p100_ns"):
+                delta = f"{stats['change_pct']:+6.1f}%" if "change_pct" in stats else "    n/a"
+                print(f"{kind:16s} {metric:13s} {stats['before']:12,.1f} {stats['after']:12,.1f}"
+                      f" {delta} {stats['lower_pairs']:4d}")
+
+
+def label_hash(labels):
+    return sha256("\n".join(labels).encode()).hexdigest()
+
+
+def verify(data):
+    require(data["format"] == 1 and data["seed"] == SEED and data["markets"] == MARKETS, "Wrong workload")
+    labels = data["labels"]
+    counts = data["counts"]
+    observed = Counter(labels)
+    require(data["class_sha256"] == label_hash(labels), "Frame classes changed")
+    require(observed["initial"] == 1 and labels[0] == "initial" and len(labels) == counts["frames"]
+            and observed["PONG"] == counts["heartbeats"] and observed["snapshot_pair"] == counts["lost"]
+            and observed["snapshot"] == 2 * counts["lost"], "Missing snapshot or heartbeat")
+    require(set(observed) == {"initial", "PONG", "snapshot", "snapshot_pair", "changes_2", "changes_4", "changes_6"},
+            "Missing or unknown replay class")
+    events = 2 * MARKETS + 2 * observed["snapshot_pair"] + observed["snapshot"]
+    events += sum(observed[f"changes_{n}"] for n in (2, 4, 6))
+    require(events == counts["events"], "Wrong event count")
+    require(data["summary"] == compare(data), "Summary mismatch")
+
+
+def measure(cpu, n, revisions):
+    compiler = subprocess.check_output(["blood", "--version"], text=True).strip()
+    require(compiler.startswith("blood 0.0.26 "), "Use pinned compiler")
+    before, after = revisions["before"], revisions["after"]
+    with tempfile.TemporaryDirectory(prefix="book-times-") as work:
+        tmp = Path(work)
+        counts, expected, labels = inputs(tmp)
+        binaries = {k: program(tmp, rev, counts["events"]) for k, rev in revisions.items()}
+        for name in ("sdk/package.blood", "measure/main.blood", "package.lock"):
+            require(digest(tmp / before / name) == digest(tmp / after / name), f"Unequal inputs at {name}")
+        os.sched_setaffinity(0, {cpu})
+        pairs = []
+        for side in reversed(SIDES):
+            trial(tmp, binaries[side], expected, len(labels))
+        for i in range(n):
+            order = list(SIDES if i % 2 == 0 else reversed(SIDES))
+            pairs.append({"order": order, **{s: trial(tmp, binaries[s], expected, len(labels)) for s in order}})
+            print(f"Replay pair {i + 1}/{n}", flush=True)
+        pins = {name: digest(HERE / name) for name in (
+            "compare-replay.py", "replay.blood.in", "verify-books.py", "workspace.blood.in",
+            "package.lock", "package.blood.in",
+        )}
+        report = dict(format=1, revisions=revisions, compiler=compiler, cpu=cpu, seed=SEED, markets=MARKETS,
+                      python=platform.python_version(), system=platform.system(), machine=platform.machine(),
+                      asset_sha256=digest(tmp / "assets.txt"), tape_sha256=digest(tmp / "frames.ndjson"),
+                      workload_sha256=pins, observer_sha256=digest(tmp / after / "measure/main.blood"),
+                      program_sha256={k: digest(p) for k, p in binaries.items()}, counts=counts,
+                      labels=labels, class_sha256=label_hash(labels), pairs=pairs)
+    report["summary"] = compare(report)
+    return report
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--baseline", default=COMPARE["BASELINE"])
+    cli.add_argument("--candidate", default="HEAD")
+    cli.add_argument("--cpu", type=int)
+    cli.add_argument("--pairs", type=int, default=8)
+    outputs = cli.add_mutually_exclusive_group(required=True)
+    outputs.add_argument("--out", type=Path)
+    outputs.add_argument("--verify", type=Path)
+    args = cli.parse_args()
+    if args.verify:
+        with gzip.open(args.verify, "rt") as stream:
+            report = json.load(stream)
+        verify(report)
+        show(report["summary"])
+        return
+    if not hasattr(os, "sched_getaffinity") or args.cpu not in os.sched_getaffinity(0):
+        cli.error("Select an available Linux CPU with --cpu")
+    if args.pairs <= 0 or args.pairs % 2 or args.out.exists():
+        cli.error("Use a positive even number of pairs and a new --out FILE.json.gz")
+    revisions = {k: COMPARE["commit"](v) for k, v in zip(SIDES, (args.baseline, args.candidate))}
+    if revisions["before"] == revisions["after"]:
+        cli.error("Select two different SDK revisions")
+    report = measure(args.cpu, args.pairs, revisions)
+    verify(report)
+    args.out.parent.mkdir(exist_ok=True, parents=True)
+    with args.out.open("xb") as stream:
+        stream.write(gzip.compress(json.dumps(report, separators=(",", ":"), allow_nan=False).encode(), mtime=0))
+    show(report["summary"])
+
+
+if __name__ == "__main__":
+    main()
