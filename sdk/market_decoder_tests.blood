@@ -183,3 +183,35 @@ test "decoder reuse follows changing markets and token positions byte for byte" 
         }
     }
 }
+
+test "partial cursors never borrow old fields or refresh a book during recovery" {
+    let book = local_book()?
+    let m = book.market().text()
+    let header = "{\"event_type\":\"price_change\",\"timestamp\":\"111\",\"market\":\"$m\",\"price_changes\":["
+    let row = r#"{"asset_id":"1","side":"BUY","size":"2.5","price":"0.41""#
+    let epoch_only = "$header$row,\"epoch\":\"a\"}]}"
+    let seq_only = "$header$row,\"seq\":9}]}"
+    let partial = [epoch_only, seq_only]
+    let full = "$header$row,\"epoch\":\"a\",\"seq\":8}]}"
+    let decoder = MarketDecoder.new()
+    // A partial update before the snapshot establishes neither a book nor
+    // a high watermark. Reuse the same row for a full cursor afterwards.
+    assert book.ingest(partial[1], mut decoder)?.state == .Missing
+    assert book.ingest(partial[0], mut decoder)?.state == .Missing
+    assert book.timestamp_ms().is_none() && book.sequence().is_none()
+    assert book.apply(snapshot()?)? == .Tracking
+    assert book.ingest(full, mut decoder)?.state == .Tracking
+    assert book.sequence() == .Some(Sequence { epoch: "a", value: 8 })
+    assert book.fresh(111, 0)
+    // A cursor missing either field must not inherit that field from
+    // the previous complete row or cover an already observed gap.
+    for i in 0..partial.len() {
+        let frame = book.ingest(partial[i], mut decoder)?
+        assert frame == BookFrame { state: .Gap, decoded: 1, dropped: 0 }
+        assert book.sequence().is_none() && book.timestamp_ms().is_none()
+        assert book.level_view(.Buy, 0).is_none() && !book.fresh(111, 0)
+    }
+    assert book.apply(snapshot()?)? == .Gap
+    assert book.apply(recovery_snapshot(8, 112)?)? == .Tracking
+    assert book.fresh(112, 0)
+}
