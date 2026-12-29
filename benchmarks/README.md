@@ -1,8 +1,8 @@
 # Polymarket SDK comparison
 
-Five decoders read the same synthetic public CLOB frames. This run used an AMD EPYC 9V74 on a shared Linux x86-64 machine. Runtime processes used one logical CPU. Native builds used two. The benchmark runs locally with networking limited to loopback. It uses no credentials, exchange calls or signing.
+On 2026-12-29, we compared [v0.1.1](https://github.com/bloodports/polymarket-sdk/releases/tag/v0.1.1) and four other decoders on the same synthetic public CLOB frames. This run used an AMD EPYC 9V74 on a shared Linux x86-64 machine. Runtime processes used one logical CPU. Native builds used two. The benchmark runs locally with networking limited to loopback. It uses no credentials, exchange calls or signing.
 
-[Decoding](../assets/campaign/polymarket-benchmarks.png) · [Memory and startup](../assets/campaign/polymarket-memory-startup.png) · [Development builds](../assets/campaign/polymarket-builds.png) · [Runtime samples](runtime.json) · [Build trials](builds.json)
+[Decoding](../assets/campaign/polymarket-benchmarks.png) · [Market replay](../assets/campaign/polymarket-replay.png) · [Memory and startup](../assets/campaign/polymarket-memory-startup.png) · [Development builds](../assets/campaign/polymarket-builds.png) · [Runtime samples](runtime.json) · [Build trials](builds.json) · [Replay samples](market-replay.json.gz)
 
 ## Decoding
 
@@ -10,14 +10,14 @@ Each cell shows the median throughput across 15 processes, in **complete JSON fr
 
 | Workload | Blood | Go* | Rust | TypeScript | Python |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Best bid and ask | 840,705 | 596,210 | 663,865 | 225,345 | 97,517 |
-| Last trade | 735,222 | 512,723 | 581,957 | 202,563 | 86,231 |
-| Paired price change | 352,484 | 191,642 | 353,748 | 102,453 | 52,379 |
-| 128-level book | 41,678 | 18,297 | 23,961 | 13,538 | 3,230 |
+| Best bid and ask | 1,144,098 | 534,445 | 878,407 | 275,467 | 92,756 |
+| Last trade | 1,129,401 | 504,402 | 759,695 | 227,159 | 90,700 |
+| Paired price change | 607,290 | 265,203 | 360,750 | 116,119 | 47,567 |
+| 128-level book | 61,710 | 16,920 | 23,464 | 14,437 | 3,867 |
 
 \* Community GoPolymarket SDK. The three Polymarket references are linked below.
 
-Read the paired price change as a close result. Rust’s median was 0.36% higher than Blood’s. Blood decoded more frames in 10 of the 15 individual rounds. Those observations can coexist because the table takes a separate median for each SDK. A round rotates the launch order and runs the programs at different times on a shared host. This sample does not establish a consistent winner on that workload.
+For paired price changes, Blood’s median throughput was 68.34% higher than Rust’s. Blood had the higher rate in 15 of 15 rounds. Each round rotated the launch order. The programs ran at different times on a shared host, so use the ranges below when interpreting small differences.
 
 These are specific decoding paths. Every adapter returns a typed SDK representation. They perform different validation and expose different types, particularly for prices and asset IDs. A faster parse can leave more work for the caller. The measurements exclude order processing and venue latency. For handoff through a queue, use the [Blood delivery benchmark](../docs/performance.md#from-frame-to-applied-book).
 
@@ -38,16 +38,16 @@ We compute frames/s for each batch, then take the median within each process and
 
 | Workload | Blood | Go* | Rust | TypeScript | Python |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Best bid and ask | 789,762–1,394,953 | 372,422–681,270 | 640,024–1,049,116 | 218,732–354,630 | 67,077–112,503 |
-| Last trade | 694,746–1,195,284 | 229,730–630,314 | 567,402–912,494 | 124,884–320,555 | 65,210–105,660 |
-| Paired price change | 331,214–578,438 | 179,108–313,878 | 273,522–421,851 | 87,759–156,836 | 36,225–62,501 |
-| 128-level book | 38,237–54,976 | 13,064–23,323 | 18,211–27,975 | 9,062–18,720 | 2,755–4,810 |
+| Best bid and ask | 929,633–1,320,152 | 300,370–648,015 | 597,746–937,329 | 148,916–327,869 | 74,488–96,665 |
+| Last trade | 948,819–1,212,836 | 359,948–568,180 | 643,757–902,864 | 195,575–302,590 | 60,784–102,259 |
+| Paired price change | 441,701–669,497 | 137,988–288,696 | 271,615–385,545 | 76,942–143,747 | 25,939–54,333 |
+| 128-level book | 40,111–65,876 | 8,025–20,462 | 16,386–26,543 | 10,602–16,622 | 2,990–4,631 |
 
 ### What each adapter calls
 
 | SDK | Exact revision | Decoding boundary |
 | --- | --- | --- |
-| [Blood](decode.blood.in) | [956a2adf489f793e4c75bb4e33d855701c595d55](https://github.com/bloodports/polymarket-sdk/commit/956a2adf489f793e4c75bb4e33d855701c595d55) | Blood 0.0.26 release build. Reuse a `MarketDecoder` and `MarketBatch` through `decode_into`. Decoded records own their strings. |
+| [Blood](decode.blood.in) | [3cd244028c8987c8da7625704c85e1508a537024](https://github.com/bloodports/polymarket-sdk/commit/3cd244028c8987c8da7625704c85e1508a537024) | Blood 0.0.26 release build. Reuse a `MarketDecoder` and `MarketBatch` through `decode_into`. Decoded records own their strings. |
 | [Go](decode.go) | [cac8a46b94a89704a175b76df7ef4588b7607481](https://github.com/GoPolymarket/polymarket-go-sdk/tree/cac8a46b94a89704a175b76df7ef4588b7607481) | Community GoPolymarket SDK. The standard JSON decoder populates the corresponding concrete `ws` event and an event type field. The harness selects a type per homogeneous batch and verifies every tag. Quantities remain strings. This excludes the socket's map conversion, extra marshal and dispatch. |
 | [Rust](decode.rs) | [2a608dbbc5884be7076e2b33635318ceec2c5975](https://github.com/Polymarket/rs-clob-client-v2/tree/2a608dbbc5884be7076e2b33635318ceec2c5975) | The official CLOB client with `clob,ws` and an optimized Cargo build. `serde_json::from_str::<WsMessage>` constructs the tagged variant, integer IDs and Rust decimals. |
 | [TypeScript](decode.mjs) | [4e6c363532876956054865efe5648f4b5e4e2f93](https://github.com/Polymarket/ts-sdk/tree/4e6c363532876956054865efe5648f4b5e4e2f93) | Node runs the compiled unified SDK binding used by its CLOB socket. `JSON.parse` followed by `MarketEventSchema.safeParse` validates the envelope and maps field names. This is an internal binding at this revision. |
@@ -57,11 +57,11 @@ We compute frames/s for each batch, then take the median within each process and
 
 | SDK | Peak RSS (MiB) | Startup (ms) |
 | --- | ---: | ---: |
-| Blood | 1.52 (1.50–1.58) | 1.151 (0.790–1.562) |
-| Go* | 11.95 (11.79–12.95) | 4.551 (3.557–9.780) |
-| Rust | 1.48 (1.46–1.59) | 1.648 (1.170–3.288) |
-| TypeScript | 67.81 (66.72–68.87) | 233.299 (188.598–321.193) |
-| Python | 63.74 (63.40–63.92) | 1,437.604 (1,234.918–2,119.414) |
+| Blood | 1.54 (1.46–1.58) | 1.566 (0.823–4.821) |
+| Go* | 12.04 (11.89–12.57) | 5.165 (3.522–25.499) |
+| Rust | 1.48 (1.45–1.57) | 2.458 (1.216–9.070) |
+| TypeScript | 67.40 (66.09–68.97) | 282.394 (216.254–454.294) |
+| Python | 63.68 (63.48–63.89) | 1,658.828 (1,487.240–2,133.072) |
 
 Lower values mean less memory or less time. Each cell gives the median and the range across 15 fresh processes. A [small Linux launcher](measure.c) calls `posix_spawn` and `wait4`. Peak resident memory is the kernel’s high-water figure for the full decoding workload, converted from KiB to MiB. This metric includes runtime libraries and allocator behavior. Keeping network connections open would add other costs.
 
@@ -71,9 +71,9 @@ A separate launch per round measures wall time from immediately before process c
 
 | SDK | Clean (s) | Unchanged (ms) | Edit (ms) | Disk (MiB) |
 | --- | ---: | ---: | ---: | ---: |
-| Blood | 6.57 (4.94–8.04) | 53.0 (49.2–53.4) | 888.5 (878.4–1,868.8) | 20.3 (20.3–20.3) |
-| Go* | 56.19 (52.82–59.67) | 232.6 (197.7–266.4) | 2,496.4 (2,084.8–2,671.6) | 141.4 (141.4–141.4) |
-| Rust | 190.41 (186.84–193.20) | 492.4 (422.2–657.6) | 4,430.7 (4,393.8–4,685.6) | 1,170.8 (1,170.8–1,170.8) |
+| Blood | 5.06 (4.88–10.37) | 48.6 (47.1–1,078.7) | 829.8 (797.8–1,075.6) | 20.6 (20.6–20.6) |
+| Go* | 56.77 (50.40–58.66) | 169.3 (166.4–539.8) | 1,676.9 (1,326.7–1,793.5) | 141.4 (141.4–141.4) |
+| Rust | 195.31 (194.95–200.73) | 599.5 (553.9–630.1) | 4,732.4 (4,504.2–5,044.2) | 1,170.9 (1,170.9–1,171.0) |
 
 The three native programs use the same sources as the runtime test. Each trial starts in a fresh directory, with the SDK sources and all dependencies downloaded. We run three trials per language and rotate the order. Values are medians with the full range in parentheses. Lower is better.
 
@@ -115,7 +115,7 @@ When scripting, read one JSON object per seed from stdout and check the exit sta
 Use this optional check to separate a decoder disagreement from a book update problem. Prepare [the two pinned reference SDKs](../CONTRIBUTING.md#compare-against-upstream), including the built TypeScript bindings and the Python virtual environment in editable mode. Run from a trusted checkout with the locked Blood dependencies already fetched.
 
 ```bash
-python3 -B benchmarks/compare-events.py --upstreams ../ts-sdk ../py-sdk
+python3 -B benchmarks/compare-events.py --sdk v0.1.1 --upstreams ../ts-sdk ../py-sdk
 ```
 
 The command emits one JSON report after all comparisons pass. `--sdk REV` selects a local Blood commit. The default is `HEAD`. The checkout supplies the runner, fixtures and locked benchmark package. For strict network isolation on Linux, prefix the command with `bwrap --die-with-parent --unshare-net --bind / / --dev /dev --`.
@@ -131,13 +131,32 @@ The [TypeScript binding](https://github.com/Polymarket/ts-sdk/blob/4e6c363532876
 
 This checks successful decoding of known events. For malformed input, dropped siblings, unknown event types and documented differences between clients, see [the fixture comparisons](../docs/parity.md#reading-the-comparison-results). For continuity, removals and recovery use [the integer book model](#replay-missing-and-duplicate-updates).
 
+## Compare two releases on 64 markets
+
+The [replay graph](../assets/campaign/polymarket-replay.png) compares [v0.1.0](https://github.com/bloodports/polymarket-sdk/commit/e8ca1f5ddd02de069079d4bc31e105cc34f3478d) with [v0.1.1](https://github.com/bloodports/polymarket-sdk/commit/3cd244028c8987c8da7625704c85e1508a537024). Both consumers read the same sequence of 2,645 frames covering 128 order books. The timer starts with JSON in memory and stops when `LiveBooks.ingest` returns. Exchange and network latency are outside this measurement.
+
+In a separate [decoder check](#compare-decoded-market-events), Blood v0.1.1, TypeScript and Python agreed on the projected fields of all 2,712 events. To check that the comparison used the timed input, match `synthetic.input_sha256` in the comparison report to `tape_sha256` in the replay report.
+
+The three latency rows cover the 2,432 price changes per pass. Allocations cover the whole pass, including snapshots and heartbeats. Each cell is a median over eight processes per release. The last column counts the paired trials in which v0.1.1 recorded a lower value.
+
+| Measurement | v0.1.0 | v0.1.1 | Lower on v0.1.1 |
+| --- | ---: | ---: | ---: |
+| Price change p50 | 3.88 µs | 3.35 µs | 8/8 |
+| Price change p95 | 6.76 µs | 5.76 µs | 8/8 |
+| Price change p99 | 23.68 µs | 32.30 µs | 2/8 |
+| Allocations per replay | 26,153 | 11,964 | 8/8 |
+
+Median and p95 latency fell in all eight pairs. The p99 rose in six pairs and varied from 9.08 to 69.09 µs on v0.1.1. Scheduling delays on this shared host can affect the tail. The [raw samples](market-replay.json.gz) include every timed call. The [development study](../docs/market-performance.md) used a separate run and commit.
+
 ## Time individual updates on 64 markets
 
-Run the [correctness replay](#replay-missing-and-duplicate-updates) first. Then choose a Linux logical CPU and two trusted local Git revisions. By default the [timing runner](compare-replay.py) compares the v0.1.0 SDK with `HEAD`.
+Run the [correctness replay](#replay-missing-and-duplicate-updates) first. Then choose a Linux logical CPU and two trusted local Git revisions. The example explicitly selects the two release tags. With no revisions specified, the [timing runner](compare-replay.py) compares the v0.1.0 SDK with `HEAD`.
 
 ```bash
 python3 -B benchmarks/verify-books.py --markets 64 --seed 20261229
-python3 -B benchmarks/compare-replay.py --cpu 3 --pairs 8 --out build/ingest.json.gz
+bwrap --die-with-parent --unshare-net --bind / / --dev /dev -- \
+  python3 -B benchmarks/compare-replay.py --baseline v0.1.0 --candidate v0.1.1 \
+  --cpu 3 --pairs 8 --out build/ingest.json.gz
 python3 -B benchmarks/compare-replay.py --verify build/ingest.json.gz
 ```
 
@@ -150,7 +169,7 @@ A process reads the generated inputs into memory, warms up on four whole replays
 - Within each process, the runner takes nearest-rank percentiles over the individual calls in each class. The table shows medians of those percentiles across processes. `lower` counts pairs with a smaller candidate value. The order alternates after a discarded warmup process on each side.
 - `full_replay` reports the median sum of all call times, allocation counts, cumulative allocated bytes and buffer copies per complete pass. These bytes measure allocation traffic. See [peak memory](#peak-memory-and-startup) for a different measurement.
 
-The consumer rejects lost events, checks the decoded count and requires every book to recover on each pass. The runner also compares the final ranked levels, including their decimal strings, to the integer model before accepting a process. See [measured results](../docs/market-performance.md).
+The consumer rejects lost events, checks the decoded count and requires every book to recover on each pass. The runner also compares the final ranked levels, including their decimal strings, to the integer model before accepting a process. See the [release comparison](#compare-two-releases-on-64-markets).
 
 ## Verify the reports
 
@@ -191,14 +210,16 @@ Network isolation does not restrict access to local files. Only run trusted chec
 
 ## Rebuild the cards
 
-The artwork uses the [project identity](../assets/README.md). The optional renderer needs Node and three locked development packages. These dependencies stay outside the Blood library. Run the commands from the repository root. The renderer verifies both reports before drawing. It writes 1024 × 1280 and 2048 × 2560 PNGs plus self-contained SVGs with outlined type.
+The artwork uses the [project identity](../assets/README.md). The optional renderer needs Node and three locked development packages. These dependencies stay outside the Blood library. Run the commands from the repository root. The renderer verifies the recorded samples before drawing. Use the scripts in the same checkout as the reports. The SDK tag itself ships the earlier graphs. It writes 1024 × 1280 and 2048 × 2560 PNGs plus self-contained SVGs with outlined type.
 
 ```bash
 npm ci --prefix benchmarks/cards --ignore-scripts --no-audit --no-fund
-node benchmarks/cards/render.cjs benchmarks/runtime.json benchmarks/builds.json build/cards
-python3 -B benchmarks/cards/check.py benchmarks/runtime.json benchmarks/builds.json build/cards
+node benchmarks/cards/render.cjs benchmarks/runtime.json benchmarks/builds.json build/cards \
+  --replay benchmarks/market-replay.json.gz
+python3 -B benchmarks/cards/check.py benchmarks/runtime.json benchmarks/builds.json build/cards \
+  --replay benchmarks/market-replay.json.gz
 ```
 
-The last command checks every printed number and bar or point position against the input, including rounding, the logarithmic scale and the Go attribution. It also checks PNG dimensions and the embedded illustration.
+The last command checks 50 data labels and positions, four percentage changes, rounding, the logarithmic axis, the release labels and Go attribution. It also checks PNG dimensions and the embedded illustration. Omit `--replay` from both commands to generate only the three cross-SDK charts.
 
-The artwork’s CPU label and sample notes describe these recorded runs. For measurements on different hardware or with a different sample count, update the label and matching checks in [the renderer](cards/render.cjs) together. Each bar chart starts at zero with one scale per panel. Startup uses the labeled log axis. The timings in [the Blood benchmarks](../docs/performance.md) use a separate harness and different inputs.
+The artwork’s CPU label and sample notes describe these recorded runs. The market replay must use the same compiler, CPU model and logical CPU as the decoding run, with only the loopback interface available. For measurements on different hardware or with a different sample count, update the label and matching checks in [the renderer](cards/render.cjs) together. Each bar chart starts at zero with one scale per panel. Startup uses the labeled log axis. The timings in [the Blood benchmarks](../docs/performance.md) use a separate harness and different inputs.

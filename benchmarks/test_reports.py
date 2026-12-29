@@ -2,6 +2,7 @@
 
 import copy
 from decimal import Decimal
+import gzip
 import json
 from pathlib import Path
 from random import Random
@@ -10,6 +11,7 @@ from statistics import median
 from tempfile import TemporaryDirectory
 import unittest
 
+from cards import replay as replay_card
 from inputs import BATCH, KINDS, ROWS, frames, projection
 from run import verify_report
 from summary import LANGUAGES, NATIVE, build_summary, runtime_summary, schedule
@@ -42,6 +44,9 @@ class CampaignTests(unittest.TestCase):
             ):
                 rates = [format(results[sdk][key]["median"], ",.0f") for sdk in LANGUAGES]
                 self.assertIn("| " + " | ".join([title, *rates]) + " |", lines, f"{path}: {key}")
+                if path == HERE / "README.md":
+                    ranges = [f"{results[s][key]['minimum']:,.0f}–{results[s][key]['maximum']:,.0f}" for s in LANGUAGES]
+                    self.assertIn("| " + " | ".join([title, *ranges]) + " |", lines)
 
         times = {
             (row["round"], row["sdk"]): median(row["batches_ns"]["price_change"])
@@ -51,8 +56,62 @@ class CampaignTests(unittest.TestCase):
         faster = sum(times[i, "Blood"] < times[i, "Rust"] for i in range(1, total + 1))
         rates = [results[sdk]["price_change"]["median"] for sdk in ("Blood", "Rust")]
         guide = (HERE / "README.md").read_text()
-        self.assertIn(f"Rust’s median was {rates[1] / rates[0] - 1:.2%} higher than Blood’s", guide)
-        self.assertIn(f"more frames in {faster} of the {total} individual rounds", guide)
+        gap = rates[0] / rates[1] - 1
+        direction = "higher" if gap > 0 else "lower"
+        self.assertIn(f"Blood’s median throughput was {abs(gap):.2%} {direction} than Rust’s", guide)
+        self.assertIn(f"Blood had the higher rate in {faster} of {total} rounds", guide)
+        for name, revision in self.runtime["pins"].items():
+            link = "commit" if name == "Blood" else "tree"
+            self.assertIn(f"/{link}/{revision}", guide)
+
+    def test_published_memory_startup_and_builds(self):
+        guide = (HERE / "README.md").read_text().splitlines()
+        for data, fields in [
+            (self.runtime, [("peak_mib", 2), ("startup_ms", 3)]),
+            (self.builds, [("clean_s", 2), ("unchanged_ms", 1), ("edit_ms", 1), ("disk_mib", 1)]),
+        ]:
+            for sdk, row in data["summary"].items():
+                cells = ["Go*" if sdk == "Go" else sdk]
+                for field, decimals in fields:
+                    mid, low, high = [f"{row[field][k]:,.{decimals}f}" for k in ("median", "minimum", "maximum")]
+                    cells.append(f"{mid} ({low}–{high})")
+                self.assertIn("| " + " | ".join(cells) + " |", guide)
+
+    def test_build_instructions_survive_table_refresh(self):
+        guide = (HERE / "README.md").read_text().splitlines()
+        for sdk, command, cache in (
+            ("Blood", "blood --frozen build", "BLOOD_CACHE_DIR"),
+            ("Go", "go build", "GOCACHE"),
+            ("Rust", "cargo build", "CARGO_TARGET_DIR"),
+        ):
+            rows = [line for line in guide if line.startswith(f"| {sdk} | `{command}")]
+            self.assertEqual(len(rows), 1, sdk)
+            self.assertIn(f"`{cache}`", rows[0])
+
+    def test_published_replay(self):
+        report = replay_card.load(HERE / "market-replay.json.gz", self.runtime)
+        summary = report["summary"]
+        guide = (HERE / "README.md").read_text().splitlines()
+        for p in ("p50", "p95", "p99"):
+            metric = summary["all_changes"][p + "_ns"]
+            a, b = metric["before"] / 1000, metric["after"] / 1000
+            self.assertIn(f"| Price change {p} | {a:.2f} µs | {b:.2f} µs | {metric['lower_pairs']}/8 |", guide)
+        m = summary["full_replay"]["allocs"]
+        self.assertIn(f"| Allocations per replay | {m['before']:,.0f} | {m['after']:,.0f} | {m['lower_pairs']}/8 |", guide)
+
+    def test_replay_must_use_matching_revisions_host_and_workload(self):
+        with gzip.open(HERE / "market-replay.json.gz", "rt") as stream:
+            data = json.load(stream)
+        for key, value, message in (
+            ("revisions", {**data["revisions"], "after": "0" * 40}, "revisions"),
+            ("loopback_only", False, "host"),
+            ("processor", "other", "host"),
+            ("cpu", data["cpu"] + 1, "host"),
+            ("pairs", data["pairs"][:-2], "paired trials"),
+            ("workload_sha256", {}, "workload"),
+        ):
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, message):
+                replay_card.validate({**data, key: value}, self.runtime)
 
     def test_rotation(self):
         for names in (NATIVE, LANGUAGES):

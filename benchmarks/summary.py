@@ -8,7 +8,7 @@ NATIVE = ("Blood", "Go", "Rust")
 LANGUAGES = (*NATIVE, "TypeScript", "Python")
 STEPS = ("clean", "unchanged", "edit")
 PINS = {
-    "Blood": "956a2adf489f793e4c75bb4e33d855701c595d55",
+    "Blood": "3cd244028c8987c8da7625704c85e1508a537024",
     "Go": "cac8a46b94a89704a175b76df7ef4588b7607481",
     "Rust": "2a608dbbc5884be7076e2b33635318ceec2c5975",
     "TypeScript": "4e6c363532876956054865efe5648f4b5e4e2f93",

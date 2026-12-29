@@ -3,6 +3,7 @@
 const fs = require("node:fs")
 const path = require("node:path")
 const {execFileSync} = require("node:child_process")
+const {parseArgs} = require("node:util")
 const ot = require("opentype.js")
 const {Resvg} = require("@resvg/resvg-js")
 const font = weight => ot.loadSync(path.join(__dirname,
@@ -12,8 +13,12 @@ const red = "#DC1F3A", ink = "#090909", light = "#E3E1DD", gray = "#AAAAAA"
 const hair = "#363636", rail = "#202020"
 const names = ["Blood", "Go", "Rust", "TypeScript", "Python"]
 const native = names.slice(0, 3)
-const [runtimeFile, buildsFile, destination, assetDir] = process.argv.slice(2)
+const {positionals, values} = parseArgs({allowPositionals:true, options:{replay:{type:"string"}}})
+const [runtimeFile, buildsFile, destination, assetDir] = positionals
 if (!destination) throw Error("Pass runtime.json, builds.json, destination and optionally the SDK assets folder.")
+const version = "v0.1.1"
+const previous = "v0.1.0"
+const release = "3cd244028c8987c8da7625704c85e1508a537024"
 const read = name => fs.readFileSync(name,"utf8")
 const assets = assetDir || path.resolve(__dirname, "../../assets")
 const parent = read(path.join(assets, "svg/ecosystem-dark.svg")).split("</desc>")[1].split("</svg>")[0]
@@ -47,13 +52,16 @@ function hero(a,b,sz) {
     '<image x="612" y="-12" width="422" height="422" xlink:href="data:image/png;base64,'+sculpture+'"/>\n'+
     '<g id="lockup" transform="translate(50 45) scale(.61)">'+parent+'</g>\n'+
     type(a,45,207,sz,light,semi,-.061,false,593)+
-    type(b,45,311,sz,red,semi,-.061,false,593))
+    type(b,45,311,sz,red,semi,-.061,false,593)+
+    group("release",type("sdk "+version,51,365,27,light,semi,-.025)+
+      type("/",222,365,27,red,semi)+type("blood 0.0.26",253,365,27,gray)))
 }
 
-function footer(caption) {
+function footer(caption, community) {
+  const host = "AMD EPYC 9V74" + (community ? " · * community Go SDK" : " · 1 logical CPU")
   return group("method", line(51,1119,922)+
     type(caption,50,1181,31,gray,regular,-.026,false,925)+
-    type("AMD EPYC 9V74 · * community Go SDK",50,1240,27,gray,regular,-.03,false,600)+
+    type(host,50,1240,27,gray,regular,-.03,false,600)+
     type("bloodports.org",944,1240,31,light,semi,-.028,true)+
     rect(957,1219,13,23,red))
 }
@@ -134,13 +142,14 @@ function formatRate(v) {
   if (v>=1000) return (v/1e3).toFixed(2)+"k"
   return String(Math.round(v))
 }
-function write(id,title,details,heading,body,caption) {
-  let description=details+". "+caption+". AMD EPYC 9V74. Go uses the community GoPolymarket SDK."
+function write(id,title,details,heading,body,caption,community=true) {
+  const description=details+". "+caption+". AMD EPYC 9V74. Blood 0.0.26."+
+    (community ? " Go uses the community GoPolymarket SDK." : "")
   const svg='<?xml version="1.0" encoding="UTF-8"?>\n'+
     '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" '+
     'role="img" width="1024" height="1280" viewBox="0 0 1024 1280">\n'+
-    '<title>'+attr(title)+'</title>\n<desc>'+attr(description)+'</desc>\n'+
-    heading+rect(0,399,1024,881,ink)+line(0,398.5,1024,1.75)+body+footer(caption)+'</svg>\n'
+    '<title>'+attr(title+" · "+version)+'</title>\n<desc>'+attr(description)+'</desc>\n'+
+    heading+rect(0,399,1024,881,ink)+line(0,398.5,1024,1.75)+body+footer(caption,community)+'</svg>\n'
   const name=path.join(destination,"polymarket-"+id)
   fs.writeFileSync(name+".svg",svg)
   for (const width of [1024,2048]) {
@@ -156,6 +165,8 @@ function description(data,labels,metrics) {
 }
 
 function render(runtime,builds) {
+  if(runtime.pins.Blood!==release||builds.pins.Blood!==release)
+    throw Error("Update the SDK version and release pin before drawing another release")
   if(runtime.kind!=="runtime"||builds.kind!=="builds"||runtime.cpu!==builds.cpu||
       !runtime.cpu.includes("AMD EPYC 9V74")||runtime.cpus.length!==1||builds.cpus.length!==2||
       runtime.rounds!==15||builds.rounds!==3) throw Error("Adapt hardware or sampling labels to the inputs")
@@ -190,5 +201,50 @@ function render(runtime,builds) {
     "dev builds · median of 3 trials · 2 CPUs")
 }
 
+function stream(report) {
+  const changes = report.summary.all_changes
+  const rows = [changes.p50_ns, changes.p95_ns, changes.p99_ns]
+  // All three percentiles share one zero-based axis. Allocations use their own unit.
+  const maximum = Math.max(...rows.flatMap(row=>[row.before,row.after]))
+  const details = []
+  function pair(id,label,top,row,scale,format) {
+    const delta = 100*(row.after/row.before-1)
+    const change = (delta<0?"−":delta>0?"+":"")+Math.abs(delta).toFixed(1)+"%"
+    let body = type(label,51,top+31,36,light,semi,-.04)+
+      type(change,973,top+31,35,light,semi,-.04,true)
+    for (const [i,key] of ["before","after"].entries()) {
+      const tag = i===0 ? previous : version
+      const y = top+i*49
+      body += group(id+"-"+key,
+        type(tag,153,y,30,i?light:gray,i?semi:regular,-.035)+
+        bar(290,y-22,370,22,i?"Blood":"baseline",row[key]/scale)+
+        type(format(row[key]),811,y,33,light,semi,-.04,true))
+    }
+    details.push(label+" from "+format(row.before)+" to "+format(row.after)+" ("+change+")")
+    return group(id,body)
+  }
+  const frames = report.counts.frames.toLocaleString("en-US")
+  let body = type("price changes",51,458,40,light,semi,-.04)+
+    type("JSON to book · µs",973,458,29,gray,regular,-.03,true)
+  rows.forEach((row,i)=>{
+    const label = ["p50","p95","p99"][i]
+    body += pair(label,label,521+i*128,row,maximum,v=>(v/1000).toFixed(2))
+  })
+  const allocations = report.summary.full_replay.allocs
+  body += line(51,875,922)+type("heap allocations",51,938,40,light,semi,-.04)+
+    type("per "+frames+" frames",973,938,29,gray,regular,-.03,true)+
+    pair("allocs","all",1010,allocations,Math.max(allocations.before,allocations.after),
+      v=>v.toLocaleString("en-US"))
+  write("replay","Polymarket SDK replay from "+previous+" to "+version,
+    "Price change latency in microseconds. "+details.slice(0,3).join(". ")+
+    ". Allocations per "+frames+" frames, "+details[3],
+    hero(report.markets+" markets.",report.markets*2+" books.",93),
+    body,"offline replay · medians of "+report.pairs+" paired runs",false)
+}
+
 execFileSync("python3",["-B",path.join(__dirname,"../run.py"),"verify",runtimeFile,buildsFile],{stdio:"inherit"})
+const replay = values.replay && JSON.parse(execFileSync("python3",[
+  "-B",path.join(__dirname,"replay.py"),values.replay,runtimeFile
+],{encoding:"utf8"}))
 render(JSON.parse(read(runtimeFile)), JSON.parse(read(buildsFile)))
+if (replay) stream(replay)
