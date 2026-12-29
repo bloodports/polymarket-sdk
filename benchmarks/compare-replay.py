@@ -3,6 +3,7 @@
 
 import argparse
 from collections import Counter, defaultdict
+import datetime
 from hashlib import sha256
 import gzip
 import json
@@ -10,6 +11,7 @@ import os
 from pathlib import Path
 import platform
 import runpy
+import socket
 from statistics import median
 import subprocess
 import tempfile
@@ -22,6 +24,10 @@ SIDES = COMPARE["SIDES"]
 digest = READERS["digest"]
 SCENARIO = runpy.run_path(str(HERE / "verify-books.py"))["scenario"]
 SEED, MARKETS, REPETITIONS = 20261229, 64, 31
+WORKLOAD_FILES = (
+    "compare-replay.py", "replay.blood.in", "verify-books.py", "workspace.blood.in",
+    "package.lock", "package.blood.in",
+)
 
 
 def require(value, why):
@@ -180,11 +186,13 @@ def measure(cpu, n, revisions):
             order = list(SIDES if i % 2 == 0 else reversed(SIDES))
             pairs.append({"order": order, **{s: trial(tmp, binaries[s], expected, len(labels)) for s in order}})
             print(f"Replay pair {i + 1}/{n}", flush=True)
-        pins = {name: digest(HERE / name) for name in (
-            "compare-replay.py", "replay.blood.in", "verify-books.py", "workspace.blood.in",
-            "package.lock", "package.blood.in",
-        )}
+        pins = {name: digest(HERE / name) for name in WORKLOAD_FILES}
+        cpuinfo = Path("/proc/cpuinfo")
+        lines = cpuinfo.read_text().splitlines() if cpuinfo.exists() else []
+        processor = next((line.split(":", 1)[1].strip() for line in lines if line.startswith("model name")), "")
         report = dict(format=1, revisions=revisions, compiler=compiler, cpu=cpu, seed=SEED, markets=MARKETS,
+                      processor=processor, date=datetime.datetime.now(datetime.timezone.utc).date().isoformat(),
+                      loopback_only=[name for _, name in socket.if_nameindex()] == ["lo"],
                       python=platform.python_version(), system=platform.system(), machine=platform.machine(),
                       asset_sha256=digest(tmp / "assets.txt"), tape_sha256=digest(tmp / "frames.ndjson"),
                       workload_sha256=pins, observer_sha256=digest(tmp / after / "measure/main.blood"),
