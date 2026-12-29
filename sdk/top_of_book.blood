@@ -35,9 +35,19 @@ priv fn compact_quote(value: u64, places: u64) -> Decimal fails { Error } {
     decimal_digits("$n", scale)?
 }
 
+// Wire padding alone should not force arbitrary-precision arithmetic.
+// If either price really is wider, the big-integer coefficient reader
+// needs a common scale at least as large as both original wire scales.
+priv fn quote_places(bid: Price, ask: Price) -> u64 {
+    let wire = std.num.max(bid.amount.scale(), ask.amount.scale())
+    if wire <= 18 { return wire }
+    let exact = std.num.max(significant_places(bid.amount), significant_places(ask.amount))
+    if exact <= 18 { exact } else { wire }
+}
+
 /// Exact arithmetic mean, including half ticks. The result can be off grid.
 pub fn TopOfBook.midpoint(t: TopOfBook) -> Price fails { Error } {
-    let places = std.num.max(t.bid.price.amount.scale(), t.ask.price.amount.scale())
+    let places = quote_places(t.bid.price, t.ask.price)
     // Prices are in [0,1]. At 18 places even 5 * (bid + ask) is at
     // most 10^19, which fits a u64. Preserve wider prices unchanged.
     if places <= 18 {
@@ -54,7 +64,7 @@ pub fn TopOfBook.midpoint(t: TopOfBook) -> Price fails { Error } {
 
 /// Ask minus bid. A locked market returns zero and a crossed market is negative.
 pub fn TopOfBook.spread(t: TopOfBook) -> SignedAmount fails { Error } {
-    let places = std.num.max(t.bid.price.amount.scale(), t.ask.price.amount.scale())
+    let places = quote_places(t.bid.price, t.ask.price)
     if places <= 18 {
         let x = t.bid.price.atoms(places)?
         let y = t.ask.price.atoms(places)?

@@ -76,3 +76,17 @@ test "top of book is invariant across the 18 to 19 fractional place boundary" (s
         }
     }
 }
+
+test "wide prices keep every significant place when trailing padding differs" {
+    let zeros = "00000000000000000000000000000"
+    let padded = test_top("000.49750$zeros", "0.5$zeros")?
+    assert padded.midpoint()?.text() == "0.49875" && padded.spread()?.text() == "0.0025"
+    assert padded.bid.price.text() == "000.49750$zeros" && padded.ask.price.text() == "0.5$zeros"
+    // One coefficient needs 19 places. The other carries many more wire zeros.
+    let crossed = test_top("0.5000000000000000001", "0.5$zeros")?
+    assert crossed.spread()?.text() == "-0.0000000000000000001"
+    assert crossed.midpoint()?.text() == "0.50000000000000000005"
+    let tiny = test_top("0.5$zeros", "0.50000000000000000010")?
+    assert tiny.spread()?.text() == "0.0000000000000000001"
+    assert tiny.midpoint()? == crossed.midpoint()?
+}
