@@ -60,6 +60,9 @@ These local baselines use the [pinned revisions](parity.md) and each SDK's own t
 | Python unified SDK | 3,531 | 1,945 / 2,350 (82.77%, proxy) | coverage.py statements 18,294 / 20,553 (89.01%), branches 3,445 / 4,552 (75.68%) |
 | Rust CLOB v2 | 570 | 764 / 918 (83.22%) | LLVM lines 5,519 / 6,557 (84.17%) |
 | Blood at [956a2ad](https://github.com/bloodports/polymarket-sdk/commit/956a2adf489f793e4c75bb4e33d855701c595d55) | 896 | 2,417 / 2,417 (100.00%) | Block statements 13,591 / 13,908 (97.72%), written arms 4,875 / 5,356 (91.02%) |
+| Blood development at `e840775` | 932 | 2,462 / 2,462 (100.00%) | Block statements 13,761 / 14,079 (97.74%), written arms 4,952 / 5,427 (91.25%) |
+
+The development run used `scripts/ci --isolated --upstreams` with the pinned checkouts. It exercised 90 seeded tests with 64 cases each and checked 33 compiler rejections. All ten properties added since v0.1.0 also passed 1,024 cases each. The [runtime checks](../CONTRIBUTING.md#check-a-release-build-or-sanitizer) repeated 925 native tests in each build mode and seven VM-only tests on the VM. Release, AddressSanitizer and UndefinedBehaviorSanitizer runs all passed with verdict caching disabled.
 
 The TypeScript run used the `types`, `bindings` and `client` Vitest projects and coverage-v8 4.1.2. It included `packages/*/src/**/*.ts` and excluded `**/*.test*.ts` and `**/*.d.ts`.
 

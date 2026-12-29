@@ -110,6 +110,48 @@ Use `--markets` from 1 through 64. Each `--seed` adds one scenario to the same b
 
 When scripting, read one JSON object per seed from stdout and check the exit status. Compiler diagnostics go to stderr. The `seed` is a decimal string so a JSON reader can replay large values exactly. A failure stops the run before it emits a result for the failing seed.
 
+## Compare decoded market events
+
+Use this optional check to separate a decoder disagreement from a book update problem. Prepare [the two pinned reference SDKs](../CONTRIBUTING.md#compare-against-upstream), including the built TypeScript bindings and the Python virtual environment in editable mode. Run from a trusted checkout with the locked Blood dependencies already fetched.
+
+```bash
+python3 -B benchmarks/compare-events.py --upstreams ../ts-sdk ../py-sdk
+```
+
+The command emits one JSON report after all comparisons pass. `--sdk REV` selects a local Blood commit. The default is `HEAD`. The checkout supplies the runner, fixtures and locked benchmark package. For strict network isolation on Linux, prefix the command with `bwrap --die-with-parent --unshare-net --bind / / --dev /dev --`.
+
+- `fixtures` covers all seven known public CLOB event types from [the shared fixtures](../fixtures/clob_stream.json). `synthetic` covers the 64-market scenario with seed `20261229`.
+- Add `--tape /path/to/market.ndjson` for a local recording. Feed **only public CLOB market text**. Use one complete text frame per line, including JSON arrays or literal `PONG`. Keep recordings outside the repository. Heartbeats are counted separately.
+- [Blood](market-events/project.blood.in) checks its strict and live projections against each other. [TypeScript](market-events/project.mjs) uses `MarketEventSchema`. [Python](market-events/project.py) uses its CLOB protocol parser. Output preserves sibling order. Missing or extra events and differing fields fail the run.
+- The comparison includes event kind, market, condition and time. It checks all book levels, change rows, cursors, legacy hashes and selected metadata, including the assets and outcomes of a new listing. It also checks the decoded book and price change fields against the source frame, including sequence values, optional hashes, the negative risk flag and unrounded decimal strings. Known trade sides are compared in uppercase.
+- `input_sha256` hashes the lines joined by LF with no final line break. `projection_sha256` hashes the ordered JSON rows. A field index on failure is zero-based in the projection for that event type. The runner writes the projections only in its temporary directory.
+- `boundaries` covers 16 pairs of book and change events. It checks each SDK against [fixed expected rows](compare-events.py), including a frame counter unrelated to the book, an empty publisher, negative and non-integer counters, zero padding and prices wider than 18 decimal places. An unexpected field or a change in the set of differences fails the check.
+
+The [TypeScript binding](https://github.com/Polymarket/ts-sdk/blob/4e6c363532876956054865efe5648f4b5e4e2f93/packages/bindings/src/subscriptions/clob.ts#L123-L145) and Blood omit the cursor above `9007199254740991`. The [Python parser](https://github.com/Polymarket/py-sdk/blob/8d7f6a75524375a5fcbf08cea9d137c0d262021a/src/polymarket/models/clob/market_events.py#L62-L84) keeps the integer. Only Python retains a nonempty legacy hash outside the 40-character lowercase hexadecimal format. `boundaries.differing_python_frames` identifies the four synthetic frames with these differences. Each includes a snapshot and one change. The other comparison groups, including a supplied recording, require identical projected rows.
+
+This checks successful decoding of known events. For malformed input, dropped siblings, unknown event types and documented differences between clients, see [the fixture comparisons](../docs/parity.md#reading-the-comparison-results). For continuity, removals and recovery use [the integer book model](#replay-missing-and-duplicate-updates).
+
+## Time individual updates on 64 markets
+
+Run the [correctness replay](#replay-missing-and-duplicate-updates) first. Then choose a Linux logical CPU and two trusted local Git revisions. By default the [timing runner](compare-replay.py) compares the v0.1.0 SDK with `HEAD`.
+
+```bash
+python3 -B benchmarks/verify-books.py --markets 64 --seed 20261229
+python3 -B benchmarks/compare-replay.py --cpu 3 --pairs 8 --out build/ingest.json.gz
+python3 -B benchmarks/compare-replay.py --verify build/ingest.json.gz
+```
+
+The same [native consumer](replay.blood.in) and locked packages run on both sides. Use `--baseline` and `--candidate` to choose different SDK commits. The workload comes from the checkout that runs the command. Its source hashes, input hashes and every timed sample are in the compressed report. `--verify` recomputes the summary from the samples without building or timing anything.
+
+A process reads the generated inputs into memory, warms up on four whole replays, then runs 31 more. It measures one call to `LiveBooks.ingest` at a time, with the clock reads in the same thread. This includes JSON decoding, validation, routing and book updates. Scheduling pauses can affect an individual call. Reading files, formatting output and checking final depth happen outside the timed calls.
+
+- `all_changes` includes duplicates and updates during recovery. `changes_2`, `changes_4` and `changes_6` split these frames by the number of price rows. A message that updates both outcomes counts once.
+- `initial` is the entire 128-book opening frame. `snapshot` and `snapshot_pair` are recovery messages. Heartbeats are counted separately.
+- Within each process, the runner takes nearest-rank percentiles over the individual calls in each class. The table shows medians of those percentiles across processes. `lower` counts pairs with a smaller candidate value. The order alternates after a discarded warmup process on each side.
+- `full_replay` reports the median sum of all call times, allocation counts, cumulative allocated bytes and buffer copies per complete pass. These bytes measure allocation traffic. See [peak memory](#peak-memory-and-startup) for a different measurement.
+
+The consumer rejects lost events, checks the decoded count and requires every book to recover on each pass. The runner also compares the final ranked levels, including their decimal strings, to the integer model before accepting a process. See [measured results](../docs/market-performance.md).
+
 ## Verify the reports
 
 From the repository root, use a standard Python 3.12 installation. These checks need no package installation or network. They validate source digests, fixture generation, round order, counts, checksums, medians and ranges. They cannot independently certify the hardware or prove that a particular run took place.

@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Streaming
+
+- Borrow a single level with [`LiveBook.level_view`](docs/streams.md#scan-fresh-depth-without-copying-levels). Inspect both fresh, sequenced books with [`LiveBooks.checked_pair_view`](docs/streams.md#inspect-both-outcomes-before-the-next-update) and call `to_quote_pair()` to retain the quotes after the next update.
+- Read a [fresh quote](docs/streams.md#read-a-fresh-quote-without-copying-levels) with `LiveBook.fresh_top_view`. Compute an exact midpoint and signed spread on one or both outcomes. Trailing zeros alone no longer trigger arbitrary-precision arithmetic.
+- Reuse a decoder for [strict inspection](docs/streams.md#inspect-every-row-or-reject-the-frame) with `MarketDecoder.parse_frame_into` and `Heartbeat.receive_reusing`. Invalid arrays publish no partial result. The native single-market observer uses this path.
+- Move incoming WebSocket text directly into the reader, filter events as they decode, reuse bounded change storage and shift compact rank entries when editing depth. Prices and sizes retain the original decimal strings, including trailing zeros.
+- [Compare ordered market events](benchmarks/README.md#compare-decoded-market-events) across Blood, TypeScript and Python. The [comparison index](docs/parity.md#use-a-parity-report-from-an-agent) also distinguishes tested matches, explained differences and rows with no reference for a client.
+- Add offline [allocation checks](docs/coverage.md#guard-allocations-in-the-hot-path), compile-time lifetime tests and [matched stream benchmarks](CONTRIBUTING.md#compare-market-streams-across-revisions).
+
 ## 0.1.0 — Experimental
 
 This first release targets public market data, replay and integration testing on Blood 0.0.26. The API may change between releases.

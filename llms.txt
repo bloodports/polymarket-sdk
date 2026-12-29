@@ -57,7 +57,10 @@ Use [qualified names](docs/parity.md#locate-an-upstream-declaration) such as `Pu
 
 - [Inventory](docs/methods.csv) maps upstream names to Blood operations and tests.
 - [Parity](docs/parity.md) defines the offline scope and pins the upstream revisions. `scripts/parity --json` reports the inventory. For [checked results](docs/parity.md#use-a-parity-report-from-an-agent), require a successful exit from `scripts/parity --require-complete --json` and `mode` equal to `offline_comparisons`.
+- [Reference agreement](docs/parity.md#use-a-parity-report-from-an-agent) is in `comparisons.agreement` from `scripts/parity --require-complete --json`. Use `shared.matched_both` for three-way matches. Keep single-reference rows separate. Export the checked row index with `scripts/evidence --require-current --csv`.
 - [Differences](docs/differences.csv) records the reasons for unequal reference results.
 - [Coverage](docs/coverage.md) explains the test counters and how to reproduce them.
 - [Performance](docs/performance.md) distinguishes frame decoding, filtering and delivery to a live book.
+- [Market event comparison](benchmarks/README.md#compare-decoded-market-events) checks projections from all three decoders against each other and the source prices. `--tape` takes a local recording of public market messages only.
+- [Market stream measurements](docs/market-performance.md) compare revision pairs, individual `LiveBooks.ingest` calls and borrowed reads. Choose a workload before quoting a timing.
 - [Five-SDK benchmark](benchmarks/README.md) links the [runtime samples](benchmarks/runtime.json) and [build trials](benchmarks/builds.json). Run `python3 -B benchmarks/run.py verify benchmarks/runtime.json benchmarks/builds.json` to recompute the summaries. Match `pins`, inputs, CPU affinity and units before comparing runs. The measured Go dependency is a community SDK.

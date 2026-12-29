@@ -100,6 +100,8 @@ Package {
 
 Run `blood pkg lock` and `blood pkg fetch`, then `blood --frozen check`. Commit the generated `package.lock` so other builds resolve the same source. If you provide your own transports, keep only the `polymarket` dependency and omit the HTTP grants.
 
+The examples added after v0.1.0 use the current checkout. To try [borrowed depth](docs/streams.md#scan-fresh-depth-without-copying-levels) and [strict callbacks](docs/streams.md#inspect-every-row-or-reject-the-frame) in a separate project, run `scripts/check-consumer` in that checkout. It installs the committed revision locally.
+
 ## Choose an entry point
 
 | Goal | Start here | What to check |
@@ -145,6 +147,8 @@ How many complete WebSocket frames can each SDK decode per second? These medians
 </p>
 
 [Methods, ranges and raw results](benchmarks/README.md) · [Time from frame to book](docs/performance.md#from-frame-to-applied-book) · [Delivery to 1–512 readers](docs/performance.md#dispatch-to-many-readers)
+
+For changes after v0.1.0, see [market stream performance](docs/market-performance.md). It covers depth edits, single-frame latency across 64 markets and the cost of retaining quotes.
 
 ## Verify changes
 

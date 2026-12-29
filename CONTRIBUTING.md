@@ -39,7 +39,7 @@ The second command validates the local outputs again and emits a [compact summar
 
 Run `scripts/check-consumer` in a Git checkout to test installation and the README example from an independent project. The default uses the current committed revision and redirects the two Git dependencies to the local repository. It will ignore uncommitted library changes. Blood can contact its package sources to resolve a first installation. After populating the cache for the selected revision, use `scripts/check-consumer --offline` to prohibit fetching. This standalone installation test is separate from the offline CI suite. Use `scripts/check-consumer --remote` to test the exact README pin from GitHub. Add `--frames` to check the optional Arrow dependency, wide exports and a custom consumer model. Use `--frames --print-manifest` to print the complete pinned manifest without invoking Git or Blood. Add `--public` to read Gamma and a CLOB order book. The default test suite uses an HTTP stub and recorded fixtures.
 
-The default and offline checks also compile the [borrowed depth examples](examples/discover/levels.blood) from the development branch and run their allocation checks. The remote install check targets the older API in the README.
+The default and offline checks also compile the [borrowed reads](examples/discover/levels.blood) and [strict callback examples](examples/discover/bench_callbacks.blood) from the development branch and run their tests. The remote install check targets the older API in the README.
 
 The consumer check also compiles the pooled WebSocket examples and runs them against synthetic peers. Only `--pair direct`, `--pair proxy` or `--pair system-proxy` connects the [paired reader](docs/streams.md#read-a-live-pair) to a live public stream. A slow market may time out. Keep that option out of CI.
 
@@ -60,6 +60,8 @@ The optional [runtime check](scripts/check-runtime) compares the names from `blo
 ```bash
 scripts/check-runtime release asan ubsan
 ```
+
+Run one test command per checkout. Overlapping Blood 0.0.26 test runs can leave cases marked `superseded before execution`. If that happens, discard the incomplete run and repeat it alone. A separate checkout of the same commit works for concurrent runtime checks.
 
 Use one mode to run it alone. The combined command shares the initial run. Blood's UBSan option checks C and Objective-C. The sanitizers leave interpreted test bodies outside their coverage. They cannot establish the safety of host signers, TLS or cryptography. Run benchmarks on an unsanitized release build.
 
@@ -101,6 +103,8 @@ scripts/ci --upstreams ../ts-sdk ../py-sdk
 ```
 
 The optional comparison reads local fixtures and runs the reference implementations in their own environments. The package has no runtime dependency on Node, Python or Rust. Run `scripts/parity --require-complete` to check the release criterion. It intentionally fails while any operation lacks verification.
+
+The [public event comparison](benchmarks/README.md#compare-decoded-market-events) also checks every level and change on a synthetic 64-market feed. It accepts a local recording of public market messages.
 
 ### Optional Python coverage
 
@@ -155,9 +159,11 @@ Use a trusted checkout containing both commits. The market runner exports two SD
 
 ```bash
 python3 -B benchmarks/compare-market.py --check-inputs
-python3 -B benchmarks/compare-market.py --cpu 3 --pairs 8 --out build/market.json
-python3 -B benchmarks/compare-market.py --delivery-cpus 2 3 --pairs 8 --out build/dispatch.json
+python3 -B benchmarks/compare-market.py --cpu 3 -k '' --pairs 8 --out build/market.json
+python3 -B benchmarks/compare-market.py --delivery-cpus 2 3 --pairs 12 --out build/delivery.json
+python3 -B benchmarks/compare-market.py --delivery-cpus 2 3 --pairs 48 --out build/repeat.json
 scripts/bench --views --cpu 3 --runs 8 --samples 31 --warmup-ms 80 --min-ms 350 --save build/views.json
+scripts/bench -k clob_strict --cpu 3 --runs 8 --samples 31 --warmup-ms 80 --min-ms 350 --save build/strict.json
 ```
 
 On Linux substitute available logical CPUs. Omit `--cpu` on platforms without affinity control. The two-worker comparison requires Linux. Run the commands separately on an idle host. Both sides get a discarded warmup, then the order alternates within an even number of pairs. A lower median with few pairwise wins can come from scheduling noise.
@@ -165,6 +171,22 @@ On Linux substitute available logical CPUs. Omit `--cpu` on platforms without af
 - The CPU comparison selects `clob_` by default. Use `-k clob_paired_` to isolate two-outcome ingestion or `-k ''` to include all CPU benchmarks. The 64-frame workload starts with both snapshots in a single frame. Then 63 updates each carry two rows, or six in the burst case. The alternating case flips the row order each update.
 - The delivery comparison measures an in-memory producer, queue and live-book reader using `receive_reusing`. It reports latency per whole burst of 1 or 64 messages. The three dispatch workloads stop after the final enqueue and vary how many readers match.
 - The [borrowed-read suite](examples/discover/levels.blood) compares two public APIs on a single checkout. Run it on the development revision because v0.1.0 predates these views. The calculations consume the same values and reject lost precision.
+- The [strict callback and inspection cases](examples/discover/bench_callbacks.blood) alternate between two valid frames on the same revision. They compare the one-off and reusable decoders in the same executable. Neither method can publish a valid prefix of a malformed array.
+
+For p50, p95 and p99 of **individual** `LiveBooks.ingest` calls, use the [64-market replay](benchmarks/README.md#time-individual-updates-on-64-markets). It separates two-, four- and six-row changes from snapshots. See [the development measurements](docs/market-performance.md) for the exact SDK revisions and limits.
+
+### Check the effect of process scheduling
+
+When a queue measurement varies widely, repeat the same executable before attributing the change to SDK code. On Linux, choose two available logical CPUs and a new output file.
+
+```bash
+python3 -B benchmarks/check-affinity.py --cpus 2 3 --blocks 24 --out build/affinity.json
+python3 -B benchmarks/check-affinity.py --verify build/affinity.json
+```
+
+The [scheduling check](benchmarks/check-affinity.py) keeps `BLOOD_THREADS=2` and reuses the delivery benchmark with its decoder enabled. Each block tests both CPUs together and one CPU alone. For each setting it runs the baseline, candidate, candidate and baseline in that order. Half the blocks swap the two builds and start with the candidate. A group of eight blocks covers all combinations of mask order, starting build and single CPU. The default is one group. Both builds get a discarded run per CPU setting before recording.
+
+Inspect `both` and `single` separately. The two `cpu_` sections split the same single-CPU runs by processor. Latency measures the full burst. The repeat ratio is the median of slower divided by faster for two launches of one executable under the same CPU restriction. Compare the repeat counts with the adjacent cross-build pairs before drawing a conclusion. See the [measurements](docs/market-performance.md#how-much-can-the-same-executable-vary) for an example.
 
 ### Time the subscription pool and reader
 
