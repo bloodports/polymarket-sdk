@@ -24,6 +24,7 @@ priv struct PeerReply {
     header: str = "",
     opcode: u8 = 1,
     send_damage: bool = false,
+    send_pong: bool = false,
 }
 priv fn serve_frames(listener: std.os.Fd, expected: Vec<str>, payload: str, reply: PeerReply = PeerReply {}) -> bool needs { std.sys.Net } fails { std.sys.IoError, std.Malformed } {
     let fd = std.sys.Net.accept(listener)?
@@ -56,6 +57,10 @@ priv fn serve_frames(listener: std.os.Fd, expected: Vec<str>, payload: str, repl
                 _ => return false,
             }
         }
+    }
+    if reply.send_pong {
+        let pong = http.ws_encode_frame(true, 10, "control", .None)
+        std.sys.Net.send(fd, pong.view_of())?
     }
     if reply.send_damage {
         let broken = http.ws_encode_frame(true, 1, "{", .None)
