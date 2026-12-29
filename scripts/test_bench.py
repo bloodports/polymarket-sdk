@@ -126,6 +126,19 @@ class Reports(unittest.TestCase):
 
 
 class MarketComparisons(unittest.TestCase):
+    def test_only_library_version_may_differ_between_manifests(self):
+        inputs = market["manifest_inputs"]
+        header = b'Package {\n    name: "polymarket_native"\n'
+        version = b'    version: "0.1.1"\n'
+        rest = b'    caps: [.Net]\n    deps: [\n        Dep { name: "http", version: "0.1.0" }\n    ]\n}\n'
+        manifest = header + version + rest
+        self.assertEqual(inputs(manifest), header + rest)
+        self.assertEqual(inputs(manifest.replace(version, b'    version: "0.1.0"\n')), header + rest)
+        for change in (manifest.replace(b".Net", b".Fs"), manifest.replace(b"0.1.0", b"0.1.1"),
+                       manifest.replace(b"_native", b"_frames"), header + version * 2 + rest):
+            with self.subTest(change=change):
+                self.assertNotEqual(inputs(change), inputs(manifest))
+
     def test_market_comparison_accepts_only_library_changes(self):
         files = {"sdk/book.blood": "a", "native/feeds.blood": "b", "package.lock": "c"}
         changed = market["changed_sources"]

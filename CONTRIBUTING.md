@@ -155,7 +155,7 @@ For a short run that skips the wrapper, use `blood --frozen bench examples/disco
 
 ### Compare market streams across revisions
 
-Use a trusted checkout containing both commits. The market runner exports two SDKs, overlays one copy of the chosen example sources, checks that the compiler and dependency pins agree, and rejects unrelated source differences. It records the Git revisions, source digests and individual runs. Each output path must be new. The default baseline is the experimental v0.1.0 commit. Pass `--baseline`, `--candidate` and `--workload` to select other local commits.
+Use a trusted checkout containing both commits. The market runner exports two SDKs, overlays one copy of the chosen example sources, checks that the compiler and dependency pins agree, and rejects unrelated source differences. The market and replay runners allow a change to the library's own version line. Dependencies, capability grants and the lockfile must still match. The market runner records Git revisions, unmodified source digests and individual runs. Each output path must be new. The default baseline is the experimental v0.1.0 commit. Pass `--baseline`, `--candidate` and `--workload` to select other local commits.
 
 ```bash
 python3 -B benchmarks/compare-market.py --check-inputs

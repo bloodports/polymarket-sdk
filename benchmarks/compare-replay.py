@@ -167,7 +167,10 @@ def measure(cpu, n, revisions):
         tmp = Path(work)
         counts, expected, labels = inputs(tmp)
         binaries = {k: program(tmp, rev, counts["events"]) for k, rev in revisions.items()}
-        for name in ("sdk/package.blood", "measure/main.blood", "package.lock"):
+        manifests = [COMPARE["manifest_inputs"]((tmp / rev / "sdk/package.blood").read_bytes())
+                     for rev in (before, after)]
+        require(manifests[0] == manifests[1], "Unequal inputs at sdk/package.blood")
+        for name in ("measure/main.blood", "package.lock"):
             require(digest(tmp / before / name) == digest(tmp / after / name), f"Unequal inputs at {name}")
         os.sched_setaffinity(0, {cpu})
         pairs = []

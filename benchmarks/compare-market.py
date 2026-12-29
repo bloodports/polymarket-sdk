@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import runpy
 import subprocess
 import tempfile
@@ -25,6 +26,14 @@ def commit(name):
     return subprocess.check_output(
         ["git", "rev-parse", "--verify", "--end-of-options", f"{name}^{{commit}}"], cwd=ROOT, text=True
     ).strip()
+
+
+def manifest_inputs(content):
+    """Ignore only a library's own numeric release version when comparing build inputs."""
+    return re.sub(
+        rb'\A(Package \{\n    name: "[a-z_]+"\n)    version: "[0-9]+\.[0-9]+\.[0-9]+"\n',
+        rb'\1', content,
+    )
 
 
 def changed_sources(before, after):
@@ -51,8 +60,13 @@ def prepare(dirs, base, candidate, workload):
         (folder / "build").mkdir()
     if len(versions) != 1 or not all(v.startswith("blood 0.0.26 ") for v in versions):
         raise ValueError("Use the same pinned Blood 0.0.26 compiler for both builds")
-    before, after = (trees[name] for name in SIDES)
-    changed = changed_sources(before, after)
+    # Keep the original files in the reported hashes and in the builds.
+    inputs = {label: tree.copy() for label, tree in trees.items()}
+    for label, folder in dirs.items():
+        for manifest in ("sdk/package.blood", "native/package.blood", "frames/package.blood"):
+            inputs[label][manifest] = manifest_inputs((folder / manifest).read_bytes())
+    changed = changed_sources(inputs["before"], inputs["after"])
+    before = trees["before"]
     return {
         "baseline_sdk": base, "measured_sdk": candidate, "workload_commit": workload,
         "compiler": versions.pop(), "package_lock_sha256": before["package.lock"],
