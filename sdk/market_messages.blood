@@ -9,7 +9,10 @@ pub struct SnapshotInfo {
 // The CLOB serializes absent optional decimals as empty strings. Only
 // the market transport requires strings here. Other APIs accept numbers.
 priv fn market_price(n: std.json.DocNode, key: str) -> Option<Price> fails { Error } {
-    if optional_string(n, key)? is .Some(s) && !s.is_empty() { return .Some(price(s)?) }
+    market_price_value(n.get(key), key)?
+}
+priv fn market_price_value(node: Option<std.json.DocNode>, key: str) -> Option<Price> fails { Error } {
+    if string_value(node, key)? is .Some(s) && !s.is_empty() { return .Some(price(s)?) }
     .None
 }
 priv fn market_amount(n: std.json.DocNode, key: str) -> Option<Decimal> fails { Error } {

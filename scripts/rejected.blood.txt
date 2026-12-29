@@ -79,3 +79,50 @@ pub fn escaped_depth(market: polymarket.ConditionId, id: polymarket.AssetId) -> 
     let books = polymarket.LiveBooks.new([(market.clone(), id.clone())])?
     books.get_view(id)
 }
+
+pub fn stale_level(mut book: polymarket.LiveBook) -> bool {
+    let .Some(row) = book.level_view(.Sell, 0) else { return false }
+    book.reset()
+    row.size.is_zero()
+}
+
+pub fn escaped_level(market: polymarket.ConditionId, id: polymarket.AssetId) -> Option<view polymarket.Level> {
+    let book = polymarket.LiveBook.new(market, id)
+    book.level_view(.Buy, 0)
+}
+
+pub fn stale_nested_level(mut books: polymarket.LiveBooks, id: polymarket.AssetId) -> bool {
+    let .Some(book) = books.get_view(id) else { return false }
+    let .Some(row) = book.level_view(.Buy, 0) else { return false }
+    books.disconnected()
+    row.size.is_zero()
+}
+
+pub fn stale_pair(mut books: polymarket.LiveBooks, a: polymarket.AssetId, b: polymarket.AssetId) -> u64 fails { polymarket.PairUnavailable } {
+    let pair = books.checked_pair_view(a, b, 100, 0)?
+    books.reset()
+    pair.sequence.value
+}
+
+pub fn stale_outcome(mut books: polymarket.LiveBooks, a: polymarket.AssetId, b: polymarket.AssetId, event: polymarket.MarketEvent) -> bool fails { polymarket.PairUnavailable, polymarket.Error } {
+    let pair = books.checked_pair_view(a, b, 100, 0)?
+    let bid = pair.second.bid
+    books.apply(event)?
+    bid.size.is_zero()
+}
+
+pub fn escaped_pair(m: polymarket.ConditionId, a: polymarket.AssetId, b: polymarket.AssetId) -> polymarket.QuotePairView fails { polymarket.Error, polymarket.PairUnavailable } {
+    let books = polymarket.LiveBooks.new([(m.clone(), a.clone()), (m.clone(), b.clone())])?
+    books.checked_pair_view(a, b, 100, 0)?
+}
+
+pub fn stale_top(mut book: polymarket.LiveBook, event: polymarket.MarketEvent) -> bool fails { polymarket.Error } {
+    let .Some(q) = book.fresh_top_view(100, 0) else { return false }
+    let _ = book.apply(event)?
+    q.ask.size.is_zero()
+}
+
+pub fn escaped_top(market: polymarket.ConditionId, id: polymarket.AssetId) -> Option<polymarket.OutcomeQuoteView> {
+    let book = polymarket.LiveBook.new(market, id)
+    book.fresh_top_view(100, 0)
+}

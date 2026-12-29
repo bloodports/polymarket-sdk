@@ -83,13 +83,15 @@ def measure(dirs, binaries, parser, width, count):
     change = "change_pct" if width == "pressure" else "p50_change_pct"
 
     def collect(runs):
+        if width == "delivery":
+            return parser["summarize"](runs, True)
         if width == "pressure":
             return parser["summarize_pressure"](runs)
         return parser["summarize_fanout"](runs, width)
 
     def trial(side):
         result = subprocess.check_output(
-            [binaries[side], str(width)],
+            [binaries[side], "--reuse" if width == "delivery" else str(width)],
             cwd=dirs[side],
             text=True,
             env=dict(os.environ, BLOOD_THREADS="2"),
@@ -114,7 +116,8 @@ def measure(dirs, binaries, parser, width, count):
         item["faster_pairs"] = sum(p["after"][i][metric] < p["before"][i][metric] for p in runs)
         rows[key] = item
         print(key, metric, item["before"][metric], item["after"][metric], item[change], item["faster_pairs"])
-    return {"changes": width, "metric": metric, "pairs": runs, "medians": rows}
+    mode = {"reuse": True} if width == "delivery" else {"changes": width}
+    return {**mode, "metric": metric, "pairs": runs, "medians": rows}
 
 
 def main():

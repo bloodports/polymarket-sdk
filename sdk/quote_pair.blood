@@ -43,26 +43,92 @@ priv fn pair_time(book: LiveBook, leg: PairLeg, now_ms: u64, max_age_ms: u64) ->
     time
 }
 
-/// Report the first reason a paired quote is unavailable. Check identity,
-/// then each book's state and time in argument order, then the common
-/// revision and two-sided depth. A repeated read never advances either book.
-pub fn LiveBooks.checked_pair(group: LiveBooks, first: AssetId, second: AssetId, now_ms: u64,
-    max_age_ms: u64) -> QuotePair fails { PairUnavailable } {
+/// References into a single book. Both levels are present and the timestamp
+/// is the last depth update, in Unix milliseconds. Use book for deeper ranks.
+@derive(Copy)
+pub struct OutcomeQuoteView {
+    pub book: view LiveBook,
+    pub timestamp_ms: u64,
+    pub bid: view Level,
+    pub ask: view Level,
+}
+
+/// A read of both outcomes at the same revision, in caller order. Finish
+/// using the view before changing the book set, including on disconnect.
+pub struct QuotePairView {
+    pub sequence: view Sequence,
+    pub first: OutcomeQuoteView,
+    pub second: OutcomeQuoteView,
+}
+
+priv fn quoted_levels(book: LiveBook, time: u64) -> Option<OutcomeQuoteView> from { book } {
+    let .Some(bid) = book.level_view(.Buy, 0) else { return .None }
+    let .Some(ask) = book.level_view(.Sell, 0) else { return .None }
+    .Some(OutcomeQuoteView { book, timestamp_ms: time, bid, ask })
+}
+
+priv fn outcome_view(book: LiveBook, leg: PairLeg, time: u64) -> OutcomeQuoteView from { book } fails { PairUnavailable } {
+    let .Some(quote) = quoted_levels(book, time) else { fail .IncompleteDepth(leg) }
+    quote
+}
+
+/// Borrow both best levels and their depth timestamp until the next mutation.
+/// Require recent, sequenced, two-sided depth. Supply Unix time in milliseconds.
+pub fn LiveBook.fresh_top_view(book: LiveBook, now_ms: u64, max_age_ms: u64) -> Option<OutcomeQuoteView> from { book } {
+    if !book.fresh(now_ms, max_age_ms) { return .None }
+    let .Some(time) = book.updated else { return .None }
+    quoted_levels(book, time)
+}
+
+/// Retain just the two levels across updates.
+pub fn OutcomeQuoteView.to_top_of_book(q: OutcomeQuoteView) -> TopOfBook {
+    TopOfBook { bid: q.bid.to_owned(), ask: q.ask.to_owned() }
+}
+
+/// Retain this outcome with its asset identifier and depth timestamp.
+pub fn OutcomeQuoteView.to_outcome_quote(q: OutcomeQuoteView) -> OutcomeQuote {
+    OutcomeQuote { asset_id: q.book.asset_id(), timestamp_ms: q.timestamp_ms, top: q.to_top_of_book() }
+}
+
+/// Copy the quotes and common revision when they must outlive this read.
+pub fn QuotePairView.to_quote_pair(pair: QuotePairView) -> QuotePair {
+    QuotePair {
+        condition_id: pair.first.book.market(), sequence: pair.sequence.to_owned(),
+        first: pair.first.to_outcome_quote(), second: pair.second.to_outcome_quote(),
+    }
+}
+
+priv fn common_cursor(a: LiveBook, b: LiveBook) -> view Sequence from { a } fails { PairUnavailable } {
+    if a.cursor != b.cursor { fail .NoSharedSequence }
+    match a.cursor {
+        .Some(seq) => seq,
+        .None => fail .NoSharedSequence,
+    }
+}
+
+/// Borrow fresh two-sided depth. Only use this policy with a feed sharing
+/// an epoch and sequence across both assets. Check identity, then each
+/// book's state and time in argument order, then revision and depth.
+pub fn LiveBooks.checked_pair_view(group: LiveBooks, first: AssetId, second: AssetId, now_ms: u64,
+    max_age_ms: u64) -> QuotePairView from { group } fails { PairUnavailable } {
     if first == second { fail .SameAsset }
     let .Some(a) = group.get_view(first) else { fail .UnknownAsset(.First) }
     let .Some(b) = group.get_view(second) else { fail .UnknownAsset(.Second) }
     if !a.market.same_bytes(b.market) { fail .DifferentMarkets }
     let left_time = pair_time(a, .First, now_ms, max_age_ms)?
     let right_time = pair_time(b, .Second, now_ms, max_age_ms)?
-    let .Some(seq) = a.cursor else { fail .NoSharedSequence }
-    if a.cursor != b.cursor { fail .NoSharedSequence }
-    let .Some(left) = a.top_of_book() else { fail .IncompleteDepth(.First) }
-    let .Some(right) = b.top_of_book() else { fail .IncompleteDepth(.Second) }
-    QuotePair {
-        condition_id: a.market.clone(), sequence: seq.clone(),
-        first: OutcomeQuote { asset_id: first.clone(), timestamp_ms: left_time, top: left },
-        second: OutcomeQuote { asset_id: second.clone(), timestamp_ms: right_time, top: right },
+    QuotePairView {
+        sequence: common_cursor(a, b)?,
+        first: outcome_view(a, .First, left_time)?,
+        second: outcome_view(b, .Second, right_time)?,
     }
+}
+
+/// Return an owned quote or the first reason the pair is unavailable.
+/// A repeated read never advances either book.
+pub fn LiveBooks.checked_pair(group: LiveBooks, first: AssetId, second: AssetId, now_ms: u64,
+    max_age_ms: u64) -> QuotePair fails { PairUnavailable } {
+    group.checked_pair_view(first, second, now_ms, max_age_ms)?.to_quote_pair()
 }
 
 /// Take two independent quotes only if the books report one common cursor.

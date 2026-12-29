@@ -34,7 +34,19 @@ pub fn Heartbeat.receive(mut h: Heartbeat, text: str) -> bool needs { std.sys.Cl
         h.pong = std.sys.Clock.now()
         return true
     }
-    let events = parse_frame(text)?
+    observed_events(parse_frame(text)?)?
+}
+
+/// Inspect the entire message before delivering the first event. Use
+/// one decoder per socket. A PONG changes the heartbeat without delivery.
+pub fn Heartbeat.receive_reusing(mut h: Heartbeat, text: str, mut decoder: MarketDecoder) -> bool needs { std.sys.Clock, Observer } fails { Error } {
+    // Avoid retaining a one-off oversized snapshot in the decoder.
+    if text == "PONG" || text.len() > MARKET_TAPE_LIMIT { return h.receive(text)? }
+    inspect_rows(mut decoder.doc, text, mut decoder.scratch.events)?
+    observed_events(decoder.scratch.events)?
+}
+
+priv fn observed_events(events: Vec<MarketEvent>) -> bool needs { Observer } fails { Error } {
     for event in events {
         if Observer.cancelled() { fail .Cancelled }
         if !Observer.on_event(event) { return false }

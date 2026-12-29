@@ -16,10 +16,14 @@ pub struct Book {
     pub hash: Option<str> = .None,
 }
 
+// Limit speculative allocation and the capacity kept after clearing a live side.
+// This is not a limit on valid depth.
+priv const LEVEL_RESERVE_LIMIT: u64 = 1024
+
 priv fn levels(n: std.json.DocNode, key: str) -> Vec<Level> fails { Error } {
     let a = field(n, key)?
     let it = array(a)?
-    let result = Vec.with_capacity<Level>(std.num.min(a.len(), 1024))
+    let result = Vec.with_capacity<Level>(std.num.min(a.len(), LEVEL_RESERVE_LIMIT))
     while it.next(a) is .Some(row) {
         result.push(Level {
             price: price(nonempty_string(row, "price")?)?,
@@ -46,7 +50,7 @@ priv fn book_node(n: std.json.DocNode) -> Book fails { Error } {
     let .Some(neg_risk) = flag(n, "neg_risk")? else { fail .Schema("neg_risk") }
     Book {
         market: condition(required(n, "market")?)?,
-        asset_id: asset(raw)?,
+        asset_id: owned_asset(move raw)?,
         timestamp_ms: time,
         bids: levels(n, "bids")?,
         asks: levels(n, "asks")?,
@@ -79,8 +83,16 @@ pub fn Book.best_ask(b: Book) -> Option<Level> {
 
 /// Optional legacy SHA-1 identifier. It is not a sequence or a freshness check.
 priv fn legacy_book_hash(n: std.json.DocNode) -> Option<str> {
-    let .Some(value) = n.get("hash") else { return .None }
-    let .Some(s) = value.as_str() else { return .None }
-    if s.len() != 40 || s != std.text.lower(s) || !valid_hex("0x$s") { return .None }
-    .Some(s.clone())
+    hash_value(n.get("hash"))
+}
+priv fn hash_value(node: Option<std.json.DocNode>) -> Option<str> {
+    let .Some(value) = node else { return .None }
+    // Inspect the decoded bytes, including JSON escapes. Allocate only the
+    // identifier a consumer will keep, even on malformed input.
+    let .Some(bytes) = value.as_str_bytes() else { return .None }
+    if bytes.len != 40 { return .None }
+    for c in bytes {
+        if !(c >= 48 && c <= 57 || c >= 97 && c <= 102) { return .None }
+    }
+    value.as_str()
 }

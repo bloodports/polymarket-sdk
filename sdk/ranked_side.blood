@@ -1,0 +1,103 @@
+namespace polymarket
+
+// Keep the exact, owning decimal strings in a dense array. A depth edit
+// shifts only copyable index entries. Every slot has exactly one rank,
+// even when several prices have the same six-place prefix.
+@derive(Copy)
+priv struct LevelRank { key: u64, slot: u64 }
+priv struct RankedSide { order: Vec<LevelRank> = [], levels: Vec<Level> = [] }
+
+priv fn clear_side(mut rows: RankedSide) {
+    if rows.order.cap() > LEVEL_RESERVE_LIMIT || rows.levels.cap() > LEVEL_RESERVE_LIMIT {
+        rows = RankedSide {}
+        return
+    }
+    rows.order.clear()
+    rows.levels.clear()
+}
+priv fn rank_count(rows: RankedSide) -> u64 { rows.order.len() }
+priv fn level_at(rows: RankedSide, i: u64) -> view Level {
+    rows.levels[rows.order[i].slot]
+}
+
+// Every supported CLOB tick fits six places. The prefix is only an
+// ordering shortcut. Resolve ties at the original precision, including
+// off-grid wire values with more digits than a typical CLOB quote.
+priv fn RankedSide.compare_at(rows: RankedSide, i: u64, key: u64, p: Price) -> std.Ordering {
+    let entry = rows.order[i]
+    if entry.key != key { return entry.key.cmp(key) }
+    let stored = rows.levels[entry.slot].price.amount
+    if stored.scale() <= 6 && p.amount.scale() <= 6 { return .Equal }
+    stored.compare(p.amount)
+}
+
+priv fn load_side(mut rows: RankedSide, levels: Vec<Level>, bid: bool) fails { Error } {
+    clear_side(mut rows)
+    rows.order.reserve(levels.len())
+    rows.levels.reserve(levels.len())
+    for row in levels {
+        let .Some(key) = coefficient64(row.price.amount, 6) else { fail .Precision }
+        let slot = rank_count(rows)
+        if slot != 0 {
+            let order = rows.compare_at(slot - 1, key, row.price)
+            if (bid && order != .Less) || (!bid && order != .Greater) { fail .Schema("book ordering") }
+        }
+        rows.order.push(LevelRank { key, slot })
+        rows.levels.push(row.clone())
+    }
+}
+
+priv fn RankedSide.locate(rows: RankedSide, key: u64, price: Price, bid: bool) -> (u64, bool) {
+    let lo: u64 = 0
+    let hi = rank_count(rows)
+    // Changes at or through the best price need no search. A tied prefix
+    // can still belong to a different rank, so check the full price first.
+    if hi != 0 {
+        let best = rows.order[hi - 1].key
+        if key == best {
+            if rows.compare_at(hi - 1, key, price) == .Equal { return (hi - 1, true) }
+        } else if (key > best) == bid { return (hi, false) }
+    }
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        let order = rows.compare_at(mid, key, price)
+        if order == .Equal { return (mid, true) }
+        if (bid && order == .Less) || (!bid && order == .Greater) { lo = mid + 1 }
+        else { hi = mid }
+    }
+    (lo, false)
+}
+
+priv fn RankedSide.erase(mut rows: RankedSide, i: u64, bid: bool) fails { Error } {
+    let slot = rows.order[i].slot
+    let last = rank_count(rows) - 1
+    if slot != last {
+        // swap_remove will move the final payload into the vacant slot.
+        // Redirect its rank while the order is still intact.
+        let price = rows.levels[last].price
+        let .Some(key) = coefficient64(price.amount, 6) else { fail .Precision }
+        let (moved, found) = rows.locate(key, price, bid)
+        if !found || rows.order[moved].slot != last { fail .Schema("level index") }
+        rows.order[moved].slot = slot
+    }
+    let _ = rows.levels.swap_remove(slot) catch { _ => fail .Schema("level removal") }
+    let _ = rows.order.remove_copy(i) catch { _ => fail .Schema("level removal") }
+}
+
+priv fn replace_level(mut rows: RankedSide, change: Change, bid: bool) fails { Error } {
+    let .Some(key) = coefficient64(change.price.amount, 6) else { fail .Precision }
+    let (i, exists) = rows.locate(key, change.price, bid)
+    if change.size.is_zero() {
+        if exists { rows.erase(i, bid)? }
+        return
+    }
+    let entry = Level { price: change.price.clone(), size: change.size.clone() }
+    if exists {
+        let slot = rows.order[i].slot
+        rows.levels[slot] = move entry
+    } else {
+        let slot = rank_count(rows)
+        rows.order.insert_copy(i, LevelRank { key, slot }) catch { _ => fail .Schema("level insertion") }
+        rows.levels.push(move entry)
+    }
+}

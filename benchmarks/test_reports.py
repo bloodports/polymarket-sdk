@@ -235,5 +235,234 @@ class ReplayTests(unittest.TestCase):
                 check(expected, changed, 42, 1, 1)
 
 
+class IngestTimingTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.module = run_path(str(HERE / "compare-replay.py"))
+
+    def sample(self):
+        labels = ["initial", "changes_2", "changes_4", "changes_6", "snapshot_pair", "snapshot", "snapshot", "PONG"]
+        times = [100, 10, 20, 30, 75, 60, 61, 5]
+        # Each process has its own distribution. A tail across pooled processes
+        # need not equal the median of the individual process tails.
+        def run(scale):
+            return [{"ns": [t * scale for t in times], "allocs": 23, "heap_bytes": 512, "buffer_copies": 0}
+                    for _ in range(self.module["REPETITIONS"])]
+
+        data = {
+            "format": 1, "markets": self.module["MARKETS"], "seed": self.module["SEED"],
+            "labels": labels, "class_sha256": self.module["label_hash"](labels),
+            "counts": {"frames": len(labels), "lost": 1, "events": self.module["MARKETS"] * 2 + 7, "heartbeats": 1},
+            "pairs": [
+                {"order": ["before", "after"], "before": run(4), "after": run(2)},
+                {"order": ["after", "before"], "before": run(2), "after": run(2)},
+            ],
+        }
+        data["summary"] = self.module["compare"](data)
+        return data
+
+    def test_nearest_rank_and_paired_ingest(self):
+        data = self.sample()
+        self.module["verify"](data)
+        edits = data["summary"]["all_changes"]
+        self.assertEqual(edits["p50_ns"], {"before": 60, "after": 40, "change_pct": -33.333, "lower_pairs": 1})
+        self.assertEqual(edits["n"]["before"], 3 * self.module["REPETITIONS"])
+        self.assertEqual(edits["p99_ns"]["before"], 90)
+        self.assertEqual(data["summary"]["full_replay"]["allocs"]["before"], 23)
+        self.assertNotIn("change_pct", data["summary"]["full_replay"]["buffer_copies"])
+
+    def test_reject_missing_samples_and_inconsistent_timing_reports(self):
+        for case in ("frame", "zero", "count", "class", "trial", "order", "pair", "summary", "counter"):
+            with self.subTest(case=case), self.assertRaises(ValueError):
+                data = self.sample()
+                first = data["pairs"][0]["before"]
+                if case == "frame":
+                    first[0]["ns"].pop()
+                elif case == "zero":
+                    first[0]["ns"][3] = 0
+                elif case == "count":
+                    data["counts"]["events"] += 1
+                elif case == "class":
+                    data["labels"][3] = "changes_2"
+                elif case == "trial":
+                    first.pop()
+                elif case == "order":
+                    data["pairs"][1]["order"].reverse()
+                elif case == "pair":
+                    data["pairs"].pop()
+                elif case == "summary":
+                    data["summary"]["changes_4"]["p99_ns"]["after"] = 0
+                else:
+                    first[1]["allocs"] = -1
+                self.module["verify"](data)
+
+
+class EventProjectionTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.events = run_path(str(HERE / "compare-events.py"))
+
+    def scenario(self):
+        snapshot = {"event_type": "book", "asset_id": "1", "market": "m", "timestamp": "100",
+                    "neg_risk": False, "tick_size": "0.01", "last_trade_price": "", "hash": "e" * 40,
+                    "bids": [{"price": "0.100", "size": "2.0"}], "asks": []}
+        edit = {"event_type": "price_change", "market": "m", "timestamp": "101", "price_changes": [
+            {"asset_id": "1", "side": "buy", "price": "0.20", "size": "24",
+             "seq": 7, "epoch": "a", "best_bid": "0.20", "best_ask": ""},
+            {"asset_id": "2", "side": "sell", "price": "0.80", "size": "24",
+             "seq": "07", "epoch": "a"},
+        ]}
+        frames = ["PONG", json.dumps([snapshot, edit])]
+        book = ["1", "book", "m", "m", "100", "1", None, None, "e" * 40, "0.01", None, None,
+                "false", "1", "0.100", "2.0", "0"]
+        delta = ["1", "price_change", "m", "m", "101", "1", "BUY", "0.20", "24", "a", "7",
+                 None, "0.20", None, "2", "SELL", "0.80", "24", "a", "7", None, None, None]
+        reports = {k: [json.dumps(book), json.dumps(delta)] for k in ("blood", "typescript", "python")}
+        return frames, reports
+
+    def test_complete_ordered_arrays_and_heartbeat(self):
+        self.assertEqual(len(self.events["fixtures"]()), 7)
+        summary = self.events["compare"](*self.scenario())
+        self.assertEqual(summary["counts"], {"frames": 2, "events": 2, "heartbeats": 1, "levels": 1, "changes": 2})
+        self.assertEqual(summary["event_types"], {"book": 1, "price_change": 1})
+
+    def test_missing_or_misordered_rows_are_not_matches(self):
+        for case in ("missing", "extra", "reorder", "header", "timestamp", "price", "absent", "cursor"):
+            frames, reports = self.scenario()
+            with self.subTest(case=case), self.assertRaises(ValueError):
+                if case == "missing":
+                    reports["python"].pop()
+                elif case == "extra":
+                    reports["typescript"].append(reports["typescript"][0])
+                elif case == "reorder":
+                    reports["blood"].reverse()
+                elif case == "absent":
+                    del reports["python"]
+                else:
+                    index = {"header": 3, "timestamp": 4, "price": 7, "cursor": 10}[case]
+                    row = json.loads(reports["typescript"][1])
+                    row[index] = "incorrect"
+                    reports["typescript"][1] = json.dumps(row)
+                self.events["compare"](frames, reports)
+
+    def test_common_projection_mistakes_cannot_hide_wire_changes(self):
+        for index, field, value in (
+            (0, 8, None), (0, 9, "0.02"), (0, 12, None), (0, 14, "0.1"), (0, 15, "2"),
+            (1, 7, "0.2"), (1, 17, "25"), (1, 15, "BUY"), (1, 10, "8"), (1, 12, None), (1, 18, ""),
+        ):
+            frames, reports = self.scenario()
+            with self.subTest(index=index, field=field), self.assertRaisesRegex(ValueError, "Wire depth differs"):
+                for lines in reports.values():
+                    row = json.loads(lines[index])
+                    row[field] = value
+                    lines[index] = json.dumps(row)
+                self.events["compare"](frames, reports)
+
+    def test_book_and_change_boundary_differences_are_exact_and_scoped(self):
+        frames, rows, differences = self.events["boundary_cases"]()
+        reports = {sdk: [json.dumps(row) for row in events] for sdk, events in rows.items()}
+        check = self.events["compare_boundaries"]
+        summary = check(frames, reports)
+        self.assertEqual(summary["events"], 32)
+        self.assertEqual([x["field"] for x in differences], ["seq", "seq", "hash", "hash"])
+        self.assertEqual(rows["blood"], rows["typescript"])
+        self.assertEqual(sum(x != y for x, y in zip(rows["blood"], rows["python"])), 8)
+        with self.assertRaisesRegex(ValueError, "Blood and python disagree"):
+            self.events["compare"](frames, reports)
+        with self.assertRaisesRegex(ValueError, "Invalid boundary inputs"):
+            check(frames[::-1], reports)
+        for case in differences:
+            for offset in (0, 1):
+                i = 2 * case["frame"] + offset
+                altered = copy.deepcopy(reports)
+                altered["python"][i] = reports["blood"][i]
+                with self.subTest(frame=case["frame"], offset=offset), self.assertRaisesRegex(ValueError, "python boundary"):
+                    check(frames, altered)
+
+    def test_optional_metadata_requires_complete_safe_sequence_and_lowercase_hash(self):
+        metadata = self.events["wire_metadata"]
+        for value in (None, -1, "2.1", "1e4", 2**53, 1.1, True, "７"):
+            self.assertEqual(metadata(dict(epoch="a", seq=value, hash="F"*40)), [None, None, None])
+        for epoch in (None, "", 1):
+            self.assertEqual(metadata(dict(epoch=epoch, seq=1)), [None, None, None])
+        for value in (0, 2**53 - 1):
+            self.assertEqual(metadata(dict(epoch="a", seq="00"+str(value), hash="f"*40)),
+                             ["a", str(value), "f"*40])
+
+    def test_reject_empty_or_unrelated_input_before_projection(self):
+        for frames in ([], ["[]"], ["PONG"], ['{"event_type":"order"}'], ['[{"event_type":"book"},null]']):
+            with self.subTest(frames=frames), self.assertRaises(ValueError):
+                self.events["compare"](frames, self.scenario()[1])
+
+
+class AffinityTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.checks = run_path(str(HERE / "check-affinity.py"))
+
+    def sample(self):
+        cpus, runs = [2, 5], []
+        for block in range(8):
+            for i, (mask, side) in enumerate(self.checks["order"](cpus, block)):
+                t = (100 if side == "before" else 90) * (1 if i % 4 < 2 else 2)
+                rows = [dict(burst=w, reuse=True, messages=32768, elapsed_ns=50000, p50_ns=t * w,
+                             p95_ns=t * w+1, p99_ns=t * w+2, max_ns=t * w+3) for w in (1, 64)]
+                runs.append(dict(side=side, cpus=mask, rows=rows))
+        return dict(cpus=cpus, threads=2, blocks=8, runs=runs)
+
+    def test_reverses_sdk_and_mask_order_independently(self):
+        settings = set()
+        for i in range(8):
+            launches = list(self.checks["order"]([2, 5], i))
+            for group in (launches[:4], launches[4:]):
+                sides = [side for _, side in group]
+                self.assertIn(sides, [["before", "after", "after", "before"], ["after", "before", "before", "after"]])
+                self.assertTrue(all(mask == group[0][0] for mask, _ in group))
+            single = [mask[0] for mask, _ in launches if len(mask) == 1]
+            self.assertEqual(single, [single[0]] * 4)
+            settings.add((len(launches[0][0]), launches[0][1], single[0]))
+        self.assertEqual(len(settings), 8)
+
+    def test_repeat_ratio_is_separate_from_the_revision_delta(self):
+        summary = self.checks["summarize"](self.sample())
+        for name in ("both", "single", "cpu_2", "cpu_5"):
+            row = summary[name]["1"]["p50_ns"]
+            expected = 8 if name.startswith("cpu_") else 16
+            self.assertEqual((row["lower"], row["pairs"]), (expected, expected))
+            self.assertEqual((row["before"]["median_ns"], row["after"]["median_ns"]), (150, 135))
+            self.assertEqual(row["after"]["repeated_ratio"], 2)
+            self.assertEqual(row["before"]["at_least_twice"], expected // 2)
+            self.assertEqual(summary[name]["64"]["p99_ns"]["before"]["median_ns"], 150 * 64 + 2)
+
+    def test_bad_schedule_or_wrong_workload_never_yields_a_summary(self):
+        for change in (
+            lambda d: d.update(blocks=1),
+            lambda d: d.update(threads=1),
+            lambda d: d.update(cpus=[2, 2]),
+            lambda d: d["runs"].pop(),
+            lambda d: d["runs"][0].update(side="after"),
+            lambda d: d["runs"][1].update(cpus=[5]),
+            lambda d: d["runs"][-1]["rows"].reverse(),
+            lambda d: d["runs"][0]["rows"][0].update(messages=32767),
+            lambda d: d["runs"][1]["rows"][1].update(reuse=False),
+            lambda d: d["runs"][2]["rows"][0].update(p99_ns=10),
+            lambda d: d["runs"][3]["rows"][1].update(p50_ns=True),
+        ):
+            data = self.sample()
+            change(data)
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.checks["summarize"](data)
+
+    def test_original_affinity_restored_if_child_fails(self):
+        from unittest.mock import patch
+
+        with (patch("os.sched_getaffinity", side_effect=[{0, 2, 5}, {2}], create=True),
+              patch("os.sched_setaffinity", create=True) as select,
+              patch("subprocess.check_output", side_effect=OSError("launch failed"))):
+            with self.assertRaisesRegex(OSError, "launch failed"):
+                self.checks["trials"]({"after": HERE}, [2, 5], 8)
+            select.assert_called_with(0, {0, 2, 5})
+
+
 if __name__ == "__main__":
     unittest.main()

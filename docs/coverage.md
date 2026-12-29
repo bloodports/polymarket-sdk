@@ -6,7 +6,17 @@ Run `scripts/ci` from the repository root. This checks every library function fo
 
 `scripts/type-contracts` asks the pinned compiler to reject [invalid consumer definitions](../scripts/rejected.blood.txt) in a temporary workspace. The check matches every function to its expected diagnostic. It fails on an unexpected success or a stray error, including a missing import. It never runs those definitions.
 
-The negative cases cover leaked groups, pools and readers, double close, consuming a borrowed handle, confusing asset and condition IDs, forged assets, decimals and signed orders, converting unsigned orders directly to signed orders, out-of-range literal page sizes and retry counts, and missing transport and signer effects. Validate runtime input with the corresponding parser or refinement's `.check` method. For example, use `PerpsDepth.check(n)` to check a depth from configuration.
+The negative cases cover leaked groups, pools and readers, double close, consuming a borrowed handle, confusing asset and condition IDs, forged assets, decimals and signed orders, converting unsigned orders directly to signed orders, out-of-range literal page sizes and retry counts, missing transport and signer effects, and borrowed books, levels or quotes used after mutation or after their owner goes out of scope. Validate runtime input with the corresponding parser or refinement's `.check` method. For example, use `PerpsDepth.check(n)` to check a depth from configuration.
+
+## Guard allocations in the hot path
+
+The private test wrappers in [levels.blood](../examples/discover/levels.blood) and [bench_pairs.blood](../examples/discover/bench_pairs.blood) set Blood budgets of zero heap allocations and zero buffer copies. The read tests check a borrowed scan of 32 long decimal sizes, a paired quote with wire-decoded IDs and midpoint and spread calculations on two padded CLOB prices. The [decimal tests](../sdk/decimal_tests.blood) check long operands that share a prefix. The stream test warms both books and the decoder, reloads the snapshot, applies one change frame, then checks 62 more frames of two or six changes. The rows keep their token order and epoch and have no legacy hash. Setup runs outside both budgets.
+
+```bash
+blood --frozen test -k 'zero allocation budget' -k 'warmed paired changes' -k 'decimal ordering compares'
+```
+
+These budgets cover specific synthetic inputs. Reordered tokens, new publishers, legacy hashes, growing depth, snapshots and owned return values can allocate. The budget annotations apply only to test functions. They do not add traps or counters to a consumer build.
 
 ## Inspect missed paths
 
@@ -50,6 +60,9 @@ These local baselines use the [pinned revisions](parity.md) and each SDK's own t
 | Python unified SDK | 3,531 | 1,945 / 2,350 (82.77%, proxy) | coverage.py statements 18,294 / 20,553 (89.01%), branches 3,445 / 4,552 (75.68%) |
 | Rust CLOB v2 | 570 | 764 / 918 (83.22%) | LLVM lines 5,519 / 6,557 (84.17%) |
 | Blood at [956a2ad](https://github.com/bloodports/polymarket-sdk/commit/956a2adf489f793e4c75bb4e33d855701c595d55) | 896 | 2,417 / 2,417 (100.00%) | Block statements 13,591 / 13,908 (97.72%), written arms 4,875 / 5,356 (91.02%) |
+| Blood development at `e840775` | 932 | 2,462 / 2,462 (100.00%) | Block statements 13,761 / 14,079 (97.74%), written arms 4,952 / 5,427 (91.25%) |
+
+The development run used `scripts/ci --isolated --upstreams` with the pinned checkouts. It exercised 90 seeded tests with 64 cases each and checked 33 compiler rejections. All ten properties added since v0.1.0 also passed 1,024 cases each. The [runtime checks](../CONTRIBUTING.md#check-a-release-build-or-sanitizer) repeated 925 native tests in each build mode and seven VM-only tests on the VM. Release, AddressSanitizer and UndefinedBehaviorSanitizer runs all passed with verdict caching disabled.
 
 The TypeScript run used the `types`, `bindings` and `client` Vitest projects and coverage-v8 4.1.2. It included `packages/*/src/**/*.ts` and excluded `**/*.test*.ts` and `**/*.d.ts`.
 

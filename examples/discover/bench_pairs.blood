@@ -1,0 +1,139 @@
+namespace discover.bench
+
+// One opening frame and 63 paired edits. Both tokens publish the same
+// cursor per revision. An interior bid and its complementary ask cycle
+// through insert, replace and delete while the touch stays unchanged.
+priv const COMPLEMENT: str = "49606608590866589947857211098942398094000477189555785570694715421433926919210"
+priv const EPOCH: str = "01234567-89ab-cdef-0123-456789abcdef"
+priv const BOOK_HASH: str = "abcdef0123456789abcdef0123456789abcdef01"
+
+priv fn paired_start(asset: str) -> str {
+    "{\"event_type\":\"book\",\"market\":\"$MARKET\",\"asset_id\":\"$asset\",\"epoch\":\"$EPOCH\",\"seq\":1,\"timestamp\":\"1700000000001\",\"bids\":[{\"price\":\"0.49\",\"size\":\"12\"}],\"asks\":[{\"price\":\"0.51\",\"size\":\"12\"}]}"
+}
+priv fn paired_frames(revisions: u64, hash: str, alternate: bool = false) -> Vec<str> {
+    let wires = ["[${paired_start(ASSET)},${paired_start(COMPLEMENT)}]"]
+    for i in 0..63 {
+        let rows = ""
+        for j in 0..revisions {
+            let seq = 2 + i * revisions + j
+            let size = if seq % 3 == 0 { "0" } else { "$seq.000001" }
+            let common = "\"size\":\"$size\",\"hash\":\"$hash\",\"best_bid\":\"0.49\",\"best_ask\":\"0.51\",\"epoch\":\"$EPOCH\",\"seq\":$seq"
+            if j > 0 { rows.push(",") }
+            let a = "{\"asset_id\":\"$ASSET\",\"price\":\"0.48\",\"side\":\"BUY\",$common}"
+            let b = "{\"asset_id\":\"$COMPLEMENT\",\"price\":\"0.52\",\"side\":\"SELL\",$common}"
+            if alternate && i % 2 != 0 { rows.push("$b,$a") }
+            else { rows.push("$a,$b") }
+        }
+        wires.push("{\"market\":\"$MARKET\",\"price_changes\":[$rows],\"timestamp\":\"${1700000000002 + i}\",\"event_type\":\"price_change\"}")
+    }
+    wires
+}
+priv fn paired_books() -> polymarket.LiveBooks fails { polymarket.Error } {
+    let m = polymarket.ConditionId.parse(MARKET)?
+    polymarket.LiveBooks.new([(m.clone(), polymarket.AssetId.parse(ASSET)?), (m, polymarket.AssetId.parse(COMPLEMENT)?)])?
+}
+priv fn replay_pair(mut books: polymarket.LiveBooks, wires: Vec<str>, mut decoder: polymarket.MarketDecoder) -> u64 fails { polymarket.Error } {
+    books.reset()
+    let count = 0u64
+    for i in 0..wires.len() {
+        let stats = books.ingest(wires[i], mut decoder)?
+        if stats.dropped != 0 { fail .Schema("paired update") }
+        count += stats.decoded
+    }
+    count
+}
+priv fn time_pair(mut b: std.perf.Bencher, revisions: u64, hash: str, alternate: bool = false) -> u64 fails { polymarket.Error } {
+    let wires = paired_frames(revisions, hash, alternate)
+    let books = paired_books()?
+    let decoder = polymarket.MarketDecoder.new()
+    let ids = [polymarket.AssetId.parse(ASSET)?, polymarket.AssetId.parse(COMPLEMENT)?]
+    let sum = 0u64
+    while b.step() {
+        let count = replay_pair(mut books, wires, mut decoder)?
+        if count != 65 { return unexpected() }
+        for id in ids {
+            let .Some(book) = books.get_view(id) else { return unexpected() }
+            if !book.fresh(1700000000064, 0) { return unexpected() }
+        }
+        sum = sum.wrapping_add(count)
+    }
+    sum
+}
+pub fn bench_clob_paired_64(mut b: std.perf.Bencher) -> u64 {
+    time_pair(mut b, 1, "") catch { e => failed(e) }
+}
+pub fn bench_clob_paired_64_hash(mut b: std.perf.Bencher) -> u64 {
+    time_pair(mut b, 1, BOOK_HASH) catch { e => failed(e) }
+}
+// Reverse the pair every frame so a row cannot assume a stable token.
+pub fn bench_clob_paired_64_alternating(mut b: std.perf.Bencher) -> u64 {
+    time_pair(mut b, 1, "", true) catch { e => failed(e) }
+}
+pub fn bench_clob_paired_64_bursts(mut b: std.perf.Bencher) -> u64 {
+    time_pair(mut b, 3, "") catch { e => failed(e) }
+}
+
+test "paired benchmarks advance both cursors through every insert, replacement and delete" {
+    let decoder = polymarket.MarketDecoder.new()
+    for revisions in [1u64, 3u64] {
+        for mode in [("", false), (BOOK_HASH, false), ("", true)] {
+            let (hash, alternate) = mode
+            let wires = paired_frames(revisions, hash, alternate)
+            let books = paired_books()?
+            assert replay_pair(mut books, wires, mut decoder)? == 65
+            books.reset()
+            for i in 0..wires.len() {
+                let stats = books.ingest(wires[i], mut decoder)?
+                assert stats.decoded == (if i == 0 { 2 } else { 1 }) && stats.dropped == 0
+                let seq = 1 + i * revisions
+                for side in [polymarket.Side.Buy, .Sell] {
+                    let id = polymarket.AssetId.parse(if side == .Buy { ASSET } else { COMPLEMENT })?
+                    let .Some(book) = books.get_view(id) else { fail polymarket.Error.Schema("missing book") }
+                    assert book.sequence() == .Some(polymarket.Sequence { epoch: EPOCH, value: seq })
+                    assert book.fresh(1700000000001 + i, 0)
+                    let .Some(info) = book.info() else { fail polymarket.Error.Schema("missing metadata") }
+                    if i == 0 || hash.is_empty() { assert info.hash.is_none() }
+                    else { assert info.hash == .Some(BOOK_HASH) }
+                    if i == 0 || seq % 3 == 0 { assert book.level_count(side) == 1 }
+                    else {
+                        assert book.level_count(side) == 2
+                        let .Some(level) = book.level(side, 1) else { fail polymarket.Error.Schema("missing edit") }
+                        assert level.size.text() == "$seq.000001"
+                        assert level.price.text() == (if side == .Buy { "0.48" } else { "0.52" })
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Warm the tape and both ladders before entering the budget. This
+// exercises a fixed row order and epoch with no per-change legacy hash.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn steady_updates(mut books: polymarket.LiveBooks, wires: Vec<str>, mut decoder: polymarket.MarketDecoder)
+    -> u64 fails { polymarket.Error } {
+    let seen = 0u64
+    for i in 2..wires.len() {
+        let stats = books.ingest(wires[i], mut decoder)?
+        if stats.dropped != 0 { fail .Schema("unexpected drop") }
+        seen += stats.decoded
+    }
+    seen
+}
+
+test "warmed paired changes with stable identifiers use no new heap storage" {
+    for width in [1u64, 3u64] {
+        let wires = paired_frames(width, "")
+        let books = paired_books()?
+        let decoder = polymarket.MarketDecoder.new()
+        assert replay_pair(mut books, wires, mut decoder)? == 65
+        books.reset()
+        for i in 0..2 { let _ = books.ingest(wires[i], mut decoder)? }
+        assert steady_updates(mut books, wires, mut decoder)? == 62
+        for id in [ASSET, COMPLEMENT] {
+            let .Some(book) = books.get_view(polymarket.AssetId.parse(id)?) else { fail polymarket.Error.Schema("missing book") }
+            assert book.sequence() == .Some(polymarket.Sequence { epoch: EPOCH, value: 1 + 63 * width })
+            assert book.fresh(1700000000064, 0)
+        }
+    }
+}

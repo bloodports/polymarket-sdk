@@ -123,7 +123,11 @@ class EvidenceTests(unittest.TestCase):
         sample = {
             "compiler": "blood test", "input_sha256": "a" * 64, "upstreams": {"python": "2", "typescript": "1"},
             "operations": {"data/read": ["wire:1", "limits:1"]},
-            "comparisons": {"wire": {"cases": 5}, "limits": {"cases": 2}},
+            "comparisons": {
+                "wire": {"cases": 5, "references": ["ts", "py"],
+                         "differences": [{"row": 1, "language": "ts"}, {"row": 1, "language": "py"}]},
+                "limits": {"cases": 2, "references": ["py"], "differences": [{"row": 1, "language": "py"}]},
+            },
             "models": {"details": {"cases": 8}},
             "decisions": {
                 "wire:1:ts": {"suite": "wire", "row": 1, "category": "compatibility"},
@@ -136,7 +140,77 @@ class EvidenceTests(unittest.TestCase):
             "compiler": "blood test", "input_sha256": "a" * 64, "upstreams": sample["upstreams"],
             "operations": 1, "suites": 2, "rows": 7, "model_fields": 8, "differing_rows": 2,
             "decisions": 3, "by_category": {"compatibility": 2, "request": 1},
+            "agreement": {
+                "shared": {"rows": 5, "matched_both": 4, "matched_typescript_only": 0,
+                           "matched_python_only": 0, "matched_neither": 1},
+                "typescript_only": {"rows": 0, "matched": 0, "differed": 0},
+                "python_only": {"rows": 2, "matched": 1, "differed": 1},
+            },
         })
+
+    def test_agreement_separates_single_reference_rows_from_one_sided_matches(self):
+        shared = {
+            "cases": 7, "references": ["py", "ts"],
+            "differences": [
+                {"row": 1, "language": "ts"}, {"row": 3, "language": "py"},
+                {"row": 3, "language": "ts"}, {"row": 5, "language": "py"},
+                {"row": 6, "language": "py"},
+            ],
+        }
+        result = EVIDENCE["row_agreement"]({
+            "wire": shared, "helper": {"cases": 2, "references": ["ts"], "differences": []},
+            "rows": {"cases": 1, "references": ["ts"], "differences": [{"row": 1, "language": "ts"}]},
+            "extra": {"cases": 3, "references": ["py"], "differences": []},
+        })
+        self.assertEqual(result["shared"], {
+            "rows": 7, "matched_both": 3, "matched_typescript_only": 2, "matched_python_only": 1,
+            "matched_neither": 1,
+        })
+        self.assertEqual(result["typescript_only"], {"rows": 3, "matched": 2, "differed": 1})
+        self.assertEqual(result["python_only"], {"rows": 3, "matched": 3, "differed": 0})
+
+    def test_agreement_rejects_unknown_references_or_impossible_differences(self):
+        change = {"row": 1, "language": "py"}
+        for refs, differences in (
+            ([], []), (["ts", "ts"], []), (["other"], []), (["ts"], [change]),
+            (["py"], [change, change]), (["py"], [dict(change, row=0)]), (["py"], [dict(change, row=2)]),
+        ):
+            with self.subTest(refs=refs, differences=differences), self.assertRaises(SystemExit):
+                EVIDENCE["row_agreement"]({"probe": {"cases": 1, "references": refs, "differences": differences}})
+
+    def test_projection_csv_distinguishes_a_match_from_an_absent_reference(self):
+        report = {
+            "comparisons": {
+                "wire": {"cases": 1, "references": ["ts", "py"]},
+                "helper": {"cases": 1, "references": ["ts"]},
+            },
+            "decisions": {"wire:1:py": {"category": "precision", "decision": 'Keep "1.00", including zeros.'}},
+        }
+        fixtures = [
+            {"id": "wire:1", "references": ["ts", "py"], "operations": []},
+            {"id": "helper:1", "references": ["ts"], "operations": ["x/fetch", "./actions/read"]},
+        ]
+        render = EVIDENCE["projection_csv"]
+        helper, wire = list(csv.DictReader(render(report, fixtures).splitlines()))
+        self.assertEqual((helper["typescript"], helper["python"]), ("match", "untested"))
+        self.assertEqual(helper["operations"], "./actions/read x/fetch")
+        self.assertEqual((wire["typescript"], wire["python"]), ("match", "different"))
+        self.assertEqual((wire["ts_decision"], wire["py_category"]), ("", "precision"))
+        self.assertEqual(wire["py_decision"], report["decisions"]["wire:1:py"]["decision"])
+        self.assertEqual(wire["inspect"], "scripts/lookup --fixture wire:1 --one --json")
+        for invalid in (fixtures[1:], fixtures * 2, [dict(fixtures[0], references=["py"]), fixtures[1]],
+                        [*fixtures, dict(fixtures[0], id="wire:2")]):
+            with self.subTest(invalid=invalid), self.assertRaises(SystemExit):
+                render(report, invalid)
+
+    def test_projection_csv_requires_a_current_run_and_one_format(self):
+        root = Path(__file__).resolve().parents[1]
+        for flags in (["--csv"], ["--record", "ignored", "--csv"], ["--require-current", "--csv", "--json"]):
+            with self.subTest(flags=flags):
+                run = subprocess.run([root / "scripts/evidence", *flags], capture_output=True, text=True)
+                self.assertNotEqual(run.returncode, 0)
+                self.assertEqual(run.stdout, "")
+                self.assertIn("--csv", run.stderr)
 
     def test_inventory_has_no_claim_of_current_comparisons(self):
         root = Path(__file__).resolve().parents[1]
@@ -177,9 +251,11 @@ class EvidenceTests(unittest.TestCase):
             (root / "scripts").mkdir()
             for script in ("parity", "evidence", "differences"):
                 shutil.copy(repo / "scripts" / script, root / "scripts" / script)
-            for command in (["scripts/parity", "--require-complete"], ["scripts/evidence", "--require-current"]):
+            for command in (["scripts/parity", "--require-complete", "--json"],
+                            ["scripts/evidence", "--require-current", "--json"],
+                            ["scripts/evidence", "--require-current", "--csv"]):
                 with self.subTest(command=command):
-                    run = subprocess.run(command + ["--json"], cwd=root, capture_output=True, text=True)
+                    run = subprocess.run(command, cwd=root, capture_output=True, text=True)
                     self.assertNotEqual(run.returncode, 0)
                     self.assertEqual(run.stdout, "")
                     self.assertIn("Missing comparisons", run.stderr)

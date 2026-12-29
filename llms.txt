@@ -32,6 +32,10 @@ Use [qualified names](docs/parity.md#locate-an-upstream-declaration) such as `Pu
 
 - [Discovery](docs/discovery.md) covers market selection, versions, event search and pagination.
 - [Market data](docs/market-data.md) covers order books, depth estimates, history and public analytics.
+- [Strict inspection](docs/streams.md#inspect-every-row-or-reject-the-frame) uses `MarketDecoder.parse_frame_into` for whole messages. `decode_into` reports dropped siblings in wire order. Use `ingest` for live depth.
+- [Borrowed quotes](docs/streams.md#read-a-fresh-quote-without-copying-levels) shows `LiveBook.fresh_top_view`. Read a midpoint and signed spread before the next update. `to_outcome_quote()` retains both sides, asset ID and timestamp.
+- [Live depth](docs/streams.md#scan-fresh-depth-without-copying-levels) shows a checked, exact size sum. Use `LiveBook.level_view` for one read and `LiveBook.level` for ownership across updates.
+- [Paired depth](docs/streams.md#inspect-both-outcomes-before-the-next-update) uses `LiveBooks.checked_pair_view` only for outcomes sharing a market cursor. Call `to_quote_pair()` before updating if you must keep the quotes.
 - [Live feeds](docs/streams.md) covers pooled readers, sequence gaps, resubscription, cancellation and ownership. Match [full sports results, patches and scores](docs/streams.md#read-sports-updates) separately.
 - [TypeScript migration](docs/typescript.md) maps public types by import path, including experimental and deprecated names.
 - [Python migration](docs/python.md) maps public types, aliases, exceptions, helper functions and client lifetimes.
@@ -53,7 +57,10 @@ Use [qualified names](docs/parity.md#locate-an-upstream-declaration) such as `Pu
 
 - [Inventory](docs/methods.csv) maps upstream names to Blood operations and tests.
 - [Parity](docs/parity.md) defines the offline scope and pins the upstream revisions. `scripts/parity --json` reports the inventory. For [checked results](docs/parity.md#use-a-parity-report-from-an-agent), require a successful exit from `scripts/parity --require-complete --json` and `mode` equal to `offline_comparisons`.
+- [Reference agreement](docs/parity.md#use-a-parity-report-from-an-agent) is in `comparisons.agreement` from `scripts/parity --require-complete --json`. Use `shared.matched_both` for three-way matches. Keep single-reference rows separate. Export the checked row index with `scripts/evidence --require-current --csv`.
 - [Differences](docs/differences.csv) records the reasons for unequal reference results.
 - [Coverage](docs/coverage.md) explains the test counters and how to reproduce them.
 - [Performance](docs/performance.md) distinguishes frame decoding, filtering and delivery to a live book.
+- [Market event comparison](benchmarks/README.md#compare-decoded-market-events) checks projections from all three decoders against each other and the source prices. `--tape` takes a local recording of public market messages only.
+- [Market stream measurements](docs/market-performance.md) compare revision pairs, individual `LiveBooks.ingest` calls and borrowed reads. Choose a workload before quoting a timing.
 - [Five-SDK benchmark](benchmarks/README.md) links the [runtime samples](benchmarks/runtime.json) and [build trials](benchmarks/builds.json). Run `python3 -B benchmarks/run.py verify benchmarks/runtime.json benchmarks/builds.json` to recompute the summaries. Match `pins`, inputs, CPU affinity and units before comparing runs. The measured Go dependency is a community SDK.

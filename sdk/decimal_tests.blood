@@ -37,3 +37,27 @@ test "signed decimal addition is reversible and compares consistently across sca
     assert a.minus(a)?.text() == "0"
     assert a.compare(b) == b.compare(a).reverse()
 }
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn compare_wide(a: Decimal, b: Decimal) -> std.Ordering { a.compare(b) }
+
+test "decimal ordering compares canonical digit spans without copying long inputs" (seed: u64) {
+    // The varying part always has the same width, so this integer is an
+    // independent oracle even though the shared prefix is too long for u64.
+    let x = 10000 + seed % 90000
+    let y = 10000 + seed / 90000 % 90000
+    let prefix = "9999999999999999999999999999999999.000000000000000000000000000000"
+    let a = Decimal.parse("000$prefix${x}0000000")?
+    let b = Decimal.parse("$prefix$y")?
+    let c = Decimal.parse("0$prefix${x}00000000000000000000000000001")?
+    assert compare_wide(a, b) == x.cmp(y)
+    assert compare_wide(b, a) == y.cmp(x)
+    assert compare_wide(a, c) == .Less
+    assert compare_wide(c, a) == .Greater
+    assert compare_wide(a, Decimal.parse("$prefix$x")?) == .Equal
+    let whole = Decimal.parse("010000000000000000000000000000000000")?
+    assert compare_wide(whole, a) == .Greater
+    assert a.text() == "000$prefix${x}0000000"
+    assert Decimal.parse("0000.000000000000000000000")?.normalized() == "0"
+    assert whole.normalized() == "10000000000000000000000000000000000"
+}

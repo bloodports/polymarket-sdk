@@ -102,3 +102,67 @@ test "one-book ingestion cannot retain depth after a broken frame or refresh on 
     assert book.state() == .Resolved
     assert book.ingest(OPENING, mut decoder)?.state == .Resolved
 }
+
+test "filtered market frames retain every loss between delivered events" (seed: u64) {
+    provide { std.sys.Clock.Test } {
+        // Only the second asset asks for best quotes. Ordinary snapshots
+        // on the first asset remain visible.
+        let group = Client.production()?.subscribe([market_interest("1", false)?, market_interest("2")?])?
+        defer group.close()
+        let driver = group.driver(0)?
+        let decoder = MarketDecoder.new()
+        let input = "["
+        let expected: Vec<bool> = []
+        let lost: Vec<u64> = [0]
+        let dropped = 0u64
+        for i in 0..32 {
+            if i != 0 { input.push(",") }
+            match (seed >> (2 * i)) & 3 {
+                0 => { input.push(OPENING); expected.push(true); lost.push(0) },
+                1 => { input.push(BEST_TWO); expected.push(false); lost.push(0) },
+                2 => input.push(BEST_ONE),
+                _ => {
+                    input.push(INCOMPLETE_CHANGE)
+                    lost[expected.len()] += 1
+                    dropped += 1
+                },
+            }
+        }
+        input.push("]")
+        for reuse in [false, true] {
+            let s = if reuse { driver.receive_reusing(input, mut decoder)? } else { driver.receive(input)? }
+            assert s.dropped == dropped && s.events.len() == expected.len()
+            for i in 0..expected.len() {
+                let .Market(e) = s.events[i] else { fail Error.Schema("expected a market event") }
+                if expected[i] { assert e.update is .Snapshot { asset_id, .. } && asset_id.text() == "1" }
+                else { assert e.update is .Best { asset_id, .. } && asset_id.text() == "2" }
+            }
+            for i in 0..lost.len() { assert s.loss_before(i) == lost[i] }
+            assert s.loss_before(lost.len()) == 0
+        }
+    }
+}
+
+test "filtered driver owns rows across temporary tapes and rejects broken JSON before delivery" {
+    provide { std.sys.Clock.Test } {
+        let group = Client.production()?.subscribe([market_interest("1")?])?
+        defer group.close()
+        let driver = group.driver(0)?
+        let decoder = MarketDecoder.new()
+        let pad = " "
+        for _ in 0..4096 { pad.push("                ") }
+        let saved = driver.receive_reusing("$pad[$BEST_TWO,null,$OPENING,$INCOMPLETE_CHANGE]", mut decoder)?
+        assert saved.events.len() == 1 && saved.dropped == 2
+        assert saved.loss_before(0) == 1 && saved.loss_before(1) == 1
+        let mixed = driver.receive_reusing("[$BEST_ONE,$BEST_TWO", mut decoder)?
+        assert mixed.events.is_empty() && mixed.dropped == 1 && mixed.loss_before(0) == 1
+        assert driver.receive_reusing(" $BEST_TWO", mut decoder)?.events.is_empty()
+        assert driver.receive_reusing(" $BEST_ONE", mut decoder)?.events.len() == 1
+        let invalid = driver.receive_reusing(INCOMPLETE_CHANGE, mut decoder)?
+        assert invalid.events.is_empty() && invalid.dropped == 1 && invalid.loss_before(0) == 1
+        let .Market(event) = saved.events[0] else { fail Error.Schema("lost snapshot") }
+        let b = local_book()?
+        assert b.apply(event)? == .Tracking
+        assert b.best_bid() is .Some(bid) && bid.price.text() == "0.2" && bid.size.text() == "40"
+    }
+}

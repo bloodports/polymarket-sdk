@@ -86,13 +86,12 @@ priv fn session_message(mut socket: http.WsConn, deadline: u64) -> Option<str> n
             http.WsConnError.Transport(http.FetchError.Cancelled {}) => fail .Cancelled,
             _ => fail .Transport("private socket read failed"),
         }
-        match event {
-            .Some(.Message(.Text(text))) => return .Some(text.clone()),
-            .Some(.Message(.Binary(_))) => fail .Schema("binary session frame"),
-            .Some(.Closed(status)) => fail socket_closed(status),
-            .None => fail .SocketClosed(1006),
+        let frame = incoming(move event)?
+        match move frame {
+            .Text(text) => return .Some(move text),
+            .Binary => fail .Schema("binary session frame"),
             // WsConn replies to control-frame pings itself. Keep the same deadline.
-            _ => (),
+            .Wait => (),
         }
     }
 }

@@ -41,7 +41,7 @@ test "session sockets enforce TLS and close explicitly or when their effect scop
             let port = std.sys.Net.local_port(listener)?
             let name = if channel == .Quoter { "quoter" } else { "perps" }
             let results = scope {
-                let peer = fork { serve_frames(listener, ["local probe"], r#"{"event_type":"fixture"}"#, .None, name) ?? false }
+                let peer = fork { serve_frames(listener, ["local probe"], r#"{"event_type":"fixture"}"#, header: name.clone()) ?? false }
                 let result = try socket_roundtrip(port, channel, channel == .Quoter)
                 (result, std.tasks.Task.join_ok(move peer))
             }
@@ -81,11 +81,55 @@ test "private close codes survive a loopback close and invalidate the socket ID"
         let network = SessionNetwork.trusted(env)
         network.config = http.WsDialConfig { allow_insecure: true, allow_private_ips: true }
         scope {
-            let server = fork { serve_frames(listener, ["probe"], "", .Some([3u8, 240u8])) ?? false }
+            let server = fork { serve_frames(listener, ["probe"], "", close: .Some([3u8, 240u8])) ?? false }
             provide { PrivateSessions(network) } {
                 let outcome = try private_close_probe()
                 let closed = std.tasks.Task.join_ok(move server)
                 assert outcome.is_ok() && closed
+            }
+        }
+    }
+}
+
+priv fn private_frame_probe(previous: u64, binary: bool) -> u64 needs { polymarket.SessionSocket } fails { polymarket.Error } {
+    let id = polymarket.SessionSocket.open(.Quoter)?
+    defer polymarket.SessionSocket.close(id)
+    assert id > previous
+    polymarket.SessionSocket.send(id, std.Redacted.new("local probe"))?
+    let reply = try polymarket.SessionSocket.receive(id, 2000)
+    if binary {
+        assert reply is .Err(.Schema("binary session frame"))
+        assert (try polymarket.SessionSocket.receive(id, 1)) is .Err(.Transport("session is closed"))
+        assert (try polymarket.SessionSocket.send(id, std.Redacted.new("stale"))) is .Err(.Transport("session is closed"))
+    } else {
+        assert reply is .Ok(.Some("session text"))
+        assert (try polymarket.SessionSocket.receive(previous, 1)) is .Err(.Transport("session is closed"))
+    }
+    id
+}
+
+@timeout(ms: 15000)
+test "private sockets skip control pongs, retire binary sessions and reopen under a new ID" {
+    provide { std.sys.Host, http.LiteralLookup, std.tasks.PoolTasks } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let env = polymarket.Environment.production()?
+        env.quoter_socket = "ws://127.0.0.1:$port/ws/rfq"
+        let network = SessionNetwork.trusted(env)
+        network.config = http.WsDialConfig { allow_insecure: true, allow_private_ips: true }
+        provide { PrivateSessions(network) } {
+            let previous = 0u64
+            for binary in [true, false] {
+                let results = scope {
+                    let peer = fork {
+                        serve_frames(listener, ["local probe"], "session text", send_pong: true, opcode: if binary { 2 } else { 1 }) ?? false
+                    }
+                    let result = try private_frame_probe(previous, binary)
+                    (result, std.tasks.Task.join_ok(move peer))
+                }
+                assert results.1
+                previous = results.0?
             }
         }
     }

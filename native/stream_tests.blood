@@ -19,16 +19,23 @@ test "dial failure becomes a typed transport failure without external DNS" {
 priv fn serve(listener: std.os.Fd, expected: str, payload: str) -> bool needs { std.sys.Net } fails { std.sys.IoError, std.Malformed } {
     serve_frames(listener, [expected.clone()], payload)?
 }
-priv fn serve_frames(listener: std.os.Fd, expected: Vec<str>, payload: str, peer_close: Option<[u8; 2]> = .None, expected_header: str = "") -> bool needs { std.sys.Net } fails { std.sys.IoError, std.Malformed } {
+priv struct PeerReply {
+    close: Option<[u8; 2]> = .None,
+    header: str = "",
+    opcode: u8 = 1,
+    send_damage: bool = false,
+    send_pong: bool = false,
+}
+priv fn serve_frames(listener: std.os.Fd, expected: Vec<str>, payload: str, reply: PeerReply = PeerReply {}) -> bool needs { std.sys.Net } fails { std.sys.IoError, std.Malformed } {
     let fd = std.sys.Net.accept(listener)?
     defer std.sys.Net.close_quiet(move fd)
     let bytes = std.bytes.Bytes.new()
     while !bytes.to_str()?.contains("\r\n\r\n") {
         if std.sys.Net.recv(fd, mut bytes)? == 0 { return false }
     }
-    if !expected_header.is_empty() {
+    if !reply.header.is_empty() {
         let request = std.text.lower(bytes.to_str()?)
-        if !request.contains("\r\nx-feed: $expected_header\r\n") || request.contains("x-wrong:") { return false }
+        if !request.contains("\r\nx-feed: ${reply.header}\r\n") || request.contains("x-wrong:") { return false }
     }
     let key = ""
     for line in bytes.to_str()?.lines() {
@@ -51,17 +58,21 @@ priv fn serve_frames(listener: std.os.Fd, expected: Vec<str>, payload: str, peer
             }
         }
     }
-    if expected.len() > 1 {
+    if reply.send_pong {
+        let pong = http.ws_encode_frame(true, 10, "control", .None)
+        std.sys.Net.send(fd, pong.view_of())?
+    }
+    if reply.send_damage {
         let broken = http.ws_encode_frame(true, 1, "{", .None)
         let binary = http.ws_encode_frame(true, 2, "garbage", .None)
         std.sys.Net.send(fd, broken.view_of())?
         std.sys.Net.send(fd, binary.view_of())?
     }
-    if peer_close is .Some(code) {
+    if reply.close is .Some(code) {
         let close = http.ws_encode_frame(true, 8, code, .None)
         std.sys.Net.send(fd, close.view_of())?
     } else if !payload.is_empty() {
-        let greeting = http.ws_encode_frame(true, 1, payload, .None)
+        let greeting = http.ws_encode_frame(true, reply.opcode, payload, .None)
         std.sys.Net.send(fd, greeting.view_of())?
     }
     // The final subscription and masked close may share one TCP read.
@@ -70,9 +81,9 @@ priv fn serve_frames(listener: std.os.Fd, expected: Vec<str>, payload: str, peer
         match http.ws_decode_frame(bytes.view_of(), 8192) {
             .Frame { frame, .. } => {
                 if frame.opcode != 8 || !frame.masked { return false }
-                if peer_close.is_some() { return true }
-                let reply = http.ws_encode_frame(true, 8, frame.payload.view_of(), .None)
-                std.sys.Net.send(fd, reply.view_of())?
+                if reply.close.is_some() { return true }
+                let echo = http.ws_encode_frame(true, 8, frame.payload.view_of(), .None)
+                std.sys.Net.send(fd, echo.view_of())?
                 return true
             },
             .Incomplete => { if std.sys.Net.recv(fd, mut bytes)? == 0 { return false } },
@@ -188,7 +199,7 @@ test "watchlist changes use the same live socket and preserve valid frames in a 
         let payload = r#"[{"event_type":"book"},{"event_type":"best_bid_ask","market":"0xabababababababababababababababababababababababababababababababab","asset_id":"1","best_bid":"0.13","best_ask":"0.15"}]"#
         provide { LiveLoopback("ws://127.0.0.1:$port/ws/market") } {
             let results = scope {
-                let task = fork { serve_frames(listener, expected, payload) ?? false }
+                let task = fork { serve_frames(listener, expected, payload, send_damage: true) ?? false }
                 let result = try handles.run(0)
                 (result, std.tasks.Task.join_ok(move task))
             }
@@ -226,8 +237,8 @@ test "native reconnect performs a fresh handshake and resends the original marke
             let results = scope {
                 let task = fork {
                     // RFC 6455 1011, then accept the reconnect on a new socket.
-                    let closed = serve_frames(listener, [expected.clone()], "", .Some([3u8, 243u8]), "market") ?? false
-                    closed && (serve_frames(listener, [expected.clone()], payload, .None, "market") ?? false)
+                    let closed = serve_frames(listener, [expected.clone()], "", close: .Some([3u8, 243u8]), header: "market") ?? false
+                    closed && (serve_frames(listener, [expected.clone()], payload, header: "market") ?? false)
                 }
                 let result = try handles.run(1)
                 (result, std.tasks.Task.join_ok(move task))
@@ -255,7 +266,7 @@ test "native price socket surfaces a peer authentication close without reusing t
         let expected = r#"{"op":"auth","auth":{"apiKey":"local","secret":"example","passphrase":"offline"},"rid":"1"}"#
         provide { LoopbackFeed("ws://127.0.0.1:$port/ws") } {
             let results = scope {
-                let task = fork { serve_frames(listener, [expected.clone()], "", .Some([15u8, 161u8])) ?? false }
+                let task = fork { serve_frames(listener, [expected.clone()], "", close: .Some([15u8, 161u8])) ?? false }
                 let result = try handles.run(2)
                 (result, std.tasks.Task.join_ok(move task))
             }
@@ -270,5 +281,92 @@ test "configured market streams reject insecure origins before a handshake" {
     provide { std.sys.Host, http.LiteralLookup, std.tasks.PoolTasks, First, ConfiguredMarkets(env) } {
         let sub = polymarket.Subscription.new([polymarket.AssetId.parse("1")?], false)?
         assert (try polymarket.stream(sub, 0)) is .Err(.Invalid(_))
+    }
+}
+
+// Force a heap-backed message. A clone of an inline string or a literal
+// would not distinguish payload ownership from an avoidable allocation.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn transferred_text(move message: http.WsEvent) -> str fails { polymarket.Error } {
+    let frame = incoming(.Some(move message))?
+    match move frame {
+        .Text(text) => move text,
+        _ => fail .Schema("text expected"),
+    }
+}
+
+test "WebSocket adapters move a full text payload without allocating a second buffer" {
+    let payload = "start:"
+    for _ in 0..4096 { payload.push("0123456789abcdef") }
+    payload.push(":end")
+    let original = payload.clone()
+    let received = transferred_text(.Message(.Text(move payload)))?
+    assert received == original && received.len() == 65546
+    assert incoming(.Some(.Ping([])))? is .Wait
+    assert incoming(.Some(.Pong([])))? is .Wait
+    assert incoming(.Some(.Message(.Binary([1, 2, 3]))))? is .Binary
+    assert (try incoming(.None)) is .Err(.SocketClosed(1006))
+    assert (try incoming(.Some(.Closed(.Clean(.NoStatus))))) is .Err(.SocketClosed(1005))
+}
+
+@timeout(ms: 15000)
+test "strict market observer closes on binary and malformed batches without publishing a valid prefix" {
+    provide { std.sys.Host, http.LiteralLookup, std.tasks.PoolTasks, First } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let sub = polymarket.Subscription.new([polymarket.AssetId.parse("1")?], false)?
+        let expected = sub.initial()
+        // First would stop the connection successfully if the observer
+        // received the first item before the second had been validated.
+        let payload = r#"[{"event_type":"fixture"},{}]"#
+        for binary in [false, true] {
+            let results = scope {
+                let peer = fork {
+                    serve_frames(listener, [expected.clone()], payload, opcode: if binary { 2 } else { 1 }) ?? false
+                }
+                let received = try drive(sub, "ws://127.0.0.1:$port/ws/market", allow_private_ips: true, allow_insecure: true)
+                (received, std.tasks.Task.join_ok(move peer))
+            }
+            assert results.1
+            if binary { assert results.0 is .Err(.Schema("binary market frame")) }
+            else { assert results.0 is .Err(.Schema("event_type")) }
+        }
+    }
+}
+
+// Advance the application heartbeat at loop boundaries. Network waits
+// still use the ordinary loopback TCP transport and the native poller.
+priv layer SilentMarket: std.sys.Clock, polymarket.Observer {
+    let current: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn now() -> u64 { current.load(.SeqCst) }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 0 } }
+    fn zone_offset(t: std.time.Timestamp) -> i64 { 0 }
+    fn sleep(d: std.time.Duration) {}
+    fn cancelled() -> bool {
+        let next = if current.load(.SeqCst) == 0 { 10000000000u64 } else { 31000000000u64 }
+        current.store(next, .SeqCst)
+        false
+    }
+    fn on_event(event: polymarket.MarketEvent) -> bool { false }
+    fn disconnected() {}
+}
+
+@timeout(ms: 15000)
+test "a WebSocket control pong does not acknowledge a CLOB text heartbeat" {
+    provide { std.sys.Host, http.LiteralLookup, std.tasks.PoolTasks } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let sub = polymarket.Subscription.new([polymarket.AssetId.parse("1")?], false)?
+        let expected: Vec<str> = [sub.initial(), "PING"]
+        provide { SilentMarket } {
+            let results = scope {
+                let peer = fork { serve_frames(listener, expected, "PONG", opcode: 10) ?? false }
+                let received = try drive(sub, "ws://127.0.0.1:$port/ws/market", allow_private_ips: true, allow_insecure: true)
+                (received, std.tasks.Task.join_ok(move peer))
+            }
+            assert results.1 && results.0 is .Err(.Transport("missing PONG"))
+        }
     }
 }

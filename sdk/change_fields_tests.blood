@@ -1,0 +1,48 @@
+namespace polymarket
+
+priv fn same_field(selected: Option<std.json.DocNode>, original: Option<std.json.DocNode>) -> bool {
+    let .Some(node) = selected else { return original.is_none() }
+    let .Some(expected) = original else { return false }
+    std.bytes.eq(node.raw_bytes(), expected.raw_bytes())
+}
+
+test "one-pass change fields match standard last-key lookup for any key order" (seed: u64) {
+    let keys = [
+        "asset_id", "token_id", "side", "price", "size", "best_bid", "best_ask", "epoch", "seq", "hash",
+        "other", "item", "abz", "12345678", "future_field", r#"asset\u005fid"#, r#"s\u0069de"#,
+    ]
+    let fields = ""
+    for i in 0..2 * keys.len() {
+        let k = (i * 7 + seed % keys.len()) % keys.len()
+        if (seed % 13 + k + i) % 5 == 0 { continue }
+        if !fields.is_empty() { fields.push(",") }
+        let value = if i % 3 == 0 { "[$i,{\"seq\":77}]" } else { "\"v$i\"" }
+        fields.push("\"${keys[k]}\":$value")
+    }
+    // Repeated objects also exercise the tape's shared object shape.
+    let doc = document("[{$fields},{$fields}]")?
+    let root = doc.root()
+    let it = root.elems()
+    while it.next(root) is .Some(row) {
+        let f = change_fields(row)
+        assert same_field(f.token, row.get("asset_id"))
+        assert same_field(f.alias, row.get("token_id"))
+        assert same_field(f.side, row.get("side"))
+        assert same_field(f.price, row.get("price"))
+        assert same_field(f.size, row.get("size"))
+        assert same_field(f.bid, row.get("best_bid"))
+        assert same_field(f.ask, row.get("best_ask"))
+        assert same_field(f.epoch, row.get("epoch"))
+        assert same_field(f.seq, row.get("seq"))
+        assert same_field(f.hash, row.get("hash"))
+    }
+}
+
+test "only the last decoded value of a duplicated key is validated" {
+    let fields = r#""asset_id":null,"asset\u005fid":"1","size":false,"size":"5.01","side":{},"s\u0069de":"SELL","token_id":"2","token_id":"1""#
+    let good = r#""price":123,"pr\u0069ce":"0.94""#
+    let bad = r#""price":"0.94","pr\u0069ce":123"#
+    let event = feed_event("\"event_type\":\"price_change\",\"price_changes\":[{$fields,$good}]", 22)?
+    assert event.update is .Changes(cs) && cs[0].price.text() == "0.94" && cs[0].size.text() == "5.01"
+    assert (try feed_event("\"event_type\":\"price_change\",\"price_changes\":[{$fields,$bad}]", 23)) is .Err(.Schema("price"))
+}

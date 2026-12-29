@@ -7,8 +7,22 @@ priv fn pair_timeout(message: str, last: Option<polymarket.PairUnavailable>) -> 
     .Timeout(message.clone())
 }
 
-priv fn next_pair(w: polymarket.StreamWatch, mut books: polymarket.LiveBooks, first: polymarket.AssetId,
-    second: polymarket.AssetId, max_age_ms: u64) -> polymarket.QuotePair
+priv struct Candidate {
+    row: u64,
+    condition: polymarket.ConditionId,
+    first: polymarket.AssetId,
+    second: polymarket.AssetId,
+}
+
+priv fn candidate(market: polymarket.Market, row: u64) -> Candidate fails { polymarket.Error } {
+    let .Some(condition) = market.condition_id else { fail .Invalid("condition missing") }
+    let .Some(first) = market.book_asset(true) else { fail .Invalid("first outcome missing") }
+    let .Some(second) = market.book_asset(false) else { fail .Invalid("second outcome missing") }
+    Candidate { row, condition: condition.clone(), first: first.clone(), second: second.clone() }
+}
+
+priv fn next_pair(w: polymarket.StreamWatch, mut books: polymarket.LiveBooks, candidates: Vec<Candidate>,
+    max_age_ms: u64) -> (u64, polymarket.QuotePair)
     needs { std.sys.Clock, std.tasks.Tasks } fails { polymarket.Error } {
     w.wait_ready()?
     let last: Option<polymarket.PairUnavailable> = .None
@@ -21,35 +35,48 @@ priv fn next_pair(w: polymarket.StreamWatch, mut books: polymarket.LiveBooks, fi
         }
         let now = std.sys.Clock.wall().ns
         if now < 0 { fail .Invalid("wall clock") }
-        let result = try books.checked_pair(first, second, now.to_u64() / 1000000, max_age_ms)
-        match move result {
-            .Ok(pair) => return pair,
-            .Err(reason) => last = .Some(reason),
+        let now_ms = now.to_u64() / 1000000
+        for c in candidates {
+            let result = try books.checked_pair(c.first, c.second, now_ms, max_age_ms)
+            match move result {
+                .Ok(pair) => return (c.row, pair),
+                .Err(reason) => last = .Some(reason),
+            }
         }
     }
     fail pair_timeout("no fresh pair in 256 messages", last)
 }
 
-/// Read one price pair without leaving the watch, pool or worker running.
-pub fn opening_pair(client: polymarket.Client, market: polymarket.Market, max_age_ms: u64)
-    -> polymarket.QuotePair needs { polymarket.SharedConnection, std.tasks.Tasks, std.sys.Clock, std.sys.Random }
+priv fn watch_pairs(client: polymarket.Client, candidates: Vec<Candidate>, max_age_ms: u64)
+    -> (u64, polymarket.QuotePair) needs { polymarket.SharedConnection, std.tasks.Tasks, std.sys.Clock, std.sys.Random }
     fails { polymarket.Error } {
-    let .Some(condition) = market.condition_id else { fail .Invalid("condition missing") }
-    let .Some(first) = market.book_asset(true) else { fail .Invalid("first outcome missing") }
-    let .Some(second) = market.book_asset(false) else { fail .Invalid("second outcome missing") }
-    let books = polymarket.LiveBooks.new([(condition.clone(), first.clone()), (condition.clone(), second.clone())])?
+    if candidates.is_empty() { fail .Schema("no open market with two outcomes on this page") }
+    let assets = Vec.with_capacity<(polymarket.ConditionId, polymarket.AssetId)>(2 * candidates.len())
+    for c in candidates {
+        assets.push((c.condition.clone(), c.first.clone()))
+        assets.push((c.condition.clone(), c.second.clone()))
+    }
+    let books = polymarket.LiveBooks.new(assets)?
     let pool = client.stream_pool()?
     defer pool.close()
     let watch = pool.subscribe([.Market(books.subscription())])?
     defer watch.close()
     scope {
         let runner = fork { try pool.run(0) }
-        let result = try next_pair(watch, mut books, first, second, max_age_ms)
+        let result = try next_pair(watch, mut books, candidates, max_age_ms)
         pool.cancel()
         let stopped = std.tasks.Task.join_ok(move runner)
         stopped?
         result?
     }
+}
+
+/// Read one price pair without leaving the watch, pool or worker running.
+pub fn opening_pair(client: polymarket.Client, market: polymarket.Market, max_age_ms: u64)
+    -> polymarket.QuotePair needs { polymarket.SharedConnection, std.tasks.Tasks, std.sys.Clock, std.sys.Random }
+    fails { polymarket.Error } {
+    let (_, pair) = watch_pairs(client, [candidate(market, 0)?], max_age_ms)?
+    pair
 }
 
 priv fn quote_line(label: str, quote: polymarket.OutcomeQuote) -> str fails { polymarket.Error } {
@@ -58,19 +85,29 @@ priv fn quote_line(label: str, quote: polymarket.OutcomeQuote) -> str fails { po
 }
 
 priv fn show_pair() -> str needs { polymarket.Http, polymarket.SharedConnection, std.tasks.Tasks, std.sys.Clock, std.sys.Random } fails { polymarket.Error } {
-    // A quiet book can already be stale on delivery. Prefer recent activity
-    // and keep both timestamps subject to the same 30-second age limit.
+    // High volume alone doesn't guarantee two-sided depth. Watch the whole
+    // shortlist on one socket and display the first complete, fresh pair.
     let page = polymarket.list_markets(limit: 5, order: .Some("volume24hr"), ascending: .Some(false))?
-    for market in page.items {
-        if market.accepting_orders == .Some(false) || market.closed == .Some(true) || market.condition_id.is_none() { continue }
-        if market.book_asset(true).is_none() || market.book_asset(false).is_none() { continue }
-        let pair = opening_pair(polymarket.Client.production()?, market, 30000)?
-        let title = market.question.clone() ?? market.id.clone()
-        let first = quote_line(market.yes.label, pair.first)?
-        let second = quote_line(market.no.label, pair.second)?
-        return "$title\n$first\n$second\ncondition ${pair.condition_id.text()}\nepoch ${pair.sequence.epoch}  seq ${pair.sequence.value}"
+    let candidates = Vec.with_capacity<Candidate>(page.items.len())
+    for row in 0..page.items.len() {
+        let market = page.items[row]
+        if market.active == .Some(false) || market.closed == .Some(true) || market.archived == .Some(true) { continue }
+        if market.accepting_orders == .Some(false) || market.enable_order_book == .Some(false) { continue }
+        if (try candidate(market, row)) is .Ok(c) { candidates.push(c.clone()) }
     }
-    fail .Schema("no open market with two outcomes on this page")
+    let client = polymarket.Client.production()?
+    let max_age_ms: u64 = 30000
+    let (row, pair) = if candidates.len() == 1 {
+        let row = candidates[0].row
+        (row, opening_pair(client, page.items[row], max_age_ms)?)
+    } else {
+        watch_pairs(client, candidates, max_age_ms)?
+    }
+    let market = page.items[row]
+    let title = market.question.clone() ?? market.id.clone()
+    let first = quote_line(market.yes.label, pair.first)?
+    let second = quote_line(market.no.label, pair.second)?
+    "$title\n$first\n$second\ncondition ${pair.condition_id.text()}\nepoch ${pair.sequence.epoch}  seq ${pair.sequence.value}"
 }
 
 priv fn pair_from(proxy: Option<str>, system_tls: bool) -> str

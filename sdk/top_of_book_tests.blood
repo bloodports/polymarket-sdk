@@ -76,3 +76,60 @@ test "top of book is invariant across the 18 to 19 fractional place boundary" (s
         }
     }
 }
+
+test "wide prices keep every significant place when trailing padding differs" {
+    let zeros = "00000000000000000000000000000"
+    let padded = test_top("000.49750$zeros", "0.5$zeros")?
+    assert padded.midpoint()?.text() == "0.49875" && padded.spread()?.text() == "0.0025"
+    assert padded.bid.price.text() == "000.49750$zeros" && padded.ask.price.text() == "0.5$zeros"
+    // One coefficient needs 19 places. The other carries many more wire zeros.
+    let crossed = test_top("0.5000000000000000001", "0.5$zeros")?
+    assert crossed.spread()?.text() == "-0.0000000000000000001"
+    assert crossed.midpoint()?.text() == "0.50000000000000000005"
+    let tiny = test_top("0.5$zeros", "0.50000000000000000010")?
+    assert tiny.spread()?.text() == "0.0000000000000000001"
+    assert tiny.midpoint()? == crossed.midpoint()?
+}
+
+test "a borrowed quote requires fresh two-sided depth and an owned outcome survives a gap" {
+    let b = local_book()?
+    assert b.fresh_top_view(100, 10).is_none()
+    let raw = r#""event_type":"book","asset_id":"1","bids":[{"price":"0.4","size":"40"}],"asks":[{"price":"0.5","size":"10"}]"#
+    assert b.apply(feed_event(raw, 100)?)? == .Unsequenced
+    assert b.fresh_top_view(100, 0).is_none()
+    assert b.apply(snapshot()?)? == .Tracking
+    assert b.fresh_top_view(99, 1).is_none() && b.fresh_top_view(111, 10).is_none()
+    let saved = {
+        let .Some(q) = b.fresh_top_view(110, 10) else { fail Error.Schema("fresh quote") }
+        assert q.timestamp_ms == 100 && q.book.asset_id() == b.asset_id()
+        assert q.ask.size.text() == "10" && q.bid.size.text() == "8"
+        assert q.midpoint()?.text() == "0.5" && q.spread()?.text() == "0.4"
+        q.to_outcome_quote()
+    }
+    assert b.apply(delta(8, "0.7", "0", "SELL")?)? == .Tracking
+    assert b.fresh(108, 0) && b.fresh_top_view(108, 0).is_none()
+    assert b.apply(delta(10, "0.6", "1", "SELL")?)? == .Gap
+    assert b.fresh_top_view(110, 0).is_none()
+    b.reset()
+    assert saved.asset_id.text() == "1" && saved.timestamp_ms == 100
+    assert saved.top.bid.price.text() == "0.30" && saved.top.ask.price.text() == "0.7"
+}
+
+test "borrowed quotes retain the wire prices and compute exact signed metrics" (seed: u64) {
+    let b = local_book()?
+    let x = seed % 1000001
+    let y = seed / 1000001 % 1000001
+    let bid = "00${from_small(x, 6)?.text()}00000000000000000000000"
+    let ask = "${from_small(y, 6)?.text()}00000000000000"
+    let raw = "\"event_type\":\"book\",\"asset_id\":\"1\",\"epoch\":\"a\",\"seq\":7,\"bids\":[{\"price\":\"$bid\",\"size\":\"1\"}],\"asks\":[{\"price\":\"$ask\",\"size\":\"2\"}]"
+    assert b.apply(feed_event(raw, 100)?)? == .Tracking
+    let .Some(q) = b.fresh_top_view(100, 0) else { fail Error.Schema("padded quote") }
+    assert q.bid.price.text() == bid && q.ask.price.text() == ask
+    assert q.midpoint()?.atoms(7)? == 5 * (x + y)
+    let diff = q.spread()?
+    assert diff.negative == (x > y)
+    assert diff.magnitude.atoms(6)? == std.num.max(x, y) - std.num.min(x, y)
+    let saved = q.to_top_of_book()
+    assert b.top_of_book() == .Some(saved.clone())
+    assert saved.midpoint()? == q.midpoint()? && saved.spread()?.text() == diff.text()
+}

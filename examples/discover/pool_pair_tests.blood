@@ -1,23 +1,46 @@
 namespace discover.pool
 
 priv const PAIR_MARKET: str = "0xabababababababababababababababababababababababababababababababab"
-priv layer PairPeer(damaged: bool): polymarket.Http, polymarket.SharedConnection needs { std.sys.Clock, std.tasks.Tasks } {
+priv const OTHER_MARKET: str = "0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+
+@derive(Copy)
+priv enum PairScenario { CatchUp, Damaged, OneSided, NoEligible, Duplicate }
+
+priv layer PairPeer(scenario: PairScenario): polymarket.Http, polymarket.SharedConnection needs { std.sys.Clock, std.tasks.Tasks } {
     fn get(api: polymarket.Api, path: str) -> polymarket.Response fails { polymarket.Error } {
         if api != .Gamma || path != "/markets/keyset?limit=5&closed=false&order=volume24hr&ascending=false" { fail .Schema("unexpected request") }
-        let data = r#"{"markets":[{"id":"1","outcomes":["Yes","No"]},{"id":"2","question":"Which direction?","conditionId":"0xabababababababababababababababababababababababababababababababab","outcomes":["Up","Down"],"clobTokenIds":["7","9"]}]}"#
-        polymarket.Response { status: 200, body: data }
+        let missing = r#"{"id":"1","outcomes":["Yes","No"]}"#
+        let ready = "{\"id\":\"2\",\"question\":\"Which direction?\",\"conditionId\":\"$PAIR_MARKET\",\"outcomes\":[\"Up\",\"Down\"],\"clobTokenIds\":[\"7\",\"9\"]}"
+        let other = "\"conditionId\":\"$OTHER_MARKET\",\"outcomes\":[\"Left\",\"Right\"]"
+        let disabled = "{\"id\":\"3\",$other,\"enableOrderBook\":false,\"clobTokenIds\":[\"3\",\"4\"]}"
+        let rows = match scenario {
+            .CatchUp | .Damaged => "$missing,$ready",
+            .OneSided => "{\"id\":\"4\",$other,\"clobTokenIds\":[\"1\",\"2\"]},$disabled,$missing,$ready",
+            .NoEligible => "$disabled,$missing",
+            .Duplicate => "{\"id\":\"4\",$other,\"clobTokenIds\":[\"1\",\"7\"]},$ready",
+        }
+        polymarket.Response { status: 200, body: "{\"markets\":[$rows]}" }
     }
     fn listen(mut stream: polymarket.SharedFeed) fails { polymarket.Error } {
         let .Some(message) = stream.initial()? else { fail .Schema("missing subscription") }
-        if !message.eq_str(r#"{"assets_ids":["7","9"],"custom_feature_enabled":true,"type":"market"}"#) {
-            fail .Schema("expected both outcomes")
+        let expected = if scenario is .OneSided {
+            r#"{"assets_ids":["1","2","7","9"],"custom_feature_enabled":true,"type":"market"}"#
+        } else {
+            r#"{"assets_ids":["7","9"],"custom_feature_enabled":true,"type":"market"}"#
         }
+        if !message.eq_str(expected) { fail .Schema("expected both outcomes of each eligible market") }
         stream.written()
         let now = std.sys.Clock.wall().ns / 1000000
+        if scenario is .OneSided {
+            let base = "\"event_type\":\"book\",\"epoch\":\"pair\",\"seq\":6,\"market\":\"$OTHER_MARKET\",\"timestamp\":\"$now\""
+            let left = "{$base,\"asset_id\":\"1\",\"bids\":[],\"asks\":[{\"price\":\"0.001\",\"size\":\"1\"}]}"
+            let right = "{$base,\"asset_id\":\"2\",\"bids\":[{\"price\":\"0.999\",\"size\":\"1\"}],\"asks\":[]}"
+            let _ = stream.receive("[$left,$right]")?
+        }
         let header = "\"event_type\":\"book\",\"epoch\":\"pair\",\"market\":\"$PAIR_MARKET\",\"timestamp\":\"$now\""
         let one = "{$header,\"seq\":5,\"asset_id\":\"7\",\"bids\":[{\"price\":\"0.41\",\"size\":\"12\"}],\"asks\":[{\"price\":\"0.43\",\"size\":\"9\"}]}"
         let two = "{$header,\"seq\":6,\"asset_id\":\"9\",\"bids\":[{\"price\":\"0.57\",\"size\":\"9\"}],\"asks\":[{\"price\":\"0.59\",\"size\":\"12\"}]}"
-        let last = if damaged { "null" } else {
+        let last = if scenario is .Damaged { "null" } else {
             "{\"event_type\":\"price_change\",\"market\":\"$PAIR_MARKET\",\"timestamp\":\"$now\",\"price_changes\":[{\"asset_id\":\"7\",\"epoch\":\"pair\",\"seq\":6,\"side\":\"BUY\",\"price\":\"0.415\",\"size\":\"5\"}]}"
         }
         let _ = stream.receive("[$one,$two,$last]")?
@@ -31,7 +54,7 @@ priv layer PairPeer(damaged: bool): polymarket.Http, polymarket.SharedConnection
 
 @timeout(ms: 6000)
 test "paired market example waits for catch up before displaying the two named outcomes" {
-    provide { std.sys.Clock.Live, std.sys.Random.Fixed, std.tasks.PoolTasks, PairPeer(false) } {
+    provide { std.sys.Clock.Live, std.sys.Random.Fixed, std.tasks.PoolTasks, PairPeer(.CatchUp) } {
         let text = show_pair()?
         assert text.starts_with("Which direction?\nUp  bid 0.415  ask 0.43  mid 0.4225")
         assert text.contains("\nDown  bid 0.57  ask 0.59  mid 0.58")
@@ -41,7 +64,7 @@ test "paired market example waits for catch up before displaying the two named o
 
 @timeout(ms: 6000)
 test "paired market example closes on damage while the second token is ahead" {
-    provide { std.sys.Clock.Live, std.sys.Random.Fixed, std.tasks.PoolTasks, PairPeer(true) } {
+    provide { std.sys.Clock.Live, std.sys.Random.Fixed, std.tasks.PoolTasks, PairPeer(.Damaged) } {
         assert (try show_pair()) == .Err(.Schema("incomplete market stream"))
     }
 }
@@ -50,4 +73,36 @@ test "a pair timeout distinguishes inactivity from a previously stale quote" {
     assert pair_timeout("idle", .None) is .Timeout("idle")
     let cause = polymarket.PairUnavailable.Stale { leg: .Second, age_ms: 36167 }
     assert pair_timeout("idle", .Some(cause)) is .Timeout(why) && why.contains("Stale") && why.contains("36167")
+}
+
+@timeout(ms: 6000)
+test "paired market example uses one subscription and skips a one-sided leader" {
+    provide { std.sys.Clock.Live, std.sys.Random.Fixed, std.tasks.PoolTasks, PairPeer(.OneSided) } {
+        let text = show_pair()?
+        assert text.starts_with("Which direction?\nUp  bid 0.415  ask 0.43  mid 0.4225")
+        assert text.contains("\nDown  bid 0.57  ask 0.59  mid 0.58")
+        assert text.ends_with("condition $PAIR_MARKET\nepoch pair  seq 6")
+    }
+}
+
+test "paired market example rejects disabled books and conflicting token ownership" {
+    provide { std.sys.Clock.Live, std.sys.Random.Fixed, std.tasks.PoolTasks, PairPeer(.NoEligible) } {
+        assert (try show_pair()) == .Err(.Schema("no open market with two outcomes on this page"))
+    }
+    provide { std.sys.Clock.Live, std.sys.Random.Fixed, std.tasks.PoolTasks, PairPeer(.Duplicate) } {
+        assert (try show_pair()) == .Err(.Invalid("duplicate book asset"))
+    }
+}
+
+@timeout(ms: 6000)
+test "paired market opening reads only the caller's chosen market" {
+    provide { std.sys.Clock.Live, std.sys.Random.Fixed, std.tasks.PoolTasks, PairPeer(.CatchUp) } {
+        let page = polymarket.list_markets(limit: 5, order: .Some("volume24hr"), ascending: .Some(false))?
+        let client = polymarket.Client.production()?
+        assert (try opening_pair(client, page.items[0], 30000)) == .Err(.Invalid("condition missing"))
+        let pair = opening_pair(client, page.items[1], 30000)?
+        assert pair.condition_id.text() == PAIR_MARKET
+        assert pair.first.asset_id.text() == "7" && pair.second.asset_id.text() == "9"
+        assert pair.sequence.value == 6
+    }
 }

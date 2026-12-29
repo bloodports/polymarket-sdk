@@ -1,11 +1,16 @@
 """Check the benchmark report parser on Blood 0.0.26's JSON schema."""
 from copy import deepcopy
+import json
 from pathlib import Path
 import runpy
 import unittest
+from unittest.mock import patch
 
-summarize = runpy.run_path(str(Path(__file__).with_name("bench")))["summarize"]
+bench = runpy.run_path(str(Path(__file__).with_name("bench")))
+summarize = bench["summarize"]
 
+market = runpy.run_path(str(Path(__file__).resolve().parents[1] / "benchmarks/compare-market.py"))
+compare = market["compare"]
 
 delivery = runpy.run_path(str(Path(__file__).with_name("bench-delivery")))
 delivery_summary = delivery["summarize"]
@@ -26,6 +31,19 @@ class Reports(unittest.TestCase):
         self.assertEqual(actual["median_ns"], 102)
         self.assertEqual(actual["p95_ns"], 103)
         self.assertEqual(actual["allocs"], 0)
+
+    def test_borrowed_reads_use_their_own_suite(self):
+        run = report(125)
+        prefix = bench["VIEW_PREFIX"]
+        run["rows"][0]["name"] = "discover.levels.bench_pair_view"
+        self.assertEqual(summarize([run], 3, prefix)["pair_view"]["median_ns"], 125)
+        with self.assertRaises(ValueError):
+            summarize([run], 3)
+        with self.assertRaises(ValueError):
+            summarize([report(125)], 3, prefix)
+        run["rows"][0]["name"] = prefix
+        with self.assertRaises(ValueError):
+            summarize([run], 3, prefix)
 
     def test_invalid_or_partial_results(self):
         run = report(2)
@@ -105,6 +123,84 @@ class Reports(unittest.TestCase):
             altered[0][key] = value
             with self.subTest(field=key), self.assertRaises(ValueError):
                 delivery_summary([altered], True)
+
+
+class MarketComparisons(unittest.TestCase):
+    def test_only_library_version_may_differ_between_manifests(self):
+        inputs = market["manifest_inputs"]
+        header = b'Package {\n    name: "polymarket_native"\n'
+        version = b'    version: "0.1.1"\n'
+        rest = b'    caps: [.Net]\n    deps: [\n        Dep { name: "http", version: "0.1.0" }\n    ]\n}\n'
+        manifest = header + version + rest
+        self.assertEqual(inputs(manifest), header + rest)
+        self.assertEqual(inputs(manifest.replace(version, b'    version: "0.1.0"\n')), header + rest)
+        for change in (manifest.replace(b".Net", b".Fs"), manifest.replace(b"0.1.0", b"0.1.1"),
+                       manifest.replace(b"_native", b"_frames"), header + version * 2 + rest):
+            with self.subTest(change=change):
+                self.assertNotEqual(inputs(change), inputs(manifest))
+
+    def test_market_comparison_accepts_only_library_changes(self):
+        files = {"sdk/book.blood": "a", "native/feeds.blood": "b", "package.lock": "c"}
+        changed = market["changed_sources"]
+        self.assertEqual(changed(files, {**files, "native/feeds.blood": "d"}), ["native/feeds.blood"])
+        self.assertEqual(changed(files, {**files, "sdk/new.blood": "e"}), ["sdk/new.blood"])
+        with self.assertRaises(ValueError):
+            changed(files, files)
+        for path in ("package.lock", "sdk/package.blood", "native/package.blood",
+                     "workspace.blood", "examples/discover/bench.blood", "frames/book.blood"):
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                changed(files, {**files, path: "modified", "sdk/book.blood": "changed"})
+
+    def test_pairs_keep_sides_fixed_while_order_alternates(self):
+        pairs = [
+            {"order": ["before", "after"], "before": report(100), "after": report(50)},
+            {"order": ["after", "before"], "before": report(200), "after": report(100)},
+        ]
+        row = compare(pairs, 3)["clob_replace_8"]
+        self.assertEqual(row["before"]["median_ns"], 150)
+        self.assertEqual(row["after"]["median_ns"], 75)
+        self.assertEqual(row["change_pct"], -50)
+        self.assertEqual(row["faster_pairs"], 2)
+        pairs[1]["after"] = report(210)
+        self.assertEqual(compare(pairs, 3)["clob_replace_8"]["faster_pairs"], 1)
+
+    def test_reused_delivery_counts_complete_bursts_in_trial_order(self):
+        dirs = {side: Path(side) for side in ("before", "after")}
+        paths = {side: folder / "delivery" for side, folder in dirs.items()}
+        calls = []
+
+        def invoke(args, cwd, env, **kwargs):
+            side = cwd.name
+            calls.append(side)
+            self.assertEqual(args, [paths[side], "--reuse"])
+            self.assertEqual(env["BLOOD_THREADS"], "2")
+            # Discard the first two runs. The first measured pair improves,
+            # then a tie tests that only strict improvements count.
+            elapsed = (99, 99, 80, 40, 70, 70)[len(calls) - 1]
+            return "\n".join(json.dumps({
+                "messages": 32768, "elapsed_ns": 10**9, "burst": n, "reuse": True,
+                "p50_ns": n * elapsed, "p95_ns": n * 120, "p99_ns": n * 140, "max_ns": n * 150,
+            }) for n in (1, 64))
+
+        with patch("subprocess.check_output", side_effect=invoke), patch("builtins.print"):
+            results = market["READERS"]["measure"](dirs, paths, delivery, "delivery", 2)
+        self.assertEqual(calls, ["after", "before", "before", "after", "after", "before"])
+        self.assertEqual(results["medians"][1]["before"]["p50_ns"], 75)
+        self.assertEqual(results["medians"][64]["after"]["p50_ns"], 55 * 64)
+        self.assertEqual(results["medians"][64]["faster_pairs"], 1)
+
+    def test_comparisons_reject_incomplete_or_mismatched_trials(self):
+        first = {"order": ["before", "after"], "before": report(10), "after": report(12)}
+        reverse = {"order": ["after", "before"], "before": report(11), "after": report(10)}
+        target = deepcopy(reverse)
+        target["after"]["target"] = "other"
+        missing = deepcopy(reverse)
+        missing["after"]["rows"][0]["name"] += "_other"
+        zero = deepcopy(reverse)
+        zero["before"]["rows"][0]["median_ns"] = 0
+        for pairs in ([], [first], [first, first], [first, target], [first, missing], [first, zero]):
+            with self.subTest(pairs=pairs), self.assertRaises(ValueError):
+                compare(pairs, 3)
 
 
 if __name__ == "__main__":

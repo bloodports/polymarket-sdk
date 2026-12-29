@@ -19,7 +19,7 @@
 Discover a prediction market, stream both outcomes and compute an exact midpoint in [Blood](https://github.com/anomalyco/blood). Once a reader detects a sequence gap, it clears both sides and waits for a new snapshot. Typed effects let the same code run against a live feed, a recorded response or a deterministic test.
 
 > [!WARNING]
-> **Independent · pre-alpha · Blood 0.0.26**
+> **Independent · v0.1.1 experimental · Blood 0.0.26 pre-alpha**
 >
 > Built by [bloodports](https://bloodports.org). Unaffiliated with Polymarket and the Blood language project. Blood's TLS and cryptography are unaudited. Keep keys in the host, use synthetic account fixtures and never use this build with funds. [Security policy](SECURITY.md)
 
@@ -30,7 +30,7 @@ Use Linux x86-64, Linux arm64 or macOS on Apple silicon. Check the [build prereq
 For a fresh checkout, run the following commands. If you already have the source, start with the `toolchain` line from the repository root.
 
 ```bash
-git clone https://github.com/bloodports/polymarket-sdk.git
+git clone --branch v0.1.1 https://github.com/bloodports/polymarket-sdk.git
 cd polymarket-sdk
 toolchain="$(mktemp -d)/blood"
 scripts/install-blood "$toolchain"
@@ -55,7 +55,7 @@ blood --frozen run discover.main
 blood --frozen run discover.pool.main -- --pair
 ```
 
-[Discovery](examples/discover/main.blood) selects an open market from Gamma and checks that the returned CLOB book matches its condition. [The paired reader](examples/discover/pool.blood) follows two outcome tokens on a shared socket. It waits for a common sequence and rejects books older than 30 seconds. [`LiveBooks.checked_pair`](docs/streams.md#find-out-why-a-pair-is-unavailable) reports which condition failed.
+[Discovery](examples/discover/main.blood) selects an open market from Gamma and checks that the returned CLOB book matches its condition. [The paired reader](docs/streams.md#read-a-live-pair) watches up to five markets on one socket. It returns the first two-sided pair at a shared revision and rejects books older than 30 seconds. [`LiveBooks.checked_pair`](docs/streams.md#find-out-why-a-pair-is-unavailable) reports which condition failed.
 
 Both commands use read-only public data. Behind an HTTPS proxy, discovery can use curl. On a trusted HTTP CONNECT network, the example also offers `blood --frozen run discover.pool.main -- --pair --system-proxy`. That option uses the host’s OpenSSL with certificate and hostname verification. Review the [WebSocket proxy options](docs/streams.md#public-feeds-over-a-proxy) first.
 
@@ -80,14 +80,14 @@ Provide `std.sys.Host`, `http.DnsLookup`, `std.tasks.PoolTasks`, `http.Client.Li
 
 ## Add the package
 
-Pin `polymarket` and `polymarket_native` to the same Git commit in your application's `package.blood`. Both run entirely in Blood. For a [tagged release](https://github.com/bloodports/polymarket-sdk/releases), replace both `rev` fields with the same `tag` specified in its release notes. Use the same source for [optional Arrow support](docs/frames.md).
+The manifest below pins `polymarket` and `polymarket_native` to the v0.1.1 package sources. Both run entirely in Blood. To install the [experimental release](https://github.com/bloodports/polymarket-sdk/releases/tag/v0.1.1) by tag, replace both `rev` fields with `tag: "v0.1.1"`. Use the same revision or tag for [optional Arrow support](docs/frames.md).
 
 ```blood
 Package {
     name: "quotes"
     deps: [
-        Dep { name: "polymarket", source: .Git { url: "https://github.com/bloodports/polymarket-sdk.git", rev: "6979e811aaf16e102ce27b9a077bac21a334691b", path: "sdk" }, caps: [.Clock, .Random, .Scheduler] }
-        Dep { name: "polymarket_native", source: .Git { url: "https://github.com/bloodports/polymarket-sdk.git", rev: "6979e811aaf16e102ce27b9a077bac21a334691b", path: "native" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "polymarket", source: .Git { url: "https://github.com/bloodports/polymarket-sdk.git", rev: "0924bf2fdebb6e9b7d55028735848038ddf21f30", path: "sdk" }, caps: [.Clock, .Random, .Scheduler] }
+        Dep { name: "polymarket_native", source: .Git { url: "https://github.com/bloodports/polymarket-sdk.git", rev: "0924bf2fdebb6e9b7d55028735848038ddf21f30", path: "native" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
     ]
     grants: [
@@ -99,6 +99,8 @@ Package {
 ```
 
 Run `blood pkg lock` and `blood pkg fetch`, then `blood --frozen check`. Commit the generated `package.lock` so other builds resolve the same source. If you provide your own transports, keep only the `polymarket` dependency and omit the HTTP grants.
+
+Run `scripts/check-consumer --remote --frames` from this checkout to test the published dependencies in a separate project. It exercises the README example, [borrowed depth](docs/streams.md#scan-fresh-depth-without-copying-levels), [strict callbacks](docs/streams.md#inspect-every-row-or-reject-the-frame) and Arrow exports against offline fixtures.
 
 ## Choose an entry point
 
@@ -145,6 +147,8 @@ How many complete WebSocket frames can each SDK decode per second? These medians
 </p>
 
 [Methods, ranges and raw results](benchmarks/README.md) · [Time from frame to book](docs/performance.md#from-frame-to-applied-book) · [Delivery to 1–512 readers](docs/performance.md#dispatch-to-many-readers)
+
+For the changes in v0.1.1, see [market stream performance](docs/market-performance.md). It covers depth edits, single-frame latency across 64 markets and the cost of retaining quotes.
 
 ## Verify changes
 

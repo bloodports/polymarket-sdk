@@ -39,6 +39,7 @@ priv fn drive(subscription: polymarket.Subscription, url: str, config: http.WsDi
         defer socket.close(http.WsClose.normal(), 1000)
         send_frame(mut socket, .Some(std.Redacted.new(subscription.initial())))?
         let pulse = polymarket.Heartbeat.start()
+        let decoder = polymarket.MarketDecoder.new()
         loop {
             if polymarket.Observer.cancelled() || std.tasks.scope_token().is_cancelled() { fail .Cancelled }
             match pulse.poll() {
@@ -47,7 +48,7 @@ priv fn drive(subscription: polymarket.Subscription, url: str, config: http.WsDi
                 .Wait => (),
             }
             match read_stream_frame(mut socket)? {
-                .Text(text) => { if !pulse.receive(text)? { return } },
+                .Text(text) => { if !pulse.receive_reusing(text, mut decoder)? { return } },
                 .Binary => fail .Schema("binary market frame"),
                 .Wait => (),
             }

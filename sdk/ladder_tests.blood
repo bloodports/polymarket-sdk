@@ -1,0 +1,85 @@
+namespace polymarket
+
+// Independent price ladder. The last two digits index the only possible
+// prices, which all tie at six places. The model never compares decimals.
+priv fn check_ladder(book: LiveBook, side: Side, ladder: Vec<Option<Level>>) fails { Error } {
+    let .Some(snapshot) = book.materialize()? else { fail .Schema("missing ladder") }
+    let depth = book.level_count(side)
+    assert depth == (if side == .Buy { snapshot.bids.len() } else { snapshot.asks.len() })
+    let rank = 0u64
+    for i in 0..ladder.len() {
+        let slot = if side == .Buy { ladder.len() - 1 - i } else { i }
+        if ladder[slot] is .Some(expected) {
+            assert book.level(side, rank) == .Some(expected.clone())
+            assert rank < depth
+            let reverse = depth - rank - 1
+            if side == .Buy { assert snapshot.bids[reverse] == expected }
+            else { assert snapshot.asks[reverse] == expected }
+            rank += 1
+        }
+    }
+    assert rank == depth && book.level(side, rank).is_none()
+}
+
+test "arbitrary depth edits preserve every rank within one six-place bucket" (seed: u64) {
+    let book = local_book()?
+    let clean = feed_event(r#""event_type":"book","asset_id":"1","epoch":"a","seq":7,"tick_size":"0.01","min_order_size":"1","neg_risk":false,"bids":[],"asks":[]"#, 100)?
+    let width = 17u64
+    for side in [Side.Buy, .Sell] {
+        book.reset()
+        assert book.apply(clean)? == .Tracking
+        let ladder: Vec<Option<Level>> = []
+        for i in 0..width { ladder.push(.None) }
+        let direction = if side == .Buy { "BUY" } else { "SELL" }
+        // Each pass permutes the prices. Change the stride between passes
+        // so deletion, reinsertion and replacement see different neighbors.
+        for i in 0..width * 5 {
+            let pass = i / width
+            let stride = 1 + (seed % (width - 1) + pass * 5) % (width - 1)
+            let k = (i * stride + seed % width) % width
+            let price = if (pass + k) % 2 == 0 { "0.531241${10 + k}" }
+                else { "00.531241${10 + k}000000000000000000000000" }
+            let remove = pass == 4 || (pass == 1 && k % 2 == 0) || (pass == 2 && k % 3 == 0)
+            let size = if remove { "0.00" } else { "${i + 1}.00000000000000000000000001" }
+            assert book.apply(delta(8 + i, price, size, direction)?)? == .Tracking
+            if remove { ladder[k] = .None }
+            else { ladder[k] = .Some(Level { price: Price.parse(price)?, size: Decimal.parse(size)? }) }
+            check_ladder(book, side, ladder)?
+        }
+        assert book.best_bid().is_none() && book.best_ask().is_none()
+    }
+}
+
+test "an exceptional snapshot keeps all levels and releases excess capacity on disconnect" {
+    let book = local_book()?
+    let rows = ""
+    for i in 0..1050 {
+        if i != 0 { rows.push(",") }
+        rows.push("{\"price\":\"0.${1000 + i}\",\"size\":\"1\"}")
+    }
+    let full = feed_event("\"event_type\":\"book\",\"asset_id\":\"1\",\"epoch\":\"a\",\"seq\":7,\"bids\":[$rows],\"asks\":[]", 100)?
+    assert book.apply(full)? == .Tracking && book.level_count(.Buy) == 1050
+    assert book.apply(delta(8, "0.1", "0", "BUY")?)? == .Tracking
+    assert book.best_bid() is .Some(best) && best.price.text() == "0.2049"
+    assert book.level(.Buy, 1048) is .Some(worst) && worst.price.text() == "0.1001"
+    book.reset()
+    assert book.level_count(.Buy) == 0 && book.level(.Buy, 0).is_none()
+    assert book.bids.order.cap() <= LEVEL_RESERVE_LIMIT && book.bids.levels.cap() <= LEVEL_RESERVE_LIMIT
+    assert book.apply(snapshot()?)? == .Tracking && book.level_count(.Buy) == 2
+}
+
+test "borrowed ranks and owned levels agree through edits and a gap" {
+    let book = local_book()?
+    assert book.level_view(.Buy, 0).is_none()
+    assert book.apply(snapshot()?)? == .Tracking
+    let .Some(saved) = book.level(.Sell, 0) else { fail Error.Schema("missing ask") }
+    assert book.level_view(.Sell, 0) is .Some(ask) && ask.to_owned() == saved
+    assert book.level_view(.Buy, 1) is .Some(bid) && bid.price.text() == "0.2"
+    assert book.level_view(.Buy, std.u64.MAX).is_none()
+    assert book.apply(delta(8, "0.60000000000000000000000000001", "3.10", "SELL")?)? == .Tracking
+    assert book.level_view(.Sell, 0) is .Some(next) && next.price.text() == "0.60000000000000000000000000001"
+    assert book.level_view(.Sell, 1) is .Some(previous) && previous.to_owned() == saved
+    assert book.apply(delta(10, "0.7", "0", "SELL")?)? == .Gap
+    assert book.level_view(.Sell, 0).is_none() && book.level_view(.Buy, 0).is_none()
+    assert saved.price.text() == "0.7" && saved.size.text() == "10"
+}

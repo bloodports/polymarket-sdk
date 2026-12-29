@@ -72,7 +72,7 @@ See the [delivery and overflow measurements](performance.md#dispatch-to-many-rea
 
 ### Follow CLOB depth
 
-Use `parse_frame` to inspect a whole frame. A future textual trade side is returned as `.Unknown(original)`. For delivery, `parse_market_batch`, `MarketDecoder` and the pool count an unsupported side as a dropped event, matching the unified protocols. This invalidates depth at that point in the frame. A later snapshot can restore it. A numeric side always fails the schema.
+Use `parse_frame` to inspect a whole frame. A future textual trade side is returned as `.Unknown(original)`. For delivery, `parse_market_batch`, `MarketDecoder.decode_into` and the pool count an unsupported side as a dropped event, matching the unified protocols. This invalidates depth at that point in the frame. A later snapshot can restore it. A numeric side always fails the schema.
 
 [Market messages](../fixtures/clob_stream.json) carry prices, quantities and timestamps as strings. A blank optional decimal means no value. Absent or null timestamps remain unknown. A numeric or blank timestamp makes the message unusable. The [wire comparisons](differences.csv) record Python's more permissive decoding.
 
@@ -97,6 +97,8 @@ Omit the timeout to wait indefinitely. Pass `.Some(0)` to check the queue withou
 
 Read [a local two-sided quote](market-data.md#read-a-local-quote) with `book.fresh_top(now_ms, maximum_age_ms)`. Check `book.fresh(now_ms, maximum_age_ms)` before relying on deeper levels. It requires a sequenced snapshot, continuity after that snapshot and a timestamp no later than the supplied clock. The [market protocol](https://docs.polymarket.com/api-reference/wss/market) allows the initial cached snapshot to omit its cursor. In that case the book stays `.Unsequenced` even when `sequence()` starts returning a cursor from later changes. Those changes can expose a new gap. They cannot establish that untouched levels in the cached snapshot were current. A full snapshot at the same or a newer cursor establishes `.Tracking`. A fresh epoch can also start from a full snapshot.
 
+Use the `epoch` and `seq` on each asset. A frame's top-level `sequence` can count other messages. The [cross-SDK boundary cases](../benchmarks/README.md#compare-decoded-market-events) check the largest accepted counter, 9,007,199,254,740,991. A larger value is treated as missing. A change without a usable cursor after sequenced depth puts the book in `.Gap`. A legacy hash cannot restore it.
+
 Before the first snapshot (`.Missing`) and after a gap (`.Gap`), `sequence()` returns `.None` and the book has no usable depth. Within that connection the SDK still remembers the highest sequence observed for the asset in its current epoch, including changes that beat the opening snapshot on a new or replacement socket. If it saw sequence 13, a delayed snapshot at 12 cannot restore the quote, even with a recent timestamp. A full snapshot at 13 or later can. A snapshot from a new publisher epoch can start at a lower counter. Disconnects and an explicit `reset()` clear this threshold.
 
 Read `book.level_count(.Buy)` for standing bids and `book.level_count(.Sell)` for asks. `book.level(.Sell, 0)` returns the best ask. Rank increases away from the touch, and an unavailable rank returns `.None`. This rank order differs from the HTTP book's wire order.
@@ -106,6 +108,66 @@ Use `book.info()` for snapshot metadata. Tick and last-trade changes update it w
 `book.materialize()?` returns an independent `Book` in HTTP wire order if the stream supplied a minimum size, a supported tick and the negative-risk flag. Missing fields yield `.None` and an unsupported tick produces a schema error. The exported value can be used with `Book.estimate` or the [Arrow projections](frames.md). Keep the live sequence and freshness checks separate.
 
 Use `book.estimate(.Buy(collateral))?` or `book.estimate(.Sell(shares), .Partial)?` to price directly against the live depth. The exact marginal-price calculation and fill policies are shared with `Book.estimate`. A missing tick requires the caller to provide one, for example `book.estimate(depth, .Full, .Some(.Cent))?`. A supplied tick conflicting with a feed update fails. Both sequenced and unsequenced snapshots support estimation. Run your own freshness check before using an estimate.
+
+#### Inspect every row or reject the frame
+
+Use the strict path when one bad sibling should reject the whole message. Starting in v0.1.1, `MarketDecoder.parse_frame_into` has the same inspection semantics as `parse_frame`. Keep a decoder and a vector per connection. The method replaces the contents of the vector on success and empties it on error. Copy or move any value you need to retain before the next call.
+
+```blood
+pub fn inspect_price_changes(text: str, mut decoder: polymarket.MarketDecoder,
+    mut events: Vec<polymarket.MarketEvent>) -> u64 fails { polymarket.Error } {
+    decoder.parse_frame_into(text, mut events)?
+    let count = 0u64
+    for event in events {
+        if event.update is .Changes(rows) { count += rows.len() }
+    }
+    count
+}
+```
+
+This [inspection example](../examples/discover/bench_callbacks.blood) counts rows, including those with an unknown side. For live depth, use `decode_into` and `apply_batch` or use `ingest` directly. Those paths invalidate depth at the position of a dropped message.
+
+The single-market native adapter reuses a decoder through `Heartbeat.receive_reusing`. A text `PONG` refreshes the heartbeat without calling the observer. A valid array is checked in full, then callbacks run synchronously in order. Returning `false` stops delivery. Cancellation is checked between callbacks. Pass only application text messages to the heartbeat.
+
+#### Read a fresh quote without copying levels
+
+Starting in v0.1.1, `LiveBook.fresh_top_view(now_ms, max_age_ms)` returns an `OutcomeQuoteView` only when `fresh_top` would return a quote. A missing side, stale or future timestamp, unsequenced snapshot or gap produces `.None`. The maximum age is inclusive. A crossed quote still has two sides. Its spread is negative.
+
+The view includes `bid`, `ask`, `book` and `timestamp_ms`. `midpoint()` and `spread()` work on the original price strings, including half ticks and inputs wider than 18 significant fractional places. The derived values are owned. This [tested example](../examples/discover/levels.blood) returns them in that order.
+
+```blood
+pub fn fresh_metrics(book: polymarket.LiveBook, now_ms: u64, max_age_ms: u64)
+    -> Option<(polymarket.Price, polymarket.SignedAmount)> fails { polymarket.Error } {
+    let .Some(q) = book.fresh_top_view(now_ms, max_age_ms) else { return .None }
+    .Some((q.midpoint()?, q.spread()?))
+}
+```
+
+End the read before mutating the book. To keep a copy, use `q.to_top_of_book()` for the two levels or `q.to_outcome_quote()` to include the asset ID and depth timestamp. Each leg of a [paired view](#inspect-both-outcomes-before-the-next-update) offers the same methods.
+
+Run `blood --frozen test -k 'fresh metrics' -k 'borrowed quote'` to check the freshness boundary, gaps, precision and ownership.
+
+#### Scan fresh depth without copying levels
+
+Starting in v0.1.1, `book.level_view(side, rank)` borrows the same level that `book.level(side, rank)` copies. It returns `.None` for a missing rank. Finish using each view before applying a message, resetting or disconnecting. Blood enforces that lifetime, including when the book comes from `LiveBooks.get_view`. To keep a row, call `level` or `row.to_owned()` before updating the book.
+
+This example sums up to `limit` bids in millionths of a share. A stale or unsequenced book returns `.None`. A fresh book with no bids returns `.Some(0)`. A size that cannot be represented exactly or a sum that overflows raises an error.
+
+```blood
+pub fn bid_size_micros(book: polymarket.LiveBook, now_ms: u64, max_age_ms: u64,
+    limit: u64) -> Option<u64> fails { polymarket.Error } {
+    if !book.fresh(now_ms, max_age_ms) { return .None }
+    let total = 0u64
+    for rank in 0..std.num.min(limit, book.level_count(.Buy)) {
+        let .Some(row) = book.level_view(.Buy, rank) else { return .None }
+        let units = row.size.atoms(6)?
+        total = total.checked_add(units) catch { _ => fail .Precision }
+    }
+    .Some(total)
+}
+```
+
+Run the [example and its checks](../examples/discover/levels.blood) with `blood --frozen test -k 'sum fresh bid sizes'`. Compare copying and borrowing the same 32 ranks with `blood --frozen bench examples/discover/levels.blood`. The wide sizes include trailing zeros so both formats represent the same amount.
 
 #### When a missing update becomes visible
 
@@ -159,9 +221,30 @@ Use `try books.checked_pair(first, second, now_ms, max_age_ms)` for diagnostics.
 
 `PairLeg.First` and `PairLeg.Second` follow argument order. The SDK checks identity, each book's state and timestamp, the common revision, then depth. The age limit is inclusive. The [boundary tests](../sdk/quote_pair_tests.blood) include future timestamps and unsigned integer limits.
 
+### Inspect both outcomes before the next update
+
+Starting in v0.1.1, `books.checked_pair_view(first, second, now_ms, max_age_ms)` borrows both books with the same checks and `PairUnavailable` reasons as `checked_pair`. Use it only when both tokens share a market cursor. Each leg exposes `bid`, `ask`, `timestamp_ms` and `book`. For example, `pair.first.book.level_view(.Buy, 1)` reads the second bid on the first token. Treat `pair.sequence` as a common revision, never as a timestamp.
+
+This example measures the smaller quantity displayed at the two best asks in millionths of a share. It rejects a missing revision, stale data, excess precision or overflow. The displayed sizes can change before execution.
+
+```blood
+pub fn paired_ask_micros(books: polymarket.LiveBooks, first: polymarket.AssetId,
+    second: polymarket.AssetId, now_ms: u64, max_age_ms: u64)
+    -> u64 fails { polymarket.PairUnavailable, polymarket.Error } {
+    let pair = books.checked_pair_view(first, second, now_ms, max_age_ms)?
+    std.num.min(pair.first.ask.size.atoms(6)?, pair.second.ask.size.atoms(6)?)
+}
+```
+
+Finish reading the view before the next `ingest`, `apply`, `read`, reset or disconnect. Use `pair.to_quote_pair()` to keep the current quotes and cursor beyond that point. The owned value retains the original timestamps. Recheck freshness when making a new decision.
+
+Run the [consumer test](../examples/discover/levels.blood) with `blood --frozen test -k 'paired liquidity read'`.
+
 ### Read a live pair
 
-The [public pair reader](../examples/discover/pool_pair.blood) looks at the first five open markets by 24-hour volume and chooses the first eligible binary market. It subscribes to both assets together, waits for a shared revision and closes its pool before printing the two levels and midpoints. A higher volume makes recent depth more likely. Both timestamps still have to pass the age check.
+The [public pair reader](../examples/discover/pool_pair.blood) requests five open markets by 24-hour volume. It skips markets with missing book identifiers and those marked inactive, closed, archived or unavailable for orders or books. A busy market can still have an empty bid side. The example subscribes to both assets of every eligible market on **one socket**.
+
+After each message the reader checks the candidates in page order. It returns the first pair with two-sided depth, a common revision and two fresh timestamps. Both tokens must belong to the same condition. The reader closes its watch and pool before printing the question, the market's own outcome labels and the two midpoints. To require one particular market, call `opening_pair(client, market, max_age_ms)` in the example. It never substitutes a different market.
 
 ```bash
 blood --frozen run discover.pool.main -- --pair
@@ -169,7 +252,7 @@ blood --frozen run discover.pool.main -- --pair
 
 On an HTTP CONNECT network, append `--proxy` or opt into the [example's system TLS adapter](#try-system-tls-in-the-example) with `--system-proxy`. To compile and test this path as an independent Git consumer, use `scripts/check-consumer --pair direct` or choose `proxy` or `system-proxy` explicitly. Omit `--pair` for the offline mock peer.
 
-The example gives up after 20 seconds, eight seconds of inactivity or 256 messages. Each quote must be at most 30 seconds old according to the host's UTC clock. Unsequenced initial books, one-sided depth or a slow market can legitimately produce no pair. When the reader times out after receiving data it reports the last reason it withheld a quote. A loss stops this short example. These time and message limits are example choices.
+The example gives up after 20 seconds, eight seconds of inactivity or 256 messages. Each quote must be at most 30 seconds old according to the host's UTC clock. Unsequenced initial books, one-sided depth or a slow market can legitimately produce no pair. An idle or message-limit timeout includes the last candidate's failure reason when available. The outer deadline may expire first. Duplicate token assignments or a dropped message stop this short example. These time and message limits are example choices.
 
 ### Choose a reconnect budget
 
@@ -296,9 +379,9 @@ The HTTP upgrade, application messages and a Close frame can arrive in a single 
 
 For a manually driven connection, read `step.loss_before(i)` **before** dispatching `step.events[i]`. After the loop, check `step.loss_before(step.events.len())` even for an empty batch. The last call accounts for damage following the final valid event. The positions in `FeedStep` include any sequence-gap events added by the driver. When the peer sends only a loss count, the driver reports it at position zero.
 
-The same lookup works on a `MarketBatch`, a `UserBatch` and a `PerpsMarketBatch` before conversion to a feed step. User and perpetual subscriptions count only matching events when assigning positions. An unrelated valid event is filtered silently. A malformed entry can share a position with another malformed entry. `ControlledFeeds` invokes the loss callback in order. A pool delivers the corresponding `Dropped` messages in order.
+The same lookup works on a `MarketBatch`, a `UserBatch` and a `PerpsMarketBatch` before conversion to a feed step. Market, user and perpetual subscriptions count only matching events when assigning positions. An unrelated valid event is filtered silently. A malformed entry can share a position with another malformed entry. `ControlledFeeds` invokes the loss callback in order. A pool delivers the corresponding `Dropped` messages in order.
 
-For example, consider one batch containing a valid book, an unreadable entry and another valid update. The first loss belongs to position one. Processing all losses before the book would incorrectly make the first snapshot look fresh. Use `LiveBook.apply_batch` or `ingest` to apply the invalidation at the correct point. For private streams, reconcile outstanding state before relying on subsequent updates.
+For example, consider a matching snapshot, a valid quote for an unrelated asset, an unreadable entry and a matching price change. The [market driver](../sdk/feed_driver.blood) returns two events. The quote consumes no output slot. The loss belongs to position one, immediately before the price change. See the [ordering tests](../sdk/ordered_loss_tests.blood) for leading, adjacent and trailing losses. Processing all losses before the book would incorrectly make the first snapshot look fresh. Use `LiveBook.apply_batch` or `ingest` to apply the invalidation at the correct point. For private streams, reconcile outstanding state before relying on subsequent updates.
 
 ## Stop and verify
 

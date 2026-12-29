@@ -123,8 +123,15 @@ priv fn read_stream_frame(mut socket: http.WsConn) -> Incoming needs { std.sys.N
         http.WsConnError.Transport(http.FetchError.Cancelled {}) => fail .Cancelled,
         _ => fail .Transport("WebSocket receive failed"),
     }
-    match frame {
-        .Some(.Message(.Text(text))) => .Text(text.clone()),
+    incoming(move frame)?
+}
+
+// WsConn.next_event transfers ownership of the message. Both public
+// readers and session sockets can take its text without copying the body.
+// A control frame keeps the connection open and carries no market data.
+priv fn incoming(move frame: Option<http.WsEvent>) -> Incoming fails { polymarket.Error } {
+    match move frame {
+        .Some(.Message(.Text(text))) => .Text(move text),
         .Some(.Message(.Binary(_))) => .Binary,
         .Some(.Closed(status)) => fail socket_closed(status),
         .None => fail .SocketClosed(1006),

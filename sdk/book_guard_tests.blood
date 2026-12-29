@@ -174,3 +174,23 @@ test "an early change on a replacement socket guards only the matching token" {
     books.apply(recovery_snapshot(1, 111, "b")?)?
     assert books.get_view(a) is .Some(x) && x.fresh(111, 0)
 }
+
+test "long publisher IDs stay owned across stale rows, gaps and a counter restart" (seed: u64) {
+    let book = local_book()?
+    let epoch = "publisher-shared-prefix-0123456789-$seed"
+    let other = "$epoch-b"
+    let n = 4 + seed % 100000
+    assert book.apply(recovery_snapshot(n, 100, epoch)?)? == .Tracking
+    let saved = book.sequence()
+    let base = r#""event_type":"price_change","price_changes":[{"asset_id":"1","side":"BUY","price":"0.5","size":"3""#
+    let first = feed_event("$base,\"epoch\":\"$epoch\",\"seq\":${n + 1}}]", 101)?
+    assert book.apply(first)? == .Tracking
+    assert book.apply(first)? == .Tracking
+    assert book.sequence() is .Some(current) && current.value == n + 1 && current.epoch == epoch
+    let changed = feed_event("$base,\"epoch\":\"$other\",\"seq\":2}]", 102)?
+    assert book.apply(changed)? == .Gap
+    assert book.apply(recovery_snapshot(1, 103, other)?)? == .Gap
+    assert book.apply(recovery_snapshot(2, 104, other)?)? == .Tracking
+    assert book.sequence() is .Some(restarted) && restarted.value == 2 && restarted.epoch == other
+    assert saved is .Some(initial) && initial.value == n && initial.epoch == epoch
+}
