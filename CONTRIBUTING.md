@@ -39,6 +39,8 @@ The second command validates the local outputs again and emits a [compact summar
 
 Run `scripts/check-consumer` in a Git checkout to test installation and the README example from an independent project. The default uses the current committed revision and redirects the two Git dependencies to the local repository. It will ignore uncommitted library changes. Blood can contact its package sources to resolve a first installation. After populating the cache for the selected revision, use `scripts/check-consumer --offline` to prohibit fetching. This standalone installation test is separate from the offline CI suite. Use `scripts/check-consumer --remote` to test the exact README pin from GitHub. Add `--frames` to check the optional Arrow dependency, wide exports and a custom consumer model. Use `--frames --print-manifest` to print the complete pinned manifest without invoking Git or Blood. Add `--public` to read Gamma and a CLOB order book. The default test suite uses an HTTP stub and recorded fixtures.
 
+The default and offline checks also compile the [borrowed depth examples](examples/discover/levels.blood) from the development branch and run their allocation checks. The remote install check targets the older API in the README.
+
 The consumer check also compiles the pooled WebSocket examples and runs them against synthetic peers. Only `--pair direct`, `--pair proxy` or `--pair system-proxy` connects the [paired reader](docs/streams.md#read-a-live-pair) to a live public stream. A slow market may time out. Keep that option out of CI.
 
 Batch small local commits before pushing. The hosted matrix checks the main branch and pull requests. Please include the compiler version, the commands you ran and any checks you skipped with the reason. Keep the Git history free of local compiler installations, dependency checkouts, captures with private headers and build products.
@@ -146,6 +148,23 @@ See the [measured workloads and tradeoffs](docs/performance.md) for an example r
 The [benchmark source](examples/discover/bench.blood) exercises public, offline operations on synthetic messages. The 64-frame replay includes a 128-level snapshot and 63 ordered updates. Its iteration time covers the entire group. The p95 is calculated from batch averages. It is unsuitable for estimating individual-message latency or network round trips.
 
 For a short run that skips the wrapper, use `blood --frozen bench examples/discover/bench.blood --samples 5 --min-ms 100`. The library and examples do not depend on Python.
+
+### Compare market streams across revisions
+
+Use a trusted checkout containing both commits. The market runner exports two SDKs, overlays one copy of the chosen example sources, checks that the compiler and dependency pins agree, and rejects unrelated source differences. It records the Git revisions, source digests and individual runs. Each output path must be new. The default baseline is the experimental v0.1.0 commit. Pass `--baseline`, `--candidate` and `--workload` to select other local commits.
+
+```bash
+python3 -B benchmarks/compare-market.py --check-inputs
+python3 -B benchmarks/compare-market.py --cpu 3 --pairs 8 --out build/market.json
+python3 -B benchmarks/compare-market.py --delivery-cpus 2 3 --pairs 8 --out build/dispatch.json
+scripts/bench --views --cpu 3 --runs 8 --samples 31 --warmup-ms 80 --min-ms 350 --save build/views.json
+```
+
+On Linux substitute available logical CPUs. Omit `--cpu` on platforms without affinity control. The two-worker comparison requires Linux. Run the commands separately on an idle host. Both sides get a discarded warmup, then the order alternates within an even number of pairs. A lower median with few pairwise wins can come from scheduling noise.
+
+- The CPU comparison selects `clob_` by default. Use `-k clob_paired_` to isolate two-outcome ingestion or `-k ''` to include all CPU benchmarks. The 64-frame workload starts with both snapshots in a single frame. Then 63 updates each carry two rows, or six in the burst case. The alternating case flips the row order each update.
+- The delivery comparison measures an in-memory producer, queue and live-book reader using `receive_reusing`. It reports latency per whole burst of 1 or 64 messages. The three dispatch workloads stop after the final enqueue and vary how many readers match.
+- The [borrowed-read suite](examples/discover/levels.blood) compares two public APIs on a single checkout. Run it on the development revision because v0.1.0 predates these views. The calculations consume the same values and reject lost precision.
 
 ### Time the subscription pool and reader
 

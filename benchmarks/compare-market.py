@@ -33,16 +33,15 @@ def prepare(dirs, base, candidate, workload):
     for label, revision in zip(SIDES, (base, candidate)):
         folder = dirs[label]
         export(ROOT, revision, folder, ("workspace.blood", "package.lock", "sdk", "native", "frames"))
-        # Only the CPU suites are timed. The separate level_view example
-        # calls a method that does not exist in v0.1.0.
+        # The separate borrowed-depth suite calls APIs added after v0.1.0.
         export(ROOT, workload, folder, ("examples/discover", ":(exclude)examples/discover/levels.blood"))
         trees[label] = READERS["sources"](folder)
         for path in ("workspace.blood", "package.lock"):
             trees[label][path] = READERS["digest"](folder / path)
         versions.add(subprocess.check_output(["blood", "--version"], cwd=folder, text=True).strip())
         (folder / "build").mkdir()
-    if len(versions) != 1:
-        raise ValueError("Compiler versions differ")
+    if len(versions) != 1 or not all(v.startswith("blood 0.0.26 ") for v in versions):
+        raise ValueError("Use the same pinned Blood 0.0.26 compiler for both builds")
     before, after = (trees[name] for name in SIDES)
     changed = sorted(k for k in before.keys() | after.keys() if before.get(k) != after.get(k))
     if not changed or any(not k.startswith("sdk/") or k == "sdk/package.blood" for k in changed):
@@ -51,9 +50,13 @@ def prepare(dirs, base, candidate, workload):
         "baseline_sdk": base, "measured_sdk": candidate, "workload_commit": workload,
         "compiler": versions.pop(), "package_lock_sha256": before["package.lock"],
         "tools_sha256": {name: READERS["digest"](ROOT / name) for name in (
-            "scripts/bench", "benchmarks/compare-market.py", "benchmarks/compare-readers.py"
+            "scripts/bench", "scripts/bench-delivery",
+            "benchmarks/compare-market.py", "benchmarks/compare-readers.py",
         )},
-        "changed_files": changed, "benchmarks_sha256": {path: before[path] for path in SUITES},
+        "changed_files": changed,
+        "benchmarks_sha256": {path: before[path] for path in (
+            *SUITES, "examples/discover/delivery.blood", "examples/discover/fanout.blood",
+        )},
         "source_sha256": {k: sha256(json.dumps(v, sort_keys=True).encode()).hexdigest() for k, v in trees.items()},
     }
 
@@ -112,6 +115,30 @@ def measure(dirs, args):
             "pairs": pairs, "summary": compare(pairs, args.samples)}
 
 
+def measure_delivery(dirs, args):
+    parser = runpy.run_path(str(ROOT / "scripts/bench-delivery"))
+    modes = {"delivery": "discover.bench.main", "fanout": "discover.fanout.main"}
+    binaries = {}
+    for name, entry in modes.items():
+        binaries[name] = {}
+        for side, folder in dirs.items():
+            path = Path("build") / name
+            subprocess.run(["blood", "--frozen", "build", entry, "-o", path], cwd=folder, check=True)
+            binaries[name][side] = folder / path
+    os.sched_setaffinity(0, set(args.delivery_cpus))
+    results = {}
+    for name, width in (("delivery", "delivery"), ("one", 1), ("paired", 2), ("burst", 6)):
+        program = binaries["delivery" if name == "delivery" else "fanout"]
+        results[name] = READERS["measure"](dirs, program, parser, width, args.pairs)
+    return {
+        "cpus": args.delivery_cpus, "threads": 2,
+        "system": platform.system(), "machine": platform.machine(),
+        "binary_sha256": {name: {s: READERS["digest"](p) for s, p in by_side.items()}
+                          for name, by_side in binaries.items()},
+        "workloads": results,
+    }
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--baseline", default=BASELINE, help="trusted local revision (default v0.1.0)")
@@ -119,7 +146,10 @@ def main():
     cli.add_argument("--workload", help="trusted revision with both benchmark files (default candidate)")
     cli.add_argument("--out", type=Path, help="new file for raw reports and summary")
     cli.add_argument("--check-inputs", action="store_true")
-    cli.add_argument("--cpu", type=int, help="bind all measurements to this Linux CPU")
+    mode = cli.add_mutually_exclusive_group()
+    mode.add_argument("--cpu", type=int, help="bind CPU benchmarks to this Linux CPU")
+    mode.add_argument("--delivery-cpus", nargs=2, type=int, metavar=("A", "B"),
+                      help="measure reader delivery and dispatch on two logical CPUs instead")
     cli.add_argument("--pairs", type=int, default=8)
     cli.add_argument("--samples", type=int, default=31)
     cli.add_argument("--min-ms", type=int, default=350)
@@ -130,6 +160,12 @@ def main():
         cli.error("Use even pairs, at least three samples, positive duration and nonnegative warmup")
     if not args.check_inputs and (args.out is None or args.out.exists()):
         cli.error("Choose a new --out file")
+    if args.delivery_cpus:
+        cpus = set(args.delivery_cpus)
+        if len(cpus) != 2 or not hasattr(os, "sched_getaffinity") or not cpus <= os.sched_getaffinity(0):
+            cli.error("Select two distinct available Linux CPUs")
+        if any(getattr(args, k) != cli.get_default(k) for k in ("k", "samples", "min_ms", "warmup_ms")):
+            cli.error("Delivery uses fixed workloads. Omit -k, --samples, --min-ms and --warmup-ms")
     if args.cpu is not None:
         if not hasattr(os, "sched_getaffinity") or args.cpu not in os.sched_getaffinity(0):
             cli.error("Select an available Linux CPU")
@@ -141,11 +177,14 @@ def main():
         print(f"{data['baseline_sdk']} vs {candidate} on {data['compiler']}", flush=True)
         if args.check_inputs:
             return
-        data.update(measure(dirs, args))
+        data.update(measure_delivery(dirs, args) if args.delivery_cpus else measure(dirs, args))
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with args.out.open("x") as stream:
         json.dump(data, stream, indent=2, allow_nan=False)
         stream.write("\n")
+    if args.delivery_cpus:
+        print(f"Saved full-burst latency and dispatch results to {args.out}")
+        return
     print("Medians of run medians, ns per iteration")
     for name, stats in data["summary"].items():
         print(f"{name:32s} {stats['before']['median_ns']:10.1f} {stats['after']['median_ns']:10.1f}"

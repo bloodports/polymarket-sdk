@@ -1,13 +1,16 @@
 """Check the benchmark report parser on Blood 0.0.26's JSON schema."""
 from copy import deepcopy
+import json
 from pathlib import Path
 import runpy
 import unittest
+from unittest.mock import patch
 
 bench = runpy.run_path(str(Path(__file__).with_name("bench")))
 summarize = bench["summarize"]
 
-compare = runpy.run_path(str(Path(__file__).resolve().parents[1] / "benchmarks/compare-market.py"))["compare"]
+market = runpy.run_path(str(Path(__file__).resolve().parents[1] / "benchmarks/compare-market.py"))
+compare = market["compare"]
 
 delivery = runpy.run_path(str(Path(__file__).with_name("bench-delivery")))
 delivery_summary = delivery["summarize"]
@@ -135,6 +138,31 @@ class MarketComparisons(unittest.TestCase):
         self.assertEqual(row["faster_pairs"], 2)
         pairs[1]["after"] = report(210)
         self.assertEqual(compare(pairs, 3)["clob_replace_8"]["faster_pairs"], 1)
+
+    def test_reused_delivery_counts_complete_bursts_in_trial_order(self):
+        dirs = {side: Path(side) for side in ("before", "after")}
+        paths = {side: folder / "delivery" for side, folder in dirs.items()}
+        calls = []
+
+        def invoke(args, cwd, env, **kwargs):
+            side = cwd.name
+            calls.append(side)
+            self.assertEqual(args, [paths[side], "--reuse"])
+            self.assertEqual(env["BLOOD_THREADS"], "2")
+            # Discard the first two runs. The first measured pair improves,
+            # then a tie tests that only strict improvements count.
+            elapsed = (99, 99, 80, 40, 70, 70)[len(calls) - 1]
+            return "\n".join(json.dumps({
+                "messages": 32768, "elapsed_ns": 10**9, "burst": n, "reuse": True,
+                "p50_ns": n * elapsed, "p95_ns": n * 120, "p99_ns": n * 140, "max_ns": n * 150,
+            }) for n in (1, 64))
+
+        with patch("subprocess.check_output", side_effect=invoke), patch("builtins.print"):
+            results = market["READERS"]["measure"](dirs, paths, delivery, "delivery", 2)
+        self.assertEqual(calls, ["after", "before", "before", "after", "after", "before"])
+        self.assertEqual(results["medians"][1]["before"]["p50_ns"], 75)
+        self.assertEqual(results["medians"][64]["after"]["p50_ns"], 55 * 64)
+        self.assertEqual(results["medians"][64]["faster_pairs"], 1)
 
     def test_comparisons_reject_incomplete_or_mismatched_trials(self):
         first = {"order": ["before", "after"], "before": report(10), "after": report(12)}
