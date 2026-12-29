@@ -222,6 +222,28 @@ In `offline_comparisons` mode the strict check also requires a current local com
 - `differing_rows` counts each affected suite and row once. `decisions` and `by_category` count one reviewed decision per reference. A single row can differ from both clients. Inspect `scripts/differences sports_stream:29 --json` for an example.
 - Compare `input_sha256`, `compiler` and `upstreams` before reusing a result. The digest covers source and fixture inputs, including the comparison scripts. Keep `build/comparisons.json` locally for row links. The strict check does not place orders or test a funded account.
 
+Read `comparisons.agreement` to distinguish method coverage from equality of the tested outputs. It partitions the fixture rows by which SDKs expose the behavior. A row matches a reference when the selected values produce the same line of output after projection. Single-reference rows contribute only to the group for that client.
+
+The development run on the [pinned revisions](#reference-pins) matched every applicable reference on **2,603 of 2,944 rows**. The other 341 rows have [reviewed differences](differences.csv).
+
+| Reference coverage | Rows | Matched both | Matched only TypeScript | Matched only Python | Matched none |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `shared` | 2,438 | 2,102 | 127 | 71 | 138 |
+| `typescript_only` | 451 | — | 449 | — | 2 |
+| `python_only` | 55 | — | — | 52 | 3 |
+
+For `shared`, read `matched_both`, `matched_typescript_only`, `matched_python_only` and `matched_neither`. The single-reference groups have `matched` and `differed` counts. Each group has its own `rows` total. A shared row in `matched_neither` accounts for two decisions. The reference clients can also disagree with each other.
+
+For example, `scripts/differences rfq_uncertain:1 --json` explains why an ambiguous acceptance stops after one attempt. `scripts/differences market_failures:77 --json` explains the check on negative book sizes. Read those decisions before assuming another SDK's retry or validation behavior.
+
+To export a row-level index for an agent or spreadsheet, run the command below after the pinned comparisons finish.
+
+```bash
+scripts/evidence --require-current --csv > build/projections.csv
+```
+
+Each row identifies a suite and a one-based output line. Select `match`, `different` or `untested` independently in the `typescript` and `python` columns. Here `untested` means that the fixture only compares against the other reference. The operations include standalone helpers. A protocol fixture can have no method owner. The decision columns explain differences and `inspect` gives the exact [offline lookup](#trace-a-comparison-row). The export contains no response bodies. If the run is missing or stale, the command fails before emitting a header.
+
 ### Review specific differences
 
 | Boundary | Observed behavior and decision |

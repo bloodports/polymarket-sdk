@@ -5,6 +5,7 @@ from collections import Counter, defaultdict
 import csv
 from decimal import Decimal
 from hashlib import sha256
+import io
 import json
 from pathlib import Path
 import runpy
@@ -1628,6 +1629,73 @@ def verify_report(recorded, current):
             fail(f"Comparison report changed at {key}. Run scripts/ci --upstreams TS PYTHON.")
 
 
+def row_agreement(comparisons):
+    """Partition projected rows by the references present, then by exact matches."""
+    shared = {"rows": 0, "matched_both": 0, "matched_typescript_only": 0,
+              "matched_python_only": 0, "matched_neither": 0}
+    single = {ref: {"rows": 0, "matched": 0, "differed": 0} for ref in ("ts", "py")}
+    for suite, meta in comparisons.items():
+        refs = set(meta["references"])
+        if not refs or not refs <= single.keys() or len(refs) != len(meta["references"]):
+            fail(f"Unexpected comparison references for {suite}")
+        count = meta["cases"]
+        mismatches = defaultdict(set)
+        for item in meta["differences"]:
+            row, lang = item["row"], item["language"]
+            if not 1 <= row <= count or lang not in refs or lang in mismatches[row]:
+                fail(f"Invalid comparison difference for {suite}:{row}:{lang}")
+            mismatches[row].add(lang)
+        if len(refs) == 1:
+            stats = single[next(iter(refs))]
+            stats["rows"] += count
+            stats["matched"] += count - len(mismatches)
+            stats["differed"] += len(mismatches)
+            continue
+        shared["rows"] += count
+        shared["matched_both"] += count - len(mismatches)
+        for languages in mismatches.values():
+            if languages == refs:
+                shared["matched_neither"] += 1
+            elif "ts" in languages:
+                shared["matched_python_only"] += 1
+            else:
+                shared["matched_typescript_only"] += 1
+    return {"shared": shared, "typescript_only": single["ts"], "python_only": single["py"]}
+
+
+def projection_csv(report, fixtures):
+    """Join checked projection rows to the same operation links used by scripts/lookup."""
+    index = {}
+    for item in fixtures:
+        if item["id"] in index:
+            fail(f"Duplicate fixture {item['id']}")
+        index[item["id"]] = item
+    output = io.StringIO()
+    writer = csv.writer(output, lineterminator="\n")
+    writer.writerow(["suite", "row", "typescript", "python", "operations",
+                     "ts_category", "ts_decision", "py_category", "py_decision", "inspect"])
+    for suite, meta in sorted(report["comparisons"].items()):
+        for row in range(1, meta["cases"] + 1):
+            key = f"{suite}:{row}"
+            entry = index.pop(key, None)
+            if not entry or entry["references"] != meta["references"]:
+                fail(f"Missing fixture or changed references at {key}")
+            status, reasons = [], []
+            for lang in ("ts", "py"):
+                decision = report["decisions"].get(f"{key}:{lang}")
+                if decision:
+                    status.append("different")
+                    reasons.extend((decision["category"], decision["decision"]))
+                else:
+                    status.append("match" if lang in meta["references"] else "untested")
+                    reasons.extend(("", ""))
+            writer.writerow([suite, row, *status, " ".join(sorted(entry["operations"])), *reasons,
+                             f"scripts/lookup --fixture {key} --one --json"])
+    if index:
+        fail(f"Fixtures missing from comparison output {sorted(index)}")
+    return output.getvalue()
+
+
 def comparison_summary(report):
     """Count identities separately from fixture rows and reference decisions."""
     decisions = report["decisions"].values()
@@ -1642,6 +1710,7 @@ def comparison_summary(report):
         "differing_rows": len({(item["suite"], item["row"]) for item in decisions}),
         "decisions": len(decisions),
         "by_category": dict(Counter(item["category"] for item in decisions)),
+        "agreement": row_agreement(report["comparisons"]),
     }
 
 
@@ -1651,10 +1720,14 @@ def main():
     mode.add_argument("--fingerprint", action="store_true", help="print the comparison inputs digest and exit")
     mode.add_argument("--record", metavar="START_DIGEST", help="called by scripts/compare with the starting input digest")
     mode.add_argument("--require-current", action="store_true", help="reject missing or stale local results")
-    parser.add_argument("--json", action="store_true", help="print a compact summary after --require-current succeeds")
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument("--json", action="store_true", help="print a compact summary after --require-current succeeds")
+    output.add_argument("--csv", action="store_true", help="export verified projection rows after --require-current succeeds")
     args = parser.parse_args()
     if args.json and not args.require_current:
         parser.error("--json requires --require-current")
+    if args.csv and not args.require_current:
+        parser.error("--csv requires --require-current")
     if args.fingerprint:
         print(fingerprint())
         return
@@ -1667,7 +1740,7 @@ def main():
     helpers = helper_cases()
     decisions = checked_decisions()
     standalone = [r["cases"] for r in actions.values() if r["via"] == "standalone"]
-    if not args.json:
+    if not (args.json or args.csv):
         print(f"{len(helpers)} native package and Node helpers linked to shared or dedicated cases")
         print(f'{len(actions)} action exports | {len(standalone)} standalone actions across {sum(map(len, standalone))} cases | {len(predictions)} predictions methods')
     if args.record or args.require_current:
@@ -1692,12 +1765,20 @@ def main():
         leaves = sum(r["result_leaves"] for r in reviews.values())
         print(f"Reviewed fixture inventory: {params} request fields, {leaves} result leaves, {len(reviews)} operations")
         return
+    if args.csv:
+        lookup = runpy.run_path(str(ROOT / "scripts/lookup"))
+        print(projection_csv(report, lookup["fixture_catalog"]()), end="")
+        return
     result = comparison_summary(report)
     if args.json:
         print(json.dumps(result, sort_keys=True))
         return
     print(f"{result['model_fields']} populated model fields | {result['rows']} compared output rows | "
           f"{result['decisions']} documented differences | {result['operations']} operations exercised directly")
+    shared = result["agreement"]["shared"]
+    print(f"{result['rows'] - result['differing_rows']} rows matched all available references | "
+          f"{shared['matched_both']}/{shared['rows']} shared rows matched both | "
+          f"{shared['matched_neither']} shared rows differed from both")
 
 
 if __name__ == "__main__":
