@@ -8,6 +8,16 @@ Run `scripts/ci` from the repository root. This checks every library function fo
 
 The negative cases cover leaked groups, pools and readers, double close, consuming a borrowed handle, confusing asset and condition IDs, forged assets, decimals and signed orders, converting unsigned orders directly to signed orders, out-of-range literal page sizes and retry counts, missing transport and signer effects, and borrowed books, levels or paired quotes used after mutation or after their owner goes out of scope. Validate runtime input with the corresponding parser or refinement's `.check` method. For example, use `PerpsDepth.check(n)` to check a depth from configuration.
 
+## Guard allocations in the hot path
+
+The private test wrappers in [levels.blood](../examples/discover/levels.blood) and [bench_pairs.blood](../examples/discover/bench_pairs.blood) set Blood budgets of zero heap allocations and zero buffer copies. One checks a borrowed scan of 32 long decimal sizes and a paired quote with wire-decoded IDs. The other warms both books and the decoder, reloads the snapshot, applies one change frame, then checks 62 more frames of two or six changes. The rows keep their token order and epoch and have no legacy hash. Setup runs outside both budgets.
+
+```bash
+blood --frozen test -k 'zero allocation budget' -k 'warmed paired changes'
+```
+
+These budgets cover specific synthetic inputs. Reordered tokens, new publishers, legacy hashes, growing depth, snapshots and owned return values can allocate. The budget annotations apply only to test functions. They do not add traps or counters to a consumer build.
+
 ## Inspect missed paths
 
 Blood 0.0.26 has no built-in source coverage command. For a more detailed local run, use Python 3.12 or newer and a sibling checkout containing Blood's official release. Dependency setup is described in [CONTRIBUTING](../CONTRIBUTING.md).

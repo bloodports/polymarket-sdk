@@ -13,6 +13,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 SUITES = ("examples/discover/bench.blood", "examples/discover/bench_pairs.blood")
 PREFIX = "discover.bench.bench_"
+VIEW_PREFIX = "discover.levels.bench_"
 COUNTERS = ("median_ns", "p95_ns", "allocs", "heap_bytes", "buffer_copies")
 
 
@@ -20,7 +21,7 @@ def output(*args):
     return subprocess.check_output(args, cwd=ROOT, text=True).strip()
 
 
-def summarize(reports, samples):
+def summarize(reports, samples, prefix=PREFIX):
     if not reports:
         raise ValueError("No benchmark runs")
     data = {}
@@ -30,7 +31,7 @@ def summarize(reports, samples):
         seen = set()
         for row in report["rows"]:
             name = row["name"]
-            if name in seen or not name.startswith(PREFIX):
+            if name in seen or not name.startswith(prefix) or name == prefix:
                 raise ValueError(f"Unknown or repeated benchmark {name}")
             seen.add(name)
             if row["ips"] <= 0 or len(row["batch_ns"]) != samples:
@@ -44,7 +45,7 @@ def summarize(reports, samples):
             raise ValueError("Inconsistent benchmark names")
     if any(len(rows) != len(reports) for rows in data.values()):
         raise ValueError("Missing benchmark in earlier run")
-    return {name[len(PREFIX):]: {key: statistics.median(row[key] for row in rows) for key in COUNTERS}
+    return {name[len(prefix):]: {key: statistics.median(row[key] for row in rows) for key in COUNTERS}
             for name, rows in sorted(data.items())}
 
 
@@ -56,7 +57,8 @@ def main():
     parser.add_argument("--warmup-ms", type=int, default=200)
     parser.add_argument("--cpu", type=int, help="optionally restrict the process to one logical CPU on Linux")
     parser.add_argument("-k", help="Blood benchmark name substring")
-    parser.add_argument("--save", type=Path, default=ROOT / "build" / "bench.json")
+    parser.add_argument("--views", action="store_true", help="compare borrowing and copying the same depth")
+    parser.add_argument("--save", type=Path)
     args = parser.parse_args()
     if args.runs < 1 or args.samples < 3 or args.min_ms < 1 or args.warmup_ms < 0:
         parser.error("Use positive runs and duration, at least three samples and nonnegative warmup")
@@ -68,7 +70,10 @@ def main():
               "--warmup-ms", str(args.warmup_ms)]
     if args.k:
         config.extend(["-k", args.k])
-    cmd = ["blood", "--frozen", "bench", *SUITES, *config]
+    suites = ("examples/discover/levels.blood",) if args.views else SUITES
+    cmd = ["blood", "--frozen", "bench", *suites, *config]
+    if args.save is None:
+        args.save = ROOT / "build" / ("views.json" if args.views else "bench.json")
     (ROOT / "build").mkdir(exist_ok=True)
     records = []
     with tempfile.TemporaryDirectory(dir=ROOT / "build") as directory:
@@ -77,7 +82,7 @@ def main():
             subprocess.run([*cmd, "--save", str(dest.relative_to(ROOT))], cwd=ROOT, check=True,
                            stdout=subprocess.DEVNULL)
             records.append(json.loads(dest.read_text()))
-    summary = summarize(records, args.samples)
+    summary = summarize(records, args.samples, VIEW_PREFIX if args.views else PREFIX)
     report = {
         "commit": output("git", "rev-parse", "HEAD"),
         "dirty": bool(output("git", "status", "--porcelain")),

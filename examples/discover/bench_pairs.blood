@@ -106,3 +106,34 @@ test "paired benchmarks advance both cursors through every insert, replacement a
         }
     }
 }
+
+// Warm the tape and both ladders before entering the budget. This
+// exercises a fixed row order and epoch with no per-change legacy hash.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn steady_updates(mut books: polymarket.LiveBooks, wires: Vec<str>, mut decoder: polymarket.MarketDecoder)
+    -> u64 fails { polymarket.Error } {
+    let seen = 0u64
+    for i in 2..wires.len() {
+        let stats = books.ingest(wires[i], mut decoder)?
+        if stats.dropped != 0 { fail .Schema("unexpected drop") }
+        seen += stats.decoded
+    }
+    seen
+}
+
+test "warmed paired changes with stable identifiers use no new heap storage" {
+    for width in [1u64, 3u64] {
+        let wires = paired_frames(width, "")
+        let books = paired_books()?
+        let decoder = polymarket.MarketDecoder.new()
+        assert replay_pair(mut books, wires, mut decoder)? == 65
+        books.reset()
+        for i in 0..2 { let _ = books.ingest(wires[i], mut decoder)? }
+        assert steady_updates(mut books, wires, mut decoder)? == 62
+        for id in [ASSET, COMPLEMENT] {
+            let .Some(book) = books.get_view(polymarket.AssetId.parse(id)?) else { fail polymarket.Error.Schema("missing book") }
+            assert book.sequence() == .Some(polymarket.Sequence { epoch: EPOCH, value: 1 + 63 * width })
+            assert book.fresh(1700000000064, 0)
+        }
+    }
+}

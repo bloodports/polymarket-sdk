@@ -4,8 +4,8 @@ from pathlib import Path
 import runpy
 import unittest
 
-summarize = runpy.run_path(str(Path(__file__).with_name("bench")))["summarize"]
-
+bench = runpy.run_path(str(Path(__file__).with_name("bench")))
+summarize = bench["summarize"]
 
 compare = runpy.run_path(str(Path(__file__).resolve().parents[1] / "benchmarks/compare-market.py"))["compare"]
 
@@ -28,6 +28,19 @@ class Reports(unittest.TestCase):
         self.assertEqual(actual["median_ns"], 102)
         self.assertEqual(actual["p95_ns"], 103)
         self.assertEqual(actual["allocs"], 0)
+
+    def test_borrowed_reads_use_their_own_suite(self):
+        run = report(125)
+        prefix = bench["VIEW_PREFIX"]
+        run["rows"][0]["name"] = "discover.levels.bench_pair_view"
+        self.assertEqual(summarize([run], 3, prefix)["pair_view"]["median_ns"], 125)
+        with self.assertRaises(ValueError):
+            summarize([run], 3)
+        with self.assertRaises(ValueError):
+            summarize([report(125)], 3, prefix)
+        run["rows"][0]["name"] = prefix
+        with self.assertRaises(ValueError):
+            summarize([run], 3, prefix)
 
     def test_invalid_or_partial_results(self):
         run = report(2)
