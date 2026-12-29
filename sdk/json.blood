@@ -62,6 +62,12 @@ priv fn amount(s: str) -> Decimal fails { Error } {
 priv fn asset(s: str) -> AssetId fails { Error } {
     AssetId.parse(s) catch { _ => fail .Schema("asset id") }
 }
+// JSON already handed the caller an owned string. Keep it after applying
+// the public parser's exact validation, including the uint256 bound.
+priv fn owned_asset(move value: str) -> AssetId fails { Error } {
+    if !valid_asset_id(value) { fail .Schema("asset id") }
+    AssetId { value }
+}
 priv fn condition(s: str) -> ConditionId fails { Error } {
     ConditionId.parse(s) catch { _ => fail .Schema("condition id") }
 }

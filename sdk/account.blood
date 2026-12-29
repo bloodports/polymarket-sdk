@@ -23,12 +23,16 @@ priv fn address_field(n: std.json.DocNode, key: str) -> Address fails { Error } 
 priv fn exchange_asset(n: std.json.DocNode) -> AssetId fails { Error } {
     let current = optional_string(n, "asset_id")?
     let legacy = optional_string(n, "token_id")?
-    if current is .Some(a) {
-        if legacy is .Some(b) && a != b { fail .Schema("asset conflict") }
-        return asset(a)?
+    match move current {
+        .Some(a) => {
+            if legacy is .Some(b) && a != b { fail .Schema("asset conflict") }
+            owned_asset(move a)?
+        },
+        .None => {
+            let .Some(alias) = legacy else { fail .Schema("asset_id") }
+            owned_asset(move alias)?
+        },
     }
-    let .Some(alias) = legacy else { fail .Schema("asset_id") }
-    asset(alias)?
 }
 priv fn open_order(n: std.json.DocNode, wallet: bool = false) -> OpenOrder fails { Error } {
     let expiration: Option<std.time.Timestamp> = .None

@@ -13,12 +13,15 @@ priv fn digits(s: str) -> bool {
     true
 }
 
-pub fn AssetId.parse(s: str) -> AssetId fails { Error } {
-    if s.len() == 66 && valid_hex(s) { return AssetId { value: s.clone() } }
+priv fn valid_asset_id(s: str) -> bool {
+    if s.len() == 66 && valid_hex(s) { return true }
     let max = "115792089237316195423570985008687907853269984665640564039457584007913129639935"
-    if s.len() > max.len() || (s.len() == max.len() && s > max) || !digits(s) || (s.len() > 1 && s.starts_with("0")) {
-        fail .Invalid("asset id")
-    }
+    if s.len() > max.len() || (s.len() == max.len() && s > max) { return false }
+    if s.len() > 1 && s.starts_with("0") { return false }
+    digits(s)
+}
+pub fn AssetId.parse(s: str) -> AssetId fails { Error } {
+    if !valid_asset_id(s) { fail .Invalid("asset id") }
     AssetId { value: s.clone() }
 }
 pub fn AssetId.text(a: AssetId) -> str { a.value.clone() }
