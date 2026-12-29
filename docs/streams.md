@@ -111,7 +111,7 @@ Use `book.estimate(.Buy(collateral))?` or `book.estimate(.Sell(shares), .Partial
 
 #### Inspect every row or reject the frame
 
-Use the strict path when one bad sibling should reject the whole message. On the development branch after v0.1.0, `MarketDecoder.parse_frame_into` has the same inspection semantics as `parse_frame`. Keep a decoder and a vector per connection. The method replaces the contents of the vector on success and empties it on error. Copy or move any value you need to retain before the next call.
+Use the strict path when one bad sibling should reject the whole message. Starting in v0.1.1, `MarketDecoder.parse_frame_into` has the same inspection semantics as `parse_frame`. Keep a decoder and a vector per connection. The method replaces the contents of the vector on success and empties it on error. Copy or move any value you need to retain before the next call.
 
 ```blood
 pub fn inspect_price_changes(text: str, mut decoder: polymarket.MarketDecoder,
@@ -131,7 +131,7 @@ The single-market native adapter reuses a decoder through `Heartbeat.receive_reu
 
 #### Read a fresh quote without copying levels
 
-On the development branch after v0.1.0, `LiveBook.fresh_top_view(now_ms, max_age_ms)` returns an `OutcomeQuoteView` only when `fresh_top` would return a quote. A missing side, stale or future timestamp, unsequenced snapshot or gap produces `.None`. The maximum age is inclusive. A crossed quote still has two sides. Its spread is negative.
+Starting in v0.1.1, `LiveBook.fresh_top_view(now_ms, max_age_ms)` returns an `OutcomeQuoteView` only when `fresh_top` would return a quote. A missing side, stale or future timestamp, unsequenced snapshot or gap produces `.None`. The maximum age is inclusive. A crossed quote still has two sides. Its spread is negative.
 
 The view includes `bid`, `ask`, `book` and `timestamp_ms`. `midpoint()` and `spread()` work on the original price strings, including half ticks and inputs wider than 18 significant fractional places. The derived values are owned. This [tested example](../examples/discover/levels.blood) returns them in that order.
 
@@ -149,7 +149,7 @@ Run `blood --frozen test -k 'fresh metrics' -k 'borrowed quote'` to check the fr
 
 #### Scan fresh depth without copying levels
 
-On the development branch after v0.1.0, `book.level_view(side, rank)` borrows the same level that `book.level(side, rank)` copies. It returns `.None` for a missing rank. Finish using each view before applying a message, resetting or disconnecting. Blood enforces that lifetime, including when the book comes from `LiveBooks.get_view`. To keep a row, call `level` or `row.to_owned()` before updating the book.
+Starting in v0.1.1, `book.level_view(side, rank)` borrows the same level that `book.level(side, rank)` copies. It returns `.None` for a missing rank. Finish using each view before applying a message, resetting or disconnecting. Blood enforces that lifetime, including when the book comes from `LiveBooks.get_view`. To keep a row, call `level` or `row.to_owned()` before updating the book.
 
 This example sums up to `limit` bids in millionths of a share. A stale or unsequenced book returns `.None`. A fresh book with no bids returns `.Some(0)`. A size that cannot be represented exactly or a sum that overflows raises an error.
 
@@ -223,7 +223,7 @@ Use `try books.checked_pair(first, second, now_ms, max_age_ms)` for diagnostics.
 
 ### Inspect both outcomes before the next update
 
-On the development branch after v0.1.0, `books.checked_pair_view(first, second, now_ms, max_age_ms)` borrows both books with the same checks and `PairUnavailable` reasons as `checked_pair`. Use it only when both tokens share a market cursor. Each leg exposes `bid`, `ask`, `timestamp_ms` and `book`. For example, `pair.first.book.level_view(.Buy, 1)` reads the second bid on the first token. Treat `pair.sequence` as a common revision, never as a timestamp.
+Starting in v0.1.1, `books.checked_pair_view(first, second, now_ms, max_age_ms)` borrows both books with the same checks and `PairUnavailable` reasons as `checked_pair`. Use it only when both tokens share a market cursor. Each leg exposes `bid`, `ask`, `timestamp_ms` and `book`. For example, `pair.first.book.level_view(.Buy, 1)` reads the second bid on the first token. Treat `pair.sequence` as a common revision, never as a timestamp.
 
 This example measures the smaller quantity displayed at the two best asks in millionths of a share. It rejects a missing revision, stale data, excess precision or overflow. The displayed sizes can change before execution.
 

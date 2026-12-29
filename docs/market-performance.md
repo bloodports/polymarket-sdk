@@ -11,11 +11,11 @@ Choose the read path by what should happen to an incomplete message.
 | Inspect a price level | `level_view` | A reference into the book. Check freshness separately. |
 | Read two aligned outcomes | `checked_pair_view` | Two fresh, two-sided books at a common cursor. Use only on feeds that share the cursor. |
 
-Use one decoder per physical market connection. [The streaming guide](streams.md#follow-clob-depth) covers the lifetime, loss and disconnect rules. These APIs are on the development branch after the experimental v0.1.0 release.
+Use one decoder per physical market connection. [The streaming guide](streams.md#follow-clob-depth) covers the lifetime, loss and disconnect rules. The experimental v0.1.1 release includes these APIs.
 
 ## Test conditions
 
-We compared v0.1.0 (`e8ca1f5ddd02de069079d4bc31e105cc34f3478d`) with `e840775f391c61e0c2202f4b25ee5164c1150f95`. Both used the latter commit's common workload and locked dependencies, Blood 0.0.26, Linux x86-64 and a shared AMD EPYC 9V74 host. Inputs were synthetic. All workloads ran offline. The results exclude exchange time, network transit, TLS, order signing and strategy logic.
+We compared v0.1.0 (`e8ca1f5ddd02de069079d4bc31e105cc34f3478d`) with `e840775f391c61e0c2202f4b25ee5164c1150f95`. The development commit contains the same market stream code as v0.1.1. Both used the latter commit's common workload and locked dependencies, Blood 0.0.26, Linux x86-64 and a shared AMD EPYC 9V74 host. Inputs were synthetic. All workloads ran offline. The results exclude exchange time, network transit, TLS, order signing and strategy logic.
 
 The runner discarded one warmup on each revision and alternated which ran first. Each time is the median of the per-run medians. The change compares those two medians. “Lower” counts pairs where the development revision took less time. The full comparison used CPU 3 for Blood benchmarks and CPUs 2 and 3 for two-worker delivery. CPU affinity constrains where a process can run. It does not reserve hardware or pin a particular worker to one core.
 

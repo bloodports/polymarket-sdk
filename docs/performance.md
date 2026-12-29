@@ -1,6 +1,6 @@
 # Local performance
 
-For work after v0.1.0, see [market stream performance](market-performance.md). It compares two revisions on the same inputs, including individual update latencies across 64 markets. The figures below describe earlier builds.
+For the stream changes in v0.1.1, see [market stream performance](market-performance.md). It compares two revisions on the same inputs, including individual update latencies across 64 markets. The figures below describe earlier builds.
 
 How much time does a new market update spend in the SDK before the reader can use it? The [delivery benchmark](../examples/discover/delivery.blood) follows a message from an in-memory WebSocket frame to a live book. The [CPU benchmarks](../examples/discover/bench.blood) separate the cost of decoding, filtering, updating levels and reading quotes.
 
