@@ -12,6 +12,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SUITES = ("examples/discover/bench.blood", "examples/discover/bench_pairs.blood")
+LOCAL_SUITES = ("examples/discover/bench_callbacks.blood",)
 PREFIX = "discover.bench.bench_"
 VIEW_PREFIX = "discover.levels.bench_"
 COUNTERS = ("median_ns", "p95_ns", "allocs", "heap_bytes", "buffer_copies")
@@ -70,7 +71,7 @@ def main():
               "--warmup-ms", str(args.warmup_ms)]
     if args.k:
         config.extend(["-k", args.k])
-    suites = ("examples/discover/levels.blood",) if args.views else SUITES
+    suites = ("examples/discover/levels.blood",) if args.views else (*SUITES, *LOCAL_SUITES)
     cmd = ["blood", "--frozen", "bench", *suites, *config]
     if args.save is None:
         args.save = ROOT / "build" / ("views.json" if args.views else "bench.json")

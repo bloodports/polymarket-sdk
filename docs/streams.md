@@ -72,7 +72,7 @@ See the [delivery and overflow measurements](performance.md#dispatch-to-many-rea
 
 ### Follow CLOB depth
 
-Use `parse_frame` to inspect a whole frame. A future textual trade side is returned as `.Unknown(original)`. For delivery, `parse_market_batch`, `MarketDecoder` and the pool count an unsupported side as a dropped event, matching the unified protocols. This invalidates depth at that point in the frame. A later snapshot can restore it. A numeric side always fails the schema.
+Use `parse_frame` to inspect a whole frame. A future textual trade side is returned as `.Unknown(original)`. For delivery, `parse_market_batch`, `MarketDecoder.decode_into` and the pool count an unsupported side as a dropped event, matching the unified protocols. This invalidates depth at that point in the frame. A later snapshot can restore it. A numeric side always fails the schema.
 
 [Market messages](../fixtures/clob_stream.json) carry prices, quantities and timestamps as strings. A blank optional decimal means no value. Absent or null timestamps remain unknown. A numeric or blank timestamp makes the message unusable. The [wire comparisons](differences.csv) record Python's more permissive decoding.
 
@@ -106,6 +106,26 @@ Use `book.info()` for snapshot metadata. Tick and last-trade changes update it w
 `book.materialize()?` returns an independent `Book` in HTTP wire order if the stream supplied a minimum size, a supported tick and the negative-risk flag. Missing fields yield `.None` and an unsupported tick produces a schema error. The exported value can be used with `Book.estimate` or the [Arrow projections](frames.md). Keep the live sequence and freshness checks separate.
 
 Use `book.estimate(.Buy(collateral))?` or `book.estimate(.Sell(shares), .Partial)?` to price directly against the live depth. The exact marginal-price calculation and fill policies are shared with `Book.estimate`. A missing tick requires the caller to provide one, for example `book.estimate(depth, .Full, .Some(.Cent))?`. A supplied tick conflicting with a feed update fails. Both sequenced and unsequenced snapshots support estimation. Run your own freshness check before using an estimate.
+
+#### Inspect every row or reject the frame
+
+Use the strict path when one bad sibling should reject the whole message. On the development branch after v0.1.0, `MarketDecoder.parse_frame_into` has the same inspection semantics as `parse_frame`. Keep a decoder and a vector per connection. The method replaces the contents of the vector on success and empties it on error. Copy or move any value you need to retain before the next call.
+
+```blood
+pub fn inspect_price_changes(text: str, mut decoder: polymarket.MarketDecoder,
+    mut events: Vec<polymarket.MarketEvent>) -> u64 fails { polymarket.Error } {
+    decoder.parse_frame_into(text, mut events)?
+    let count = 0u64
+    for event in events {
+        if event.update is .Changes(rows) { count += rows.len() }
+    }
+    count
+}
+```
+
+This [inspection example](../examples/discover/bench_callbacks.blood) counts rows, including those with an unknown side. For live depth, use `decode_into` and `apply_batch` or use `ingest` directly. Those paths invalidate depth at the position of a dropped message.
+
+The single-market native adapter reuses a decoder through `Heartbeat.receive_reusing`. A text `PONG` refreshes the heartbeat without calling the observer. A valid array is checked in full, then callbacks run synchronously in order. Returning `false` stops delivery. Cancellation is checked between callbacks. Pass only application text messages to the heartbeat.
 
 #### Scan fresh depth without copying levels
 

@@ -125,13 +125,17 @@ def main():
         root = Path(name)
         populate(root, docs, manifest, args.frames)
         if not args.remote:
-            # The README install pin predates the two borrowed depth APIs.
+            # The README install pin predates the borrowed reads and strict decoder.
             levels = (ROOT / "examples/discover/levels.blood").read_text()
             streams = (ROOT / "docs/streams.md").read_text()
             for name in ("bid_size_micros", "paired_ask_micros"):
                 if levels.count(snippet(streams, f"pub fn {name}(")) != 1:
                     raise SystemExit(f"The {name} example differs from its tested source")
             (root / "src/levels.blood").write_text(levels.replace("discover.levels", "quotes.levels"))
+            inspection = (ROOT / "examples/discover/bench_callbacks.blood").read_text()
+            if inspection.count(snippet(streams, "pub fn inspect_price_changes(")) != 1:
+                raise SystemExit("The strict frame example differs from its tested source")
+            (root / "src/inspection.blood").write_text(inspection.replace("discover.bench", "quotes.inspection"))
 
         def run(*cmd):
             subprocess.run(cmd, check=True, cwd=root, env=env)

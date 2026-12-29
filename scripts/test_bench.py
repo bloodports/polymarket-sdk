@@ -126,6 +126,18 @@ class Reports(unittest.TestCase):
 
 
 class MarketComparisons(unittest.TestCase):
+    def test_market_comparison_accepts_only_library_changes(self):
+        files = {"sdk/book.blood": "a", "native/feeds.blood": "b", "package.lock": "c"}
+        changed = market["changed_sources"]
+        self.assertEqual(changed(files, {**files, "native/feeds.blood": "d"}), ["native/feeds.blood"])
+        self.assertEqual(changed(files, {**files, "sdk/new.blood": "e"}), ["sdk/new.blood"])
+        with self.assertRaises(ValueError):
+            changed(files, files)
+        for path in ("package.lock", "sdk/package.blood", "native/package.blood",
+                     "workspace.blood", "examples/discover/bench.blood", "frames/book.blood"):
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                changed(files, {**files, path: "modified", "sdk/book.blood": "changed"})
+
     def test_pairs_keep_sides_fixed_while_order_alternates(self):
         pairs = [
             {"order": ["before", "after"], "before": report(100), "after": report(50)},

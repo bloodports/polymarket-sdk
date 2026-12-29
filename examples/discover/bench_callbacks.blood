@@ -1,0 +1,100 @@
+namespace discover.bench
+
+/// Count all price rows for inspection, including unknown textual sides.
+/// A malformed sibling rejects the entire frame and clears the output.
+pub fn inspect_price_changes(text: str, mut decoder: polymarket.MarketDecoder,
+    mut events: Vec<polymarket.MarketEvent>) -> u64 fails { polymarket.Error } {
+    decoder.parse_frame_into(text, mut events)?
+    let count = 0u64
+    for event in events {
+        if event.update is .Changes(rows) { count += rows.len() }
+    }
+    count
+}
+
+priv fn observer_input(seq: u64, side: str = "BUY") -> str {
+    let market = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    let a = "38781715745100260294147757126992658581176263359523110613633747789040364720379"
+    let b = "49606608590866589947857211098942398094000477189555785570694715421433926919210"
+    let common = "\"epoch\":\"01234567-89ab-cdef-0123-456789abcdef\",\"seq\":$seq,\"size\":\"$seq.7\""
+    let first = "{\"asset_id\":\"$a\",\"side\":\"$side\",\"price\":\"0.41\",$common}"
+    let second = "{\"asset_id\":\"$b\",\"side\":\"SELL\",\"price\":\"0.59\",$common}"
+    "{\"event_type\":\"price_change\",\"market\":\"$market\",\"timestamp\":\"${1700000000000 + seq}\",\"price_changes\":[$first,$second]}"
+}
+
+// The observer can stop a connection before seeing another frame.
+// A strict inspection keeps unsupported side names for this decision.
+priv layer AcceptPair: polymarket.Observer {
+    fn cancelled() -> bool { false }
+    fn disconnected() {}
+    fn on_event(event: polymarket.MarketEvent) -> bool {
+        let .Changes(rows) = event.update else { return false }
+        rows.len() == 2 && rows[0].side == .Buy && rows[1].side == .Sell
+            && rows[0].sequence.is_some() && rows[0].sequence == rows[1].sequence
+    }
+}
+
+test "a consumer can inspect unknown sides and reject a partial callback batch" {
+    let decoder = polymarket.MarketDecoder.new()
+    let events: Vec<polymarket.MarketEvent> = []
+    let good = observer_input(110)
+    let future = observer_input(111, "AUCTION")
+    assert inspect_price_changes("[$good,$future]", mut decoder, mut events)? == 4
+    let kept = events[1].clone()
+    let bad = "[$good,null]"
+    assert (try inspect_price_changes(bad, mut decoder, mut events)) is .Err(.Schema("event_type"))
+    assert events.is_empty()
+    provide { std.sys.Clock.Test, AcceptPair } {
+        let h = polymarket.Heartbeat.start()
+        assert h.receive_reusing("PONG", mut decoder)?
+        assert h.receive_reusing(good, mut decoder)?
+        assert !h.receive_reusing(future, mut decoder)?
+        assert (try h.receive_reusing(bad, mut decoder)) is .Err(.Schema("event_type"))
+    }
+    assert kept.update is .Changes(rows) && rows[0].side == .Unknown("AUCTION")
+}
+
+// Both paths inspect the same two alternating frames. No networking,
+// clock advance, string construction or subscription setup is timed.
+priv fn timed_observer(mut b: std.perf.Bencher, reuse: bool) -> u64 {
+    let wires = [observer_input(110), observer_input(111)]
+    let decoder = polymarket.MarketDecoder.new()
+    let delivered = 0u64
+    provide { std.sys.Clock.Test, AcceptPair } {
+        let h = polymarket.Heartbeat.start()
+        while b.step() {
+            let text = wires[delivered % 2]
+            let result = if reuse { try h.receive_reusing(text, mut decoder) } else { try h.receive(text) }
+            if !(result is .Ok(true)) { assert false; return 0 }
+            delivered = delivered.wrapping_add(1)
+        }
+    }
+    delivered
+}
+pub fn bench_clob_strict_one_off(mut b: std.perf.Bencher) -> u64 { timed_observer(mut b, false) }
+pub fn bench_clob_strict_reuse(mut b: std.perf.Bencher) -> u64 { timed_observer(mut b, true) }
+
+priv fn one_off_count(text: str) -> u64 fails { polymarket.Error } {
+    let events = polymarket.parse_frame(text)?
+    let count = 0u64
+    for event in events {
+        if event.update is .Changes(rows) { count += rows.len() }
+    }
+    count
+}
+
+priv fn timed_inspection(mut b: std.perf.Bencher, reuse: bool) -> u64 {
+    let wires = [observer_input(110), observer_input(111)]
+    let decoder = polymarket.MarketDecoder.new()
+    let events: Vec<polymarket.MarketEvent> = []
+    let inspected = 0u64
+    while b.step() {
+        let text = wires[inspected % 2]
+        let result = if reuse { try inspect_price_changes(text, mut decoder, mut events) } else { try one_off_count(text) }
+        if !(result is .Ok(2)) { assert false; return 0 }
+        inspected = inspected.wrapping_add(1)
+    }
+    inspected
+}
+pub fn bench_clob_strict_count(mut b: std.perf.Bencher) -> u64 { timed_inspection(mut b, false) }
+pub fn bench_clob_strict_count_reuse(mut b: std.perf.Bencher) -> u64 { timed_inspection(mut b, true) }

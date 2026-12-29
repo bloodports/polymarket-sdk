@@ -17,6 +17,7 @@ SIDES = ("before", "after")
 READERS = runpy.run_path(str(ROOT / "benchmarks/compare-readers.py"))
 BENCH = runpy.run_path(str(ROOT / "scripts/bench"))
 SUITES = BENCH["SUITES"]
+LOCAL_ONLY = ("examples/discover/levels.blood", *BENCH["LOCAL_SUITES"])
 summarize = BENCH["summarize"]
 
 
@@ -26,6 +27,13 @@ def commit(name):
     ).strip()
 
 
+def changed_sources(before, after):
+    changed = sorted(k for k in before.keys() | after.keys() if before.get(k) != after.get(k))
+    if not changed or any(not k.startswith(("sdk/", "native/")) or k.endswith("/package.blood") for k in changed):
+        raise ValueError("Expected library changes only, with the same dependencies and compiler")
+    return changed
+
+
 def prepare(dirs, base, candidate, workload):
     export = READERS["export"]
     trees = {}
@@ -33,8 +41,9 @@ def prepare(dirs, base, candidate, workload):
     for label, revision in zip(SIDES, (base, candidate)):
         folder = dirs[label]
         export(ROOT, revision, folder, ("workspace.blood", "package.lock", "sdk", "native", "frames"))
-        # The separate borrowed-depth suite calls APIs added after v0.1.0.
-        export(ROOT, workload, folder, ("examples/discover", ":(exclude)examples/discover/levels.blood"))
+        # Skip same-revision benchmarks that call methods added after v0.1.0.
+        omit = tuple(f":(exclude){path}" for path in LOCAL_ONLY)
+        export(ROOT, workload, folder, ("examples/discover", *omit))
         trees[label] = READERS["sources"](folder)
         for path in ("workspace.blood", "package.lock"):
             trees[label][path] = READERS["digest"](folder / path)
@@ -43,9 +52,7 @@ def prepare(dirs, base, candidate, workload):
     if len(versions) != 1 or not all(v.startswith("blood 0.0.26 ") for v in versions):
         raise ValueError("Use the same pinned Blood 0.0.26 compiler for both builds")
     before, after = (trees[name] for name in SIDES)
-    changed = sorted(k for k in before.keys() | after.keys() if before.get(k) != after.get(k))
-    if not changed or any(not k.startswith("sdk/") or k == "sdk/package.blood" for k in changed):
-        raise ValueError("Expected changes only inside the SDK, with the same dependencies and compiler")
+    changed = changed_sources(before, after)
     return {
         "baseline_sdk": base, "measured_sdk": candidate, "workload_commit": workload,
         "compiler": versions.pop(), "package_lock_sha256": before["package.lock"],
