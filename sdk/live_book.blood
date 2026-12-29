@@ -47,35 +47,40 @@ priv fn invalidate(mut b: LiveBook, state: BookState) {
 }
 pub fn LiveBook.reset(mut b: LiveBook) { invalidate(mut b, .Missing) }
 
-priv fn apply_change(mut b: LiveBook, c: Change, time: Option<u64>) fails { Error } {
-    if c.asset_id != b.id { return }
-    if b.state is .Missing | .Gap {
-        // A change can beat the opening snapshot or arrive during a gap.
-        // Even without depth it sets a lower bound for this publisher.
-        if c.sequence is .Some(next) {
-            if b.cursor is .Some(prev) && prev.compare(next) == .Stale { return }
-            b.cursor = .Some(next.clone())
-        }
-        return
+// Learn the watermark even before an opening snapshot or while recovering
+// from a gap. Keep the owned publisher ID across consecutive updates.
+// None means this is the first cursor, so there is no continuity to check.
+priv fn observe_cursor(mut b: LiveBook, next: Sequence) -> Option<Continuity> {
+    let .Some(previous) = b.cursor.take() else {
+        b.cursor = .Some(next.clone())
+        return .None
     }
-    if !b.has_depth() { return }
-    if b.cursor is .Some(prev) {
-        let .Some(seq) = c.sequence else {
+    let step = previous.compare(next)
+    if step == .NewEpoch { b.cursor = .Some(next.clone()) }
+    else {
+        if step != .Stale { previous.value = next.value }
+        b.cursor = .Some(move previous)
+    }
+    .Some(step)
+}
+
+priv fn apply_change(mut b: LiveBook, c: Change, time: Option<u64>) fails { Error } {
+    if c.asset_id != b.id || b.state == .Resolved { return }
+    if c.sequence is .Some(seq) {
+        // Preserve the observed sequence even if level validation fails.
+        let step = observe_cursor(mut b, seq)
+        if !b.has_depth() || step == .Some(.Stale) { return }
+        if step == .Some(.Gap) || step == .Some(.NewEpoch) {
             invalidate(mut b, .Gap)
             return
         }
-        match prev.compare(seq) {
-            .Next => (),
-            .Stale => return,
-            .NewEpoch | .Gap => {
-                b.cursor = c.sequence.clone()
-                invalidate(mut b, .Gap)
-                return
-            },
+    } else {
+        if !b.has_depth() { return }
+        if b.cursor.is_some() {
+            invalidate(mut b, .Gap)
+            return
         }
     }
-    // Preserve the observed sequence even if the level fails validation.
-    b.cursor = c.sequence.clone()
     match c.side {
         .Buy => replace_level(mut b.bids, c, true)?,
         .Sell => replace_level(mut b.asks, c, false)?,
