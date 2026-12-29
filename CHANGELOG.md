@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.1.1 — Experimental
+
+This release adds borrowed reads for live order books and a reusable decoder for strict frame inspection. It uses Blood 0.0.26 and the same locked dependencies as 0.1.0. Use public market data and synthetic account fixtures only. See the [security policy](SECURITY.md).
 
 ### Streaming
 
