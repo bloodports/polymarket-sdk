@@ -1,0 +1,156 @@
+#!/usr/bin/env python3
+"""Compare local SDK commits with the same frozen Blood market benchmarks."""
+
+import argparse
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import platform
+import runpy
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+BASELINE = "e8ca1f5ddd02de069079d4bc31e105cc34f3478d"
+SIDES = ("before", "after")
+READERS = runpy.run_path(str(ROOT / "benchmarks/compare-readers.py"))
+BENCH = runpy.run_path(str(ROOT / "scripts/bench"))
+SUITES = BENCH["SUITES"]
+summarize = BENCH["summarize"]
+
+
+def commit(name):
+    return subprocess.check_output(
+        ["git", "rev-parse", "--verify", "--end-of-options", f"{name}^{{commit}}"], cwd=ROOT, text=True
+    ).strip()
+
+
+def prepare(dirs, base, candidate, workload):
+    export = READERS["export"]
+    trees = {}
+    versions = set()
+    for label, revision in zip(SIDES, (base, candidate)):
+        folder = dirs[label]
+        export(ROOT, revision, folder, ("workspace.blood", "package.lock", "sdk", "native", "frames"))
+        # Only the CPU suites are timed. The separate level_view example
+        # calls a method that does not exist in v0.1.0.
+        export(ROOT, workload, folder, ("examples/discover", ":(exclude)examples/discover/levels.blood"))
+        trees[label] = READERS["sources"](folder)
+        for path in ("workspace.blood", "package.lock"):
+            trees[label][path] = READERS["digest"](folder / path)
+        versions.add(subprocess.check_output(["blood", "--version"], cwd=folder, text=True).strip())
+        (folder / "build").mkdir()
+    if len(versions) != 1:
+        raise ValueError("Compiler versions differ")
+    before, after = (trees[name] for name in SIDES)
+    changed = sorted(k for k in before.keys() | after.keys() if before.get(k) != after.get(k))
+    if not changed or any(not k.startswith("sdk/") or k == "sdk/package.blood" for k in changed):
+        raise ValueError("Expected changes only inside the SDK, with the same dependencies and compiler")
+    return {
+        "baseline_sdk": base, "measured_sdk": candidate, "workload_commit": workload,
+        "compiler": versions.pop(), "package_lock_sha256": before["package.lock"],
+        "tools_sha256": {name: READERS["digest"](ROOT / name) for name in (
+            "scripts/bench", "benchmarks/compare-market.py", "benchmarks/compare-readers.py"
+        )},
+        "changed_files": changed, "benchmarks_sha256": {path: before[path] for path in SUITES},
+        "source_sha256": {k: sha256(json.dumps(v, sort_keys=True).encode()).hexdigest() for k, v in trees.items()},
+    }
+
+
+def compare(pairs, samples):
+    if not pairs or len(pairs) % 2:
+        raise ValueError("Provide a positive even number of complete pairs")
+    combined = []
+    scores = []
+    for i, pair in enumerate(pairs):
+        if pair["order"] != list(SIDES if i % 2 == 0 else reversed(SIDES)):
+            raise ValueError("Trial order must alternate")
+        rows = [pair[side] for side in SIDES]
+        if any(row["median_ns"] <= 0 for report in rows for row in report["rows"]):
+            raise ValueError("Expected positive timing in every run")
+        combined.extend(rows)
+        scores.append([summarize([row], samples) for row in rows])
+    # Cross-check targets, counters, samples and benchmark names across both sides.
+    summarize(combined, samples)
+    a, b = (summarize([pair[side] for pair in pairs], samples) for side in SIDES)
+    output = {}
+    for name, old in a.items():
+        new = b[name]
+        output[name] = {
+            "before": old, "after": new,
+            "change_pct": 100 * (new["median_ns"] / old["median_ns"] - 1),
+            "faster_pairs": sum(r[name]["median_ns"] < l[name]["median_ns"] for l, r in scores),
+        }
+    return output
+
+
+def measure(dirs, args):
+    command = ["blood", "--frozen", "bench", *SUITES, "--samples", str(args.samples),
+               "--warmup-ms", str(args.warmup_ms), "--min-ms", str(args.min_ms)]
+    if args.k:
+        command.extend(["-k", args.k])
+    command.extend(["--save", "build/measure.json"])
+
+    def trial(side):
+        result = dirs[side] / command[-1]
+        result.unlink(missing_ok=True)
+        subprocess.run(command, cwd=dirs[side], check=True, stdout=subprocess.DEVNULL)
+        report = json.loads(result.read_text())
+        summarize([report], args.samples)
+        return report
+
+    print("Warming both builds", flush=True)
+    for side in reversed(SIDES):
+        trial(side)
+    pairs = []
+    for i in range(args.pairs):
+        order = list(SIDES if i % 2 == 0 else reversed(SIDES))
+        pairs.append({"order": order, **{side: trial(side) for side in order}})
+        print(f"Pair {i+1}/{args.pairs} complete", flush=True)
+    return {"command": command, "cpu": args.cpu, "system": platform.system(), "machine": platform.machine(),
+            "pairs": pairs, "summary": compare(pairs, args.samples)}
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--baseline", default=BASELINE, help="trusted local revision (default v0.1.0)")
+    cli.add_argument("--candidate", default="HEAD", help="trusted local revision (default HEAD)")
+    cli.add_argument("--workload", help="trusted revision with both benchmark files (default candidate)")
+    cli.add_argument("--out", type=Path, help="new file for raw reports and summary")
+    cli.add_argument("--check-inputs", action="store_true")
+    cli.add_argument("--cpu", type=int, help="bind all measurements to this Linux CPU")
+    cli.add_argument("--pairs", type=int, default=8)
+    cli.add_argument("--samples", type=int, default=31)
+    cli.add_argument("--min-ms", type=int, default=350)
+    cli.add_argument("--warmup-ms", type=int, default=80)
+    cli.add_argument("-k", default="clob_", help="benchmark substring, empty for all")
+    args = cli.parse_args()
+    if args.pairs < 2 or args.pairs % 2 or args.samples < 3 or args.min_ms <= 0 or args.warmup_ms < 0:
+        cli.error("Use even pairs, at least three samples, positive duration and nonnegative warmup")
+    if not args.check_inputs and (args.out is None or args.out.exists()):
+        cli.error("Choose a new --out file")
+    if args.cpu is not None:
+        if not hasattr(os, "sched_getaffinity") or args.cpu not in os.sched_getaffinity(0):
+            cli.error("Select an available Linux CPU")
+        os.sched_setaffinity(0, {args.cpu})
+    with tempfile.TemporaryDirectory(prefix="market-compare-") as tmp:
+        dirs = {side: Path(tmp) / side for side in SIDES}
+        candidate = commit(args.candidate)
+        data = prepare(dirs, commit(args.baseline), candidate, commit(args.workload) if args.workload else candidate)
+        print(f"{data['baseline_sdk']} vs {candidate} on {data['compiler']}", flush=True)
+        if args.check_inputs:
+            return
+        data.update(measure(dirs, args))
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    with args.out.open("x") as stream:
+        json.dump(data, stream, indent=2, allow_nan=False)
+        stream.write("\n")
+    print("Medians of run medians, ns per iteration")
+    for name, stats in data["summary"].items():
+        print(f"{name:32s} {stats['before']['median_ns']:10.1f} {stats['after']['median_ns']:10.1f}"
+              f" {stats['change_pct']:+7.1f}% {stats['faster_pairs']:3d}/{args.pairs}")
+
+
+if __name__ == "__main__":
+    main()

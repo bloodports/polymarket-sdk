@@ -7,6 +7,8 @@ import unittest
 summarize = runpy.run_path(str(Path(__file__).with_name("bench")))["summarize"]
 
 
+compare = runpy.run_path(str(Path(__file__).resolve().parents[1] / "benchmarks/compare-market.py"))["compare"]
+
 delivery = runpy.run_path(str(Path(__file__).with_name("bench-delivery")))
 delivery_summary = delivery["summarize"]
 fanout_summary = delivery["summarize_fanout"]
@@ -105,6 +107,34 @@ class Reports(unittest.TestCase):
             altered[0][key] = value
             with self.subTest(field=key), self.assertRaises(ValueError):
                 delivery_summary([altered], True)
+
+
+class MarketComparisons(unittest.TestCase):
+    def test_pairs_keep_sides_fixed_while_order_alternates(self):
+        pairs = [
+            {"order": ["before", "after"], "before": report(100), "after": report(50)},
+            {"order": ["after", "before"], "before": report(200), "after": report(100)},
+        ]
+        row = compare(pairs, 3)["clob_replace_8"]
+        self.assertEqual(row["before"]["median_ns"], 150)
+        self.assertEqual(row["after"]["median_ns"], 75)
+        self.assertEqual(row["change_pct"], -50)
+        self.assertEqual(row["faster_pairs"], 2)
+        pairs[1]["after"] = report(210)
+        self.assertEqual(compare(pairs, 3)["clob_replace_8"]["faster_pairs"], 1)
+
+    def test_comparisons_reject_incomplete_or_mismatched_trials(self):
+        first = {"order": ["before", "after"], "before": report(10), "after": report(12)}
+        reverse = {"order": ["after", "before"], "before": report(11), "after": report(10)}
+        target = deepcopy(reverse)
+        target["after"]["target"] = "other"
+        missing = deepcopy(reverse)
+        missing["after"]["rows"][0]["name"] += "_other"
+        zero = deepcopy(reverse)
+        zero["before"]["rows"][0]["median_ns"] = 0
+        for pairs in ([], [first], [first, first], [first, target], [first, missing], [first, zero]):
+            with self.subTest(pairs=pairs), self.assertRaises(ValueError):
+                compare(pairs, 3)
 
 
 if __name__ == "__main__":

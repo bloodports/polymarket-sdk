@@ -10,7 +10,7 @@ priv const BOOK_HASH: str = "abcdef0123456789abcdef0123456789abcdef01"
 priv fn paired_start(asset: str) -> str {
     "{\"event_type\":\"book\",\"market\":\"$MARKET\",\"asset_id\":\"$asset\",\"epoch\":\"$EPOCH\",\"seq\":1,\"timestamp\":\"1700000000001\",\"bids\":[{\"price\":\"0.49\",\"size\":\"12\"}],\"asks\":[{\"price\":\"0.51\",\"size\":\"12\"}]}"
 }
-priv fn paired_frames(revisions: u64, hash: str) -> Vec<str> {
+priv fn paired_frames(revisions: u64, hash: str, alternate: bool = false) -> Vec<str> {
     let wires = ["[${paired_start(ASSET)},${paired_start(COMPLEMENT)}]"]
     for i in 0..63 {
         let rows = ""
@@ -19,8 +19,10 @@ priv fn paired_frames(revisions: u64, hash: str) -> Vec<str> {
             let size = if seq % 3 == 0 { "0" } else { "$seq.000001" }
             let common = "\"size\":\"$size\",\"hash\":\"$hash\",\"best_bid\":\"0.49\",\"best_ask\":\"0.51\",\"epoch\":\"$EPOCH\",\"seq\":$seq"
             if j > 0 { rows.push(",") }
-            rows.push("{\"asset_id\":\"$ASSET\",\"price\":\"0.48\",\"side\":\"BUY\",$common},")
-            rows.push("{\"asset_id\":\"$COMPLEMENT\",\"price\":\"0.52\",\"side\":\"SELL\",$common}")
+            let a = "{\"asset_id\":\"$ASSET\",\"price\":\"0.48\",\"side\":\"BUY\",$common}"
+            let b = "{\"asset_id\":\"$COMPLEMENT\",\"price\":\"0.52\",\"side\":\"SELL\",$common}"
+            if alternate && i % 2 != 0 { rows.push("$b,$a") }
+            else { rows.push("$a,$b") }
         }
         wires.push("{\"market\":\"$MARKET\",\"price_changes\":[$rows],\"timestamp\":\"${1700000000002 + i}\",\"event_type\":\"price_change\"}")
     }
@@ -40,14 +42,19 @@ priv fn replay_pair(mut books: polymarket.LiveBooks, wires: Vec<str>, mut decode
     }
     count
 }
-priv fn time_pair(mut b: std.perf.Bencher, revisions: u64, hash: str) -> u64 fails { polymarket.Error } {
-    let wires = paired_frames(revisions, hash)
+priv fn time_pair(mut b: std.perf.Bencher, revisions: u64, hash: str, alternate: bool = false) -> u64 fails { polymarket.Error } {
+    let wires = paired_frames(revisions, hash, alternate)
     let books = paired_books()?
     let decoder = polymarket.MarketDecoder.new()
+    let ids = [polymarket.AssetId.parse(ASSET)?, polymarket.AssetId.parse(COMPLEMENT)?]
     let sum = 0u64
     while b.step() {
         let count = replay_pair(mut books, wires, mut decoder)?
         if count != 65 { return unexpected() }
+        for id in ids {
+            let .Some(book) = books.get_view(id) else { return unexpected() }
+            if !book.fresh(1700000000064, 0) { return unexpected() }
+        }
         sum = sum.wrapping_add(count)
     }
     sum
@@ -58,6 +65,10 @@ pub fn bench_clob_paired_64(mut b: std.perf.Bencher) -> u64 {
 pub fn bench_clob_paired_64_hash(mut b: std.perf.Bencher) -> u64 {
     time_pair(mut b, 1, BOOK_HASH) catch { e => failed(e) }
 }
+// Reverse the pair every frame so a row cannot assume a stable token.
+pub fn bench_clob_paired_64_alternating(mut b: std.perf.Bencher) -> u64 {
+    time_pair(mut b, 1, "", true) catch { e => failed(e) }
+}
 pub fn bench_clob_paired_64_bursts(mut b: std.perf.Bencher) -> u64 {
     time_pair(mut b, 3, "") catch { e => failed(e) }
 }
@@ -65,8 +76,9 @@ pub fn bench_clob_paired_64_bursts(mut b: std.perf.Bencher) -> u64 {
 test "paired benchmarks advance both cursors through every insert, replacement and delete" {
     let decoder = polymarket.MarketDecoder.new()
     for revisions in [1u64, 3u64] {
-        for hash in ["", BOOK_HASH] {
-            let wires = paired_frames(revisions, hash)
+        for mode in [("", false), (BOOK_HASH, false), ("", true)] {
+            let (hash, alternate) = mode
+            let wires = paired_frames(revisions, hash, alternate)
             let books = paired_books()?
             assert replay_pair(mut books, wires, mut decoder)? == 65
             books.reset()
