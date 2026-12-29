@@ -104,3 +104,47 @@ test "legacy book hashes accept only forty decoded lowercase hex digits" {
         assert event.update is .Snapshot { info, .. } && info.hash.is_none()
     }
 }
+
+priv fn change_list(count: u64) -> str {
+    let rows = ""
+    for i in 0..count {
+        if i != 0 { rows.push(",") }
+        rows.push("{\"asset_id\":\"${count + i}\",\"epoch\":\"reusable-0123456789-abcdef-0123456789\",\"seq\":$i,\"side\":\"BUY\",\"size\":\"${count - i}.0050\",\"price\":\"0.4\"}")
+    }
+    "{\"event_type\":\"price_change\",\"market\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"price_changes\":[$rows]}"
+}
+
+test "reusing a change list never exposes previous rows across failures and batched loss" (seed: u64) {
+    let decoder = MarketDecoder.new()
+    let batch = MarketBatch {}
+    let n = 1 + seed % 16
+    for width in [2u64, 6, n, 1, 0, 2] {
+        decoder.decode_into(change_list(width), mut batch)?
+        assert batch.dropped == 0 && batch.events.len() == 1 && batch.loss_positions.is_empty()
+        let .Changes(rows) = batch.events[0].update else { fail Error.Schema("expected edits") }
+        assert rows.len() == width
+        for i in 0..width {
+            assert rows[i].asset_id.text() == "${width + i}" && rows[i].size.text() == "${width - i}.0050"
+            assert rows[i].sequence is .Some(cursor) && cursor.value == i
+        }
+    }
+    let one = change_list(1)
+    let bad = std.text.replace(one, "]}", ",null]}")
+    decoder.decode_into(bad, mut batch)?
+    assert batch.events.is_empty() && batch.dropped == 1 && batch.loss_before(0) == 1
+    decoder.decode_into(one, mut batch)?
+    decoder.decode_into("[null,$one,$bad,$one]", mut batch)?
+    assert batch.events.len() == 2 && batch.dropped == 2
+    assert batch.loss_before(0) == 1 && batch.loss_before(1) == 1 && batch.loss_before(2) == 0
+    decoder.decode_into(one, mut batch)?
+    assert (try decoder.decode_into("[", mut batch)) is .Err(.Schema("JSON"))
+    assert batch.events.is_empty() && batch.dropped == 0 && batch.loss_positions.is_empty()
+}
+
+test "a large change list does not pin its capacity on the next small frame" {
+    let decoder = MarketDecoder.new()
+    let batch = decoder.decode(change_list(150))?
+    assert batch.events[0].update is .Changes(long) && long.len() == 150
+    decoder.decode_into(change_list(2), mut batch)?
+    assert batch.events[0].update is .Changes(short) && short.len() == 2 && short.cap() <= 128
+}

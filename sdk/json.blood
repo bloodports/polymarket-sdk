@@ -76,11 +76,14 @@ priv fn array(n: std.json.DocNode) -> std.json.DocElems fails { Error } {
     n.elems()
 }
 
-priv fn collect<T>(rows: std.json.DocNode, parse: std.json.DocNode -> Result<T, Error>) -> Vec<T> fails { Error } {
+priv const ARRAY_RESERVE_LIMIT: u64 = 128
+
+// Pass an empty, previously allocated vector to reuse its storage.
+priv fn collect<T>(rows: std.json.DocNode, parse: std.json.DocNode -> Result<T, Error>, move items: Vec<T> = []) -> Vec<T> fails { Error } {
     let it = array(rows)?
     // The tape already knows the count. Bound speculative space for a
     // malformed array whose first item may fail validation.
-    let items = Vec.with_capacity<T>(std.num.min(rows.len(), 128))
+    items.reserve(std.num.min(rows.len(), ARRAY_RESERVE_LIMIT))
     while it.next(rows) is .Some(row) { items.push(parse(row)?) }
     items
 }

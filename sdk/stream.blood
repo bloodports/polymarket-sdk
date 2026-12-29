@@ -115,7 +115,7 @@ pub fn MarketEvent.condition_id(event: MarketEvent) -> Option<ConditionId> {
     }
 }
 
-priv fn market_event(n: std.json.DocNode, live: bool = false) -> MarketEvent fails { Error } {
+priv fn market_event(n: std.json.DocNode, live: bool = false, move spare: Vec<Change> = []) -> MarketEvent fails { Error } {
     let name = nonempty_string(n, "event_type")?
     let market = optional_string(n, "market")?
     let timestamp_ms = book_timestamp(n)?
@@ -123,7 +123,7 @@ priv fn market_event(n: std.json.DocNode, live: bool = false) -> MarketEvent fai
         "book" => .Snapshot {
             asset_id: exchange_asset(n)?, bids: levels(n, "bids")?, asks: levels(n, "asks")?, sequence: sequence(n), info: snapshot_info(n)?,
         },
-        "price_change" => .Changes(collect(field(n, "price_changes")?, { row => try change(row, live) })?),
+        "price_change" => .Changes(collect(field(n, "price_changes")?, { row => try change(row, live) }, move spare)?),
         "last_trade_price" => .Trade {
             asset_id: exchange_asset(n)?, side: market_side(n, live)?,
             price: price(nonempty_string(n, "price")?)?,

@@ -101,8 +101,19 @@ pub struct MarketBatch {
     pub loss_positions: Vec<u64> = [],
 }
 
-priv fn read_market_rows(mut batch: MarketBatch, root: std.json.DocNode) {
-    let count = if root.is_array() { std.num.min(root.len(), 128) } else { 1 }
+// Most public frames are a single price_change. Recover only its small
+// row buffer. Drop the old values before parsing, including on a bad frame.
+priv fn take_changes(mut batch: MarketBatch) -> Vec<Change> {
+    if batch.events.len() != 1 { return [] }
+    let .Some(event) = batch.events.try_pop() else { return [] }
+    let .Changes(rows) = event.update else { return [] }
+    if rows.cap() > ARRAY_RESERVE_LIMIT { return [] }
+    rows.clear()
+    rows
+}
+
+priv fn read_market_rows(mut batch: MarketBatch, root: std.json.DocNode, move spare: Vec<Change> = []) {
+    let count = if root.is_array() { std.num.min(root.len(), ARRAY_RESERVE_LIMIT) } else { 1 }
     batch.events.reserve(count)
     if root.is_array() {
         let it = root.elems()
@@ -117,7 +128,7 @@ priv fn read_market_rows(mut batch: MarketBatch, root: std.json.DocNode) {
             }
         }
     } else {
-        let result = try market_event(root, true)
+        let result = try market_event(root, true, move spare)
         match move result {
             .Ok(event) => batch.events.push(move event),
             .Err(_) => { batch.dropped = 1 },
@@ -155,6 +166,7 @@ pub fn MarketDecoder.decode_into(mut decoder: MarketDecoder, raw: str, mut batch
 priv const MARKET_TAPE_LIMIT: u64 = 65536
 
 priv fn decode_rows(mut tape: std.json.Doc, raw: str, mut batch: MarketBatch, reuse: bool) fails { Error } {
+    let spare = take_changes(mut batch)
     batch.events.clear()
     batch.dropped = 0
     batch.loss_positions.clear()
@@ -164,7 +176,7 @@ priv fn decode_rows(mut tape: std.json.Doc, raw: str, mut batch: MarketBatch, re
         return
     }
     tape.parse_into(raw) catch { _ => fail .Schema("JSON") }
-    read_market_rows(mut batch, tape.root())
+    read_market_rows(mut batch, tape.root(), move spare)
 }
 
 pub fn MarketDecoder.decode(mut decoder: MarketDecoder, raw: str) -> MarketBatch fails { Error } {
