@@ -211,26 +211,78 @@ pub fn bench_clob_stream_64_reuse(mut b: std.perf.Bencher) -> u64 {
     sum
 }
 
-priv fn deletion() -> polymarket.MarketEvent fails { polymarket.Error } {
-    decode_one("{\"event_type\":\"price_change\",\"market\":\"$MARKET\",\"timestamp\":\"1700000000000\",\"price_changes\":[{\"asset_id\":\"$ASSET\",\"side\":\"BUY\",\"price\":\"0.12560\",\"size\":\"0\"}]}")?
+priv fn deletion(key: u64) -> polymarket.MarketEvent fails { polymarket.Error } {
+    decode_one("{\"event_type\":\"price_change\",\"market\":\"$MARKET\",\"timestamp\":\"1700000000000\",\"price_changes\":[{\"asset_id\":\"$ASSET\",\"side\":\"BUY\",\"price\":\"0.${key}0\",\"size\":\"0\"}]}")?
 }
 
-priv fn toggle(mut book: polymarket.LiveBook, remove: polymarket.MarketEvent, add: polymarket.MarketEvent) -> u64 fails { polymarket.Error } {
-    if book.apply(remove)? != .Unsequenced || book.level_count(.Buy) != 511 { return unexpected() }
+priv fn toggle(mut book: polymarket.LiveBook, remove: polymarket.MarketEvent, add: polymarket.MarketEvent, depth: u64 = 512) -> u64 fails { polymarket.Error } {
+    if book.apply(remove)? != .Unsequenced || book.level_count(.Buy) != depth - 1 { return unexpected() }
     if book.apply(add)? != .Unsequenced { return unexpected() }
     book.level_count(.Buy)
 }
 
-pub fn bench_clob_delete_insert_512(mut b: std.perf.Bencher) -> u64 {
+priv fn fixed_edit(mut b: std.perf.Bencher, key: u64) -> u64 {
     let book = populated(512, false) catch { e => return failed(e) }
-    let remove = deletion() catch { e => return failed(e) }
-    let add = decode_one(change(0, 1256)) catch { e => return failed(e) }
+    let remove = deletion(key) catch { e => return failed(e) }
+    let add = decode_one(change(0, key)) catch { e => return failed(e) }
     let sum = 0u64
     while b.step() {
         let count = toggle(mut book, remove, add) catch { e => return failed(e) }
         sum = sum.wrapping_add(count)
     }
     sum
+}
+
+pub fn bench_clob_delete_insert_512(mut b: std.perf.Bencher) -> u64 { fixed_edit(mut b, 1256) }
+pub fn bench_clob_touch_512(mut b: std.perf.Bencher) -> u64 { fixed_edit(mut b, 1511) }
+
+// Rotate through an entire book in a nonsequential order. One iteration
+// still measures one delete and one insert. Each pass visits every rank.
+priv fn edit_pairs(n: u64) -> Vec<(polymarket.MarketEvent, polymarket.MarketEvent)> fails { polymarket.Error } {
+    let edits: Vec<(polymarket.MarketEvent, polymarket.MarketEvent)> = []
+    for i in 0..n {
+        let key = 1000 + (i * 173) % n
+        edits.push((deletion(key)?, decode_one(change(0, key))?))
+    }
+    edits
+}
+priv fn edit_timing(mut b: std.perf.Bencher, n: u64) -> u64 fails { polymarket.Error } {
+    let book = populated(n, false)?
+    let edits = edit_pairs(n)?
+    let sum = 0u64
+    let i = 0u64
+    while b.step() {
+        let (remove, add) = edits[i]
+        sum = sum.wrapping_add(toggle(mut book, remove, add, n)?)
+        i += 1
+        if i == n { i = 0 }
+    }
+    sum
+}
+pub fn bench_clob_edit_8(mut b: std.perf.Bencher) -> u64 {
+    edit_timing(mut b, 8) catch { e => failed(e) }
+}
+pub fn bench_clob_edit_512(mut b: std.perf.Bencher) -> u64 {
+    edit_timing(mut b, 512) catch { e => failed(e) }
+}
+
+test "rotating edits visit every rank and restore the best bid" {
+    for n in [8u64, 512u64] {
+        let book = populated(n, false)?
+        for pair in edit_pairs(n)? {
+            let (remove, add) = pair
+            assert toggle(mut book, remove, add, n)? == n
+        }
+        for rank in 0..n {
+            let .Some(row) = book.level(.Buy, rank) else { fail polymarket.Error.Schema("missing rank") }
+            assert row.price.atoms(4)? == 1000 + n - rank - 1 && row.size.text() == "103.000001"
+        }
+    }
+    let book = populated(512, false)?
+    assert book.apply(deletion(1511)?)? == .Unsequenced
+    assert book.best_bid() is .Some(quote) && quote.price.atoms(4)? == 1510
+    assert book.apply(decode_one(change(0, 1511))?)? == .Unsequenced
+    assert book.best_bid() is .Some(quote) && quote.price.atoms(4)? == 1511
 }
 
 priv fn offers() -> polymarket.LiveBook fails { polymarket.Error } {
@@ -260,7 +312,7 @@ pub fn bench_buy_100_levels(mut b: std.perf.Bencher) -> u64 {
 
 test "reusable decoder and book mutation benchmarks check final sizes and sequence" {
     let book = populated(512, false)?
-    assert toggle(mut book, deletion()?, decode_one(change(0, 1256))?)? == 512
+    assert toggle(mut book, deletion(1256)?, decode_one(change(0, 1256))?)? == 512
     assert book.level(.Buy, 255) is .Some(row) && row.size.text() == "103.000001"
     let decoder = polymarket.MarketDecoder.new()
     let batch = polymarket.MarketBatch {}
