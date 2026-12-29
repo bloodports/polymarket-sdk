@@ -9,11 +9,19 @@ pub struct MarketBatch {
 
 priv struct ChangeStorage { market: str = "", rows: Vec<Change> = [] }
 
-// Reuse only bounded, single-event price lists from the caller's old
-// batch. A parser error must still leave the caller's output empty.
-priv fn take_changes(mut batch: MarketBatch) -> ChangeStorage {
-    if batch.events.len() != 1 { return ChangeStorage {} }
-    let .Some(event) = batch.events.try_pop() else { return ChangeStorage {} }
+// Reset the caller's output before parsing, even if the next message
+// contains bad JSON. Reuse only bounded vectors and the single change
+// list from a one-event frame. A large array can be returned in full.
+priv fn reset_events(mut events: Vec<MarketEvent>) -> ChangeStorage {
+    if events.cap() > ARRAY_RESERVE_LIMIT {
+        events = []
+        return ChangeStorage {}
+    }
+    if events.len() != 1 {
+        events.clear()
+        return ChangeStorage {}
+    }
+    let .Some(event) = events.try_pop() else { return ChangeStorage {} }
     let .Changes(rows) = event.update else { return ChangeStorage {} }
     if rows.cap() > ARRAY_RESERVE_LIMIT { return ChangeStorage {} }
     ChangeStorage { market: event.market ?? "", rows }
@@ -73,10 +81,10 @@ pub fn MarketDecoder.decode_into(mut decoder: MarketDecoder, raw: str, mut batch
 priv const MARKET_TAPE_LIMIT: u64 = 65536
 
 priv fn decode_rows(mut tape: std.json.Doc, raw: str, mut batch: MarketBatch, reuse: bool) fails { Error } {
-    let spare = take_changes(mut batch)
-    batch.events.clear()
+    let spare = reset_events(mut batch.events)
     batch.dropped = 0
-    batch.loss_positions.clear()
+    if batch.loss_positions.cap() > ARRAY_RESERVE_LIMIT { batch.loss_positions = [] }
+    else { batch.loss_positions.clear() }
     if !reuse || raw.len() > MARKET_TAPE_LIMIT {
         let doc = document(raw)?
         read_market_rows(mut batch, doc.root())
@@ -101,4 +109,27 @@ priv fn market_object(mut decoder: MarketDecoder, raw: str) -> MarketEvent fails
     }
     decoder.doc.parse_into(raw) catch { _ => fail .Schema("JSON") }
     market_event(decoder.doc.root(), true)?
+}
+
+/// As for parse_frame, inspect a whole frame and keep unknown side names.
+/// On any error the output is empty. The events own their strings, and
+/// the previous output may supply storage for the next single event.
+pub fn MarketDecoder.parse_frame_into(mut decoder: MarketDecoder, raw: str, mut events: Vec<MarketEvent>) fails { Error } {
+    inspect_rows(mut decoder.doc, raw, mut events)?
+}
+
+priv fn inspect_rows(mut tape: std.json.Doc, raw: str, mut events: Vec<MarketEvent>) fails { Error } {
+    let spare = reset_events(mut events)
+    if raw.len() > MARKET_TAPE_LIMIT {
+        events = parse_frame(raw)?
+        return
+    }
+    tape.parse_into(raw) catch { _ => fail .Schema("JSON") }
+    let root = tape.root()
+    if root.is_array() {
+        // Publish the decoded array only after the final sibling passes.
+        events = inspect_array(root)?
+    } else {
+        events.push(market_event(root, false, move spare)?)
+    }
 }

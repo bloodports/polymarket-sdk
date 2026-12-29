@@ -1,0 +1,105 @@
+namespace polymarket
+
+test "strict frame reuse preserves unusual side names and discards every partial result on failure" (seed: u64) {
+    let decoder = MarketDecoder.new()
+    let output: Vec<MarketEvent> = []
+    let width = 1 + seed % 9
+    let valid = change_list(width)
+    let side = "wire-name-${seed % 37}"
+    let future = "{\"event_type\":\"price_change\",\"market\":\"0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"price_changes\":[{\"token_id\":\"7\",\"side\":\"$side\",\"price\":\"0.30\",\"size\":\"1.0\"}]}"
+    let malformed = r#"{"event_type":"price_change","price_changes":[{"asset_id":"1"}]}"#
+    decoder.parse_frame_into(valid, mut output)?
+    let saved = output[0].clone()
+    decoder.parse_frame_into(future, mut output)?
+    assert output.len() == 1
+    assert output[0].update is .Changes(list) && list.len() == 1 && list[0].side == .Unknown(side.clone())
+    let damaged = if seed % 2 == 0 { "[$valid,$malformed,$future]" } else { "[$future,$valid,$malformed]" }
+    let .Err(reason) = try parse_frame(damaged) else { fail Error.Schema("accepted malformed frame") }
+    assert (try decoder.parse_frame_into(damaged, mut output)) == .Err(reason)
+    assert output.is_empty()
+    decoder.parse_frame_into("[$future,$valid]", mut output)?
+    assert output.len() == 2 && output[1].update is .Changes(good) && good.len() == width
+    assert (try decoder.parse_frame_into("{", mut output)) == .Err(.Schema("JSON"))
+    assert output.is_empty()
+    // The same decoder still applies delivery semantics when requested.
+    let batch = decoder.decode(damaged)?
+    assert batch.events.len() == 1 && batch.dropped == 2
+    assert batch.loss_before(0) == seed % 2 && batch.loss_before(1) == 2 - seed % 2
+    decoder.parse_frame_into("[]", mut output)?
+    assert output.is_empty()
+    assert saved.update is .Changes(original) && original.len() == width && original[0].asset_id.text() == "$width"
+}
+
+test "both market decoding policies release oversized event and loss vectors after a burst" {
+    let decoder = MarketDecoder.new()
+    let batch = MarketBatch {}
+    let text = "["
+    for _ in 0..129 { text.push(r#"{"event_type":"notice"},"#) }
+    let valid = "$text{\"event_type\":\"last\"}]"
+    let damaged = "${text}null]"
+    decoder.decode_into(damaged, mut batch)?
+    assert batch.events.len() == 129 && batch.loss_before(129) == 1
+    decoder.decode_into(change_list(1), mut batch)?
+    assert batch.events.len() == 1 && batch.events.cap() <= 128
+    assert batch.loss_positions.is_empty() && batch.loss_positions.cap() <= 128
+    let output: Vec<MarketEvent> = []
+    decoder.parse_frame_into(valid, mut output)?
+    assert output.len() == 130 && output[129].update is .Unknown { name: "last", .. }
+    decoder.parse_frame_into(change_list(1), mut output)?
+    assert output.len() == 1 && output.cap() <= 128
+    let padding = ""
+    for _ in 0..4096 { padding.push("                ") }
+    decoder.parse_frame_into("$padding$valid", mut output)?
+    assert output.len() == 130
+    assert (try decoder.parse_frame_into("$padding$damaged", mut output)) is .Err(.Schema("event_type"))
+    assert output.is_empty()
+    decoder.parse_frame_into(change_list(2), mut output)?
+    assert output[0].update is .Changes(rows) && rows.len() == 2
+}
+
+priv service Inspections {
+    fn seen() -> u64
+}
+priv layer StrictObserver(cancel_after: u64): Observer, Inspections {
+    let n: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn seen() -> u64 { n.load(.SeqCst) }
+    fn disconnected() {}
+    fn cancelled() -> bool { n.load(.SeqCst) >= cancel_after }
+    fn on_event(event: MarketEvent) -> bool {
+        let _ = n.fetch_add(1, .SeqCst)
+        !(event.update is .Unknown { name: "stop", .. })
+    }
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn repeated_inspection(mut h: Heartbeat, mut decoder: MarketDecoder, raw: str) -> bool needs { std.sys.Clock, Observer } fails { Error } {
+    h.receive_reusing(raw, mut decoder)?
+}
+
+test "strict heartbeat validates all siblings before notifying and observes cancellation between callbacks" {
+    let decoder = MarketDecoder.new()
+    let raw = change_list(2)
+    let two = "[$raw,$raw]"
+    let stop = r#"{"event_type":"stop"}"#
+    provide { std.sys.Clock.Test, StrictObserver(10) } {
+        let h = Heartbeat.start()
+        assert (try h.receive_reusing("[$raw,{}]", mut decoder)) is .Err(.Schema("event_type"))
+        assert Inspections.seen() == 0
+        assert h.receive_reusing(raw, mut decoder)?
+        assert repeated_inspection(mut h, mut decoder, raw)?
+        std.sys.Clock.TestControl.advance(std.time.seconds(10))
+        assert h.poll() == .Ping && h.receive_reusing("PONG", mut decoder)?
+        assert Inspections.seen() == 2
+        assert !h.receive_reusing("[$raw,$stop,$raw]", mut decoder)?
+        assert Inspections.seen() == 4
+        std.sys.Clock.TestControl.advance(std.time.seconds(25))
+        assert h.poll() == .Ping
+        std.sys.Clock.TestControl.advance(std.time.seconds(6))
+        assert h.poll() == .Stale
+    }
+    provide { std.sys.Clock.Test, StrictObserver(1) } {
+        let h = Heartbeat.start()
+        assert (try h.receive_reusing(two, mut decoder)) is .Err(.Cancelled)
+        assert Inspections.seen() == 1
+    }
+}

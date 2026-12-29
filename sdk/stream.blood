@@ -145,11 +145,15 @@ priv fn market_event(n: std.json.DocNode, live: bool = false, move spare: Change
     }
     MarketEvent { market, timestamp_ms, update }
 }
+priv fn inspect_array(root: std.json.DocNode) -> Vec<MarketEvent> fails { Error } {
+    collect(root, { row => try market_event(row) })?
+}
+
 /// Inspect a complete frame. Unknown textual sides retain their spelling.
 /// For ordered delivery with loss reporting use parse_market_batch.
 pub fn parse_frame(text: str) -> Vec<MarketEvent> fails { Error } {
     let doc = document(text)?
     let root = doc.root()
-    if root.is_array() { return collect(root, { row => try market_event(row) })? }
+    if root.is_array() { return inspect_array(root)? }
     [market_event(root)?]
 }

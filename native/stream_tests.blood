@@ -19,7 +19,7 @@ test "dial failure becomes a typed transport failure without external DNS" {
 priv fn serve(listener: std.os.Fd, expected: str, payload: str) -> bool needs { std.sys.Net } fails { std.sys.IoError, std.Malformed } {
     serve_frames(listener, [expected.clone()], payload)?
 }
-priv fn serve_frames(listener: std.os.Fd, expected: Vec<str>, payload: str, peer_close: Option<[u8; 2]> = .None, expected_header: str = "") -> bool needs { std.sys.Net } fails { std.sys.IoError, std.Malformed } {
+priv fn serve_frames(listener: std.os.Fd, expected: Vec<str>, payload: str, peer_close: Option<[u8; 2]> = .None, expected_header: str = "", binary_payload: bool = false) -> bool needs { std.sys.Net } fails { std.sys.IoError, std.Malformed } {
     let fd = std.sys.Net.accept(listener)?
     defer std.sys.Net.close_quiet(move fd)
     let bytes = std.bytes.Bytes.new()
@@ -61,7 +61,7 @@ priv fn serve_frames(listener: std.os.Fd, expected: Vec<str>, payload: str, peer
         let close = http.ws_encode_frame(true, 8, code, .None)
         std.sys.Net.send(fd, close.view_of())?
     } else if !payload.is_empty() {
-        let greeting = http.ws_encode_frame(true, 1, payload, .None)
+        let greeting = http.ws_encode_frame(true, if binary_payload { 2 } else { 1 }, payload, .None)
         std.sys.Net.send(fd, greeting.view_of())?
     }
     // The final subscription and masked close may share one TCP read.
@@ -296,4 +296,30 @@ test "WebSocket adapters move a full text payload without allocating a second bu
     assert incoming(.Some(.Message(.Binary([1, 2, 3]))))? is .Binary
     assert (try incoming(.None)) is .Err(.SocketClosed(1006))
     assert (try incoming(.Some(.Closed(.Clean(.NoStatus))))) is .Err(.SocketClosed(1005))
+}
+
+@timeout(ms: 15000)
+test "strict market observer closes on binary and malformed batches without publishing a valid prefix" {
+    provide { std.sys.Host, http.LiteralLookup, std.tasks.PoolTasks, First } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let sub = polymarket.Subscription.new([polymarket.AssetId.parse("1")?], false)?
+        let expected = sub.initial()
+        // First would stop the connection successfully if the observer
+        // received the first item before the second had been validated.
+        let payload = r#"[{"event_type":"fixture"},{}]"#
+        for binary in [false, true] {
+            let results = scope {
+                let peer = fork {
+                    serve_frames(listener, [expected.clone()], payload, .None, "", binary) ?? false
+                }
+                let received = try drive(sub, "ws://127.0.0.1:$port/ws/market", allow_private_ips: true, allow_insecure: true)
+                (received, std.tasks.Task.join_ok(move peer))
+            }
+            assert results.1
+            if binary { assert results.0 is .Err(.Schema("binary market frame")) }
+            else { assert results.0 is .Err(.Schema("event_type")) }
+        }
+    }
 }
