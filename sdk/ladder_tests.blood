@@ -49,3 +49,21 @@ test "arbitrary depth edits preserve every rank within one six-place bucket" (se
         assert book.best_bid().is_none() && book.best_ask().is_none()
     }
 }
+
+test "an exceptional snapshot keeps all levels and releases excess capacity on disconnect" {
+    let book = local_book()?
+    let rows = ""
+    for i in 0..1050 {
+        if i != 0 { rows.push(",") }
+        rows.push("{\"price\":\"0.${1000 + i}\",\"size\":\"1\"}")
+    }
+    let full = feed_event("\"event_type\":\"book\",\"asset_id\":\"1\",\"epoch\":\"a\",\"seq\":7,\"bids\":[$rows],\"asks\":[]", 100)?
+    assert book.apply(full)? == .Tracking && book.level_count(.Buy) == 1050
+    assert book.apply(delta(8, "0.1", "0", "BUY")?)? == .Tracking
+    assert book.best_bid() is .Some(best) && best.price.text() == "0.2049"
+    assert book.level(.Buy, 1048) is .Some(worst) && worst.price.text() == "0.1001"
+    book.reset()
+    assert book.level_count(.Buy) == 0 && book.level(.Buy, 0).is_none()
+    assert book.bids.order.cap() <= LEVEL_RESERVE_LIMIT && book.bids.levels.cap() <= LEVEL_RESERVE_LIMIT
+    assert book.apply(snapshot()?)? == .Tracking && book.level_count(.Buy) == 2
+}

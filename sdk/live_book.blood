@@ -6,7 +6,6 @@ namespace polymarket
 @derive(Copy, Eq, Show)
 pub enum BookState { Missing, Unsequenced, Tracking, Gap, Resolved }
 
-priv struct RankedLevel { key: u64, level: Level }
 pub struct LiveBook {
     priv id: AssetId,
     priv market: ConditionId,
@@ -14,8 +13,8 @@ pub struct LiveBook {
     // While Missing or in Gap this is a threshold only. No usable levels
     // or public cursor remain until a sufficiently recent snapshot arrives.
     priv cursor: Option<Sequence> = .None,
-    priv bids: Vec<RankedLevel> = [],
-    priv asks: Vec<RankedLevel> = [],
+    priv bids: RankedSide = RankedSide {},
+    priv asks: RankedSide = RankedSide {},
     priv updated: Option<u64> = .None,
     priv details: SnapshotInfo = empty_book_info(),
     priv tick_time: Option<u64> = .None, priv trade_time: Option<u64> = .None,
@@ -37,8 +36,8 @@ pub fn LiveBook.sequence(b: LiveBook) -> Option<Sequence> {
 pub fn LiveBook.timestamp_ms(b: LiveBook) -> Option<u64> { b.updated }
 
 priv fn invalidate(mut b: LiveBook, state: BookState) {
-    b.bids.clear()
-    b.asks.clear()
+    clear_side(mut b.bids)
+    clear_side(mut b.asks)
     b.updated = .None
     b.details = empty_book_info()
     b.trade_time = .None
@@ -47,46 +46,6 @@ priv fn invalidate(mut b: LiveBook, state: BookState) {
     b.state = state
 }
 pub fn LiveBook.reset(mut b: LiveBook) { invalidate(mut b, .Missing) }
-
-// Every supported CLOB tick fits six places. The prefix is only an
-// ordering shortcut. Resolve ties at the original precision, including
-// off-grid wire values with more digits than a typical CLOB quote.
-priv fn compare_level(entry: RankedLevel, key: u64, p: Price) -> std.Ordering {
-    if entry.key != key { return entry.key.cmp(key) }
-    if entry.level.price.amount.scale() <= 6 && p.amount.scale() <= 6 { return .Equal }
-    entry.level.price.amount.compare(p.amount)
-}
-priv fn ranked(levels: Vec<Level>, bid: bool) -> Vec<RankedLevel> fails { Error } {
-    let sorted = Vec.with_capacity<RankedLevel>(levels.len())
-    for row in levels {
-        let .Some(key) = coefficient64(row.price.amount, 6) else { fail .Precision }
-        if !sorted.is_empty() {
-            let order = compare_level(sorted[sorted.len() - 1], key, row.price)
-            if (bid && order != .Less) || (!bid && order != .Greater) { fail .Schema("book ordering") }
-        }
-        sorted.push(RankedLevel { key, level: row.clone() })
-    }
-    sorted
-}
-priv fn replace_level(mut levels: Vec<RankedLevel>, change: Change, bid: bool) fails { Error } {
-    let .Some(key) = coefficient64(change.price.amount, 6) else { fail .Precision }
-    let lo: u64 = 0
-    let hi = levels.len()
-    while lo < hi {
-        let mid = lo + (hi - lo) / 2
-        let order = compare_level(levels[mid], key, change.price)
-        if (bid && order == .Less) || (!bid && order == .Greater) { lo = mid + 1 }
-        else { hi = mid }
-    }
-    let exists = lo < levels.len() && compare_level(levels[lo], key, change.price) == .Equal
-    if change.size.is_zero() {
-        if exists { let _ = levels.remove(lo) catch { _ => fail .Schema("level removal") } }
-        return
-    }
-    let entry = RankedLevel { key, level: Level { price: change.price.clone(), size: change.size.clone() } }
-    if exists { let _ = levels.replace(lo, move entry) catch { _ => fail .Schema("level replacement") } }
-    else { levels.insert(lo, move entry) catch { _ => fail .Schema("level insertion") } }
-}
 
 priv fn apply_change(mut b: LiveBook, c: Change, time: Option<u64>) fails { Error } {
     if c.asset_id != b.id { return }
@@ -138,10 +97,10 @@ priv fn current_message(last: Option<u64>, incoming: Option<u64>) -> bool {
 pub fn LiveBook.info(b: LiveBook) -> Option<SnapshotInfo> {
     if b.has_depth() { .Some(b.details.clone()) } else { .None }
 }
-priv fn copy_levels(rows: Vec<RankedLevel>) -> Vec<Level> {
+priv fn copy_levels(rows: RankedSide) -> Vec<Level> {
     let levels: Vec<Level> = []
-    levels.reserve(rows.len())
-    for item in rows { levels.push(item.level.clone()) }
+    levels.reserve(rank_count(rows))
+    for i in 0..rank_count(rows) { levels.push(level_at(rows, i).to_owned()) }
     levels
 }
 /// Materialize a CLOB book only when all mandatory HTTP metadata is known.
@@ -186,8 +145,8 @@ pub fn LiveBook.apply(mut b: LiveBook, event: MarketEvent) -> BookState fails { 
                 if !anchor && previous.compare(next) == .Stale { return b.state }
             }
             b.cursor = sequence.clone()
-            b.bids = ranked(bids, true)?
-            b.asks = ranked(asks, false)?
+            load_side(mut b.bids, bids, true)?
+            load_side(mut b.asks, asks, false)?
             b.details = info.clone()
             b.trade_time = event.timestamp_ms
             b.tick_time = event.timestamp_ms
@@ -232,11 +191,11 @@ pub fn LiveBook.apply_message(mut b: LiveBook, message: StreamMessage) -> BookSt
 /// Buy selects standing bids and Sell selects standing asks. The best
 /// price on either side has rank zero. Missing or invalid books are empty.
 pub fn LiveBook.level_count(b: LiveBook, side: Side) -> u64 {
-    if side == .Buy { b.bids.len() } else { b.asks.len() }
+    if side == .Buy { rank_count(b.bids) } else { rank_count(b.asks) }
 }
-priv fn ranked_at(rows: Vec<RankedLevel>, rank: u64) -> Option<Level> {
-    if rank >= rows.len() { return .None }
-    .Some(rows[rows.len() - 1 - rank].level.clone())
+priv fn ranked_at(rows: RankedSide, rank: u64) -> Option<Level> {
+    if rank >= rank_count(rows) { return .None }
+    .Some(level_at(rows, rank_count(rows) - 1 - rank).to_owned())
 }
 pub fn LiveBook.level(b: LiveBook, side: Side, rank: u64) -> Option<Level> {
     if side == .Buy { ranked_at(b.bids, rank) } else { ranked_at(b.asks, rank) }

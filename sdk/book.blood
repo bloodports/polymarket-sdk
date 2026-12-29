@@ -16,10 +16,14 @@ pub struct Book {
     pub hash: Option<str> = .None,
 }
 
+// Limit speculative allocation and the capacity kept after clearing a live side.
+// This is not a limit on valid depth.
+priv const LEVEL_RESERVE_LIMIT: u64 = 1024
+
 priv fn levels(n: std.json.DocNode, key: str) -> Vec<Level> fails { Error } {
     let a = field(n, key)?
     let it = array(a)?
-    let result = Vec.with_capacity<Level>(std.num.min(a.len(), 1024))
+    let result = Vec.with_capacity<Level>(std.num.min(a.len(), LEVEL_RESERVE_LIMIT))
     while it.next(a) is .Some(row) {
         result.push(Level {
             price: price(nonempty_string(row, "price")?)?,
