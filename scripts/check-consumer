@@ -125,11 +125,12 @@ def main():
         root = Path(name)
         populate(root, docs, manifest, args.frames)
         if not args.remote:
-            # level_view was added after the README's experimental release pin.
+            # The README install pin predates the two borrowed depth APIs.
             levels = (ROOT / "examples/discover/levels.blood").read_text()
-            helper = snippet((ROOT / "docs/streams.md").read_text(), "pub fn bid_size_micros(")
-            if levels.count(helper) != 1:
-                raise SystemExit("The depth example differs from its tested source")
+            streams = (ROOT / "docs/streams.md").read_text()
+            for name in ("bid_size_micros", "paired_ask_micros"):
+                if levels.count(snippet(streams, f"pub fn {name}(")) != 1:
+                    raise SystemExit(f"The {name} example differs from its tested source")
             (root / "src/levels.blood").write_text(levels.replace("discover.levels", "quotes.levels"))
 
         def run(*cmd):

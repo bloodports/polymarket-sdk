@@ -181,6 +181,25 @@ Use `try books.checked_pair(first, second, now_ms, max_age_ms)` for diagnostics.
 
 `PairLeg.First` and `PairLeg.Second` follow argument order. The SDK checks identity, each book's state and timestamp, the common revision, then depth. The age limit is inclusive. The [boundary tests](../sdk/quote_pair_tests.blood) include future timestamps and unsigned integer limits.
 
+### Inspect both outcomes before the next update
+
+On the development branch after v0.1.0, `books.checked_pair_view(first, second, now_ms, max_age_ms)` borrows both books with the same checks and `PairUnavailable` reasons as `checked_pair`. Use it only when both tokens share a market cursor. Each leg exposes `bid`, `ask`, `timestamp_ms` and `book`. For example, `pair.first.book.level_view(.Buy, 1)` reads the second bid on the first token. Treat `pair.sequence` as a common revision, never as a timestamp.
+
+This example measures the smaller quantity displayed at the two best asks in millionths of a share. It rejects a missing revision, stale data, excess precision or overflow. The displayed sizes can change before execution.
+
+```blood
+pub fn paired_ask_micros(books: polymarket.LiveBooks, first: polymarket.AssetId,
+    second: polymarket.AssetId, now_ms: u64, max_age_ms: u64)
+    -> u64 fails { polymarket.PairUnavailable, polymarket.Error } {
+    let pair = books.checked_pair_view(first, second, now_ms, max_age_ms)?
+    std.num.min(pair.first.ask.size.atoms(6)?, pair.second.ask.size.atoms(6)?)
+}
+```
+
+Finish reading the view before the next `ingest`, `apply`, `read`, reset or disconnect. Use `pair.to_quote_pair()` to keep the current quotes and cursor beyond that point. The owned value retains the original timestamps. Recheck freshness when making a new decision.
+
+Run the [consumer test](../examples/discover/levels.blood) with `blood --frozen test -k 'paired liquidity read'`.
+
 ### Read a live pair
 
 The [public pair reader](../examples/discover/pool_pair.blood) looks at the first five open markets by 24-hour volume and chooses the first eligible binary market. It subscribes to both assets together, waits for a shared revision and closes its pool before printing the two levels and midpoints. A higher volume makes recent depth more likely. Both timestamps still have to pass the age check.

@@ -97,3 +97,21 @@ pub fn stale_nested_level(mut books: polymarket.LiveBooks, id: polymarket.AssetI
     books.disconnected()
     row.size.is_zero()
 }
+
+pub fn stale_pair(mut books: polymarket.LiveBooks, a: polymarket.AssetId, b: polymarket.AssetId) -> u64 fails { polymarket.PairUnavailable } {
+    let pair = books.checked_pair_view(a, b, 100, 0)?
+    books.reset()
+    pair.sequence.value
+}
+
+pub fn stale_outcome(mut books: polymarket.LiveBooks, a: polymarket.AssetId, b: polymarket.AssetId, event: polymarket.MarketEvent) -> bool fails { polymarket.PairUnavailable, polymarket.Error } {
+    let pair = books.checked_pair_view(a, b, 100, 0)?
+    let bid = pair.second.bid
+    books.apply(event)?
+    bid.size.is_zero()
+}
+
+pub fn escaped_pair(m: polymarket.ConditionId, a: polymarket.AssetId, b: polymarket.AssetId) -> polymarket.QuotePairView fails { polymarket.Error, polymarket.PairUnavailable } {
+    let books = polymarket.LiveBooks.new([(m.clone(), a.clone()), (m.clone(), b.clone())])?
+    books.checked_pair_view(a, b, 100, 0)?
+}

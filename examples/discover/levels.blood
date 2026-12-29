@@ -15,7 +15,7 @@ pub fn bid_size_micros(book: polymarket.LiveBook, now_ms: u64, max_age_ms: u64,
 }
 
 priv fn snapshot(size: str) -> polymarket.LiveBook fails { polymarket.Error } {
-    let market = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    let market = MARKET
     let book = polymarket.LiveBook.new(polymarket.ConditionId.parse(market)?, polymarket.AssetId.parse("1")?)
     let rows = ""
     for i in 0..32 {
@@ -70,3 +70,107 @@ pub fn bench_level_view(mut b: std.perf.Bencher) -> u64 { timed(mut b, "2.000001
 pub fn bench_level_copy(mut b: std.perf.Bencher) -> u64 { timed(mut b, "2.000001", true) }
 pub fn bench_level_view_wide(mut b: std.perf.Bencher) -> u64 { timed(mut b, "2.0000010000000000000000000", false) }
 pub fn bench_level_copy_wide(mut b: std.perf.Bencher) -> u64 { timed(mut b, "2.0000010000000000000000000", true) }
+
+/// The smaller displayed size at the two best asks, in millionths of a
+/// share. This reads visible liquidity at a single market revision.
+pub fn paired_ask_micros(books: polymarket.LiveBooks, first: polymarket.AssetId,
+    second: polymarket.AssetId, now_ms: u64, max_age_ms: u64)
+    -> u64 fails { polymarket.PairUnavailable, polymarket.Error } {
+    let pair = books.checked_pair_view(first, second, now_ms, max_age_ms)?
+    std.num.min(pair.first.ask.size.atoms(6)?, pair.second.ask.size.atoms(6)?)
+}
+
+priv const LEFT: str = "38781715745100260294147757126992658581176263359523110613633747789040364720379"
+priv const RIGHT: str = "49606608590866589947857211098942398094000477189555785570694715421433926919210"
+priv const MARKET: str = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+priv fn wire(asset: str, size: str, seq: u64) -> str {
+    let ids = "\"market\":\"$MARKET\",\"asset_id\":\"$asset\",\"epoch\":\"44f4502d-3344-4008-ad80-ba388c515cc4\",\"seq\":$seq"
+    let bids = "\"bids\":[{\"price\":\"0.49\",\"size\":\"2.3\"}]"
+    let asks = "\"asks\":[{\"price\":\"0.51\",\"size\":\"$size\"}]"
+    "{\"event_type\":\"book\",\"timestamp\":\"1000\",$ids,$bids,$asks}"
+}
+
+priv fn pair_books() -> (polymarket.LiveBooks, polymarket.AssetId, polymarket.AssetId) fails { polymarket.Error } {
+    // Decode the identifiers from the wire so copying an owned pair pays
+    // for real strings. Cloning a compile-time literal can be free.
+    let rows = polymarket.parse_frame("[${wire(LEFT, "3.250001", 7)},${wire(RIGHT, "4", 7)}]")?
+    let .Snapshot { asset_id: a, .. } = rows[0].update else { fail .Schema("left book") }
+    let .Snapshot { asset_id: b, .. } = rows[1].update else { fail .Schema("right book") }
+    let .Some(m) = rows[0].condition_id() else { fail .Schema("condition") }
+    let books = polymarket.LiveBooks.new([(m.clone(), a.clone()), (m, b.clone())])?
+    for i in 0..rows.len() { books.apply(rows[i])? }
+    (books, a.clone(), b.clone())
+}
+
+priv fn copied_ask_micros(books: polymarket.LiveBooks, a: polymarket.AssetId, b: polymarket.AssetId)
+    -> u64 fails { polymarket.PairUnavailable, polymarket.Error } {
+    let pair = books.checked_pair(a, b, 1010, 10)?
+    std.num.min(pair.first.top.ask.size.atoms(6)?, pair.second.top.ask.size.atoms(6)?)
+}
+
+test "a paired liquidity read waits for both outcomes and rejects excess precision" {
+    let (books, a, b) = pair_books()?
+    let decoder = polymarket.MarketDecoder.new()
+    assert paired_ask_micros(books, a, b, 1010, 10)? == 3250001
+    assert paired_ask_micros(books, b, a, 1010, 10)? == copied_ask_micros(books, a, b)?
+    let stale: Option<u64> = try paired_ask_micros(books, a, b, 1011, 10)
+    assert stale.is_none()
+    let _ = books.ingest(wire(RIGHT, "0.125", 8), mut decoder)?
+    let waiting: Option<u64> = try paired_ask_micros(books, a, b, 1010, 10)
+    assert waiting.is_none()
+    let _ = books.ingest(wire(LEFT, "1.3", 8), mut decoder)?
+    assert paired_ask_micros(books, a, b, 1010, 10)? == 125000
+    let _ = books.ingest(wire(LEFT, "0.0000001", 9), mut decoder)?
+    let _ = books.ingest(wire(RIGHT, "2", 9), mut decoder)?
+    let _ = paired_ask_micros(books, a, b, 1010, 10) catch {
+        polymarket.Error.Invalid("precision loss") => return,
+        _ => ?,
+    }
+    assert false
+}
+
+priv fn timed_pair(mut clock: std.perf.Bencher, own: bool) -> u64 {
+    let (books, a, b) = pair_books() catch { _ => { assert false; return 0 } }
+    let sum = 0u64
+    while clock.step() {
+        let result: Option<u64> = if own {
+            let v: Option<u64> = try copied_ask_micros(books, a, b)
+            v
+        } else {
+            let v: Option<u64> = try paired_ask_micros(books, a, b, 1010, 10)
+            v
+        }
+        let .Some(total) = result else { assert false; return 0 }
+        if total != 3250001 { assert false; return 0 }
+        sum = sum.wrapping_add(total)
+    }
+    sum
+}
+pub fn bench_pair_view(mut b: std.perf.Bencher) -> u64 { timed_pair(mut b, false) }
+pub fn bench_pair_copy(mut b: std.perf.Bencher) -> u64 { timed_pair(mut b, true) }
+
+// Apply the budget to a test wrapper only. Include long decimal strings,
+// both owned token identifiers and a long epoch in the test input.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn combined_reads(book: polymarket.LiveBook, books: polymarket.LiveBooks, a: polymarket.AssetId,
+    b: polymarket.AssetId) -> (Option<u64>, u64) fails { polymarket.PairUnavailable, polymarket.Error } {
+    (bid_size_micros(book, 1000, 0, 32)?, paired_ask_micros(books, a, b, 1010, 10)?)
+}
+
+test "borrowed depth and paired reads stay within a zero allocation budget" {
+    let book = snapshot("2.0000010000000000000000000")?
+    let (books, a, b) = pair_books()?
+    let (depth, ask) = combined_reads(book, books, a, b)?
+    assert depth == .Some(64000032) && ask == 3250001
+}
+
+test "a retained quote owns the decoded identifiers after the paired books are gone" {
+    let saved = {
+        let (books, a, b) = pair_books()?
+        books.checked_pair_view(b, a, 1010, 10)?.to_quote_pair()
+    }
+    assert saved.first.asset_id.text() == RIGHT && saved.second.asset_id.text() == LEFT
+    assert saved.condition_id.text() == MARKET && saved.sequence.value == 7
+    assert saved.sequence.epoch == "44f4502d-3344-4008-ad80-ba388c515cc4"
+    assert saved.second.top.ask.size.text() == "3.250001"
+}

@@ -95,3 +95,58 @@ test "paired quote ages are inclusive and never wrap for a stale or future leg" 
     assert (try books.checked_pair(a, b, now - age, age)) is .Err(.Future { leg: .First, ahead_ms }) && ahead_ms == age
     assert books.fresh_pair(a, b, now - age, age).is_none()
 }
+
+test "a paired view lends both books and can retain one owned quote across updates" {
+    let a = AssetId.parse("1")?
+    let b = AssetId.parse("2")?
+    let books = LiveBooks.new(book_pairs()?)?
+    books.apply(snapshot()?)?
+    books.apply(second_snapshot()?)?
+    let pair = books.checked_pair_view(b, a, 100, 0)?
+    assert pair.first.book.asset_id() == b && pair.second.book.asset_id() == a
+    assert pair.first.bid.size.text() == "50" && pair.first.ask.size.text() == "80"
+    assert pair.second.bid.size.text() == "8" && pair.second.ask.size.text() == "10"
+    assert pair.sequence.epoch == "a" && pair.sequence.value == 7
+    let .Some(level) = pair.second.book.level_view(.Buy, 1) else { fail Error.Schema("missing deeper bid") }
+    assert level.size.text() == "40" && level.price.text() == "0.2"
+    let kept = pair.to_quote_pair()
+    assert kept == books.checked_pair(b, a, 100, 0)?
+    books.apply(delta(8, "0.40", "5.00", "BUY")?)?
+    assert (try books.checked_pair_view(a, b, 108, 10)) is .Err(.NoSharedSequence)
+    books.apply(feed_event(r#""event_type":"price_change","price_changes":[{"asset_id":"2","epoch":"a","seq":8,"price":"0.60","size":"5.00","side":"SELL"}]"#, 109)?)?
+    let ready = books.checked_pair_view(b, a, 109, 1)?
+    assert ready.first.timestamp_ms == 109 && ready.second.timestamp_ms == 108
+    assert ready.first.ask.price.text() == "0.60" && ready.second.bid.price.text() == "0.40"
+    assert ready.sequence.value == 8
+    books.disconnected()
+    assert (try books.checked_pair_view(a, b, 109, 1)) is .Err(.NotTracking { leg: .First, state: .Missing })
+    assert kept.sequence.value == 7 && kept.first.top.ask.price.text() == "0.70"
+    assert kept.second.top.bid.price.text() == "0.30"
+}
+
+test "each side of each paired book must have a level after a deletion" (seed: u64) {
+    let a = AssetId.parse("1")?
+    let b = AssetId.parse("2")?
+    let books = LiveBooks.new(book_pairs()?)?
+    books.apply(snapshot()?)?
+    books.apply(second_snapshot()?)?
+    let (price, side) = if seed % 2 == 0 { ("0.300", "BUY") } else { ("0.7", "SELL") }
+    let remove = "{\"asset_id\":\"2\",\"epoch\":\"a\",\"seq\":8,\"price\":\"$price\",\"size\":\"0\",\"side\":\"$side\"}"
+    let keep = r#"{"asset_id":"1","epoch":"a","seq":8,"price":"0.30","size":"4.00","side":"BUY"}"#
+    let rows = if seed % 4 < 2 { "$remove,$keep" } else { "$keep,$remove" }
+    let event = feed_event("\"event_type\":\"price_change\",\"price_changes\":[$rows]", 101)?
+    books.apply(event)?
+    assert (try books.checked_pair_view(a, b, 101, 0)) is .Err(.IncompleteDepth(.Second))
+    assert (try books.checked_pair_view(b, a, 101, 0)) is .Err(.IncompleteDepth(.First))
+    assert books.fresh_pair(a, b, 101, 0).is_none()
+    let level = if seed % 2 == 0 { "0.3" } else { "0.70" }
+    let restore = "{\"asset_id\":\"2\",\"epoch\":\"a\",\"seq\":9,\"price\":\"$level\",\"size\":\"1.000001\",\"side\":\"$side\"}"
+    books.apply(feed_event("\"event_type\":\"price_change\",\"price_changes\":[$restore]", 102)?)?
+    assert (try books.checked_pair_view(a, b, 102, 1)) is .Err(.NoSharedSequence)
+    books.apply(delta(9, "0.30", "5", "BUY")?)?
+    let pair = books.checked_pair_view(a, b, 109, 7)?
+    assert pair.sequence.value == 9 && pair.second.timestamp_ms == 102
+    let refilled = if seed % 2 == 0 { pair.second.bid } else { pair.second.ask }
+    assert refilled.size.text() == "1.000001"
+    assert (try books.checked_pair_view(a, b, 109, 6)) is .Err(.Stale { leg: .Second, age_ms: 7 })
+}
