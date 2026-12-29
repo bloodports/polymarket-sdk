@@ -1,0 +1,76 @@
+namespace polymarket
+
+// Hold views only while decoding a single row. Record the last occurrence
+// of each decoded key, just as DocNode.get does, before validating values.
+priv struct ChangeFields {
+    token: Option<std.json.DocNode> = .None,
+    alias: Option<std.json.DocNode> = .None,
+    side: Option<std.json.DocNode> = .None,
+    price: Option<std.json.DocNode> = .None,
+    size: Option<std.json.DocNode> = .None,
+    bid: Option<std.json.DocNode> = .None,
+    ask: Option<std.json.DocNode> = .None,
+    epoch: Option<std.json.DocNode> = .None,
+    seq: Option<std.json.DocNode> = .None,
+    hash: Option<std.json.DocNode> = .None,
+}
+priv fn change_fields(n: std.json.DocNode) -> ChangeFields from { n } {
+    let fields = ChangeFields {}
+    let it = n.fields()
+    while it.next(n) is .Some(f) {
+        match f.key().len {
+            3 => if f.key_eq("seq") { fields.seq = .Some(f.value) },
+            4 => {
+                if f.key_eq("size") { fields.size = .Some(f.value) }
+                else if f.key_eq("side") { fields.side = .Some(f.value) }
+                else if f.key_eq("hash") { fields.hash = .Some(f.value) }
+            },
+            5 => {
+                if f.key_eq("price") { fields.price = .Some(f.value) }
+                else if f.key_eq("epoch") { fields.epoch = .Some(f.value) }
+            },
+            8 => {
+                if f.key_eq("asset_id") { fields.token = .Some(f.value) }
+                else if f.key_eq("best_bid") { fields.bid = .Some(f.value) }
+                else if f.key_eq("best_ask") { fields.ask = .Some(f.value) }
+                else if f.key_eq("token_id") { fields.alias = .Some(f.value) }
+            },
+            _ => (),
+        }
+    }
+    fields
+}
+
+priv fn change(n: std.json.DocNode, live: bool, move asset_id: str = "", move epoch: str = "") -> Change fails { Error } {
+    let f = change_fields(n)
+    Change {
+        asset_id: asset_fields(f.token, f.alias, move asset_id)?,
+        side: market_side(nonempty_value(f.side, "side")?, live)?,
+        price: price(nonempty_value(f.price, "price")?)?,
+        size: amount(nonempty_value(f.size, "size")?)?,
+        best_bid: market_price_value(f.bid, "best_bid")?,
+        best_ask: market_price_value(f.ask, "best_ask")?,
+        sequence: sequence_values(f.epoch, f.seq, move epoch),
+        hash: hash_value(f.hash),
+    }
+}
+
+// Reuse the previous event's owned row storage and recurring identifiers.
+// Every field still goes through the same schema checks. The buffer is
+// private until all rows pass. A failed row discards the entire event.
+priv fn price_changes(n: std.json.DocNode, live: bool, move rows: Vec<Change>) -> Vec<Change> fails { Error } {
+    let it = array(n)?
+    if rows.len() > n.len() { rows.truncate(n.len()) }
+    let count = std.num.min(n.len(), ARRAY_RESERVE_LIMIT)
+    if count > rows.len() { rows.reserve(count - rows.len()) }
+    let i = 0u64
+    while it.next(n) is .Some(row) {
+        if i < rows.len() {
+            let id = std.mem.take(mut rows[i].asset_id.value)
+            let epoch = if rows[i].sequence.take() is .Some(last) { last.epoch } else { "" }
+            rows[i] = change(row, live, move id, move epoch)?
+        } else { rows.push(change(row, live)?) }
+        i += 1
+    }
+    rows
+}

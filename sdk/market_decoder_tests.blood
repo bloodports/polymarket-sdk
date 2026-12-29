@@ -148,3 +148,38 @@ test "a large change list does not pin its capacity on the next small frame" {
     decoder.decode_into(change_list(2), mut batch)?
     assert batch.events[0].update is .Changes(short) && short.len() == 2 && short.cap() <= 128
 }
+
+test "decoder reuse follows changing markets and token positions byte for byte" (seed: u64) {
+    let decoder = MarketDecoder.new()
+    let batch = MarketBatch {}
+    let prefix = "0xabcdef0123456789abcdef0123456789abcdef0123456789abcdef012345678"
+    let token = "1157920892373161954235709850086879078532699846656405640394575840079131296300"
+    for i in 0..24 {
+        let pair = (i / 3 + seed % 3) % 3
+        let market = "$prefix$pair"
+        let rows = ""
+        for j in 0..2 {
+            if j != 0 { rows.push(",") }
+            // Different spellings of the same value, then a change in the
+            // final byte of each long ID. Some frames reverse both legs.
+            let key = if i % 7 == 0 { "token_id" } else { "asset_id" }
+            let k = 10 + pair * 2 + (j + i / 2) % 2
+            let label = if i % 2 == 0 { "é" } else { r#"\u00e9"# }
+            let epoch = "test-publisher-with-equal-prefix-$label-${i / 5}"
+            let size = if i % 5 == 0 { "0" } else { "3.0000000000000000000000000$i" }
+            rows.push("{\"$key\":\"$token$k\",\"epoch\":\"$epoch\",\"seq\":$i,\"price\":\"0.401\",\"size\":\"$size\",\"side\":\"SELL\"}")
+        }
+        let wire = "{\"event_type\":\"price_change\",\"market\":\"$market\",\"timestamp\":\"$i\",\"price_changes\":[$rows]}"
+        let expected = parse_market_batch(wire)?
+        decoder.decode_into(wire, mut batch)?
+        assert batch.dropped == 0 && batch.events.len() == 1 && batch.events[0].market == .Some(market)
+        assert batch.events[0].timestamp_ms == .Some(i)
+        let .Changes(actual) = batch.events[0].update else { fail Error.Schema("missing edits") }
+        let .Changes(want) = expected.events[0].update else { fail Error.Schema("missing reference") }
+        assert actual.len() == 2 && want.len() == 2
+        for j in 0..2 {
+            assert actual[j].asset_id == want[j].asset_id && actual[j].sequence == want[j].sequence
+            assert actual[j].side == want[j].side && actual[j].price == want[j].price && actual[j].size == want[j].size
+        }
+    }
+}

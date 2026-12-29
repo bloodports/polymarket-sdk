@@ -101,18 +101,19 @@ pub struct MarketBatch {
     pub loss_positions: Vec<u64> = [],
 }
 
-// Most public frames are a single price_change. Recover only its small
-// row buffer. Drop the old values before parsing, including on a bad frame.
-priv fn take_changes(mut batch: MarketBatch) -> Vec<Change> {
-    if batch.events.len() != 1 { return [] }
-    let .Some(event) = batch.events.try_pop() else { return [] }
-    let .Changes(rows) = event.update else { return [] }
-    if rows.cap() > ARRAY_RESERVE_LIMIT { return [] }
-    rows.clear()
-    rows
+priv struct ChangeStorage { market: str = "", rows: Vec<Change> = [] }
+
+// Reuse only bounded, single-event price lists from the caller's old
+// batch. A parser error must still leave the caller's output empty.
+priv fn take_changes(mut batch: MarketBatch) -> ChangeStorage {
+    if batch.events.len() != 1 { return ChangeStorage {} }
+    let .Some(event) = batch.events.try_pop() else { return ChangeStorage {} }
+    let .Changes(rows) = event.update else { return ChangeStorage {} }
+    if rows.cap() > ARRAY_RESERVE_LIMIT { return ChangeStorage {} }
+    ChangeStorage { market: event.market ?? "", rows }
 }
 
-priv fn read_market_rows(mut batch: MarketBatch, root: std.json.DocNode, move spare: Vec<Change> = []) {
+priv fn read_market_rows(mut batch: MarketBatch, root: std.json.DocNode, move spare: ChangeStorage = ChangeStorage {}) {
     let count = if root.is_array() { std.num.min(root.len(), ARRAY_RESERVE_LIMIT) } else { 1 }
     batch.events.reserve(count)
     if root.is_array() {

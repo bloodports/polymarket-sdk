@@ -49,10 +49,14 @@ pub fn Sequence.compare(previous: Sequence, incoming: Sequence) -> Continuity {
 }
 // A broken optional cursor must never discard an otherwise valid snapshot.
 priv fn sequence(n: std.json.DocNode) -> Option<Sequence> {
-    let .Some(e) = n.get("epoch") else { return .None }
-    let .Some(epoch) = e.as_str() else { return .None }
+    sequence_values(n.get("epoch"), n.get("seq"))
+}
+priv fn sequence_values(publisher: Option<std.json.DocNode>, counter: Option<std.json.DocNode>, move previous: str = "") -> Option<Sequence> {
+    let .Some(e) = publisher else { return .None }
+    let .Some(epoch) = decoded_text(e, move previous) else { return .None }
     if epoch.is_empty() { return .None }
-    let .Ok(s) = try required(n, "seq") else { return .None }
+    let .Some(number) = counter else { return .None }
+    let .Ok(s) = try scalar(number) else { return .None }
     let .Some(value) = safe_wire_uint(s) else { return .None }
     .Some(Sequence { epoch, value })
 }
@@ -68,22 +72,15 @@ pub struct Change {
 // parse_frame is a lossless inspection API. In the delivery path an
 // unrecognized side must invalidate depth at the position of this row,
 // before any later snapshot in the same frame can restore the book.
-priv fn market_side(n: std.json.DocNode, live: bool) -> TradeSide fails { Error } {
-    let raw = nonempty_string(n, "side")?
+priv fn market_side(move raw: str, live: bool) -> TradeSide fails { Error } {
+    if raw == "BUY" { return .Buy }
+    if raw == "SELL" { return .Sell }
     match std.text.upper(raw) {
         "BUY" => .Buy, "SELL" => .Sell,
         _ => {
             if live { fail .Schema("side") }
             .Unknown(raw)
         },
-    }
-}
-priv fn change(n: std.json.DocNode, live: bool) -> Change fails { Error } {
-    Change {
-        asset_id: exchange_asset(n)?, side: market_side(n, live)?,
-        price: price(nonempty_string(n, "price")?)?, size: amount(nonempty_string(n, "size")?)?,
-        best_bid: market_price(n, "best_bid")?, best_ask: market_price(n, "best_ask")?,
-        sequence: sequence(n), hash: legacy_book_hash(n),
     }
 }
 pub enum Update {
@@ -115,17 +112,17 @@ pub fn MarketEvent.condition_id(event: MarketEvent) -> Option<ConditionId> {
     }
 }
 
-priv fn market_event(n: std.json.DocNode, live: bool = false, move spare: Vec<Change> = []) -> MarketEvent fails { Error } {
+priv fn market_event(n: std.json.DocNode, live: bool = false, move spare: ChangeStorage = ChangeStorage {}) -> MarketEvent fails { Error } {
     let name = nonempty_string(n, "event_type")?
-    let market = optional_string(n, "market")?
+    let market = string_value(n.get("market"), "market", move spare.market)?
     let timestamp_ms = book_timestamp(n)?
     let update: Update = match name {
         "book" => .Snapshot {
             asset_id: exchange_asset(n)?, bids: levels(n, "bids")?, asks: levels(n, "asks")?, sequence: sequence(n), info: snapshot_info(n)?,
         },
-        "price_change" => .Changes(collect(field(n, "price_changes")?, { row => try change(row, live) }, move spare)?),
+        "price_change" => .Changes(price_changes(field(n, "price_changes")?, live, move spare.rows)?),
         "last_trade_price" => .Trade {
-            asset_id: exchange_asset(n)?, side: market_side(n, live)?,
+            asset_id: exchange_asset(n)?, side: market_side(nonempty_string(n, "side")?, live)?,
             price: price(nonempty_string(n, "price")?)?,
             fee_bps: market_amount(n, "fee_rate_bps")?, transaction_hash: optional_string(n, "transaction_hash")?,
             size: market_amount(n, "size")?,

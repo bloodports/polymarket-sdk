@@ -28,14 +28,32 @@ priv fn wire_string(n: std.json.DocNode, key: str) -> str fails { Error } {
     let .Some(s) = field(n, key)?.as_str() else { fail .Schema(key.clone()) }
     s
 }
+// Decode through the tape, including escaped spellings. Only reuse a
+// previous owned value after exact equality of the decoded UTF-8 bytes.
+@inline
+priv fn decoded_text(v: std.json.DocNode, move previous: str) -> Option<str> {
+    if !previous.is_empty() && v.as_str_bytes() is .Some(bytes) {
+        if std.bytes.eq(bytes, previous) { return .Some(move previous) }
+    }
+    v.as_str()
+}
 priv fn optional_string(n: std.json.DocNode, key: str) -> Option<str> fails { Error } {
-    let .Some(v) = n.get(key) else { return .None }
+    string_value(n.get(key), key)?
+}
+@inline
+priv fn string_value(node: Option<std.json.DocNode>, key: str, move previous: str = "") -> Option<str> fails { Error } {
+    let .Some(v) = node else { return .None }
     if v.is_null() { return .None }
-    let .Some(s) = v.as_str() else { fail .Schema(key.clone()) }
+    let .Some(s) = decoded_text(v, move previous) else { fail .Schema(key.clone()) }
     .Some(s)
 }
 priv fn nonempty_string(n: std.json.DocNode, key: str) -> str fails { Error } {
-    let .Some(s) = optional_string(n, key)? else { fail .Schema(key.clone()) }
+    nonempty_value(n.get(key), key)?
+}
+@inline
+priv fn nonempty_value(node: Option<std.json.DocNode>, key: str) -> str fails { Error } {
+    let .Some(v) = node else { fail .Schema(key.clone()) }
+    let .Some(s) = v.as_str() else { fail .Schema(key.clone()) }
     if s.is_empty() { fail .Schema(key.clone()) }
     s
 }
@@ -68,6 +86,23 @@ priv fn owned_asset(move value: str) -> AssetId fails { Error } {
     if !valid_asset_id(value) { fail .Schema("asset id") }
     AssetId { value }
 }
+priv fn exchange_asset(n: std.json.DocNode) -> AssetId fails { Error } {
+    asset_fields(n.get("asset_id"), n.get("token_id"))?
+}
+priv fn asset_fields(id: Option<std.json.DocNode>, legacy_id: Option<std.json.DocNode>, move previous: str = "") -> AssetId fails { Error } {
+    let current = string_value(id, "asset_id", move previous)?
+    let legacy = string_value(legacy_id, "token_id")?
+    match move current {
+        .Some(a) => {
+            if legacy is .Some(b) && a != b { fail .Schema("asset conflict") }
+            owned_asset(move a)?
+        },
+        .None => {
+            let .Some(alias) = legacy else { fail .Schema("asset_id") }
+            owned_asset(move alias)?
+        },
+    }
+}
 priv fn condition(s: str) -> ConditionId fails { Error } {
     ConditionId.parse(s) catch { _ => fail .Schema("condition id") }
 }
@@ -78,12 +113,11 @@ priv fn array(n: std.json.DocNode) -> std.json.DocElems fails { Error } {
 
 priv const ARRAY_RESERVE_LIMIT: u64 = 128
 
-// Pass an empty, previously allocated vector to reuse its storage.
-priv fn collect<T>(rows: std.json.DocNode, parse: std.json.DocNode -> Result<T, Error>, move items: Vec<T> = []) -> Vec<T> fails { Error } {
+priv fn collect<T>(rows: std.json.DocNode, parse: std.json.DocNode -> Result<T, Error>) -> Vec<T> fails { Error } {
     let it = array(rows)?
     // The tape already knows the count. Bound speculative space for a
     // malformed array whose first item may fail validation.
-    items.reserve(std.num.min(rows.len(), ARRAY_RESERVE_LIMIT))
+    let items = Vec.with_capacity<T>(std.num.min(rows.len(), ARRAY_RESERVE_LIMIT))
     while it.next(rows) is .Some(row) { items.push(parse(row)?) }
     items
 }

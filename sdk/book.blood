@@ -83,7 +83,10 @@ pub fn Book.best_ask(b: Book) -> Option<Level> {
 
 /// Optional legacy SHA-1 identifier. It is not a sequence or a freshness check.
 priv fn legacy_book_hash(n: std.json.DocNode) -> Option<str> {
-    let .Some(value) = n.get("hash") else { return .None }
+    hash_value(n.get("hash"))
+}
+priv fn hash_value(node: Option<std.json.DocNode>) -> Option<str> {
+    let .Some(value) = node else { return .None }
     // Inspect the decoded bytes, including JSON escapes. Allocate only the
     // identifier a consumer will keep, even on malformed input.
     let .Some(bytes) = value.as_str_bytes() else { return .None }

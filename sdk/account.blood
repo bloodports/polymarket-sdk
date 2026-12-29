@@ -20,20 +20,6 @@ priv fn nonempty(n: std.json.DocNode, key: str) -> Option<str> fails { Error } {
 priv fn address_field(n: std.json.DocNode, key: str) -> Address fails { Error } {
     Address.parse(required(n, key)?) catch { _ => fail .Schema(key.clone()) }
 }
-priv fn exchange_asset(n: std.json.DocNode) -> AssetId fails { Error } {
-    let current = optional_string(n, "asset_id")?
-    let legacy = optional_string(n, "token_id")?
-    match move current {
-        .Some(a) => {
-            if legacy is .Some(b) && a != b { fail .Schema("asset conflict") }
-            owned_asset(move a)?
-        },
-        .None => {
-            let .Some(alias) = legacy else { fail .Schema("asset_id") }
-            owned_asset(move alias)?
-        },
-    }
-}
 priv fn open_order(n: std.json.DocNode, wallet: bool = false) -> OpenOrder fails { Error } {
     let expiration: Option<std.time.Timestamp> = .None
     if nonempty(n, "expiration")? is .Some(v) && v != "0" { expiration = .Some(clob_time(v)?) }
