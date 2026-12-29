@@ -1,0 +1,104 @@
+namespace polymarket
+
+/// The loss-tolerant consumer API reports malformed siblings. parse_frame
+/// remains strict for callers that require the complete batch.
+pub struct MarketBatch {
+    pub events: Vec<MarketEvent> = [], pub dropped: u64 = 0,
+    pub loss_positions: Vec<u64> = [],
+}
+
+priv struct ChangeStorage { market: str = "", rows: Vec<Change> = [] }
+
+// Reuse only bounded, single-event price lists from the caller's old
+// batch. A parser error must still leave the caller's output empty.
+priv fn take_changes(mut batch: MarketBatch) -> ChangeStorage {
+    if batch.events.len() != 1 { return ChangeStorage {} }
+    let .Some(event) = batch.events.try_pop() else { return ChangeStorage {} }
+    let .Changes(rows) = event.update else { return ChangeStorage {} }
+    if rows.cap() > ARRAY_RESERVE_LIMIT { return ChangeStorage {} }
+    ChangeStorage { market: event.market ?? "", rows }
+}
+
+priv fn read_market_rows(mut batch: MarketBatch, root: std.json.DocNode, move spare: ChangeStorage = ChangeStorage {}) {
+    let count = if root.is_array() { std.num.min(root.len(), ARRAY_RESERVE_LIMIT) } else { 1 }
+    batch.events.reserve(count)
+    if root.is_array() {
+        let it = root.elems()
+        while it.next(root) is .Some(row) {
+            let result = try market_event(row, true)
+            match move result {
+                .Ok(event) => batch.events.push(move event),
+                .Err(_) => {
+                    batch.dropped += 1
+                    note_loss(mut batch.loss_positions, batch.events.len(), 1)
+                },
+            }
+        }
+    } else {
+        let result = try market_event(root, true, move spare)
+        match move result {
+            .Ok(event) => batch.events.push(move event),
+            .Err(_) => { batch.dropped = 1 },
+        }
+    }
+}
+
+pub fn parse_market_batch(raw: str) -> MarketBatch fails { Error } {
+    let doc = document(raw)?
+    let batch = MarketBatch {}
+    read_market_rows(mut batch, doc.root())
+    batch
+}
+
+/// Reuse the JSON tape across public market messages on one connection.
+/// The decoded values own their strings and outlive the next call.
+pub struct MarketDecoder {
+    priv doc: std.json.Doc, priv reuse: bool = true,
+    priv scratch: MarketBatch = MarketBatch {},
+}
+pub fn MarketDecoder.new() -> MarketDecoder { MarketDecoder { doc: std.json.Doc.new() } }
+
+// The ordinary driver accepts a single borrowed frame without copying
+// its bytes into a temporary buffer. Native loops retain their own tape.
+priv fn transient_decoder() -> MarketDecoder {
+    MarketDecoder { doc: std.json.Doc.new(), reuse: false }
+}
+
+/// Clear the previous output before parsing, including on invalid JSON.
+/// A malformed sibling increments dropped while valid events keep wire order.
+pub fn MarketDecoder.decode_into(mut decoder: MarketDecoder, raw: str, mut batch: MarketBatch) fails { Error } {
+    decode_rows(mut decoder.doc, raw, mut batch, decoder.reuse)?
+}
+// Large snapshots should not set a connection's steady-state tape capacity.
+priv const MARKET_TAPE_LIMIT: u64 = 65536
+
+priv fn decode_rows(mut tape: std.json.Doc, raw: str, mut batch: MarketBatch, reuse: bool) fails { Error } {
+    let spare = take_changes(mut batch)
+    batch.events.clear()
+    batch.dropped = 0
+    batch.loss_positions.clear()
+    if !reuse || raw.len() > MARKET_TAPE_LIMIT {
+        let doc = document(raw)?
+        read_market_rows(mut batch, doc.root())
+        return
+    }
+    tape.parse_into(raw) catch { _ => fail .Schema("JSON") }
+    read_market_rows(mut batch, tape.root(), move spare)
+}
+
+pub fn MarketDecoder.decode(mut decoder: MarketDecoder, raw: str) -> MarketBatch fails { Error } {
+    let batch = MarketBatch {}
+    decoder.decode_into(raw, mut batch)?
+    batch
+}
+
+// One object has no sibling positions to retain. Parse through the same
+// live decoder as a batch and transfer the owned event directly to the pool.
+priv fn market_object(mut decoder: MarketDecoder, raw: str) -> MarketEvent fails { Error } {
+    if !decoder.reuse || raw.len() > MARKET_TAPE_LIMIT {
+        let doc = document(raw)?
+        return market_event(doc.root(), true)?
+    }
+    decoder.doc.parse_into(raw) catch { _ => fail .Schema("JSON") }
+    market_event(decoder.doc.root(), true)?
+}
