@@ -25,9 +25,13 @@ Discover a prediction market, stream both outcomes and compute an exact midpoint
 
 ## Run an offline replay
 
-Start in this checkout on Linux x86-64, Linux arm64 or Apple silicon. The first setup downloads the [pinned compiler and packages](CONTRIBUTING.md#set-up-the-compiler-once). The replay itself needs no network or account.
+Use Linux x86-64, Linux arm64 or macOS on Apple silicon. Check the [build prerequisites](CONTRIBUTING.md#set-up-the-compiler-once) first. Setup downloads the compiler and locked dependencies. The replay runs offline without an account.
+
+For a fresh checkout, run the following commands. If you already have the source, start with the `toolchain` line from the repository root.
 
 ```bash
+git clone https://github.com/bloodports/polymarket-sdk.git
+cd polymarket-sdk
 toolchain="$(mktemp -d)/blood"
 scripts/install-blood "$toolchain"
 export PATH="$toolchain:$PATH"
@@ -76,14 +80,14 @@ Provide `std.sys.Host`, `http.DnsLookup`, `std.tasks.PoolTasks`, `http.Client.Li
 
 ## Add the package
 
-This repository is private. Git needs read access to fetch it. Pin the SDK and its native transport to the same commit in your application's `package.blood`. Both run entirely in Blood.
+Pin `polymarket` and `polymarket_native` to the same Git commit in your application's `package.blood`. Both run entirely in Blood. For a [tagged release](https://github.com/bloodports/polymarket-sdk/releases), replace both `rev` fields with the same `tag` specified in its release notes. Use the same source for [optional Arrow support](docs/frames.md).
 
 ```blood
 Package {
     name: "quotes"
     deps: [
-        Dep { name: "polymarket", source: .Git { url: "https://github.com/bloodports/polymarket-sdk.git", rev: "956a2adf489f793e4c75bb4e33d855701c595d55", path: "sdk" }, caps: [.Clock, .Random, .Scheduler] }
-        Dep { name: "polymarket_native", source: .Git { url: "https://github.com/bloodports/polymarket-sdk.git", rev: "956a2adf489f793e4c75bb4e33d855701c595d55", path: "native" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "polymarket", source: .Git { url: "https://github.com/bloodports/polymarket-sdk.git", rev: "6979e811aaf16e102ce27b9a077bac21a334691b", path: "sdk" }, caps: [.Clock, .Random, .Scheduler] }
+        Dep { name: "polymarket_native", source: .Git { url: "https://github.com/bloodports/polymarket-sdk.git", rev: "6979e811aaf16e102ce27b9a077bac21a334691b", path: "native" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
     ]
     grants: [
@@ -94,7 +98,7 @@ Package {
 }
 ```
 
-Run `blood pkg lock`, commit the generated `package.lock` and use `blood --frozen check`. If you provide your own transports, keep only the `polymarket` dependency and omit the HTTP grants.
+Run `blood pkg lock` and `blood pkg fetch`, then `blood --frozen check`. Commit the generated `package.lock` so other builds resolve the same source. If you provide your own transports, keep only the `polymarket` dependency and omit the HTTP grants.
 
 ## Choose an entry point
 
@@ -167,4 +171,4 @@ The two positions in the [project emblem](assets/svg/emblem-dark.svg) stay separ
 
 </details>
 
-[Coverage](docs/coverage.md) · [Cross-SDK checks](CONTRIBUTING.md#compare-against-upstream) · [Visual identity](assets/README.md) · [Contributing](CONTRIBUTING.md) · [MIT](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES)
+[Changelog](CHANGELOG.md) · [Coverage](docs/coverage.md) · [Cross-SDK checks](CONTRIBUTING.md#compare-against-upstream) · [Visual identity](assets/README.md) · [Contributing](CONTRIBUTING.md) · [MIT](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES)
