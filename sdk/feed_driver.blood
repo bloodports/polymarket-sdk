@@ -89,6 +89,43 @@ priv fn market_match(all: Subscription, restricted: Option<Subscription>, event:
     }
     all.matches(event)
 }
+
+// Place losses at the next *delivered* index. A filtered sibling consumes
+// no slot. Malformed input is still a loss, even for a different asset.
+priv fn route_market_row(mut step: FeedStep, row: std.json.DocNode, all: Subscription, restricted: Option<Subscription>) {
+    let result = try market_event(row, true)
+    match move result {
+        .Ok(event) => if market_match(all, restricted, event) { step.events.push(.Market(move event)) },
+        .Err(_) => {
+            note_loss(mut step.loss_positions, step.events.len(), 1)
+            step.dropped += 1
+        },
+    }
+}
+
+// The driver returns only matched RealtimeEvents. Building a temporary
+// MarketBatch would also allocate space for every discarded MarketEvent.
+priv fn route_market_rows(mut step: FeedStep, root: std.json.DocNode, all: Subscription, restricted: Option<Subscription>) {
+    if !root.is_array() {
+        route_market_row(mut step, root, all, restricted)
+        return
+    }
+    step.events.reserve(std.num.min(root.len(), ARRAY_RESERVE_LIMIT))
+    let it = root.elems()
+    while it.next(root) is .Some(row) { route_market_row(mut step, row, all, restricted) }
+}
+
+priv fn route_market_frame(mut step: FeedStep, mut decoder: MarketDecoder, raw: str,
+    all: Subscription, restricted: Option<Subscription>) fails { Error } {
+    if !decoder.reuse || raw.len() > MARKET_TAPE_LIMIT {
+        let doc = document(raw)?
+        route_market_rows(mut step, doc.root(), all, restricted)
+        return
+    }
+    decoder.doc.parse_into(raw) catch { _ => fail .Schema("JSON") }
+    route_market_rows(mut step, decoder.doc.root(), all, restricted)
+}
+
 priv fn receive_frame(mut d: FeedDriver, raw: str, mut decoder: MarketDecoder) -> FeedStep needs { std.sys.Clock } fails { Error } {
     let now = std.sys.Clock.now()
     let channel = d.feed.channel()
@@ -134,22 +171,7 @@ priv fn receive_frame(mut d: FeedDriver, raw: str, mut decoder: MarketDecoder) -
             step.events.reserve(events.len())
             for event in move events { step.events.push(.User(move event)) }
         },
-        .Market(all, restricted) => {
-            let MarketBatch { events, dropped, loss_positions } = decoder.decode(raw)?
-            step.dropped = dropped
-            step.events.reserve(events.len())
-            let next = 0u64
-            for event in move events {
-                if dropped > 0 {
-                    note_loss(mut step.loss_positions, step.events.len(), loss_count(loss_positions, dropped, next))
-                }
-                if market_match(all, restricted, event) { step.events.push(.Market(move event)) }
-                next += 1
-            }
-            if dropped > 0 {
-                note_loss(mut step.loss_positions, step.events.len(), loss_count(loss_positions, dropped, next))
-            }
-        },
+        .Market(all, restricted) => route_market_frame(mut step, mut decoder, raw, all, restricted)?,
         .Prices(group, _) => {
             let out = process_price(mut d.sequences, mut d.prices, group, raw)?
             d.alive = now
