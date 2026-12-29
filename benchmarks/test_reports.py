@@ -395,5 +395,74 @@ class EventProjectionTests(unittest.TestCase):
                 self.events["compare"](frames, self.scenario()[1])
 
 
+class AffinityTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.checks = run_path(str(HERE / "check-affinity.py"))
+
+    def sample(self):
+        cpus, runs = [2, 5], []
+        for block in range(8):
+            for i, (mask, side) in enumerate(self.checks["order"](cpus, block)):
+                t = (100 if side == "before" else 90) * (1 if i % 4 < 2 else 2)
+                rows = [dict(burst=w, reuse=True, messages=32768, elapsed_ns=50000, p50_ns=t * w,
+                             p95_ns=t * w+1, p99_ns=t * w+2, max_ns=t * w+3) for w in (1, 64)]
+                runs.append(dict(side=side, cpus=mask, rows=rows))
+        return dict(cpus=cpus, threads=2, blocks=8, runs=runs)
+
+    def test_reverses_sdk_and_mask_order_independently(self):
+        settings = set()
+        for i in range(8):
+            launches = list(self.checks["order"]([2, 5], i))
+            for group in (launches[:4], launches[4:]):
+                sides = [side for _, side in group]
+                self.assertIn(sides, [["before", "after", "after", "before"], ["after", "before", "before", "after"]])
+                self.assertTrue(all(mask == group[0][0] for mask, _ in group))
+            single = [mask[0] for mask, _ in launches if len(mask) == 1]
+            self.assertEqual(single, [single[0]] * 4)
+            settings.add((len(launches[0][0]), launches[0][1], single[0]))
+        self.assertEqual(len(settings), 8)
+
+    def test_repeat_ratio_is_separate_from_the_revision_delta(self):
+        summary = self.checks["summarize"](self.sample())
+        for name in ("both", "single", "cpu_2", "cpu_5"):
+            row = summary[name]["1"]["p50_ns"]
+            expected = 8 if name.startswith("cpu_") else 16
+            self.assertEqual((row["lower"], row["pairs"]), (expected, expected))
+            self.assertEqual((row["before"]["median_ns"], row["after"]["median_ns"]), (150, 135))
+            self.assertEqual(row["after"]["repeated_ratio"], 2)
+            self.assertEqual(row["before"]["at_least_twice"], expected // 2)
+            self.assertEqual(summary[name]["64"]["p99_ns"]["before"]["median_ns"], 150 * 64 + 2)
+
+    def test_bad_schedule_or_wrong_workload_never_yields_a_summary(self):
+        for change in (
+            lambda d: d.update(blocks=1),
+            lambda d: d.update(threads=1),
+            lambda d: d.update(cpus=[2, 2]),
+            lambda d: d["runs"].pop(),
+            lambda d: d["runs"][0].update(side="after"),
+            lambda d: d["runs"][1].update(cpus=[5]),
+            lambda d: d["runs"][-1]["rows"].reverse(),
+            lambda d: d["runs"][0]["rows"][0].update(messages=32767),
+            lambda d: d["runs"][1]["rows"][1].update(reuse=False),
+            lambda d: d["runs"][2]["rows"][0].update(p99_ns=10),
+            lambda d: d["runs"][3]["rows"][1].update(p50_ns=True),
+        ):
+            data = self.sample()
+            change(data)
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.checks["summarize"](data)
+
+    def test_original_affinity_restored_if_child_fails(self):
+        from unittest.mock import patch
+
+        with (patch("os.sched_getaffinity", side_effect=[{0, 2, 5}, {2}], create=True),
+              patch("os.sched_setaffinity", create=True) as select,
+              patch("subprocess.check_output", side_effect=OSError("launch failed"))):
+            with self.assertRaisesRegex(OSError, "launch failed"):
+                self.checks["trials"]({"after": HERE}, [2, 5], 8)
+            select.assert_called_with(0, {0, 2, 5})
+
+
 if __name__ == "__main__":
     unittest.main()
