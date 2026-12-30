@@ -1,6 +1,6 @@
 # Market stream performance
 
-For the two tagged releases, see the [v0.1.0 and v0.1.1 replay](../benchmarks/README.md#compare-two-releases-on-64-markets). The measurements below come from a separate run during development.
+For the v0.1.2 results, see the [v0.1.0 and v0.1.2 replay on Blood 0.0.28](../benchmarks/README.md#compare-two-releases-on-64-markets). The measurements below come from a separate run during development.
 
 Choose the read path by what should happen to an incomplete message.
 

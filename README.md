@@ -132,20 +132,20 @@ Use the second command to inspect a type and the third to explain a wallet misma
 
 ## Five SDKs on one CPU
 
-How many complete WebSocket frames can each SDK decode per second? We tested [v0.1.1](https://github.com/bloodports/polymarket-sdk/releases/tag/v0.1.1) alongside four [pinned SDKs](benchmarks/README.md#what-each-adapter-calls). The medians come from 15 fresh processes per SDK on one logical CPU of a shared AMD EPYC 9V74. All five produced the same prices, sizes and identifiers on 128 synthetic fixtures.
+How many complete WebSocket frames can each SDK decode per second? We tested [v0.1.2](https://github.com/bloodports/polymarket-sdk/commit/e017500e4d57db3117c4ed4f0063930edf796391) alongside four [pinned SDKs](benchmarks/README.md#what-each-adapter-calls). The medians come from 15 fresh processes per SDK on one logical CPU of a shared AMD EPYC 9V74. All five produced the same prices, sizes and identifiers on 128 synthetic fixtures.
 
 | Workload | Blood | Go* | Rust | TypeScript | Python |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Best bid and ask | 1,144,098 | 534,445 | 878,407 | 275,467 | 92,756 |
-| Last trade | 1,129,401 | 504,402 | 759,695 | 227,159 | 90,700 |
-| Paired price change | 607,290 | 265,203 | 360,750 | 116,119 | 47,567 |
-| 128-level book | 61,710 | 16,920 | 23,464 | 14,437 | 3,867 |
+| Best bid and ask | 1,260,208 | 638,936 | 961,074 | 311,251 | 99,157 |
+| Last trade | 1,118,212 | 569,164 | 823,633 | 290,142 | 90,662 |
+| Paired price change | 617,763 | 287,114 | 392,706 | 140,365 | 53,982 |
+| 128-level book | 63,886 | 18,605 | 26,094 | 17,042 | 4,280 |
 
 \* The Go SDK is a community project. Each SDK performs different validation. A price change contains two edits. A book contains 64 bids and 64 asks. Network, signing and order submission are outside this test.
 
 <p align="center">
   <a href="assets/campaign/polymarket-benchmarks.png"><img src="assets/campaign/polymarket-benchmarks.png" width="48%" alt="JSON decoding throughput for four kinds of CLOB messages"></a>
-  <a href="assets/campaign/polymarket-replay.png"><img src="assets/campaign/polymarket-replay.png" width="48%" alt="Time to apply price changes and heap allocations in the 64-market replay, v0.1.0 and v0.1.1"></a>
+  <a href="assets/campaign/polymarket-replay.png"><img src="assets/campaign/polymarket-replay.png" width="48%" alt="Time to apply price changes and heap allocations in the 64-market replay, v0.1.0 and v0.1.2"></a>
   <br>
   <a href="assets/campaign/polymarket-memory-startup.png"><img src="assets/campaign/polymarket-memory-startup.png" width="48%" alt="Peak resident memory and process startup"></a>
   <a href="assets/campaign/polymarket-builds.png"><img src="assets/campaign/polymarket-builds.png" width="48%" alt="Clean builds, rebuilds and cache sizes on two logical CPUs"></a>

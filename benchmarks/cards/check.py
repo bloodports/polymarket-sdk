@@ -31,7 +31,7 @@ def image(folder, name):
     by_id = {e.get("id"): e for e in groups}
     check(len(by_id) == len(groups) and "plug-drop" in by_id, "lockup or duplicate id")
     versions = [p.get("aria-label") for p in by_id["release"].findall(SVG + "path")]
-    check(versions == ["sdk v0.1.1", "/", "blood 0.0.26"], "release label")
+    check(versions == ["sdk v0.1.2", "/", "blood 0.0.28"], "release label")
     [embedded] = [e.get(HREF) for e in svg.iter() if HREF in e.attrib]
     prefix = "data:image/png;base64,"
     art = ROOT / "assets/artwork/sculpture-dark.png"
@@ -92,7 +92,7 @@ def series(groups, data, metric, prefix=None):
 
 def stream(groups, report):
     summary = report["summary"]
-    sides = (("before", "v0.1.0", "#AAAAAA"), ("after", "v0.1.1", "#DC1F3A"))
+    sides = (("before", "v0.1.0", "#AAAAAA"), ("after", "v0.1.2", "#DC1F3A"))
     rows = {p: summary["all_changes"][p + "_ns"] for p in ("p50", "p95", "p99")}
     maximum = max(row[k] for row in rows.values() for k, _, _ in sides)
     rows["allocs"] = summary["full_replay"]["allocs"]
