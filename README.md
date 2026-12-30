@@ -32,7 +32,7 @@ For a fresh checkout, run the following commands. If you already have the source
 ```bash
 git clone https://github.com/bloodports/polymarket-sdk.git
 cd polymarket-sdk
-git checkout --detach e017500e4d57db3117c4ed4f0063930edf796391
+git checkout --detach 507f10454a6743bd0d886f5c7cffd0d57910dcb0
 toolchain="$(mktemp -d)/blood"
 scripts/install-blood "$toolchain"
 export PATH="$toolchain:$PATH"
