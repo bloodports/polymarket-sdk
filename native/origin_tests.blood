@@ -3,7 +3,7 @@ namespace polymarket_native
 // The downstream driver must observe a cancellation that arrives between
 // the group check and the transport call. No DNS or socket is needed.
 priv layer StoppedBeforeDial: polymarket.RealtimeConnection needs {
-    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots,
+    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls,
     http.HostLookup, polymarket.RealtimeObserver, std.tasks.Tasks,
 } {
     fn listen(feed: polymarket.Feed, stop: std.tasks.CancelSource) fails { polymarket.Error } {
@@ -17,7 +17,7 @@ test "market origins require TLS on static and controlled feeds and check cancel
     env.market_socket = "ws://localhost"
     let client = polymarket.Client.new(env)
     let q = polymarket.Subscription.new([polymarket.AssetId.parse("1")?], false)?
-    provide { std.sys.Host, http.LiteralLookup, std.tasks.PoolTasks, FirstQuote } {
+    provide { std.sys.Host, tls.Disabled, http.LiteralLookup, std.tasks.PoolTasks, FirstQuote } {
         provide { Feeds } {
             let group = client.subscribe([.Market(q.clone())])?
             defer group.close()
@@ -40,7 +40,7 @@ test "market origins require TLS on static and controlled feeds and check cancel
 test "market origins return a sanitized transport error on failed indexed or configured secure dials" {
     let env = polymarket.Environment.production()?
     let q = polymarket.Subscription.new([polymarket.AssetId.parse("1")?], false)?
-    provide { std.sys.Host, http.LiteralLookup, std.tasks.PoolTasks } {
+    provide { std.sys.Host, tls.Disabled, http.LiteralLookup, std.tasks.PoolTasks } {
         provide { IndexedObserver, IndexedFeeds } {
             let group = polymarket.Client.new(env).subscribe([.Market(q.clone())])?
             defer group.close()

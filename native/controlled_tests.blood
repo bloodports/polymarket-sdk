@@ -30,7 +30,7 @@ priv layer Arrival(stop: ControlStop): OrderedArrival, polymarket.RealtimeContro
 
 @timeout(ms: 15000)
 test "controlled native feeds report damage at its exact position and close a stopped subscription" {
-    provide { std.sys.Host, http.LiteralLookup, std.tasks.PoolTasks, Arrival(.AfterFrame) } {
+    provide { std.sys.Host, tls.Disabled, http.LiteralLookup, std.tasks.PoolTasks, Arrival(.AfterFrame) } {
         let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
         defer std.sys.Net.close_quiet(move listener)
         let port = std.sys.Net.local_port(listener)?
@@ -58,7 +58,7 @@ test "controlled native feeds report damage at its exact position and close a st
 
 @timeout(ms: 15000)
 test "controlled native feeds can stop before or immediately after the first masked frame" {
-    provide { std.sys.Host, http.LiteralLookup, std.tasks.PoolTasks } {
+    provide { std.sys.Host, tls.Disabled, http.LiteralLookup, std.tasks.PoolTasks } {
         for phase in [ControlStop.OnOpen, ControlStop.AfterSubscribe] {
             let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
             defer std.sys.Net.close_quiet(move listener)

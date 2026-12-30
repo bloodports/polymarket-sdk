@@ -75,7 +75,7 @@ test "CONNECT uses a bounded HTTP head and closes the socket on refusal, EOF or 
 
 @timeout(ms: 6000)
 test "public proxy effects resolve only the explicit proxy and reject a private or overridden endpoint" {
-    provide { std.sys.Host, http.LiteralLookup, std.tasks.PoolTasks } {
+    provide { std.sys.Host, tls.Disabled, http.LiteralLookup, std.tasks.PoolTasks } {
         let proxy = PublicProxy.parse("http://127.0.0.1:8080")?
         provide { ProxyLookup(proxy, "ws.example") } {
             assert http.HostLookup.resolve("ws.example")? == ["127.0.0.1"]

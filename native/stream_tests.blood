@@ -9,9 +9,25 @@ priv layer First: polymarket.Observer {
 }
 
 test "dial failure becomes a typed transport failure without external DNS" {
-    provide { std.sys.Host, http.LiteralLookup, std.tasks.PoolTasks, First, Markets } {
+    provide { std.sys.Host, tls.Disabled, http.LiteralLookup, std.tasks.PoolTasks, First, Markets } {
         let sub = polymarket.Subscription.new([polymarket.AssetId.parse("1")?], false)?
         assert (try polymarket.stream(sub, 0)) is .Err(.Transport(_))
+    }
+}
+
+@timeout(ms: 10000)
+test "a disabled TLS provider fails a secure dial before sending any HTTP or subscription bytes" {
+    provide { std.sys.Host, tls.Disabled, http.LiteralLookup, std.tasks.PoolTasks, First } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let sub = polymarket.Subscription.new([polymarket.AssetId.parse("1")?], false)?
+        let result = try drive(sub, "wss://127.0.0.1:$port/ws/market", allow_private_ips: true)
+        assert result is .Err(.Transport("WebSocket TLS handshake failed"))
+        let peer = std.sys.Net.accept(listener)?
+        defer std.sys.Net.close_quiet(move peer)
+        let bytes = std.bytes.Bytes.new()
+        assert std.sys.Net.recv(peer, mut bytes)? == 0
     }
 }
 
@@ -94,7 +110,7 @@ priv fn serve_frames(listener: std.os.Fd, expected: Vec<str>, payload: str, repl
 
 @timeout(ms: 15000)
 test "native WebSocket sends masked subscription and closes after observer stops" {
-    provide { std.sys.Host, http.LiteralLookup, std.tasks.PoolTasks, First } {
+    provide { std.sys.Host, tls.Disabled, http.LiteralLookup, std.tasks.PoolTasks, First } {
         let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
         defer std.sys.Net.close_quiet(move listener)
         let port = std.sys.Net.local_port(listener)?
@@ -121,7 +137,7 @@ priv layer FirstQuote: polymarket.RealtimeObserver {
 }
 
 priv layer LoopbackFeed(address: str): polymarket.RealtimeConnection needs {
-    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots,
+    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls,
     http.HostLookup, polymarket.RealtimeObserver, std.tasks.Tasks,
 } {
     fn listen(feed: polymarket.Feed, stop: std.tasks.CancelSource) fails { polymarket.Error } {
@@ -131,7 +147,7 @@ priv layer LoopbackFeed(address: str): polymarket.RealtimeConnection needs {
 
 @timeout(ms: 15000)
 test "structured native feeds send one subscription and end the socket on cancellation" {
-    provide { std.sys.Host, http.LiteralLookup, std.tasks.PoolTasks, FirstQuote } {
+    provide { std.sys.Host, tls.Disabled, http.LiteralLookup, std.tasks.PoolTasks, FirstQuote } {
         let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
         defer std.sys.Net.close_quiet(move listener)
         let port = std.sys.Net.local_port(listener)?
@@ -153,7 +169,7 @@ test "structured native feeds send one subscription and end the socket on cancel
 }
 
 test "real time dial failure without external DNS closes the subscription set" {
-    provide { std.sys.Host, http.LiteralLookup, std.tasks.PoolTasks, FirstQuote, Feeds } {
+    provide { std.sys.Host, tls.Disabled, http.LiteralLookup, std.tasks.PoolTasks, FirstQuote, Feeds } {
         let handles = polymarket.Client.production()?.subscribe([.Sports])?
         defer handles.close()
         assert (try handles.run(0)) is .Err(.Transport(_))
@@ -174,7 +190,7 @@ priv layer Watch: polymarket.RealtimeControl, LossCount {
     }
 }
 priv layer LiveLoopback(address: str): polymarket.RealtimeConnection needs {
-    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots,
+    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls,
     http.HostLookup, polymarket.RealtimeObserver, polymarket.RealtimeControl, std.tasks.Tasks,
 } {
     fn listen(feed: polymarket.Feed, stop: std.tasks.CancelSource) fails { polymarket.Error } {
@@ -184,7 +200,7 @@ priv layer LiveLoopback(address: str): polymarket.RealtimeConnection needs {
 
 @timeout(ms: 15000)
 test "watchlist changes use the same live socket and preserve valid frames in a damaged batch" {
-    provide { std.sys.Host, http.LiteralLookup, std.tasks.PoolTasks, FirstQuote, Watch } {
+    provide { std.sys.Host, tls.Disabled, http.LiteralLookup, std.tasks.PoolTasks, FirstQuote, Watch } {
         let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
         defer std.sys.Net.close_quiet(move listener)
         let port = std.sys.Net.local_port(listener)?
@@ -210,7 +226,7 @@ test "watchlist changes use the same live socket and preserve valid frames in a 
 }
 
 test "controlled feeds reject failed dials before sending any subscription" {
-    provide { std.sys.Host, http.LiteralLookup, std.tasks.PoolTasks, FirstQuote, Watch, ControlledFeeds } {
+    provide { std.sys.Host, tls.Disabled, http.LiteralLookup, std.tasks.PoolTasks, FirstQuote, Watch, ControlledFeeds } {
         let handles = polymarket.Client.production()?.subscribe([.Sports])?
         defer handles.close()
         assert (try handles.run(0)) is .Err(.Transport(_))
@@ -220,7 +236,7 @@ test "controlled feeds reject failed dials before sending any subscription" {
 
 @timeout(ms: 15000)
 test "native reconnect performs a fresh handshake and resends the original market watch" {
-    provide { std.sys.Host, http.LiteralLookup, std.tasks.PoolTasks, FirstQuote } {
+    provide { std.sys.Host, tls.Disabled, http.LiteralLookup, std.tasks.PoolTasks, FirstQuote } {
         let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 2 })?
         defer std.sys.Net.close_quiet(move listener)
         let port = std.sys.Net.local_port(listener)?
@@ -250,7 +266,7 @@ test "native reconnect performs a fresh handshake and resends the original marke
 
 @timeout(ms: 15000)
 test "native price socket surfaces a peer authentication close without reusing the failed key" {
-    provide { std.sys.Host, http.LiteralLookup, std.tasks.PoolTasks, FirstQuote } {
+    provide { std.sys.Host, tls.Disabled, http.LiteralLookup, std.tasks.PoolTasks, FirstQuote } {
         let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
         defer std.sys.Net.close_quiet(move listener)
         let port = std.sys.Net.local_port(listener)?
@@ -278,7 +294,7 @@ test "native price socket surfaces a peer authentication close without reusing t
 test "configured market streams reject insecure origins before a handshake" {
     let env = polymarket.Environment.production()?
     env.market_socket = "ws://localhost"
-    provide { std.sys.Host, http.LiteralLookup, std.tasks.PoolTasks, First, ConfiguredMarkets(env) } {
+    provide { std.sys.Host, tls.Disabled, http.LiteralLookup, std.tasks.PoolTasks, First, ConfiguredMarkets(env) } {
         let sub = polymarket.Subscription.new([polymarket.AssetId.parse("1")?], false)?
         assert (try polymarket.stream(sub, 0)) is .Err(.Invalid(_))
     }
@@ -311,7 +327,7 @@ test "WebSocket adapters move a full text payload without allocating a second bu
 
 @timeout(ms: 15000)
 test "strict market observer closes on binary and malformed batches without publishing a valid prefix" {
-    provide { std.sys.Host, http.LiteralLookup, std.tasks.PoolTasks, First } {
+    provide { std.sys.Host, tls.Disabled, http.LiteralLookup, std.tasks.PoolTasks, First } {
         let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
         defer std.sys.Net.close_quiet(move listener)
         let port = std.sys.Net.local_port(listener)?
@@ -354,7 +370,7 @@ priv layer SilentMarket: std.sys.Clock, polymarket.Observer {
 
 @timeout(ms: 15000)
 test "a WebSocket control pong does not acknowledge a CLOB text heartbeat" {
-    provide { std.sys.Host, http.LiteralLookup, std.tasks.PoolTasks } {
+    provide { std.sys.Host, tls.Disabled, http.LiteralLookup, std.tasks.PoolTasks } {
         let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
         defer std.sys.Net.close_quiet(move listener)
         let port = std.sys.Net.local_port(listener)?

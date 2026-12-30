@@ -6,7 +6,7 @@ Run `scripts/ci` from the repository root. This checks every library function fo
 
 `scripts/type-contracts` asks the pinned compiler to reject [invalid consumer definitions](../scripts/rejected.blood.txt) in a temporary workspace. The check matches every function to its expected diagnostic. It fails on an unexpected success or a stray error, including a missing import. It never runs those definitions.
 
-The negative cases cover leaked groups, pools and readers, double close, consuming a borrowed handle, confusing asset and condition IDs, forged assets, decimals and signed orders, converting unsigned orders directly to signed orders, out-of-range literal page sizes and retry counts, missing transport and signer effects, and borrowed books, levels or quotes used after mutation or after their owner goes out of scope. Validate runtime input with the corresponding parser or refinement's `.check` method. For example, use `PerpsDepth.check(n)` to check a depth from configuration.
+The negative cases cover leaked groups, pools and readers, double close, consuming a borrowed handle, confusing asset and condition IDs, forged assets, decimals and signed orders, converting unsigned orders directly to signed orders, out-of-range literal page sizes and retry counts, missing transport, TLS and signer effects, and borrowed books, levels or quotes used after mutation or after their owner goes out of scope. Validate runtime input with the corresponding parser or refinement's `.check` method. For example, use `PerpsDepth.check(n)` to check a depth from configuration.
 
 ## Guard allocations in the hot path
 
@@ -20,14 +20,14 @@ These budgets cover specific synthetic inputs. Reordered tokens, new publishers,
 
 ## Inspect missed paths
 
-Blood 0.0.26 has no built-in source coverage command. For a more detailed local run, use Python 3.12 or newer and a sibling checkout containing Blood's official release. Dependency setup is described in [CONTRIBUTING](../CONTRIBUTING.md).
+Blood 0.0.28 has no built-in source coverage command. For a more detailed local run, use Python 3.12 or newer and a sibling checkout containing Blood's official release. Dependency setup is described in [CONTRIBUTING](../CONTRIBUTING.md).
 
 ```bash
-git clone --branch v0.0.26 --depth=1 https://github.com/anomalyco/blood.git ../blood
+git clone --branch v0.0.28 --depth=1 https://github.com/anomalyco/blood.git ../blood
 scripts/statement-coverage ../blood
 ```
 
-This optional command exports [the pinned Git object](https://github.com/anomalyco/blood/tree/5e39bf1df33b6f948a10ad29dc8060682bf0233d) into a temporary directory. It builds [the scanner](../scripts/coverage_points.blood) there against the official parser. It runs the suite in a separate disposable directory with the compiler's default engine selection and cached verdicts disabled. Empty blocks contribute no implicit unit expression to the statement count. The report goes under the SDK's ignored `build/` directory. After setup the run works offline.
+This optional command exports [the pinned Git object](https://github.com/anomalyco/blood/tree/c3b7430d145ebedb7248e0b92a86780d14c8c211) into a temporary directory. It builds [the scanner](../scripts/coverage_points.blood) there against the official parser. It runs the suite in a separate disposable directory with the compiler's default engine selection and cached verdicts disabled. Empty blocks contribute no implicit unit expression to the statement count. The report goes under the SDK's ignored `build/` directory. After setup the run works offline.
 
 | Counter | What earns a hit |
 | --- | --- |

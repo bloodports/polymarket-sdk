@@ -16,11 +16,11 @@ priv fn connections() -> std.sync.Mutex<Connections> {
     std.sync.Mutex.new<Connections>(Connections { last: 0, entries: Vec.new_linear<Entry>() })
 }
 
-priv fn finish_entry(move entry: Entry) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+priv fn finish_entry(move entry: Entry) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
     let Entry { socket, id: _ } = move entry
     socket.close(http.WsClose.normal(), 1000)
 }
-priv fn shutdown_sessions(move live: std.sync.Mutex<Connections>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+priv fn shutdown_sessions(move live: std.sync.Mutex<Connections>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
     let Connections { last: _, entries } = std.sync.Mutex.into_inner<Connections>(move live)
     for entry in move entries { finish_entry(move entry) }
 }
@@ -33,7 +33,7 @@ priv fn next_socket_id(last: u64) -> u64 fails { polymarket.Error } {
 // complete a peer Close. WsConn then reports Closed, but its numeric
 // reason is still waiting in the finite queue returned by next_event.
 // Only use this when retiring a closed socket. No frame can be sent.
-priv fn closed_session_error(move socket: http.WsConn) -> polymarket.Error needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+priv fn closed_session_error(move socket: http.WsConn) -> polymarket.Error needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } {
     defer socket.close(http.WsClose.normal(), 1000)
     loop {
         match try read_stream_frame(mut socket) {
@@ -42,7 +42,7 @@ priv fn closed_session_error(move socket: http.WsConn) -> polymarket.Error needs
         }
     }
 }
-priv fn session_open(mut state: Connections, net: SessionNetwork, channel: polymarket.Channel) -> u64 needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } fails { polymarket.Error } {
+priv fn session_open(mut state: Connections, net: SessionNetwork, channel: polymarket.Channel) -> u64 needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls, http.HostLookup } fails { polymarket.Error } {
     if !(channel is .Quoter | .Perps) { fail .Invalid("expected a private session channel") }
     let next = next_socket_id(state.last)?
     let url = net.env.socket(channel)
@@ -63,7 +63,7 @@ priv fn take_entry(mut state: Connections, id: u64) -> Entry fails { polymarket.
     fail .Transport("session is closed")
 }
 
-priv fn session_send(mut state: Connections, id: u64, payload: std.Redacted<str>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { polymarket.Error } {
+priv fn session_send(mut state: Connections, id: u64, payload: std.Redacted<str>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { polymarket.Error } {
     let entry = take_entry(mut state, id)?
     if entry.socket.phase() is .Closed {
         let Entry { socket, id: _ } = move entry
@@ -78,7 +78,7 @@ priv fn session_send(mut state: Connections, id: u64, payload: std.Redacted<str>
     state.entries.push_linear(move entry)
 }
 
-priv fn session_message(mut socket: http.WsConn, deadline: u64) -> Option<str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { polymarket.Error } {
+priv fn session_message(mut socket: http.WsConn, deadline: u64) -> Option<str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { polymarket.Error } {
     loop {
         if std.sys.Clock.now() >= deadline { return .None }
         let event = socket.next_event(deadline) catch {
@@ -96,7 +96,7 @@ priv fn session_message(mut socket: http.WsConn, deadline: u64) -> Option<str> n
     }
 }
 
-priv fn session_receive(mut state: Connections, id: u64, timeout_ms: u64) -> Option<str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { polymarket.Error } {
+priv fn session_receive(mut state: Connections, id: u64, timeout_ms: u64) -> Option<str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { polymarket.Error } {
     // Reject an unrepresentable caller deadline before taking ownership
     // of a healthy connection. No I/O has occurred at this point.
     let now = std.sys.Clock.now()
@@ -113,7 +113,7 @@ priv fn session_receive(mut state: Connections, id: u64, timeout_ms: u64) -> Opt
 /// concurrent task. Closing a stale ID is harmless. No writes are replayed.
 /// Leaving provide closes every socket still owned by that scope.
 pub layer PrivateSessions(network: SessionNetwork): polymarket.SessionSocket needs {
-    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup,
+    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls, http.HostLookup,
 } {
     let live: std.sync.Mutex<Connections> = connections()
     defer shutdown_sessions(move live)

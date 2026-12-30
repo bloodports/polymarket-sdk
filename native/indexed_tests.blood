@@ -17,7 +17,7 @@ priv layer IndexedObserver: polymarket.RealtimeObserver, polymarket.TopicObserve
 }
 
 priv layer LocalIndex(url: str): polymarket.RealtimeConnection needs {
-    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots,
+    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls,
     http.HostLookup, polymarket.RealtimeObserver, polymarket.TopicObserver, std.tasks.Tasks,
 } {
     fn listen(feed: polymarket.Feed, stop: std.tasks.CancelSource) fails { polymarket.Error } {
@@ -27,7 +27,7 @@ priv layer LocalIndex(url: str): polymarket.RealtimeConnection needs {
 
 @timeout(ms: 15000)
 test "one incoming market message reaches overlapping indexed listeners and closes once" {
-    provide { std.sys.Host, http.LiteralLookup, std.tasks.PoolTasks, IndexedObserver } {
+    provide { std.sys.Host, tls.Disabled, http.LiteralLookup, std.tasks.PoolTasks, IndexedObserver } {
         let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
         defer std.sys.Net.close_quiet(move listener)
         let port = std.sys.Net.local_port(listener)?

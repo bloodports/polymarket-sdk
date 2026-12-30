@@ -2,7 +2,7 @@ namespace polymarket_native
 
 @timeout(ms: 15000)
 test "market close policy survives a real WebSocket handshake with only the numeric status" {
-    provide { std.sys.Host, http.LiteralLookup, std.tasks.PoolTasks, First } {
+    provide { std.sys.Host, tls.Disabled, http.LiteralLookup, std.tasks.PoolTasks, First } {
         let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
         defer std.sys.Net.close_quiet(move listener)
         let port = std.sys.Net.local_port(listener)?
@@ -19,7 +19,7 @@ test "market close policy survives a real WebSocket handshake with only the nume
 
 @timeout(ms: 15000)
 test "native market retains a policy close in the upgrade read" {
-    provide { std.sys.Host, http.LiteralLookup, std.tasks.PoolTasks, First } {
+    provide { std.sys.Host, tls.Disabled, http.LiteralLookup, std.tasks.PoolTasks, First } {
         let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
         defer std.sys.Net.close_quiet(move listener)
         let port = std.sys.Net.local_port(listener)?
@@ -98,7 +98,7 @@ priv fn private_policy(channel: polymarket.Channel, after_read: bool) needs { po
 
 @timeout(ms: 15000)
 test "private sessions retain coalesced policy closes at open and before the next send" {
-    provide { std.sys.Host, http.LiteralLookup, std.tasks.PoolTasks } {
+    provide { std.sys.Host, tls.Disabled, http.LiteralLookup, std.tasks.PoolTasks } {
         for channel in [polymarket.Channel.Perps, .Quoter] {
             for after_read in [false, true] {
                 let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?

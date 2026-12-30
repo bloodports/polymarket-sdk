@@ -2,6 +2,14 @@
 
 Start with `polymarket.Client.production()?` or pass an `Environment` to `Client.new`. The client is a value. A transport, clock, task pool and signer enter through `provide` where needed. A client on its own cannot make an authenticated request.
 
+## Choose a TLS provider
+
+Blood 0.0.28 makes TLS an explicit effect. The core `polymarket` package has no TLS dependency. Native HTTP and WebSocket applications declare `Dep { name: "tls", source: .Blood, caps: [.Fs] }` in their package. When upgrading, remove the old `["http", "tls"]` grant, add `source: .Blood` to the remaining HTTP grants and regenerate the lock with `blood pkg update`. The [consumer manifest](../README.md#add-the-package) shows the whole dependency list.
+
+Provide a single `tls.Tls` layer around the entire connection lifetime, including worker tasks and cleanup. Pass it through helpers with `needs { tls.Tls }`. The [HTTP example](../examples/discover/main.blood) and [shared reader](../examples/discover/pool.blood) use Blood's pure implementation, `tls.Unaudited`, for public data. It requires the host trust roots and is experimental. Do not send secrets or use live funds. No native TLS backend is selected inside the SDK.
+
+For plaintext loopback tests use `tls.Disabled`. Secure sockets then fail the handshake without sending an upgrade request. This provider never grants permission to use a cleartext URL. Unit tests using only the HTTP stub or a mock connection need no TLS provider.
+
 ## Measure HTTP requests
 
 Provide a `polymarket_native.HttpObserver` and place `polymarket_native.ObservedHttp(env)` above an `http.Client`. The [consumer test](../examples/discover/observation_tests.blood) counts only Gamma responses. No logger runs unless you install this layer. Use `RateUpdates` separately for account quota updates.

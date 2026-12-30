@@ -143,7 +143,7 @@ priv fn interrupt_request(fd: std.os.Fd, token: std.tasks.CancelToken, partial: 
 test "cancelling an in-flight read closes the socket and releases the body" {
     let config = http.ClientReactorConfig { allow_http: true, allow_private_ips: true }
     let policy = polymarket.ReadPolicy { retries: 5, timeout_ms: .Some(4000) }
-    provide { std.sys.Host, http.LiteralLookup, std.tasks.PoolTasks, polymarket.ReadDelay.Scoped, polymarket.RateUpdates.Ignore } {
+    provide { std.sys.Host, tls.Disabled, http.LiteralLookup, std.tasks.PoolTasks, polymarket.ReadDelay.Scoped, polymarket.RateUpdates.Ignore } {
         for partial in [false, true] {
             let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
             defer std.sys.Net.close_quiet(move listener)

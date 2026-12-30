@@ -29,7 +29,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         if mode == .Some("--curl") || (proxy && mode.is_none()) {
             provide { Curl } { return run()? }
         } else {
-            provide { http.DnsLookup, std.tasks.PoolTasks, http.Client.Live, polymarket_native.Public } {
+            provide { tls.Unaudited, http.DnsLookup, std.tasks.PoolTasks, http.Client.Live, polymarket_native.Public } {
                 return run()?
             }
         }

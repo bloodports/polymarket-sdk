@@ -4,7 +4,7 @@ Start with one observable behavior. Pick a row in [the operation inventory](docs
 
 ## Set up the compiler once
 
-Use Linux x86-64, Linux arm64 or macOS arm64 with a native C toolchain, Bash, Git, curl, tar, shasum and Python 3. Blood **0.0.26** is pinned in the workspace. The installer checks the official archive against the platform digest before extraction. It takes an unused destination.
+Use Linux x86-64, Linux arm64 or macOS arm64 with a native C toolchain, Bash, Git, curl, tar, shasum and Python 3. Blood **0.0.28** is pinned in the workspace. The installer checks the official archive against the platform digest before extraction. It takes an unused destination.
 
 ```bash
 toolchain="$(mktemp -d)/blood"
@@ -61,7 +61,7 @@ The optional [runtime check](scripts/check-runtime) compares the names from `blo
 scripts/check-runtime release asan ubsan
 ```
 
-Run one test command per checkout. Overlapping Blood 0.0.26 test runs can leave cases marked `superseded before execution`. If that happens, discard the incomplete run and repeat it alone. A separate checkout of the same commit works for concurrent runtime checks.
+Run one test command per checkout. Overlapping Blood test runs can leave cases marked `superseded before execution`. If that happens, discard the incomplete run and repeat it alone. A separate checkout of the same commit works for concurrent runtime checks.
 
 Use one mode to run it alone. The combined command shares the initial run. Blood's UBSan option checks C and Objective-C. The sanitizers leave interpreted test bodies outside their coverage. They cannot establish the safety of host signers, TLS or cryptography. Run benchmarks on an unsanitized release build.
 

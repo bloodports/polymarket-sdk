@@ -1,7 +1,7 @@
 namespace polymarket_native
 
 priv layer SharedLoopback(url: str): polymarket.SharedConnection needs {
-    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots,
+    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls,
     http.HostLookup, std.tasks.Tasks,
 } {
     fn listen(mut stream: polymarket.SharedFeed) fails { polymarket.Error } {
@@ -26,7 +26,7 @@ priv fn shared_updates(pool: polymarket.StreamPool, first: polymarket.StreamWatc
 
 @timeout(ms: 15000)
 test "shared socket receives masked deltas and closes on last watch after a partial feed failure" {
-    provide { std.sys.Host, http.LiteralLookup, std.tasks.PoolTasks } {
+    provide { std.sys.Host, tls.Disabled, http.LiteralLookup, std.tasks.PoolTasks } {
         let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
         defer std.sys.Net.close_quiet(move listener)
         let port = std.sys.Net.local_port(listener)?
@@ -55,7 +55,7 @@ test "shared socket receives masked deltas and closes on last watch after a part
 
 @timeout(ms: 6000)
 test "shared socket refuses a cleartext endpoint and handles handshake failure without DNS" {
-    provide { std.sys.Host, http.LiteralLookup, std.tasks.PoolTasks, SharedFeeds } {
+    provide { std.sys.Host, tls.Disabled, http.LiteralLookup, std.tasks.PoolTasks, SharedFeeds } {
         for secure in [false, true] {
             let env = polymarket.Environment.production()?
             if !secure { env.market_socket = "ws://localhost" }
