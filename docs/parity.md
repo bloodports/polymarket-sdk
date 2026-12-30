@@ -224,11 +224,11 @@ In `offline_comparisons` mode the strict check also requires a current local com
 
 Read `comparisons.agreement` to distinguish method coverage from equality of the tested outputs. It partitions the fixture rows by which SDKs expose the behavior. A row matches a reference when the selected values produce the same line of output after projection. Single-reference rows contribute only to the group for that client.
 
-The development run on the [pinned revisions](#reference-pins) matched every applicable reference on **2,603 of 2,944 rows**. The other 341 rows have [reviewed differences](differences.csv).
+The development run on the [pinned revisions](#reference-pins) matched every applicable reference on **2,606 of 2,947 rows**. The other 341 rows have [reviewed differences](differences.csv).
 
 | Reference coverage | Rows | Matched both | Matched only TypeScript | Matched only Python | Matched none |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `shared` | 2,438 | 2,102 | 127 | 71 | 138 |
+| `shared` | 2,441 | 2,105 | 127 | 71 | 138 |
 | `typescript_only` | 451 | — | 449 | — | 2 |
 | `python_only` | 55 | — | — | 52 | 3 |
 
@@ -311,7 +311,7 @@ Each row identifies a suite and a one-based output line. Select `match`, `differ
 
 Official API documentation takes precedence on wire behavior. The [migration guide](https://docs.polymarket.com/migrate/clob-sdk-to-unified-sdk) explains the change from legacy clients. For example, discovery uses Gamma keyset pagination and history uses the Data v2 envelope. Market WebSocket book ordering uses the per-asset cursor.
 
-The following mutable pages were first read on 2026-12-27 unless a different date is shown. SHA-256 identifies the exact responses used. A fresh check of all 25 pages on 2026-12-28 returned the same digests.
+The following mutable pages were first read on 2026-12-27 unless a different date is shown. SHA-256 identifies the exact responses used. On 2026-12-30 we rechecked all 27 references below. Only the PolyBolt schema changed. It adds optional [measurement times](streams.md#read-a-polybolt-price-timestamp) without changing the protocol version. The three new price comparisons check the common fields against both SDKs and check the vendor times separately in Blood.
 
 | Page | SHA-256 |
 | --- | --- |
@@ -324,7 +324,7 @@ The following mutable pages were first read on 2026-12-27 unless a different dat
 | [Sports WebSocket](https://docs.polymarket.com/api-reference/wss/sports.md) (2026-12-28) | `09fefab7d31bc4f233c937b0998917981c7b5d7c78bae6e7d95b0bfcca83a537` |
 | [Real-time data](https://docs.polymarket.com/market-data/realtime-data.md) | `e853a816fe5200f61d1c4cd3a373fee7a1c5afc7cd7fdf687e962ecde2a6b97e` |
 | [Polybolt overview and limits](https://docs.polymarket.com/api-reference/live-data/overview.md) | `78eb6d248f392fe68d80f13de49f300c4d41116b640bd1d02a0687d1372d59df` |
-| [Polybolt AsyncAPI 2.0.0](https://ws-live-v2.polymarket.com/asyncapi.json) | `d31b3088d3bde13b635360bb5aa06658b6e6d7e661d36fd8a530daadfb209ec3` |
+| [Polybolt AsyncAPI 2.0.0](https://ws-live-v2.polymarket.com/asyncapi.json) (2026-12-30) | `e45b1d9dfeea10735042bfc598348a6961af8a74fc900799d03526d6aecde592` |
 | [Real-time order updates](https://docs.polymarket.com/trading/realtime-order-updates.md) | `739ad847851deccb6fb9f022dbc104aad4b786db94fe16fd64d443c37ae69f40` |
 | [Session keys](https://docs.polymarket.com/trading/session-keys.md) | `9662d9893b40f3c16eb6740ebd7ae72fce6d61595658e88bba2b24c753049d6a` |
 | [Combos for builders](https://docs.polymarket.com/trading/combos/builders.md) | `6650646bbf644a24307c508f81457b9d9c8fef742c8ad328c75efe536c15cb70` |

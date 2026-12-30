@@ -39,6 +39,16 @@ priv fn run_case(row: std.json.DocNode, op: str) -> str fails { polymarket.Error
         shown = project(e)
         count += 1
     }
+    // The pinned references project observation time only. Check the original
+    // vendor times separately, including what a late reader gets from history.
+    if row.get("measurements_ms").is_some() {
+        let replay = discover.replay.need(history.current())?
+        let .Snapshot(points) = replay.data else { fail .Schema("price history") }
+        let times = points.map { p => num(p.measurement_ms) }
+        if std.text.join(times, " ") != discover.replay.read(row, "measurements_ms")? {
+            fail .Schema("price measurement times")
+        }
+    }
     if count == 1 { return shown }
     project(discover.replay.need(history.current())?)
 }

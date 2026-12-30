@@ -276,6 +276,21 @@ A channel-specific rejection ends the readers of that filter. A request-wide rej
 
 For a custom socket, `FeedDriver.receive` exposes one `PriceRejected` per affected key. `receive_checked` instead fails the whole operation on the first refusal. Authorization rejections are terminal except for `auth_unavailable`.
 
+### Read a PolyBolt price timestamp
+
+The [PolyBolt schema](https://ws-live-v2.polymarket.com/asyncapi.json) separates four clocks. All are Unix milliseconds. On Chainlink v8, v11 and v14 spot feeds, a fresh observation can carry an older measurement.
+
+| Blood field | Wire field | Meaning |
+| --- | --- | --- |
+| `PricePoint.timestamp_ms` | `timestamp` | Observation time used to order and expire points in history |
+| `PricePoint.measurement_ms` | `measurement_timestamp` | Optional original vendor measurement time on a live point or a snapshot row |
+| `PriceData.Update.received_ms` | `received_at` | Optional upstream stream time on a live update |
+| `PriceEvent.timestamp_ms` | `ts` | Producer time for the message envelope |
+
+Use `measurement_ms` to check the age of the underlying data when available. It can repeat, lag or move backwards. Treat `.None` as unknown. Compare the timestamp with the clock before subtracting unsigned values. A malformed measurement rejects the entire event, including any earlier rows in that snapshot.
+
+The [offline price replay](../examples/discover/price_stream.blood) checks a snapshot and two newer observations with vendor times of 945, 944 and 944 ms. All three observations remain in history.
+
 ### Join an active Polybolt filter
 
 A new reader on a shared price key receives its current confirmation, then the latest `PriceData.Snapshot` when available. `.Updates` readers skip the snapshot. The SDK maintains the same two-minute history even if earlier readers selected only updates. Equal timestamps replace a point, a new source starts a new history and an older equity quote can still change market status. A new snapshot keeps the data timestamp, never the reader's join time. Check freshness separately.

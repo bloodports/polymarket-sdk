@@ -77,11 +77,11 @@ test "price replay respects equity event selectors and caches both sides of the 
         defer release_shared_feed(move stream)
         start_prices(mut stream)?
         let _ = stream.receive(r#"{"op":"subscribed","rid":"2","channel":"price.equity","provider":"pyth"}"#)?
-        let _ = stream.receive(r#"{"v":1,"seq":1,"ts":80,"channel":"price.equity","snapshot":true,"payload":{"symbol":"AAPL","source":"massive","data":[{"timestamp":80,"value":6,"full_accuracy_value":"6.00"}]}}"#)?
+        let _ = stream.receive(r#"{"v":1,"seq":1,"ts":80,"channel":"price.equity","snapshot":true,"payload":{"symbol":"AAPL","source":"chainlink","data":[{"timestamp":80,"measurement_timestamp":70,"value":6,"full_accuracy_value":"6.00"}]}}"#)?
         assert initial.poll()? is .Some(.Event { event: .PriceSubscribed(_), .. })
         assert initial.poll()?.is_none()
-        let _ = stream.receive(r#"{"v":1,"seq":2,"ts":90,"channel":"price.equity","payload":{"symbol":"aapl","source":"massive","timestamp":90,"value":4,"full_accuracy_value":"4.00","market_status":"open"}}"#)?
-        let _ = stream.receive(r#"{"v":1,"seq":3,"ts":99,"channel":"price.equity","payload":{"symbol":"AAPL","source":"massive","timestamp":85,"value":5,"full_accuracy_value":"5.01","market_status":"closed"}}"#)?
+        let _ = stream.receive(r#"{"v":1,"seq":2,"ts":90,"channel":"price.equity","payload":{"symbol":"aapl","source":"chainlink","timestamp":90,"measurement_timestamp":60,"value":4,"full_accuracy_value":"4.00","market_status":"open"}}"#)?
+        let _ = stream.receive(r#"{"v":1,"seq":3,"ts":99,"channel":"price.equity","payload":{"symbol":"AAPL","source":"chainlink","timestamp":85,"measurement_timestamp":80,"value":5,"full_accuracy_value":"5.01","market_status":"closed"}}"#)?
         let updates = pool.subscribe([equity_interest(.Updates)])?
         defer updates.close()
         let snapshots = pool.subscribe([equity_interest(.Snapshots)])?
@@ -93,6 +93,7 @@ test "price replay respects equity event selectors and caches both sides of the 
         assert history.market_status is .Some(.Closed) && history.timestamp_ms == 90
         let .Snapshot(items) = history.data else { fail Error.Schema("equity history") }
         assert items.len() == 2 && items[0].value.text() == "6.00" && items[1].value.text() == "4.00"
+        assert items[0].measurement_ms == .Some(70) && items[1].measurement_ms == .Some(60)
     }
 }
 
