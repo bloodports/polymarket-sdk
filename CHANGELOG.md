@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.1.2 — Experimental
+
+This update preserves the age of PolyBolt measurements and moves the SDK to Blood 0.0.28. **Native consumers must update their TLS setup.** The library remains experimental. Use public data and synthetic account fixtures only.
+
+### Price streams
+
+- Read `PricePoint.measurement_ms` for the optional vendor measurement time on updates, snapshots and shared-reader replays. A newer observation can carry an older measurement. Missing values stay unknown.
+- History still uses `timestamp_ms` for observation order and the two-minute window. A malformed measurement rejects the entire event. See [the four price timestamps](docs/streams.md#read-a-polybolt-price-timestamp).
+
+### Upgrade from 0.1.1
+
+1. Install [Blood 0.0.28](CONTRIBUTING.md#set-up-the-compiler-once). Update all SDK pins together, including the optional Arrow package.
+2. For native HTTP or WebSockets, add the first-party `tls` dependency and update grants as shown in the [consumer manifest](README.md#add-the-package). Pass `tls.Tls` through helpers and provide a [TLS layer](docs/clients.md#choose-a-tls-provider) for the full connection lifetime. The core package needs no TLS dependency.
+3. Run `blood pkg update`, review the new lockfile and run `blood --frozen check` and `blood --frozen test`.
+
+Blood's built-in TLS and cryptography are unaudited. Hosts that permit native code can [opt in to AWS-LC](docs/clients.md#opt-in-to-aws-lc-in-a-consumer) with `scripts/check-consumer --aws-lc`. The [security policy](SECURITY.md) describes the host's responsibilities.
+
 ## 0.1.1 — Experimental
 
 This release adds borrowed reads for live order books and a reusable decoder for strict frame inspection. It uses Blood 0.0.26 and the same locked dependencies as 0.1.0. Use public market data and synthetic account fixtures only. See the [security policy](SECURITY.md).

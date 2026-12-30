@@ -10,6 +10,18 @@ Provide a single `tls.Tls` layer around the entire connection lifetime, includin
 
 For plaintext loopback tests use `tls.Disabled`. Secure sockets then fail the handshake without sending an upgrade request. This provider never grants permission to use a cleartext URL. Unit tests using only the HTTP stub or a mock connection need no TLS provider.
 
+### Opt in to AWS-LC in a consumer
+
+If your application permits native code, add this dependency alongside `tls` in the [consumer manifest](../README.md#add-the-package).
+
+```blood
+Dep { name: "tls.awslc", source: .Blood, allow_ffi: true, caps: [.Fs, .Random] }
+```
+
+Replace `tls.Unaudited` in your entry point's `provide` list with `tls.awslc.Sys, tls.awslc.Live`. Run `blood pkg lock` and `blood pkg fetch`. Blood's [AWS-LC adapter](https://github.com/anomalyco/blood/tree/c3b7430d145ebedb7248e0b92a86780d14c8c211/pkg/tls/awslc) uses pinned static archives and a C shim. Enabling FFI trusts native code with the privileges of the process. AWS-LC uses its own system randomness. A mock Blood random source cannot make a handshake deterministic.
+
+Use `scripts/check-consumer --aws-lc --print-manifest` to inspect the manifest without fetching anything. `scripts/check-consumer --aws-lc` installs and tests that choice in a temporary project. Only a host that opts in needs these archives. The SDK packages and default checks do not enable FFI.
+
 ## Measure HTTP requests
 
 Provide a `polymarket_native.HttpObserver` and place `polymarket_native.ObservedHttp(env)` above an `http.Client`. The [consumer test](../examples/discover/observation_tests.blood) counts only Gamma responses. No logger runs unless you install this layer. Use `RateUpdates` separately for account quota updates.

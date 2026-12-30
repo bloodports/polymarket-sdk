@@ -61,6 +61,9 @@ These local baselines use the [pinned revisions](parity.md) and each SDK's own t
 | Rust CLOB v2 | 570 | 764 / 918 (83.22%) | LLVM lines 5,519 / 6,557 (84.17%) |
 | Blood at [956a2ad](https://github.com/bloodports/polymarket-sdk/commit/956a2adf489f793e4c75bb4e33d855701c595d55) | 896 | 2,417 / 2,417 (100.00%) | Block statements 13,591 / 13,908 (97.72%), written arms 4,875 / 5,356 (91.02%) |
 | Blood development at `e840775` | 932 | 2,462 / 2,462 (100.00%) | Block statements 13,761 / 14,079 (97.74%), written arms 4,952 / 5,427 (91.25%) |
+| Blood v0.1.2 at [e017500](https://github.com/bloodports/polymarket-sdk/commit/e017500e4d57db3117c4ed4f0063930edf796391) | 938 | 2,462 / 2,462 (100.00%) | Block statements 13,761 / 14,079 (97.74%), written arms 4,952 / 5,427 (91.25%) |
+
+The v0.1.2 run on Blood 0.0.28 exercised 91 property tests with 64 seeds each and confirmed 35 compiler rejections. Three price-stream properties each passed 1,024 seeds in a separate run. The release, AddressSanitizer and UndefinedBehaviorSanitizer checks each ran 931 native tests and seven VM-only tests without cached verdicts. The [comparison results](parity.md#use-a-parity-report-from-an-agent) track differences between SDKs separately from coverage.
 
 The development run used `scripts/ci --isolated --upstreams` with the pinned checkouts. It exercised 90 seeded tests with 64 cases each and checked 33 compiler rejections. All ten properties added since v0.1.0 also passed 1,024 cases each. The [runtime checks](../CONTRIBUTING.md#check-a-release-build-or-sanitizer) repeated 925 native tests in each build mode and seven VM-only tests on the VM. Release, AddressSanitizer and UndefinedBehaviorSanitizer runs all passed with verdict caching disabled.
 
