@@ -43,6 +43,8 @@ Local and remote installations both compile the [borrowed reads](examples/discov
 
 The consumer check also compiles the pooled WebSocket examples and runs them against synthetic peers. Only `--pair direct`, `--pair proxy` or `--pair system-proxy` connects the [paired reader](docs/streams.md#read-a-live-pair) to a live public stream. If none of the markets supplies fresh, aligned depth, the live example can time out. Keep that option out of CI.
 
+The optional `--aws-lc` flag explicitly enables [native FFI in the disposable consumer](docs/clients.md#opt-in-to-aws-lc-in-a-consumer). Inspect `scripts/check-consumer --frames --aws-lc --print-manifest` before running it. With a trusted HTTP CONNECT proxy, `--aws-lc --pair proxy` exercises the AWS-LC WebSocket. The `system-proxy` example uses a different TLS channel.
+
 Batch small local commits before pushing. The hosted matrix checks the main branch and pull requests. Please include the compiler version, the commands you ran and any checks you skipped with the reason. Keep the Git history free of local compiler installations, dependency checkouts, captures with private headers and build products.
 
 ### Hosted runners
@@ -155,13 +157,22 @@ For a short run that skips the wrapper, use `blood --frozen bench examples/disco
 
 ### Compare market streams across revisions
 
-Use a trusted checkout containing both commits. The market runner exports two SDKs, overlays one copy of the chosen example sources, checks that the compiler and dependency pins agree, and rejects unrelated source differences. The market and replay runners allow a change to the library's own version line. Dependencies, capability grants and the lockfile must still match. The market runner records Git revisions, unmodified source digests and individual runs. Each output path must be new. The default baseline is the experimental v0.1.0 commit. Pass `--baseline`, `--candidate` and `--workload` to select other local commits.
+The [64-market replay](benchmarks/README.md#time-individual-updates-on-64-markets) builds the core SDK twice with a common Blood 0.0.28 workspace and lockfile. Use it to compare v0.1.0 and v0.1.2.
+
+For delivery through the native package, use two commits with the **same** workspace, grants, toolchain and lockfile. The market runner exports both SDKs, overlays one copy of the example sources and rejects unrelated changes. Only the libraries' own version numbers may differ in their manifests. It records Git revisions, source digests and individual runs. Choose a new output path each time.
+
+The first four commands reproduce the historical v0.1.0 to v0.1.1 comparison with Blood 0.0.26 on your path. For newer comparisons, set both `--baseline` and `--candidate` to compatible local commits and use their pinned compiler. The example sources default to the candidate. Use `--workload` to select a different local revision.
 
 ```bash
-python3 -B benchmarks/compare-market.py --check-inputs
-python3 -B benchmarks/compare-market.py --cpu 3 -k '' --pairs 8 --out build/market.json
-python3 -B benchmarks/compare-market.py --delivery-cpus 2 3 --pairs 12 --out build/delivery.json
-python3 -B benchmarks/compare-market.py --delivery-cpus 2 3 --pairs 48 --out build/repeat.json
+python3 -B benchmarks/compare-market.py --candidate v0.1.1 --check-inputs
+python3 -B benchmarks/compare-market.py --candidate v0.1.1 --cpu 3 -k '' --pairs 8 --out build/market.json
+python3 -B benchmarks/compare-market.py --candidate v0.1.1 --delivery-cpus 2 3 --pairs 12 --out build/delivery.json
+python3 -B benchmarks/compare-market.py --candidate v0.1.1 --delivery-cpus 2 3 --pairs 48 --out build/repeat.json
+```
+
+Use the current checkout's compiler for the single-revision benchmarks.
+
+```bash
 scripts/bench --views --cpu 3 --runs 8 --samples 31 --warmup-ms 80 --min-ms 350 --save build/views.json
 scripts/bench -k clob_strict --cpu 3 --runs 8 --samples 31 --warmup-ms 80 --min-ms 350 --save build/strict.json
 ```

@@ -299,6 +299,16 @@ class IngestTimingTests(unittest.TestCase):
     def setUpClass(cls):
         cls.module = run_path(str(HERE / "compare-replay.py"))
 
+    def test_workspace_comparison_requires_the_selected_toolchain(self):
+        require_compiler = self.module["COMPARE"]["require_compiler"]
+        for version in ("0.0.26", "0.0.28"):
+            pin = f'Workspace {{\n    toolchain: "{version}"\n}}\n'
+            require_compiler(pin, f"blood {version} (#1234)")
+            for manifest, compiler in (("", version), (pin + pin, version),
+                                       (pin, version + "0"), (pin, "0.0.27")):
+                with self.assertRaisesRegex(ValueError, "workspace.blood"):
+                    require_compiler(manifest, f"blood {compiler} (#1234)")
+
     def sample(self):
         labels = ["initial", "changes_2", "changes_4", "changes_6", "snapshot_pair", "snapshot", "snapshot", "PONG"]
         times = [100, 10, 20, 30, 75, 60, 61, 5]
