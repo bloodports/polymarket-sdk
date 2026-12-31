@@ -115,8 +115,8 @@ priv fn wide_schema(mut out: std.bytes.Bytes, schema: arrow.Schema, plan: Decima
     b.add_i64(3, 0)
     let root = b.end_table()
     let encoded = b.finish(root)
-    if encoded.len() > arrow.DEFAULT_MAX_MESSAGE_BYTES { fail .Arrow(.SizeLimit) }
-    let _ = arrow.write_encapsulated_message(mut out, encoded, encoded[0..0], 8) catch { e => fail .Arrow(e) }
+    if encoded.len() > (arrow.IpcReadOptions {}).max_message_bytes { fail .Arrow(.SizeLimit) }
+    let _ = arrow.write_encapsulated_message(mut out, encoded, encoded[0..0], .Align8) catch { e => fail .Arrow(e) }
 }
 
 priv fn batch_ipc(batch: arrow.RecordBatch) -> std.bytes.Bytes fails { Error } {
@@ -129,7 +129,7 @@ priv fn projected_ipc(batch: arrow.RecordBatch, plan: DecimalPlan) -> std.bytes.
     let buffer = std.bytes.Bytes.new()
     wide_schema(mut buffer, batch.schema(), plan)?
     let scratch = arrow.IpcCompressScratch.new()
-    let _ = arrow.write_record_batch_message(mut buffer, batch, arrow.IpcWriteOptions {}, mut scratch) catch { e => fail .Arrow(e) }
+    let _ = arrow.write_record_batch_message(mut buffer, batch, mut scratch) catch { e => fail .Arrow(e) }
     buffer.push_u32_le(0xffff_ffffu32)
     buffer.push_u32_le(0)
     buffer
