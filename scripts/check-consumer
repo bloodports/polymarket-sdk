@@ -143,6 +143,9 @@ def main():
                 path.write_text(code.replace("tls.Unaudited", "tls.awslc.Sys, tls.awslc.Live"))
         levels = (ROOT / "examples/discover/levels.blood").read_text()
         streams = (ROOT / "docs/streams.md").read_text()
+        books = (ROOT / "examples/discover/book_stream.blood").read_text()
+        if books.count(snippet(streams, "pub fn stream_pair(")) != 1:
+            raise SystemExit("The dedicated book example differs from its tested source")
         price = snippet(streams, 'test "Read the original measurement time"')
         (root / "src/price_tests.blood").write_text("namespace quotes\n\n" + price)
         for name in ("fresh_metrics", "bid_size_micros", "paired_ask_micros"):
@@ -178,6 +181,8 @@ def main():
             run("blood", "--frozen", "build", "--dev", "quotes.pool.main", "-o", str(reader))
             options = [] if args.pair == "direct" else ["--" + args.pair]
             run(str(reader), "--pair", *options)
+            if args.pair != "system-proxy":
+                run(str(replay), "--discover", *options)
         print(f"Consumer verified at {commit}")
 
 

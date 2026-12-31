@@ -1,6 +1,6 @@
 # WebSocket subscriptions
 
-Use [a stream pool](#share-connections-between-readers) for independently cancellable readers. For a single fixed group create a client and a list of typed interests. `subscribe` validates the list, builds a connection plan and returns a linear handle. **Network activity starts at `run`.** There are no background tasks after `run` returns.
+For low-latency CLOB quotes on a fixed list, start with [a dedicated book reader](#run-a-dedicated-book-reader). Use [a stream pool](#share-connections-between-readers) for independently cancellable readers. For a single fixed group create a client and a list of typed interests. `subscribe` validates the list, builds a connection plan and returns a linear handle. **Network activity starts at `run`.** There are no background tasks after `run` returns.
 
 ```blood
 pub fn watch(c: polymarket.Client, asset: polymarket.AssetId) needs {
@@ -29,6 +29,7 @@ If the network requires a proxy, [choose a provider](#public-feeds-over-a-proxy)
 
 | Provider | Callback or effect | Use |
 | --- | --- | --- |
+| [`BookFeeds`](#run-a-dedicated-book-reader) | `BookObserver.on_frame` | Apply one complete market frame, borrow the current books and request fresh snapshots for individual gaps. |
 | `SharedFeeds` | `StreamWatch.next` or `poll` | Subscribe and unsubscribe while running. Independent readers share sockets within one pool. |
 | `Feeds` | `RealtimeObserver.on_event` | Receive one event per decoded message or batch element. A rejected price filter fails the complete group. |
 | `IndexedFeeds` | Also `TopicObserver.on_topic` | Receive one additional callback per matching topic in original input order. For example, a change to both assets may match two subscribers. Process the event only once if updating shared state. |
@@ -36,6 +37,44 @@ If the network requires a proxy, [choose a provider](#public-feeds-over-a-proxy)
 | Host transport | `Subscriptions.driver(index)` | Send `initial()`, process `receive_checked` or `receive`, transmit pending frames from `poll` and `FeedStep.send`. Discard the driver after any socket loss. |
 
 The connection observer runs before the indexed callbacks. Returning false stops sibling workers. Different sockets may call the observer concurrently. Keep handlers bounded and coordinate shared state explicitly. `Feed.recipients(event)` gives the original static listener indices for offline replay. Sequence gaps belong to a physical channel. The connection observer receives them even when there is no logical recipient.
+
+## Run a dedicated book reader
+
+Choose `BookStream` for one fixed set of outcomes with a single consumer. The callback runs on the socket reader. It sees all changes in a complete message before the next read, including both halves of a mirrored update. Keep it short. A slow callback delays the next message, heartbeats and recovery. Use [a pool](#share-connections-between-readers) when independent readers need their own bounded queues.
+
+```bash
+# Replay a missed change and recovery offline
+blood --frozen run discover.books.main
+
+# Read the first fresh, synchronized pair from five high-volume candidates
+blood --frozen run discover.books.main -- --discover
+
+# Or supply the condition and the two token IDs in display order
+blood --frozen run discover.books.main -- --live "$CONDITION" "$FIRST" "$SECOND"
+```
+
+The [example](../examples/discover/book_stream.blood) requires both books to be tracking the same revision, each with a bid and ask no more than five seconds old. Live mode stops after the first eligible quote or a 20-second timeout. Supply `--proxy` last to use a trusted HTTP CONNECT proxy from `HTTPS_PROXY`. That mode uses curl for public discovery and `PublicProxyBookFeeds` for the production market socket. Both native socket providers use your chosen [TLS layer](clients.md#choose-a-tls-provider).
+
+```blood
+pub fn stream_pair(market: polymarket.ConditionId, first: polymarket.AssetId,
+    second: polymarket.AssetId) needs {
+    polymarket.BookObserver, polymarket.BookConnection, std.sys.Random, std.tasks.Tasks,
+} fails { polymarket.Error } {
+    let stream = polymarket.BookStream.new([
+        (market.clone(), first.clone()), (market.clone(), second.clone()),
+    ])?
+    stream.run(2)?
+}
+```
+
+Provide `std.sys.Host`, `http.DnsLookup`, `std.tasks.PoolTasks`, your TLS provider, a shareable `polymarket.BookObserver` and `polymarket_native.BookFeeds(env)`. The example shows the full composition. See [the CLOB protocol](https://docs.polymarket.com/api-reference/wss/market) for the wire rules.
+
+- In `on_frame(books, stats)`, inspect `stats.dropped` and call `books.checked_pair_view(first, second, now_ms, max_age_ms)`. Decode counts include duplicates and unrelated assets. The [pair check](#find-out-why-a-pair-is-unavailable) determines whether a price is usable. Copy a quote only when it must outlive the callback.
+- Return false to shut down cleanly. Clear retained prices in `disconnected()`, including on normal completion. `run(2)` permits two retries in total with jitter. Terminal errors such as a policy refusal stop the run. Cancel the task scope to interrupt waits or signal `cancelled()`. The native reader checks the observer between reads and every 100 ms during long backoff.
+- `BookStream.new` requests custom events by default. On a gap or changed publisher epoch it withholds that outcome, unsubscribes and subscribes again. It coalesces further requests until a full snapshot arrives. Other outcomes remain readable. A malformed sibling invalidates all unresolved books at its position. Later valid snapshots in the same frame can restore them.
+- The default `snapshot_timeout_ms` is 10,000. An overdue opening or replacement snapshot ends the connection. On reconnect every unresolved book starts empty. A tracking quote requires a sequenced snapshot. The [freshness rules](#follow-clob-depth) explain cached snapshots without a cursor.
+
+For a custom transport implement `BookConnection.listen`. On each new socket send `initial()?` once, create a new `MarketDecoder`, then call `poll()?` before every read, including while idle. Write **every** returned text frame in order. `.None` stops the socket. Pass complete UTF-8 messages, including `PONG`, to `receive(raw, mut decoder)?`. Forward data or loss to the observer and close the socket on every exit. `run` clears the stream and notifies the observer. If you drive these methods yourself without `run`, call `disconnected()` after a failed write, disconnect or cancellation.
 
 ## Share connections between readers
 

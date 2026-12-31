@@ -19,7 +19,7 @@ priv fn line(books: polymarket.LiveBooks, a: polymarket.AssetId, b: polymarket.A
 }
 
 priv shareable service ResultFlag { fn seen() -> bool }
-priv layer FirstPair(a: polymarket.AssetId, b: polymarket.AssetId): polymarket.BookObserver, ResultFlag needs { std.sys.Clock, std.sys.Stdio } {
+priv layer FirstPair(candidates: Vec<discover.pool.Candidate>): polymarket.BookObserver, ResultFlag needs { std.sys.Clock, std.sys.Stdio } {
     let found: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
     fn seen() -> bool { found.load(.Acquire) != 0 }
     fn cancelled() -> bool { false }
@@ -27,10 +27,14 @@ priv layer FirstPair(a: polymarket.AssetId, b: polymarket.AssetId): polymarket.B
     fn on_frame(books: polymarket.LiveBooks, stats: polymarket.MarketFrameStats) -> bool {
         let now = std.sys.Clock.wall().ns
         if now < 0 { return false }
-        let .Some(text) = line(books, a, b, now.to_u64() / 1000000) else { return true }
-        std.sys.Stdio.eprintln(text)
-        found.store(1, .Release)
-        false
+        for c in candidates {
+            if line(books, c.first, c.second, now.to_u64() / 1000000) is .Some(text) {
+                std.sys.Stdio.eprintln("condition ${c.condition.text()}\n$text")
+                found.store(1, .Release)
+                return false
+            }
+        }
+        true
     }
 }
 
@@ -66,26 +70,69 @@ priv fn replay() -> Vec<str> needs { std.sys.Clock } fails { polymarket.Error } 
     trace
 }
 
+priv fn watch(candidates: Vec<discover.pool.Candidate>) needs {
+    polymarket.BookObserver, polymarket.BookConnection, std.sys.Random, std.tasks.Tasks,
+} fails { polymarket.Error } {
+    if candidates.len() == 1 {
+        let c = candidates[0]
+        stream_pair(c.condition, c.first, c.second)?
+    } else {
+        let stream = polymarket.BookStream.new(discover.pool.assets_for(candidates)?)?
+        stream.run(2)?
+    }
+}
+
+priv fn run_live(args: Vec<str>, proxy: Option<polymarket_native.PublicProxy>) needs {
+    polymarket.Http, std.sys.Random, std.tasks.Tasks, std.sys.Clock, std.sys.Stdio,
+    std.sys.Net, std.sys.Poll, std.sys.TlsRoots, tls.Tls, http.HostLookup,
+} fails { polymarket.Error } {
+    let candidates: Vec<discover.pool.Candidate> = if args[0] == "--discover" {
+        let page = polymarket.list_markets(limit: 5, order: .Some("volume24hr"), ascending: .Some(false))?
+        discover.pool.eligible_pairs(page.items)
+    } else {
+        [discover.pool.Candidate {
+            row: 0, condition: polymarket.ConditionId.parse(args[1])?,
+            first: polymarket.AssetId.parse(args[2])?, second: polymarket.AssetId.parse(args[3])?,
+        }]
+    }
+    provide { FirstPair(candidates) } {
+        if proxy is .Some(tunnel) {
+            provide { polymarket_native.PublicProxyBookFeeds(tunnel) } { watch(candidates)? }
+        } else {
+            let env = polymarket.Environment.production()?
+            provide { polymarket_native.BookFeeds(env) } { watch(candidates)? }
+        }
+        if !ResultFlag.seen() { fail .Timeout("no synchronized quote") }
+    }
+}
+
 pub fn main() -> u8 {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         try {
-            if std.sys.Env.arg(0).is_none() {
+            let args = std.os.args()
+            if args.is_empty() {
                 for row in replay()? { std.sys.Stdio.eprintln(row) }
                 return 0
             }
-            let args = std.os.args()
-            if args.len() != 4 || args[0] != "--live" {
-                std.sys.Stdio.eprintln("usage  books [--live CONDITION ASSET_1 ASSET_2]")
+            let proxy = args[args.len() - 1] == "--proxy"
+            let n = if proxy { args.len() - 1 } else { args.len() }
+            if !((n == 1 && args[0] == "--discover") || (n == 4 && args[0] == "--live")) {
+                std.sys.Stdio.eprintln("usage  books [--discover | --live CONDITION ASSET_1 ASSET_2] [--proxy]")
                 return 2
             }
-            let market = polymarket.ConditionId.parse(args[1])?
-            let a = polymarket.AssetId.parse(args[2])?
-            let b = polymarket.AssetId.parse(args[3])?
-            let env = polymarket.Environment.production()?
             // Public testing only. See docs/clients.md for the AWS-LC provider.
-            provide { http.DnsLookup, tls.Unaudited, FirstPair(a, b), polymarket_native.BookFeeds(env) } {
-                with_timeout(std.time.seconds(20)) { stream_pair(market, a, b)? }
-                if !ResultFlag.seen() { fail polymarket.Error.Timeout("no synchronized quote") }
+            provide { http.DnsLookup, tls.Unaudited } {
+                if proxy {
+                    let origin = std.sys.Env.var("HTTPS_PROXY") ?? (std.sys.Env.var("https_proxy") ?? "")
+                    let tunnel = polymarket_native.PublicProxy.parse(origin)?
+                    provide { discover.Curl } {
+                        with_timeout(std.time.seconds(20)) { run_live(args, .Some(tunnel.clone()))? }
+                    }
+                } else {
+                    provide { http.Client.Live, polymarket_native.Public } {
+                        with_timeout(std.time.seconds(20)) { run_live(args, .None)? }
+                    }
+                }
             }
             0
         } catch {
@@ -109,5 +156,42 @@ test "dedicated reader rebuilds one outcome before publishing a fresh quote" {
         assert result[3] == r#"{"assets_ids":["1"],"operation":"unsubscribe"}"#
         assert result[4] == r#"{"assets_ids":["1"],"custom_feature_enabled":true,"operation":"subscribe"}"#
         assert result[5] == "seq 9   0.50 / 0.51   0.49 / 0.50"
+    }
+}
+
+priv layer AlignedPeer(condition: str): polymarket.BookConnection needs { polymarket.BookObserver, std.sys.Clock } {
+    fn listen(mut stream: polymarket.BookStream) fails { polymarket.Error } {
+        let .Some(opening) = stream.initial()? else { fail .Schema("missing opening") }
+        assert opening.contains("\"1\",\"2\"")
+        let decoder = polymarket.MarketDecoder.new()
+        let stamp = std.sys.Clock.wall().ns / 1000000
+        let start = "\"event_type\":\"book\",\"market\":\"$condition\",\"timestamp\":\"$stamp\",\"seq\":13,\"epoch\":\"public\""
+        let depth = "\"bids\":[{\"price\":\"0.49\",\"size\":\"15\"}],\"asks\":[{\"price\":\"0.51\",\"size\":\"12\"}]"
+        let first = stream.receive("{$start,\"asset_id\":\"1\",$depth}", mut decoder)?
+        assert polymarket.BookObserver.on_frame(stream.books(), first)
+        let second = stream.receive("{$start,\"asset_id\":\"2\",$depth}", mut decoder)?
+        assert !polymarket.BookObserver.on_frame(stream.books(), second)
+    }
+}
+
+test "dedicated discovery stops at a complete pair even with another market pending" {
+    let condition = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    let selected = discover.pool.Candidate {
+        row: 0, condition: polymarket.ConditionId.parse(condition)?,
+        first: polymarket.AssetId.parse("1")?, second: polymarket.AssetId.parse("2")?,
+    }
+    let candidates: Vec<discover.pool.Candidate> = [selected]
+    let other = discover.pool.Candidate {
+        row: 1, condition: polymarket.ConditionId.parse("0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")?,
+        first: polymarket.AssetId.parse("3")?, second: polymarket.AssetId.parse("4")?,
+    }
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        for count in 1..3 {
+            if count == 2 { candidates.push(other.clone()) }
+            provide { FirstPair(candidates), AlignedPeer(condition) } {
+                watch(candidates)?
+                assert ResultFlag.seen()
+            }
+        }
     }
 }
