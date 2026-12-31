@@ -1,0 +1,113 @@
+namespace discover.books
+
+/// Use one dedicated market connection. The observer owns its decision to
+/// stop. A reader that needs both outcomes must wait for a shared cursor.
+pub fn stream_pair(market: polymarket.ConditionId, first: polymarket.AssetId,
+    second: polymarket.AssetId) needs {
+    polymarket.BookObserver, polymarket.BookConnection, std.sys.Random, std.tasks.Tasks,
+} fails { polymarket.Error } {
+    let stream = polymarket.BookStream.new([
+        (market.clone(), first.clone()), (market.clone(), second.clone()),
+    ])?
+    stream.run(2)?
+}
+
+priv fn line(books: polymarket.LiveBooks, a: polymarket.AssetId, b: polymarket.AssetId, now_ms: u64)
+    -> Option<str> {
+    let .Ok(pair) = try books.checked_pair_view(a, b, now_ms, 5000) else { return .None }
+    .Some("seq ${pair.sequence.value}   ${pair.first.bid.price.text()} / ${pair.first.ask.price.text()}   ${pair.second.bid.price.text()} / ${pair.second.ask.price.text()}")
+}
+
+priv shareable service ResultFlag { fn seen() -> bool }
+priv layer FirstPair(a: polymarket.AssetId, b: polymarket.AssetId): polymarket.BookObserver, ResultFlag needs { std.sys.Clock, std.sys.Stdio } {
+    let found: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn seen() -> bool { found.load(.Acquire) != 0 }
+    fn cancelled() -> bool { false }
+    fn disconnected() {}
+    fn on_frame(books: polymarket.LiveBooks, stats: polymarket.MarketFrameStats) -> bool {
+        let now = std.sys.Clock.wall().ns
+        if now < 0 { return false }
+        let .Some(text) = line(books, a, b, now.to_u64() / 1000000) else { return true }
+        std.sys.Stdio.eprintln(text)
+        found.store(1, .Release)
+        false
+    }
+}
+
+// Synthetic frames. Outcome 1 misses revision 8 and must recover before a
+// quote at revision 9 can be paired with outcome 2.
+priv fn replay() -> Vec<str> needs { std.sys.Clock } fails { polymarket.Error } {
+    let condition = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    let first = polymarket.AssetId.parse("1")?
+    let second = polymarket.AssetId.parse("2")?
+    let market = polymarket.ConditionId.parse(condition)?
+    let stream = polymarket.BookStream.new([(market.clone(), first.clone()), (market, second.clone())])?
+    let decoder = polymarket.MarketDecoder.new()
+    let .Some(opening) = stream.initial()? else { fail .Schema("no subscription") }
+    let trace: Vec<str> = [opening]
+    let head = "\"market\":\"$condition\",\"timestamp\":\"100\""
+    let book = "\"event_type\":\"book\",$head,\"epoch\":\"a\""
+    let levels = "\"bids\":[{\"price\":\"0.49\",\"size\":\"12\"}],\"asks\":[{\"price\":\"0.51\",\"size\":\"9\"}]"
+    let a = "{$book,\"asset_id\":\"1\",\"seq\":7,$levels}"
+    let b = "{$book,\"asset_id\":\"2\",\"seq\":8,$levels}"
+    let edit = "\"epoch\":\"a\",\"seq\":9,\"price\":\"0.50\",\"size\":\"10\""
+    let rows = "[{$edit,\"asset_id\":\"1\",\"side\":\"BUY\"},{$edit,\"asset_id\":\"2\",\"side\":\"SELL\"}]"
+    let change = "{\"event_type\":\"price_change\",$head,\"price_changes\":$rows}"
+    let replacement = std.text.replace(levels, "{\"price\":\"0.49\",\"size\":\"12\"}", "{\"price\":\"0.49\",\"size\":\"12\"},{\"price\":\"0.50\",\"size\":\"10\"}")
+    let snapshot = "{$book,\"asset_id\":\"1\",\"seq\":9,$replacement}"
+    let frames: Vec<str> = ["[$a,$b]", change, snapshot]
+    for i in 0..frames.len() {
+        let _ = stream.receive(frames[i], mut decoder)?
+        trace.push(line(stream.books(), first, second, 100) ?? "waiting for aligned books")
+        let .Some(messages) = stream.poll()? else { fail .Schema("unexpected resolution") }
+        for message in messages { trace.push(message.clone()) }
+    }
+    stream.disconnected()
+    trace
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        try {
+            if std.sys.Env.arg(0).is_none() {
+                for row in replay()? { std.sys.Stdio.eprintln(row) }
+                return 0
+            }
+            let args = std.os.args()
+            if args.len() != 4 || args[0] != "--live" {
+                std.sys.Stdio.eprintln("usage  books [--live CONDITION ASSET_1 ASSET_2]")
+                return 2
+            }
+            let market = polymarket.ConditionId.parse(args[1])?
+            let a = polymarket.AssetId.parse(args[2])?
+            let b = polymarket.AssetId.parse(args[3])?
+            let env = polymarket.Environment.production()?
+            // Public testing only. See docs/clients.md for the AWS-LC provider.
+            provide { http.DnsLookup, tls.Unaudited, FirstPair(a, b), polymarket_native.BookFeeds(env) } {
+                with_timeout(std.time.seconds(20)) { stream_pair(market, a, b)? }
+                if !ResultFlag.seen() { fail polymarket.Error.Timeout("no synchronized quote") }
+            }
+            0
+        } catch {
+            std.tasks.Timeout {} => {
+                std.sys.Stdio.eprintln("book stream timed out")
+                1
+            },
+            err => {
+                std.sys.Stdio.eprintln("$err")
+                1
+            },
+        }
+    }
+}
+
+test "dedicated reader rebuilds one outcome before publishing a fresh quote" {
+    provide { std.sys.Clock.Test } {
+        let result = replay()?
+        assert result.len() == 6
+        assert result[1] == "waiting for aligned books" && result[2] == result[1]
+        assert result[3] == r#"{"assets_ids":["1"],"operation":"unsubscribe"}"#
+        assert result[4] == r#"{"assets_ids":["1"],"custom_feature_enabled":true,"operation":"subscribe"}"#
+        assert result[5] == "seq 9   0.50 / 0.51   0.49 / 0.50"
+    }
+}

@@ -54,7 +54,7 @@ def populate(root, docs, manifest, frames):
         code = (ROOT / "examples/discover" / name).read_text()
         (src / name).write_text(code.replace("namespace discover\n", "namespace quotes\n", 1))
     for name in ("pool.blood", "pool_tests.blood", "pool_pair.blood", "pool_pair_tests.blood",
-                 "system_tls.blood", "recovery.blood"):
+                 "system_tls.blood", "recovery.blood", "book_stream.blood"):
         code = (ROOT / "examples/discover" / name).read_text()
         (src / name).write_text(code.replace("discover.", "quotes."))
     quote = (ROOT / "examples/discover/quote.blood").read_text()
@@ -135,7 +135,7 @@ def main():
         root = Path(name)
         populate(root, docs, manifest, args.frames)
         if args.aws_lc:
-            for entry in ("main.blood", "pool.blood"):
+            for entry in ("main.blood", "pool.blood", "book_stream.blood"):
                 path = root / "src" / entry
                 code = path.read_text()
                 if code.count("tls.Unaudited") != 1:
@@ -168,6 +168,9 @@ def main():
             run("blood", "--frozen", command)
         executable = root / "read-book"
         run("blood", "--frozen", "build", "--dev", "quotes.main", "-o", str(executable))
+        replay = root / "book-stream"
+        run("blood", "--frozen", "build", "--dev", "quotes.books.main", "-o", str(replay))
+        run(str(replay))
         if args.public:
             run(str(executable))
         if args.pair:
