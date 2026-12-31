@@ -36,6 +36,7 @@ priv fn serve(listener: std.os.Fd, expected: str, payload: str) -> bool needs { 
     serve_frames(listener, [expected.clone()], payload)?
 }
 priv struct PeerReply {
+    after_initial: Vec<str> = [],
     close: Option<[u8; 2]> = .None,
     header: str = "",
     opcode: u8 = 1,
@@ -61,6 +62,7 @@ priv fn serve_frames(listener: std.os.Fd, expected: Vec<str>, payload: str, repl
     let accept = http.websocket_accept_key(key)
     std.sys.Net.send(fd, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: $accept\r\n\r\n")?
     bytes.clear()
+    let opening = true
     for message in expected {
         loop {
             match http.ws_decode_frame(bytes.view_of(), 8192) {
@@ -72,6 +74,13 @@ priv fn serve_frames(listener: std.os.Fd, expected: Vec<str>, payload: str, repl
                 .Incomplete => { if std.sys.Net.recv(fd, mut bytes)? == 0 { return false } },
                 _ => return false,
             }
+        }
+        if opening {
+            for text in reply.after_initial {
+                let frame = http.ws_encode_frame(true, 1, text, .None)
+                std.sys.Net.send(fd, frame.view_of())?
+            }
+            opening = false
         }
     }
     if reply.send_pong {

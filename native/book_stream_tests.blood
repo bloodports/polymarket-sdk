@@ -1,0 +1,85 @@
+namespace polymarket_native
+
+priv const BOOK_CONDITION: str = "0xa467b14d51f01b957109d9cbb1d6c124fab2a089d52ed8f471d23c2812e743b7"
+priv fn one_book() -> polymarket.BookStream fails { polymarket.Error } {
+    let market = polymarket.ConditionId.parse(BOOK_CONDITION)?
+    polymarket.BookStream.new([(market, polymarket.AssetId.parse("1")?)])?
+}
+
+priv layer ObserveBook(asset: polymarket.AssetId): polymarket.BookObserver, OrderedArrival {
+    let captured: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn trace() -> u64 { captured.load(.SeqCst) }
+    fn cancelled() -> bool { false }
+    fn disconnected() { captured.store(captured.load(.SeqCst) * 10 + 4, .SeqCst) }
+    fn on_frame(books: polymarket.LiveBooks, stats: polymarket.MarketFrameStats) -> bool {
+        assert stats.decoded == 1 && stats.dropped == 0
+        let .Some(book) = books.get_view(asset) else { return false }
+        let seen = captured.load(.SeqCst)
+        if seen == 1 {
+            assert book.state() == .Gap && book.best_bid().is_none()
+            captured.store(12, .SeqCst)
+            return true
+        }
+        assert book.fresh(100, 0) && book.best_bid() is .Some(bid) && bid.price.text() == "0.51"
+        if seen == 0 {
+            captured.store(1, .SeqCst)
+            return true
+        }
+        assert book.sequence() is .Some(seq) && seq.value == 9
+        captured.store(123, .SeqCst)
+        false
+    }
+}
+priv layer LocalBooks(url: str): polymarket.BookConnection needs {
+    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls,
+    http.HostLookup, polymarket.BookObserver, std.tasks.Tasks,
+} {
+    fn listen(mut stream: polymarket.BookStream) fails { polymarket.Error } {
+        drive_books(mut stream, url, [], allow_private_ips: true, allow_insecure: true)?
+    }
+}
+
+@timeout(ms: 15000)
+test "native book feed writes ordered masked recovery frames and closes after a replacement snapshot" {
+    let id = polymarket.AssetId.parse("1")?
+    provide { std.sys.Host, tls.Disabled, http.LiteralLookup, std.tasks.PoolTasks, ObserveBook(id) } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let sub = polymarket.Subscription.new([id.clone()], true)?
+        let expected: Vec<str> = [sub.initial(), sub.update(false), sub.update(true)]
+        let details = "\"market\":\"$BOOK_CONDITION\",\"timestamp\":\"100\""
+        let snapshot = "{\"event_type\":\"book\",$details,\"asset_id\":\"1\",\"epoch\":\"a\",\"seq\":7,\"bids\":[{\"price\":\"0.51\",\"size\":\"40\"}],\"asks\":[]}"
+        let edit = r#"{"asset_id":"1","side":"BUY","size":"2","price":"0.49","epoch":"a","seq":9}"#
+        let jump = "{\"event_type\":\"price_change\",$details,\"price_changes\":[$edit]}"
+        let anchor = std.text.replace(snapshot, "\"seq\":7", "\"seq\":9")
+        let replies = PeerReply { after_initial: [snapshot, "PONG", jump] }
+        let stream = one_book()?
+        provide { LocalBooks("ws://127.0.0.1:$port/ws/market") } {
+            let checks = scope {
+                let task = fork { serve_frames(listener, expected, anchor, replies) ?? false }
+                let result = try stream.run()
+                (result, std.tasks.Task.join_ok(move task))
+            }
+            assert checks.0.is_ok() && checks.1 && OrderedArrival.trace() == 1234
+            assert stream.books().get_view(id) is .Some(book) && book.state() == .Missing
+        }
+    }
+}
+
+test "the public book provider requires a secure origin and cleans up a failed dial" {
+    let stream = one_book()?
+    let env = polymarket.Environment.production()?
+    let id = polymarket.AssetId.parse("1")?
+    provide { std.sys.Host, tls.Disabled, http.LiteralLookup, std.tasks.PoolTasks, ObserveBook(id) } {
+        provide { BookFeeds(env) } {
+            assert (try stream.run()) is .Err(.Transport(_))
+            assert OrderedArrival.trace() == 4
+        }
+        env.market_socket = "ws://localhost/ws/market"
+        provide { BookFeeds(env) } {
+            assert (try stream.run()) is .Err(.Invalid(_))
+            assert OrderedArrival.trace() == 44
+        }
+    }
+}

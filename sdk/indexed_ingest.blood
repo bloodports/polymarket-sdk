@@ -93,6 +93,7 @@ priv fn ingest_row(mut group: LiveBooks, row: std.json.DocNode, mut storage: Ind
             for edit in storage.edits {
                 let c = edit.values
                 apply_values(mut group.books[edit.slot], c.side, c.price, c.size, c.sequence, c.hash, time)?
+                if group.books[edit.slot].state == .Gap { group.review = true }
             }
         },
         .General => {

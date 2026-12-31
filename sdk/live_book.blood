@@ -10,6 +10,8 @@ pub struct LiveBook {
     priv id: AssetId,
     priv market: ConditionId,
     priv state: BookState = .Missing,
+    // Set only by a dedicated BookStream until a snapshot is accepted.
+    priv snapshot_request_ns: Option<u64> = .None,
     // While Missing or in Gap this is a threshold only. No usable levels
     // or public cursor remain until a sufficiently recent snapshot arrives.
     priv cursor: Option<Sequence> = .None,
@@ -42,7 +44,10 @@ priv fn invalidate(mut b: LiveBook, state: BookState) {
     b.details = empty_book_info()
     b.trade_time = .None
     b.tick_time = .None
-    if state != .Gap { b.cursor = .None }
+    if state != .Gap {
+        b.cursor = .None
+        b.snapshot_request_ns = .None
+    }
     b.state = state
 }
 pub fn LiveBook.reset(mut b: LiveBook) { invalidate(mut b, .Missing) }
@@ -154,6 +159,7 @@ priv fn apply_snapshot(mut b: LiveBook, bids: Vec<Level>, asks: Vec<Level>, sequ
     b.cursor = sequence.clone()
     load_side(mut b.bids, bids, true)?
     load_side(mut b.asks, asks, false)?
+    b.snapshot_request_ns = .None
     b.details = info.clone()
     b.trade_time = time
     b.tick_time = time

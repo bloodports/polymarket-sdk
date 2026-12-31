@@ -1,0 +1,41 @@
+namespace polymarket_native
+
+/// Drive a dedicated public order book reader on a trusted secure endpoint.
+/// There is no intermediate queue. The observer runs on the reader's task.
+pub layer BookFeeds(env: polymarket.Environment): polymarket.BookConnection needs {
+    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls,
+    http.HostLookup, polymarket.BookObserver, std.tasks.Tasks,
+} {
+    fn listen(mut stream: polymarket.BookStream) fails { polymarket.Error } {
+        if !env.market_socket.starts_with("wss://") { fail .Invalid("expected a secure WebSocket origin") }
+        drive_books(mut stream, env.market_socket, env.headers(.ClobMarket), http.WsDialConfig {})?
+    }
+}
+
+priv fn drive_books(mut stream: polymarket.BookStream, url: str, headers: Vec<polymarket.EndpointHeader>,
+    config: http.WsDialConfig) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls, http.HostLookup, polymarket.BookObserver, std.tasks.Tasks } fails { polymarket.Error } {
+    scope {
+        let socket = open_feed(url, headers, config)?
+        defer socket.close(http.WsClose.normal(), 1000)
+        let .Some(initial) = stream.initial()? else { return }
+        send_frame(mut socket, .Some(std.Redacted.new(move initial)))?
+        let decoder = polymarket.MarketDecoder.new()
+        loop {
+            if polymarket.BookObserver.cancelled() || std.tasks.scope_cancelled() { fail .Cancelled }
+            if socket.phase() is .Open {
+                let .Some(frames) = stream.poll()? else { return }
+                for frame in move frames { send_frame(mut socket, .Some(std.Redacted.new(move frame)))? }
+            }
+            match read_stream_frame(mut socket)? {
+                .Text(text) => {
+                    let stats = stream.receive(text, mut decoder)?
+                    if stats.decoded == 0 && stats.dropped == 0 { continue }
+                    if polymarket.BookObserver.cancelled() || std.tasks.scope_cancelled() { fail .Cancelled }
+                    if !polymarket.BookObserver.on_frame(stream.books(), stats) { return }
+                },
+                .Binary => fail .Schema("binary market frame"),
+                .Wait => (),
+            }
+        }
+    }
+}
