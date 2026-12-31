@@ -7,16 +7,123 @@ pub struct MarketFrameStats { pub decoded: u64, pub dropped: u64 }
 
 /// Decode once per complete CLOB frame and apply it in wire order. A bad
 /// JSON envelope has unknown scope and invalidates every unresolved book.
-/// Reset after a disconnect even when the previous frame was a PONG.
+/// Call disconnected() after a disconnect, even after a PONG.
 pub fn LiveBooks.ingest(mut group: LiveBooks, raw: str, mut decoder: MarketDecoder) -> MarketFrameStats fails { Error } {
     if raw == "PONG" { return MarketFrameStats { decoded: 0, dropped: 0 } }
     errdefer interrupt_books(mut group, .Gap)
     if raw.len() > MARKET_TAPE_LIMIT {
-        let batch = parse_market_batch(raw)?
-        group.apply_batch(batch)?
-        return MarketFrameStats { decoded: batch.events.len(), dropped: batch.dropped }
+        let doc = document(raw)?
+        let temporary = IndexedStorage {}
+        return ingest_rows(mut group, doc, mut temporary)?
     }
-    decode_rows(mut decoder.doc, raw, mut decoder.scratch, true)?
-    group.apply_batch(decoder.scratch)?
-    MarketFrameStats { decoded: decoder.scratch.events.len(), dropped: decoder.scratch.dropped }
+    decoder.doc.parse_into(raw) catch { _ => fail .Schema("JSON") }
+    ingest_rows(mut group, decoder.doc, mut decoder.indexed)?
+}
+
+// Borrow IDs only while routing. All edits for one event must validate
+// before any cursor moves. Only one bounded set of buffers is needed,
+// even when an opening array holds many books.
+priv struct IndexedEdit { slot: u64, values: ChangeValues }
+priv struct IndexedStorage {
+    edits: Vec<IndexedEdit> = [], bids: Vec<Level> = [], asks: Vec<Level> = [],
+}
+priv enum IndexedUpdate {
+    Changes(Option<u64>),
+    Snapshot { slot: u64, time: Option<u64>, cursor: Option<Sequence>, info: SnapshotInfo },
+    General,
+}
+
+// Equality against previously validated keys also verifies the wire spelling.
+// The general event reader handles case differences, aliases and unknown IDs.
+priv fn slot_for(group: LiveBooks, market: [u8], token: Option<std.json.DocNode>) -> Option<u64> {
+    let .Some(id) = token else { return .None }
+    let .Some(bytes) = id.as_str_bytes() else { return .None }
+    let .Some(slot) = group.index.lookup_bytes(bytes) else { return .None }
+    if !std.bytes.eq(market, group.books[slot].market.value) { return .None }
+    .Some(slot)
+}
+
+priv fn stage_row(group: LiveBooks, row: std.json.DocNode, mut storage: IndexedStorage) -> IndexedUpdate fails { Error } {
+    let .Some(kind) = field(row, "event_type")?.as_str_bytes() else { return .General }
+    let snapshot = std.bytes.eq(kind, "book")
+    if !snapshot && !std.bytes.eq(kind, "price_change") { return .General }
+    let .Some(market) = field(row, "market")?.as_str_bytes() else { return .General }
+    if snapshot {
+        if row.get("token_id").is_some() { return .General }
+        let .Some(slot) = slot_for(group, market, row.get("asset_id")) else { return .General }
+        let bids = field(row, "bids")?
+        let asks = field(row, "asks")?
+        if bids.len() > LEVEL_RESERVE_LIMIT || asks.len() > LEVEL_RESERVE_LIMIT { return .General }
+        read_levels(bids, mut storage.bids)?
+        read_levels(asks, mut storage.asks)?
+        return .Snapshot { slot, time: book_timestamp(row)?, cursor: sequence(row), info: snapshot_info(row)? }
+    }
+    let rows = field(row, "price_changes")?
+    if !rows.is_array() || rows.len() == 0 || rows.len() > ARRAY_RESERVE_LIMIT { return .General }
+    let time = book_timestamp(row)?
+    // Reuse long publisher names only after decoded byte equality.
+    if rows.len() < storage.edits.len() { storage.edits.truncate(rows.len()) }
+    else { storage.edits.reserve(rows.len() - storage.edits.len()) }
+    let i = 0u64
+    let it = rows.elems()
+    while it.next(rows) is .Some(item) {
+        let f = change_fields(item)
+        if f.alias.is_some() { return .General }
+        let .Some(slot) = slot_for(group, market, f.token) else { return .General }
+        if i < storage.edits.len() {
+            let epoch = if storage.edits[i].values.sequence.take() is .Some(last) { last.epoch } else { "" }
+            storage.edits[i] = IndexedEdit { slot, values: change_values(f, true, move epoch)? }
+        } else { storage.edits.push(IndexedEdit { slot, values: change_values(f, true)? }) }
+        i += 1
+    }
+    .Changes(time)
+}
+
+// Return false for a malformed sibling. Depth errors after validation
+// propagate exactly as in LiveBooks.apply_batch.
+priv fn ingest_row(mut group: LiveBooks, row: std.json.DocNode, mut storage: IndexedStorage) -> bool fails { Error } {
+    let .Ok(update) = try stage_row(group, row, mut storage) else {
+        storage.edits.clear()
+        return false
+    }
+    match update {
+        .Snapshot { slot, time, cursor, info } =>
+            apply_snapshot(mut group.books[slot], storage.bids, storage.asks, cursor, info, time)?,
+        .Changes(time) => {
+            for edit in storage.edits {
+                let c = edit.values
+                apply_values(mut group.books[edit.slot], c.side, c.price, c.size, c.sequence, c.hash, time)?
+            }
+        },
+        .General => {
+            storage.edits.clear()
+            let .Ok(event) = try market_event(row, true) else { return false }
+            group.apply(event)?
+        },
+    }
+    true
+}
+
+priv fn ingest_rows(mut group: LiveBooks, doc: std.json.Doc,
+    mut storage: IndexedStorage) -> MarketFrameStats fails { Error } {
+    let root = doc.root()
+    if !root.is_array() {
+        if ingest_row(mut group, root, mut storage)? { return MarketFrameStats { decoded: 1, dropped: 0 } }
+        interrupt_books(mut group, .Gap)
+        return MarketFrameStats { decoded: 0, dropped: 1 }
+    }
+    let decoded = 0u64
+    let lost = false
+    let it = root.elems()
+    while it.next(root) is .Some(row) {
+        if ingest_row(mut group, row, mut storage)? {
+            decoded += 1
+            lost = false
+        } else if !lost {
+            // Consecutive bad siblings invalidate the set just once.
+            interrupt_books(mut group, .Gap)
+            lost = true
+        }
+    }
+    MarketFrameStats { decoded, dropped: root.len() - decoded }
 }

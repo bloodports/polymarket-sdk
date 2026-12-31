@@ -41,10 +41,14 @@ priv fn change_fields(n: std.json.DocNode) -> ChangeFields from { n } {
     fields
 }
 
-priv fn change(n: std.json.DocNode, live: bool, move asset_id: str = "", move epoch: str = "") -> Change fails { Error } {
-    let f = change_fields(n)
-    Change {
-        asset_id: asset_fields(f.token, f.alias, move asset_id)?,
+// The event reader needs owned identifiers. An indexed book already owns
+// those identifiers, but must validate exactly the same values before applying.
+priv struct ChangeValues {
+    side: TradeSide, price: Price, size: Decimal, best_bid: Option<Price>, best_ask: Option<Price>,
+    sequence: Option<Sequence>, hash: Option<str>,
+}
+priv fn change_values(f: ChangeFields, live: bool, move epoch: str = "") -> ChangeValues fails { Error } {
+    ChangeValues {
         side: market_side(nonempty_value(f.side, "side")?, live)?,
         price: price(nonempty_value(f.price, "price")?)?,
         size: amount(nonempty_value(f.size, "size")?)?,
@@ -52,6 +56,16 @@ priv fn change(n: std.json.DocNode, live: bool, move asset_id: str = "", move ep
         best_ask: market_price_value(f.ask, "best_ask")?,
         sequence: sequence_values(f.epoch, f.seq, move epoch),
         hash: hash_value(f.hash),
+    }
+}
+
+priv fn change(n: std.json.DocNode, live: bool, move asset_id: str = "", move epoch: str = "") -> Change fails { Error } {
+    let f = change_fields(n)
+    let id = asset_fields(f.token, f.alias, move asset_id)?
+    let c = change_values(f, live, move epoch)?
+    Change {
+        asset_id: id, side: c.side, price: c.price, size: c.size,
+        best_bid: c.best_bid, best_ask: c.best_ask, sequence: c.sequence, hash: c.hash,
     }
 }
 

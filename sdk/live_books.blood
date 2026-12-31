@@ -31,7 +31,7 @@ pub fn LiveBooks.subscription(group: LiveBooks, custom: bool = true) -> Subscrip
 /// The view borrows the set until its last use. Take an owned quote with
 /// fresh_top before processing the next message.
 pub fn LiveBooks.get_view(group: LiveBooks, id: AssetId) -> Option<view LiveBook> from { group } {
-    let .Some(i) = group.index.get_cloned(id.value) else { return .None }
+    let .Some(i) = group.index.get_cloned_str(id.value) else { return .None }
     .Some(group.books[i])
 }
 
@@ -55,14 +55,14 @@ pub fn LiveBooks.apply(mut group: LiveBooks, event: MarketEvent) fails { Error }
     match event.update {
         .Changes(changes) => {
             for change in changes {
-                let .Some(i) = group.index.get_cloned(change.asset_id.value) else { continue }
+                let .Some(i) = group.index.get_cloned_str(change.asset_id.value) else { continue }
                 if same_market(group.books[i], event.market) {
                     apply_change(mut group.books[i], change, event.timestamp_ms)?
                 }
             }
         },
         .Snapshot { asset_id, .. } | .Tick { asset_id, .. } | .Trade { asset_id, .. } => {
-            if group.index.get_cloned(asset_id.value) is .Some(i) {
+            if group.index.get_cloned_str(asset_id.value) is .Some(i) {
                 let _ = group.books[i].apply(event)?
             }
         },

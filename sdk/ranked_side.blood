@@ -84,14 +84,14 @@ priv fn RankedSide.erase(mut rows: RankedSide, i: u64, bid: bool) fails { Error 
     let _ = rows.order.remove_copy(i) catch { _ => fail .Schema("level removal") }
 }
 
-priv fn replace_level(mut rows: RankedSide, change: Change, bid: bool) fails { Error } {
-    let .Some(key) = coefficient64(change.price.amount, 6) else { fail .Precision }
-    let (i, exists) = rows.locate(key, change.price, bid)
-    if change.size.is_zero() {
+priv fn replace_level(mut rows: RankedSide, price: Price, size: Decimal, bid: bool) fails { Error } {
+    let .Some(key) = coefficient64(price.amount, 6) else { fail .Precision }
+    let (i, exists) = rows.locate(key, price, bid)
+    if size.is_zero() {
         if exists { rows.erase(i, bid)? }
         return
     }
-    let entry = Level { price: change.price.clone(), size: change.size.clone() }
+    let entry = Level { price: price.clone(), size: size.clone() }
     if exists {
         let slot = rows.order[i].slot
         rows.levels[slot] = move entry

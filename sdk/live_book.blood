@@ -65,8 +65,14 @@ priv fn observe_cursor(mut b: LiveBook, next: Sequence) -> Option<Continuity> {
 }
 
 priv fn apply_change(mut b: LiveBook, c: Change, time: Option<u64>) fails { Error } {
-    if c.asset_id != b.id || b.state == .Resolved { return }
-    if c.sequence is .Some(seq) {
+    if c.asset_id != b.id { return }
+    apply_values(mut b, c.side, c.price, c.size, c.sequence, c.hash, time)?
+}
+
+priv fn apply_values(mut b: LiveBook, side: TradeSide, price: Price, size: Decimal,
+    sequence: Option<Sequence>, hash: Option<str>, time: Option<u64>) fails { Error } {
+    if b.state == .Resolved { return }
+    if sequence is .Some(seq) {
         // Preserve the observed sequence even if level validation fails.
         let step = observe_cursor(mut b, seq)
         if !b.has_depth() || step == .Some(.Stale) { return }
@@ -81,13 +87,13 @@ priv fn apply_change(mut b: LiveBook, c: Change, time: Option<u64>) fails { Erro
             return
         }
     }
-    match c.side {
-        .Buy => replace_level(mut b.bids, c, true)?,
-        .Sell => replace_level(mut b.asks, c, false)?,
+    match side {
+        .Buy => replace_level(mut b.bids, price, size, true)?,
+        .Sell => replace_level(mut b.asks, price, size, false)?,
         .Unknown(_) => fail .Schema("unknown book side"),
     }
     b.updated = time
-    b.details.hash = c.hash.clone()
+    b.details.hash = hash.clone()
     // A sequenced change does not describe the untouched levels on a
     // cached snapshot. Only a sequenced snapshot can establish Tracking.
 }
@@ -132,6 +138,29 @@ priv fn same_market(book: LiveBook, market: Option<str>) -> bool {
     id.starts_with("0x") && std.text.eq_ignore_ascii_case(id, book.market.value)
 }
 
+priv fn apply_snapshot(mut b: LiveBook, bids: Vec<Level>, asks: Vec<Level>, sequence: Option<Sequence>,
+    info: SnapshotInfo, time: Option<u64>) fails { Error } {
+    if b.state == .Resolved { return }
+    // Duplicate or late snapshots from the current stream cannot
+    // roll back a newer delta or refresh its age. reset() clears
+    // the cursor explicitly when the transport reconnects.
+    if b.cursor is .Some(previous) {
+        let .Some(next) = sequence else { return }
+        // An equal counter supplies missing or unverified depth.
+        // An older one would lose already observed changes.
+        let anchor = b.state != .Tracking && previous == next
+        if !anchor && previous.compare(next) == .Stale { return }
+    }
+    b.cursor = sequence.clone()
+    load_side(mut b.bids, bids, true)?
+    load_side(mut b.asks, asks, false)?
+    b.details = info.clone()
+    b.trade_time = time
+    b.tick_time = time
+    b.updated = time
+    b.state = if sequence.is_some() { .Tracking } else { .Unsequenced }
+}
+
 /// Apply absolute sizes. Gaps invalidate the entire book until a new snapshot.
 /// A repeat or old delta is a no-op, including its timestamp.
 pub fn LiveBook.apply(mut b: LiveBook, event: MarketEvent) -> BookState fails { Error } {
@@ -139,24 +168,7 @@ pub fn LiveBook.apply(mut b: LiveBook, event: MarketEvent) -> BookState fails { 
     errdefer invalidate(mut b, .Gap)
     match event.update {
         .Snapshot { asset_id, bids, asks, sequence, info } if asset_id == b.id => {
-            // Duplicate or late snapshots from the current stream cannot
-            // roll back a newer delta or refresh its age. reset() clears
-            // the cursor explicitly when the transport reconnects.
-            if b.cursor is .Some(previous) {
-                let .Some(next) = sequence else { return b.state }
-                // An equal counter supplies missing or unverified depth.
-                // An older one would lose already observed changes.
-                let anchor = b.state != .Tracking && previous == next
-                if !anchor && previous.compare(next) == .Stale { return b.state }
-            }
-            b.cursor = sequence.clone()
-            load_side(mut b.bids, bids, true)?
-            load_side(mut b.asks, asks, false)?
-            b.details = info.clone()
-            b.trade_time = event.timestamp_ms
-            b.tick_time = event.timestamp_ms
-            b.updated = event.timestamp_ms
-            b.state = if sequence.is_some() { .Tracking } else { .Unsequenced }
+            apply_snapshot(mut b, bids, asks, sequence, info, event.timestamp_ms)?
         },
         .Changes(changes) => {
             for c in changes { apply_change(mut b, c, event.timestamp_ms)? }
