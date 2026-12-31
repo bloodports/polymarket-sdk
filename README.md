@@ -19,7 +19,7 @@
 Discover a prediction market, stream both outcomes and compute an exact midpoint in [Blood](https://github.com/anomalyco/blood). Once a reader detects a sequence gap, it clears both sides and waits for a new snapshot. Typed effects let the same code run against a live feed, a recorded response or a deterministic test.
 
 > [!WARNING]
-> **Independent · v0.1.1 experimental · Blood 0.0.26 pre-alpha**
+> **Independent · v0.1.2 experimental · Blood 0.0.28 pre-alpha**
 >
 > Built by [bloodports](https://bloodports.org). Unaffiliated with Polymarket and the Blood language project. Blood's TLS and cryptography are unaudited. Keep keys in the host, use synthetic account fixtures and never use this build with funds. [Security policy](SECURITY.md)
 
@@ -30,8 +30,9 @@ Use Linux x86-64, Linux arm64 or macOS on Apple silicon. Check the [build prereq
 For a fresh checkout, run the following commands. If you already have the source, start with the `toolchain` line from the repository root.
 
 ```bash
-git clone --branch v0.1.1 https://github.com/bloodports/polymarket-sdk.git
+git clone https://github.com/bloodports/polymarket-sdk.git
 cd polymarket-sdk
+git checkout --detach 507f10454a6743bd0d886f5c7cffd0d57910dcb0
 toolchain="$(mktemp -d)/blood"
 scripts/install-blood "$toolchain"
 export PATH="$toolchain:$PATH"
@@ -76,31 +77,32 @@ pub fn first_book() -> polymarket.Book needs { polymarket.Http } fails { polymar
 }
 ```
 
-Provide `std.sys.Host`, `http.DnsLookup`, `std.tasks.PoolTasks`, `http.Client.Live` and `polymarket_native.Public` at the entry point. For deterministic execution substitute [the HTTP stub](examples/discover/main_tests.blood). Use `Price.text()` to preserve the wire precision and `Price.atoms(6)?` for checked conversion. An empty side has no best price.
+Provide `std.sys.Host`, [a TLS layer](docs/clients.md#choose-a-tls-provider), `http.DnsLookup`, `std.tasks.PoolTasks`, `http.Client.Live` and `polymarket_native.Public` at the entry point. For deterministic execution substitute [the HTTP stub](examples/discover/main_tests.blood). Use `Price.text()` to preserve the wire precision and `Price.atoms(6)?` for checked conversion. An empty side has no best price.
 
 ## Add the package
 
-The manifest below pins `polymarket` and `polymarket_native` to the v0.1.1 package sources. Both run entirely in Blood. To install the [experimental release](https://github.com/bloodports/polymarket-sdk/releases/tag/v0.1.1) by tag, replace both `rev` fields with `tag: "v0.1.1"`. Use the same revision or tag for [optional Arrow support](docs/frames.md).
+This manifest pins both packages to the same v0.1.2 sources. Use the same commit for [optional Arrow support](docs/frames.md). Blood 0.0.28 requires an explicit TLS layer. The [example](examples/discover/main.blood) uses `tls.Unaudited` for direct public reads. See [upgrading from v0.1.1](docs/clients.md#choose-a-tls-provider) for the changes to grants and providers.
 
 ```blood
 Package {
     name: "quotes"
+    toolchain: "0.0.28"
     deps: [
-        Dep { name: "polymarket", source: .Git { url: "https://github.com/bloodports/polymarket-sdk.git", rev: "0924bf2fdebb6e9b7d55028735848038ddf21f30", path: "sdk" }, caps: [.Clock, .Random, .Scheduler] }
-        Dep { name: "polymarket_native", source: .Git { url: "https://github.com/bloodports/polymarket-sdk.git", rev: "0924bf2fdebb6e9b7d55028735848038ddf21f30", path: "native" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "polymarket", source: .Git { url: "https://github.com/bloodports/polymarket-sdk.git", rev: "e017500e4d57db3117c4ed4f0063930edf796391", path: "sdk" }, caps: [.Clock, .Random, .Scheduler] }
+        Dep { name: "polymarket_native", source: .Git { url: "https://github.com/bloodports/polymarket-sdk.git", rev: "e017500e4d57db3117c4ed4f0063930edf796391", path: "native" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
     ]
     grants: [
-        Grant { via: ["http", "schedule"], caps: [.Clock] }
-        Grant { via: ["http", "tls"], caps: [.Fs] }
-        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+        Grant { source: .Blood, via: ["http", "schedule"], caps: [.Clock] }
+        Grant { source: .Blood, via: ["http", "tls.io"], caps: [.Fs, .Net] }
     ]
 }
 ```
 
 Run `blood pkg lock` and `blood pkg fetch`, then `blood --frozen check`. Commit the generated `package.lock` so other builds resolve the same source. If you provide your own transports, keep only the `polymarket` dependency and omit the HTTP grants.
 
-Run `scripts/check-consumer --remote --frames` from this checkout to test the published dependencies in a separate project. It exercises the README example, [borrowed depth](docs/streams.md#scan-fresh-depth-without-copying-levels), [strict callbacks](docs/streams.md#inspect-every-row-or-reject-the-frame) and Arrow exports against offline fixtures.
+Run `scripts/check-consumer --frames` from a checkout to test the local commit in a separate project. Add `--remote` to test the GitHub revision pinned above. It exercises the README example, [borrowed depth](docs/streams.md#scan-fresh-depth-without-copying-levels), [strict callbacks](docs/streams.md#inspect-every-row-or-reject-the-frame) and Arrow exports against offline fixtures.
 
 ## Choose an entry point
 
@@ -109,6 +111,7 @@ Run `scripts/check-consumer --remote --frames` from this checkout to test the pu
 | Find markets and events | [Discovery](docs/discovery.md) · [Cursors](docs/checkpoints.md) | Keep the last successful checkpoint. Preserve filters when resuming. |
 | Calculate quotes | [Books and price history](docs/market-data.md) · [Two outcomes](examples/discover/pair.blood) | Check age, condition and sequence before comparing two prices. Inspect depth before using a marginal price. |
 | Keep a socket open | [Feed selection](docs/streams.md#choose-a-delivery-model) · [Loss and recovery](docs/streams.md#track-readiness-and-loss) | Close handles with `defer`. Wait for a new snapshot after a gap or disconnect. Handle [sports scores without a slug](docs/streams.md#read-sports-updates) separately from full results. |
+| Check a reference price's age | [PolyBolt timestamps](docs/streams.md#read-a-polybolt-price-timestamp) | Use `measurement_ms` for vendor time when present. New observations can carry older measurements. |
 | Export data | [Arrow and IPC](docs/frames.md) | Inspect scale, nullable values and the collection stop reason. |
 | Test account flows | [Account](docs/account.md) · [Wallet](docs/wallet.md) · [RFQ](docs/rfq.md) · [Experimental perpetuals](docs/perpetuals.md) | Inject external signing. Reconcile an uncertain command before deciding what to do next. |
 
@@ -129,20 +132,20 @@ Use the second command to inspect a type and the third to explain a wallet misma
 
 ## Five SDKs on one CPU
 
-How many complete WebSocket frames can each SDK decode per second? We tested [v0.1.1](https://github.com/bloodports/polymarket-sdk/releases/tag/v0.1.1) alongside four [pinned SDKs](benchmarks/README.md#what-each-adapter-calls). The medians come from 15 fresh processes per SDK on one logical CPU of a shared AMD EPYC 9V74. All five produced the same prices, sizes and identifiers on 128 synthetic fixtures.
+How many complete WebSocket frames can each SDK decode per second? We tested [v0.1.2](https://github.com/bloodports/polymarket-sdk/commit/e017500e4d57db3117c4ed4f0063930edf796391) alongside four [pinned SDKs](benchmarks/README.md#what-each-adapter-calls). The medians come from 15 fresh processes per SDK on one logical CPU of a shared AMD EPYC 9V74. All five produced the same prices, sizes and identifiers on 128 synthetic fixtures.
 
 | Workload | Blood | Go* | Rust | TypeScript | Python |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Best bid and ask | 1,144,098 | 534,445 | 878,407 | 275,467 | 92,756 |
-| Last trade | 1,129,401 | 504,402 | 759,695 | 227,159 | 90,700 |
-| Paired price change | 607,290 | 265,203 | 360,750 | 116,119 | 47,567 |
-| 128-level book | 61,710 | 16,920 | 23,464 | 14,437 | 3,867 |
+| Best bid and ask | 1,260,208 | 638,936 | 961,074 | 311,251 | 99,157 |
+| Last trade | 1,118,212 | 569,164 | 823,633 | 290,142 | 90,662 |
+| Paired price change | 617,763 | 287,114 | 392,706 | 140,365 | 53,982 |
+| 128-level book | 63,886 | 18,605 | 26,094 | 17,042 | 4,280 |
 
 \* The Go SDK is a community project. Each SDK performs different validation. A price change contains two edits. A book contains 64 bids and 64 asks. Network, signing and order submission are outside this test.
 
 <p align="center">
   <a href="assets/campaign/polymarket-benchmarks.png"><img src="assets/campaign/polymarket-benchmarks.png" width="48%" alt="JSON decoding throughput for four kinds of CLOB messages"></a>
-  <a href="assets/campaign/polymarket-replay.png"><img src="assets/campaign/polymarket-replay.png" width="48%" alt="Time to apply price changes and heap allocations in the 64-market replay, v0.1.0 and v0.1.1"></a>
+  <a href="assets/campaign/polymarket-replay.png"><img src="assets/campaign/polymarket-replay.png" width="48%" alt="Time to apply price changes and heap allocations in the 64-market replay, v0.1.0 and v0.1.2"></a>
   <br>
   <a href="assets/campaign/polymarket-memory-startup.png"><img src="assets/campaign/polymarket-memory-startup.png" width="48%" alt="Peak resident memory and process startup"></a>
   <a href="assets/campaign/polymarket-builds.png"><img src="assets/campaign/polymarket-builds.png" width="48%" alt="Clean builds, rebuilds and cache sizes on two logical CPUs"></a>

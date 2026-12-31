@@ -49,7 +49,7 @@ pub fn opening(client: polymarket.Client, asset: polymarket.AssetId) -> polymark
     }
 }
 
-priv fn read_market(client: polymarket.Client, asset: polymarket.AssetId, proxy: Option<str>, system_tls: bool) -> polymarket.MarketEvent needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, std.sys.Process } fails { polymarket.Error } {
+priv fn read_market(client: polymarket.Client, asset: polymarket.AssetId, proxy: Option<str>, system_tls: bool) -> polymarket.MarketEvent needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls, http.HostLookup, std.tasks.Tasks, std.sys.Process } fails { polymarket.Error } {
     if proxy is .Some(origin) {
         let tunnel = polymarket_native.PublicProxy.parse(origin)?
         if system_tls { provide { SystemProxy(tunnel) } { return opening(client, asset)? } }
@@ -69,7 +69,7 @@ priv fn quotes(pick: discover.Selection, event: polymarket.MarketEvent) -> str f
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, http.DnsLookup, std.tasks.PoolTasks } {
+    provide { std.sys.Host, tls.Unaudited, http.DnsLookup, std.tasks.PoolTasks } {
         let .Some(arg) = std.sys.Env.arg(0) else {
             std.sys.Stdio.eprintln("Provide a CLOB asset ID, --discover or --pair")
             return 2

@@ -16,9 +16,9 @@ const native = names.slice(0, 3)
 const {positionals, values} = parseArgs({allowPositionals:true, options:{replay:{type:"string"}}})
 const [runtimeFile, buildsFile, destination, assetDir] = positionals
 if (!destination) throw Error("Pass runtime.json, builds.json, destination and optionally the SDK assets folder.")
-const version = "v0.1.1"
+const version = "v0.1.2"
 const previous = "v0.1.0"
-const release = "3cd244028c8987c8da7625704c85e1508a537024"
+const release = "e017500e4d57db3117c4ed4f0063930edf796391"
 const read = name => fs.readFileSync(name,"utf8")
 const assets = assetDir || path.resolve(__dirname, "../../assets")
 const parent = read(path.join(assets, "svg/ecosystem-dark.svg")).split("</desc>")[1].split("</svg>")[0]
@@ -54,7 +54,7 @@ function hero(a,b,sz) {
     type(a,45,207,sz,light,semi,-.061,false,593)+
     type(b,45,311,sz,red,semi,-.061,false,593)+
     group("release",type("sdk "+version,51,365,27,light,semi,-.025)+
-      type("/",222,365,27,red,semi)+type("blood 0.0.26",253,365,27,gray)))
+      type("/",222,365,27,red,semi)+type("blood 0.0.28",253,365,27,gray)))
 }
 
 function footer(caption, community) {
@@ -143,7 +143,7 @@ function formatRate(v) {
   return String(Math.round(v))
 }
 function write(id,title,details,heading,body,caption,community=true) {
-  const description=details+". "+caption+". AMD EPYC 9V74. Blood 0.0.26."+
+  const description=details+". "+caption+". AMD EPYC 9V74. Blood 0.0.28."+
     (community ? " Go uses the community GoPolymarket SDK." : "")
   const svg='<?xml version="1.0" encoding="UTF-8"?>\n'+
     '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" '+

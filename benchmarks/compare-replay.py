@@ -167,7 +167,7 @@ def verify(data):
 
 def measure(cpu, n, revisions):
     compiler = subprocess.check_output(["blood", "--version"], text=True).strip()
-    require(compiler.startswith("blood 0.0.26 "), "Use pinned compiler")
+    require(compiler.startswith("blood 0.0.28 "), "Use pinned compiler")
     before, after = revisions["before"], revisions["after"]
     with tempfile.TemporaryDirectory(prefix="book-times-") as work:
         tmp = Path(work)

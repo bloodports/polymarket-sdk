@@ -1,7 +1,11 @@
 namespace polymarket
 
 priv fn window_sample_point(t: u64, value: u64) -> PricePoint fails { Error } {
-    PricePoint { timestamp_ms: t, value: SignedAmount.parse("${value}.00000000000000000007")? }
+    // Let vendor time recur, disappear and go backwards independently of t.
+    PricePoint {
+        timestamp_ms: t, value: SignedAmount.parse("${value}.00000000000000000007")?,
+        measurement_ms: if value % 5 == 0 { .None } else { .Some((value / 2) % 7) },
+    }
 }
 
 priv fn window_sample_event(channel: PriceChannel, seq: u64, t: u64, source: str) -> PriceEvent fails { Error } {
@@ -27,6 +31,7 @@ priv fn expect_sample_window(actual: Option<PriceEvent>, head: PriceEvent, point
     assert rows.len() == points.len()
     for i in 0..rows.len() {
         assert rows[i].timestamp_ms == points[i].timestamp_ms
+        assert rows[i].measurement_ms == points[i].measurement_ms
         assert rows[i].value.text() == points[i].value.text()
     }
 }

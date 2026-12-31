@@ -11,7 +11,7 @@ priv layer First: polymarket.Observer needs { std.sys.Stdio } {
 
 /// Read one public event, then close. No automatic reconnect in the smoke example.
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, First, polymarket_native.Markets } {
+    provide { std.sys.Host, tls.Unaudited, std.tasks.PoolTasks, http.DnsLookup, First, polymarket_native.Markets } {
         let .Some(s) = std.sys.Env.arg(0) else {
             std.sys.Stdio.eprintln("Provide one CLOB asset ID")
             return 2

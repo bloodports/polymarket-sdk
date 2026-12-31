@@ -3,7 +3,7 @@ namespace polymarket_native
 /// Real-time transport for mixed subscriptions. Each worker owns a connection
 /// until close. No raw socket errors, credentials or frames enter diagnostics.
 pub layer Feeds: polymarket.RealtimeConnection needs {
-    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots,
+    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls,
     http.HostLookup, polymarket.RealtimeObserver, std.tasks.Tasks,
 } {
     fn listen(feed: polymarket.Feed, stop: std.tasks.CancelSource) fails { polymarket.Error } {
@@ -15,7 +15,7 @@ pub layer Feeds: polymarket.RealtimeConnection needs {
 /// including overlapping filters. The connection observer still receives
 /// exactly one copy of each physical event and can veto delivery.
 pub layer IndexedFeeds: polymarket.RealtimeConnection needs {
-    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots,
+    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls,
     http.HostLookup, polymarket.RealtimeObserver, polymarket.TopicObserver, std.tasks.Tasks,
 } {
     fn listen(feed: polymarket.Feed, stop: std.tasks.CancelSource) fails { polymarket.Error } {
@@ -23,7 +23,7 @@ pub layer IndexedFeeds: polymarket.RealtimeConnection needs {
         drive_indexed(feed, feed.url(), stop, http.WsDialConfig {})?
     }
 }
-priv fn drive_indexed(feed: polymarket.Feed, url: str, stop: std.tasks.CancelSource, config: http.WsDialConfig) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, polymarket.RealtimeObserver, polymarket.TopicObserver, std.tasks.Tasks } fails { polymarket.Error } {
+priv fn drive_indexed(feed: polymarket.Feed, url: str, stop: std.tasks.CancelSource, config: http.WsDialConfig) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls, http.HostLookup, polymarket.RealtimeObserver, polymarket.TopicObserver, std.tasks.Tasks } fails { polymarket.Error } {
     provide { polymarket.TopicDispatch(feed.clone()) } {
         drive_feed(feed, url, stop, config)?
     }
@@ -32,7 +32,7 @@ priv fn drive_indexed(feed: polymarket.Feed, url: str, stop: std.tasks.CancelSou
 /// Host-provided subscriptions can change on an open connection. The
 /// provider must replay its latest watchlist on each initial poll.
 pub layer ControlledFeeds: polymarket.RealtimeConnection needs {
-    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots,
+    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls,
     http.HostLookup, polymarket.RealtimeObserver, polymarket.RealtimeControl, std.tasks.Tasks,
 } {
     fn listen(feed: polymarket.Feed, stop: std.tasks.CancelSource) fails { polymarket.Error } {
@@ -40,7 +40,7 @@ pub layer ControlledFeeds: polymarket.RealtimeConnection needs {
         drive_controlled(feed, feed.url(), stop, http.WsDialConfig {})?
     }
 }
-priv fn send_frame(mut socket: http.WsConn, frame: Option<std.Redacted<str>>) needs { std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random } fails { polymarket.Error } {
+priv fn send_frame(mut socket: http.WsConn, frame: Option<std.Redacted<str>>) needs { std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, tls.Tls } fails { polymarket.Error } {
     // WsConn can have a pending close after decoding several events at
     // once. Drain them with next_event before reporting the terminal code.
     if frame is .Some(payload) && socket.phase() is .Open {
@@ -50,12 +50,12 @@ priv fn send_frame(mut socket: http.WsConn, frame: Option<std.Redacted<str>>) ne
         }
     }
 }
-priv fn drive_feed(feed: polymarket.Feed, url: str, stop: std.tasks.CancelSource, config: http.WsDialConfig) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, polymarket.RealtimeObserver, std.tasks.Tasks } fails { polymarket.Error } {
+priv fn drive_feed(feed: polymarket.Feed, url: str, stop: std.tasks.CancelSource, config: http.WsDialConfig) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls, http.HostLookup, polymarket.RealtimeObserver, std.tasks.Tasks } fails { polymarket.Error } {
     provide { polymarket.RealtimeControl.Static } {
         drive_controlled(feed, url, stop, config, true)?
     }
 }
-priv fn drive_controlled(feed: polymarket.Feed, url: str, stop: std.tasks.CancelSource, config: http.WsDialConfig, require_all: bool = false) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, polymarket.RealtimeObserver, polymarket.RealtimeControl, std.tasks.Tasks } fails { polymarket.Error } {
+priv fn drive_controlled(feed: polymarket.Feed, url: str, stop: std.tasks.CancelSource, config: http.WsDialConfig, require_all: bool = false) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls, http.HostLookup, polymarket.RealtimeObserver, polymarket.RealtimeControl, std.tasks.Tasks } fails { polymarket.Error } {
     scope {
         if stop.is_cancelled() || std.tasks.scope_token().is_cancelled() { fail .Cancelled }
         let socket = open_feed(url, feed.headers(), config)?
@@ -117,7 +117,7 @@ priv fn socket_closed(status: http.WsClosed) -> polymarket.Error {
     }
 }
 priv enum Incoming { Wait, Text(str), Binary }
-priv fn read_stream_frame(mut socket: http.WsConn) -> Incoming needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { polymarket.Error } {
+priv fn read_stream_frame(mut socket: http.WsConn) -> Incoming needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls } fails { polymarket.Error } {
     let frame = socket.next_event(http.read_deadline(std.sys.Clock.now(), 100)) catch {
         http.WsConnError.Transport(http.FetchError.Timeout {}) => return .Wait,
         http.WsConnError.Transport(http.FetchError.Cancelled {}) => fail .Cancelled,
@@ -153,14 +153,14 @@ priv fn handshake_failure(err: http.WsConnError) -> polymarket.Error {
     }
 }
 
-priv fn open_feed(url: str, defaults: Vec<polymarket.EndpointHeader>, config: http.WsDialConfig) -> http.WsConn needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } fails { polymarket.Error } {
+priv fn open_feed(url: str, defaults: Vec<polymarket.EndpointHeader>, config: http.WsDialConfig) -> http.WsConn needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls, http.HostLookup } fails { polymarket.Error } {
     connect_socket(url, defaults, config) catch { err => fail handshake_failure(err) }
 }
 
 /// Native transport for independently managed watches. StreamPool is the
 /// owner of retries, topic selection, acknowledgements and bounded queues.
 pub layer SharedFeeds: polymarket.SharedConnection needs {
-    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots,
+    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls,
     http.HostLookup, std.tasks.Tasks,
 } {
     fn listen(mut stream: polymarket.SharedFeed) fails { polymarket.Error } {
@@ -170,7 +170,7 @@ pub layer SharedFeeds: polymarket.SharedConnection needs {
     }
 }
 
-priv fn drive_shared(mut stream: polymarket.SharedFeed, url: str, config: http.WsDialConfig) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks } fails { polymarket.Error } {
+priv fn drive_shared(mut stream: polymarket.SharedFeed, url: str, config: http.WsDialConfig) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls, http.HostLookup, std.tasks.Tasks } fails { polymarket.Error } {
     scope {
         if stream.closed() || std.tasks.scope_cancelled() { fail .Cancelled }
         let socket = open_feed(url, stream.headers(), config)?

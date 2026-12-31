@@ -4,7 +4,13 @@ namespace polymarket
 /// produced a live price can differ, particularly for fallback prices.
 @derive(Eq, Show)
 pub enum EquityStatus { Open, Closed, Unknown, Other(str) }
-pub struct PricePoint { pub timestamp_ms: u64, pub value: SignedAmount }
+pub struct PricePoint {
+    /// Source observation time used to order and expire history.
+    pub timestamp_ms: u64,
+    pub value: SignedAmount,
+    /// Original vendor measurement time. It can lag, repeat or move backwards.
+    pub measurement_ms: Option<u64> = .None,
+}
 pub enum PriceData {
     Snapshot(Vec<PricePoint>),
     Update { point: PricePoint, received_ms: Option<u64>, carried: Option<bool> },
@@ -16,7 +22,11 @@ pub struct PriceEvent {
 }
 priv fn price_point(n: std.json.DocNode) -> PricePoint fails { Error } {
     let _ = signed(required(n, "value")?)?
-    PricePoint { timestamp_ms: wire_uint(n, "timestamp")?, value: signed(wire_string(n, "full_accuracy_value")?)? }
+    PricePoint {
+        timestamp_ms: wire_uint(n, "timestamp")?,
+        value: signed(wire_string(n, "full_accuracy_value")?)?,
+        measurement_ms: wire_optional_uint(n, "measurement_timestamp")?,
+    }
 }
 priv fn equity_status(n: std.json.DocNode) -> Option<EquityStatus> fails { Error } {
     if n.get("market_status").is_none() { return .None }

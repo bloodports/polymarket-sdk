@@ -24,7 +24,7 @@ priv fn failed_session_write() needs { polymarket.SessionSocket } fails { polyma
 
 @timeout(ms: 15000)
 test "native private WebSocket retires a failed write without emitting unmasked data or replaying it" {
-    provide { std.sys.Host, http.LiteralLookup, std.tasks.PoolTasks } {
+    provide { std.sys.Host, tls.Disabled, http.LiteralLookup, std.tasks.PoolTasks } {
         let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
         defer std.sys.Net.close_quiet(move listener)
         let port = std.sys.Net.local_port(listener)?
@@ -50,7 +50,7 @@ priv layer AlreadyStopped: polymarket.Observer {
 
 @timeout(ms: 15000)
 test "native market observer cancellation interrupts the read loop after the subscription" {
-    provide { std.sys.Host, http.LiteralLookup, std.tasks.PoolTasks, AlreadyStopped } {
+    provide { std.sys.Host, tls.Disabled, http.LiteralLookup, std.tasks.PoolTasks, AlreadyStopped } {
         let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
         defer std.sys.Net.close_quiet(move listener)
         let port = std.sys.Net.local_port(listener)?

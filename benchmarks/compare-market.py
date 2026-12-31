@@ -43,6 +43,13 @@ def changed_sources(before, after):
     return changed
 
 
+def require_compiler(manifest, compiler):
+    """Whole-workspace comparisons use the selected revision's compiler."""
+    versions = re.findall(r'^\s*toolchain:\s*"(\d+\.\d+\.\d+)"\s*$', manifest, re.M)
+    if len(versions) != 1 or not compiler.startswith(f"blood {versions[0]} "):
+        raise ValueError("Use the Blood version pinned in the selected workspace.blood")
+
+
 def prepare(dirs, base, candidate, workload):
     export = READERS["export"]
     trees = {}
@@ -56,10 +63,12 @@ def prepare(dirs, base, candidate, workload):
         trees[label] = READERS["sources"](folder)
         for path in ("workspace.blood", "package.lock"):
             trees[label][path] = READERS["digest"](folder / path)
-        versions.add(subprocess.check_output(["blood", "--version"], cwd=folder, text=True).strip())
+        compiler = subprocess.check_output(["blood", "--version"], cwd=folder, text=True).strip()
+        require_compiler((folder / "workspace.blood").read_text(), compiler)
+        versions.add(compiler)
         (folder / "build").mkdir()
-    if len(versions) != 1 or not all(v.startswith("blood 0.0.26 ") for v in versions):
-        raise ValueError("Use the same pinned Blood 0.0.26 compiler for both builds")
+    if len(versions) != 1:
+        raise ValueError("Use the same compiler build for both workspaces")
     # Keep the original files in the reported hashes and in the builds.
     inputs = {label: tree.copy() for label, tree in trees.items()}
     for label, folder in dirs.items():

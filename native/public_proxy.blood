@@ -111,7 +111,7 @@ priv fn shared_origin(channel: polymarket.Channel, url: str, extra: bool) -> str
 /// Read-only public CLOB, sports and perpetuals market data over a trusted
 /// HTTP proxy. Authenticated subscriptions require a separate provider.
 pub layer PublicProxyFeeds(proxy: PublicProxy): polymarket.SharedConnection needs {
-    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots,
+    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls,
     http.HostLookup, std.tasks.Tasks,
 } {
     fn listen(mut stream: polymarket.SharedFeed) fails { polymarket.Error } {

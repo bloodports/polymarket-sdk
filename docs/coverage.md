@@ -6,7 +6,7 @@ Run `scripts/ci` from the repository root. This checks every library function fo
 
 `scripts/type-contracts` asks the pinned compiler to reject [invalid consumer definitions](../scripts/rejected.blood.txt) in a temporary workspace. The check matches every function to its expected diagnostic. It fails on an unexpected success or a stray error, including a missing import. It never runs those definitions.
 
-The negative cases cover leaked groups, pools and readers, double close, consuming a borrowed handle, confusing asset and condition IDs, forged assets, decimals and signed orders, converting unsigned orders directly to signed orders, out-of-range literal page sizes and retry counts, missing transport and signer effects, and borrowed books, levels or quotes used after mutation or after their owner goes out of scope. Validate runtime input with the corresponding parser or refinement's `.check` method. For example, use `PerpsDepth.check(n)` to check a depth from configuration.
+The negative cases cover leaked groups, pools and readers, double close, consuming a borrowed handle, confusing asset and condition IDs, forged assets, decimals and signed orders, converting unsigned orders directly to signed orders, out-of-range literal page sizes and retry counts, missing transport, TLS and signer effects, and borrowed books, levels or quotes used after mutation or after their owner goes out of scope. Validate runtime input with the corresponding parser or refinement's `.check` method. For example, use `PerpsDepth.check(n)` to check a depth from configuration.
 
 ## Guard allocations in the hot path
 
@@ -20,14 +20,14 @@ These budgets cover specific synthetic inputs. Reordered tokens, new publishers,
 
 ## Inspect missed paths
 
-Blood 0.0.26 has no built-in source coverage command. For a more detailed local run, use Python 3.12 or newer and a sibling checkout containing Blood's official release. Dependency setup is described in [CONTRIBUTING](../CONTRIBUTING.md).
+Blood 0.0.28 has no built-in source coverage command. For a more detailed local run, use Python 3.12 or newer and a sibling checkout containing Blood's official release. Dependency setup is described in [CONTRIBUTING](../CONTRIBUTING.md).
 
 ```bash
-git clone --branch v0.0.26 --depth=1 https://github.com/anomalyco/blood.git ../blood
+git clone --branch v0.0.28 --depth=1 https://github.com/anomalyco/blood.git ../blood
 scripts/statement-coverage ../blood
 ```
 
-This optional command exports [the pinned Git object](https://github.com/anomalyco/blood/tree/5e39bf1df33b6f948a10ad29dc8060682bf0233d) into a temporary directory. It builds [the scanner](../scripts/coverage_points.blood) there against the official parser. It runs the suite in a separate disposable directory with the compiler's default engine selection and cached verdicts disabled. Empty blocks contribute no implicit unit expression to the statement count. The report goes under the SDK's ignored `build/` directory. After setup the run works offline.
+This optional command exports [the pinned Git object](https://github.com/anomalyco/blood/tree/c3b7430d145ebedb7248e0b92a86780d14c8c211) into a temporary directory. It builds [the scanner](../scripts/coverage_points.blood) there against the official parser. It runs the suite in a separate disposable directory with the compiler's default engine selection and cached verdicts disabled. Empty blocks contribute no implicit unit expression to the statement count. The report goes under the SDK's ignored `build/` directory. After setup the run works offline.
 
 | Counter | What earns a hit |
 | --- | --- |
@@ -61,6 +61,11 @@ These local baselines use the [pinned revisions](parity.md) and each SDK's own t
 | Rust CLOB v2 | 570 | 764 / 918 (83.22%) | LLVM lines 5,519 / 6,557 (84.17%) |
 | Blood at [956a2ad](https://github.com/bloodports/polymarket-sdk/commit/956a2adf489f793e4c75bb4e33d855701c595d55) | 896 | 2,417 / 2,417 (100.00%) | Block statements 13,591 / 13,908 (97.72%), written arms 4,875 / 5,356 (91.02%) |
 | Blood development at `e840775` | 932 | 2,462 / 2,462 (100.00%) | Block statements 13,761 / 14,079 (97.74%), written arms 4,952 / 5,427 (91.25%) |
+| Blood v0.1.2 at [e017500](https://github.com/bloodports/polymarket-sdk/commit/e017500e4d57db3117c4ed4f0063930edf796391) | 938 | 2,462 / 2,462 (100.00%) | Block statements 13,761 / 14,079 (97.74%), written arms 4,952 / 5,427 (91.25%) |
+
+The v0.1.2 run on Blood 0.0.28 exercised 91 property tests with 64 seeds each and confirmed 35 compiler rejections. A separate `blood --frozen test --seeds 1024` run passed all 93,184 cases. The release, AddressSanitizer and UndefinedBehaviorSanitizer checks each ran 931 native tests and seven VM-only tests without cached verdicts. The [comparison results](parity.md#use-a-parity-report-from-an-agent) track differences between SDKs separately from coverage.
+
+On Linux ARM64 under QEMU 10.0.13, the 78 replay transcripts (2,947 rows) and 23,408 order-grid calculations matched the x86-64 output byte for byte. The macOS ARM64 check generated Mach-O objects for discovery, watch, the subscription pool and the price replay. Linking and execution on a Mac still require a native runner.
 
 The development run used `scripts/ci --isolated --upstreams` with the pinned checkouts. It exercised 90 seeded tests with 64 cases each and checked 33 compiler rejections. All ten properties added since v0.1.0 also passed 1,024 cases each. The [runtime checks](../CONTRIBUTING.md#check-a-release-build-or-sanitizer) repeated 925 native tests in each build mode and seven VM-only tests on the VM. Release, AddressSanitizer and UndefinedBehaviorSanitizer runs all passed with verdict caching disabled.
 

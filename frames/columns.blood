@@ -29,7 +29,7 @@ pub fn Table.finish(move t: Table, end: polymarket.CollectionEnd = .Complete) ->
     arrow.RecordBatch.new(move schema, move t.columns) catch { e => fail .Arrow(e) }
 }
 
-// Arrow 0.0.26 has no Decimal256 DataType. The IPC exporter owns the
+// Arrow 0.0.28 has no Decimal256 DataType. The IPC exporter owns the
 // physical 32-byte buffers and records their logical types in field order.
 // Only the exporter can opt in. Never expose a binary column as money.
 @derive(Copy, Eq)

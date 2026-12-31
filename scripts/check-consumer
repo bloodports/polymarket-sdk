@@ -23,20 +23,26 @@ def snippet(source, prefix):
     return blocks[0] + "\n"
 
 
-def package(docs, frames):
+def package(docs, frames, aws_lc=False):
     manifest = snippet(docs, "Package {")
     pins = PIN.findall(manifest)
     if len(pins) != 2 or pins[0] != pins[1] or manifest.count(f'url: "{UPSTREAM}"') != 2:
         raise SystemExit("Pin both SDK packages to an identical full revision")
+    extra = ""
     if frames:
         guide = (ROOT / "docs/frames.md").read_text()
         extra = snippet(guide, 'Dep { name: "polymarket_frames"')
         if extra.count("CORE_REVISION") != 1 or extra.count(f'url: "{UPSTREAM}"') != 1:
             raise SystemExit("Expected the optional frames dependency from this repository")
+        extra = extra.replace("CORE_REVISION", pins[0])
+    if aws_lc:
+        guide = (ROOT / "docs/clients.md").read_text()
+        extra += snippet(guide, 'Dep { name: "tls.awslc"')
+    if extra:
         additions = "".join("        " + row + "\n" for row in extra.splitlines())
         if manifest.count("    deps: [\n") != 1:
             raise SystemExit("Expected one dependency list in the README")
-        manifest = manifest.replace("    deps: [\n", "    deps: [\n" + additions.replace("CORE_REVISION", pins[0]))
+        manifest = manifest.replace("    deps: [\n", "    deps: [\n" + additions)
     return manifest, pins[0]
 
 
@@ -101,14 +107,18 @@ def main():
     parser.add_argument("--pair", choices=("direct", "proxy", "system-proxy"),
                         help="also discover and read two live outcomes over one public socket")
     parser.add_argument("--frames", action="store_true", help="include optional analytics and standalone frame tests")
+    parser.add_argument("--aws-lc", action="store_true",
+                        help="opt in to the first-party tls.awslc native FFI provider in the test consumer")
     parser.add_argument("--print-manifest", action="store_true", help="print the README manifest and exit without building or fetching")
     args = parser.parse_args()
     if args.print_manifest and (args.public or args.remote or args.pair):
         parser.error("--print-manifest does not run remote or public checks")
     if args.offline and (args.public or args.pair):
         parser.error("--public and --pair require network access")
+    if args.aws_lc and args.pair == "system-proxy":
+        parser.error("--pair system-proxy would bypass AWS-LC. Use --pair proxy for the native socket")
     docs = (ROOT / "README.md").read_text()
-    manifest, commit = package(docs, args.frames)
+    manifest, commit = package(docs, args.frames, args.aws_lc)
     if args.print_manifest:
         print(manifest, end="")
         return
@@ -124,8 +134,17 @@ def main():
     with tempfile.TemporaryDirectory(prefix="blood-consumer-") as name:
         root = Path(name)
         populate(root, docs, manifest, args.frames)
+        if args.aws_lc:
+            for entry in ("main.blood", "pool.blood"):
+                path = root / "src" / entry
+                code = path.read_text()
+                if code.count("tls.Unaudited") != 1:
+                    raise SystemExit(f"Expected a single TLS provider in {entry}")
+                path.write_text(code.replace("tls.Unaudited", "tls.awslc.Sys, tls.awslc.Live"))
         levels = (ROOT / "examples/discover/levels.blood").read_text()
         streams = (ROOT / "docs/streams.md").read_text()
+        price = snippet(streams, 'test "Read the original measurement time"')
+        (root / "src/price_tests.blood").write_text("namespace quotes\n\n" + price)
         for name in ("fresh_metrics", "bid_size_micros", "paired_ask_micros"):
             if levels.count(snippet(streams, f"pub fn {name}(")) != 1:
                 raise SystemExit(f"The {name} example differs from its tested source")

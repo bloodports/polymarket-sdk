@@ -196,7 +196,7 @@ For one topic count use `scripts/bench -k clob_driver_512`. Keep the `runs` arra
 
 ### Repeat the before and after comparison
 
-Use a full Git checkout that includes both SDK revisions and the benchmark commit. Run these commands from its current root with Python 3.12 or newer. Choose unused output paths. The [comparison script](../benchmarks/compare-readers.py) exports the pinned files into temporary directories and compiles both consumers. A dirty working tree cannot substitute different source files. Use `--check-inputs` to inspect the pins without compiling.
+Use a full Git checkout that includes both SDK revisions and the benchmark commit. Run these historical commands from its current root with Blood 0.0.26 and Python 3.12 or newer. Choose unused output paths. The [comparison script](../benchmarks/compare-readers.py) exports the pinned files into temporary directories and compiles both consumers. A dirty working tree cannot substitute different source files. Use `--check-inputs` to inspect the pins without compiling.
 
 ```bash
 python3 -B benchmarks/compare-readers.py . --check-inputs

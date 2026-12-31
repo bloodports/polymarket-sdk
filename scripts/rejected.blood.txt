@@ -43,6 +43,20 @@ pub fn missing_transport(id: polymarket.AssetId) fails { polymarket.Error } {
     let _ = polymarket.fetch_midpoint(id)?
 }
 
+pub fn missing_websocket_tls(pool: polymarket.StreamPool) needs {
+    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots,
+    http.HostLookup, std.tasks.Tasks,
+} fails { polymarket.Error } {
+    provide { polymarket_native.SharedFeeds } { pool.run(0)? }
+}
+
+pub fn missing_http_tls(id: polymarket.AssetId) needs {
+    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots,
+    http.HostLookup, std.tasks.Tasks,
+} fails { polymarket.Error } {
+    provide { http.Client.Live, polymarket_native.Public } { let _ = polymarket.fetch_midpoint(id)? }
+}
+
 pub fn unsigned_as_signed(order: polymarket.UnsignedOrder) -> polymarket.SignedOrder { order.clone() }
 pub fn forged_order(fields: polymarket.OrderReview) -> polymarket.SignedOrder {
     polymarket.SignedOrder { fields: fields.clone(), signature: std.Redacted.new("invalid") }

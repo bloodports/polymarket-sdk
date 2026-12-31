@@ -1,6 +1,6 @@
 namespace polymarket_native
 
-priv fn socket_roundtrip(port: u16, channel: polymarket.Channel, explicit: bool) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } fails { polymarket.Error } {
+priv fn socket_roundtrip(port: u16, channel: polymarket.Channel, explicit: bool) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls, http.HostLookup } fails { polymarket.Error } {
     let env = polymarket.Environment.production()?
     env.perps_socket = "ws://127.0.0.1:$port/v1/ws"
     env.quoter_socket = "ws://127.0.0.1:$port/ws/rfq"
@@ -34,7 +34,7 @@ priv fn socket_roundtrip(port: u16, channel: polymarket.Channel, explicit: bool)
 
 @timeout(ms: 15000)
 test "session sockets enforce TLS and close explicitly or when their effect scope ends" {
-    provide { std.sys.Host, http.LiteralLookup, std.tasks.PoolTasks } {
+    provide { std.sys.Host, tls.Disabled, http.LiteralLookup, std.tasks.PoolTasks } {
         for channel in [polymarket.Channel.Quoter, polymarket.Channel.Perps] {
             let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
             defer std.sys.Net.close_quiet(move listener)
@@ -72,7 +72,7 @@ priv fn private_close_probe() needs { polymarket.SessionSocket } fails { polymar
 }
 @timeout(ms: 15000)
 test "private close codes survive a loopback close and invalidate the socket ID" {
-    provide { std.sys.Host, http.LiteralLookup, std.tasks.PoolTasks } {
+    provide { std.sys.Host, tls.Disabled, http.LiteralLookup, std.tasks.PoolTasks } {
         let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
         defer std.sys.Net.close_quiet(move listener)
         let port = std.sys.Net.local_port(listener)?
@@ -110,7 +110,7 @@ priv fn private_frame_probe(previous: u64, binary: bool) -> u64 needs { polymark
 
 @timeout(ms: 15000)
 test "private sockets skip control pongs, retire binary sessions and reopen under a new ID" {
-    provide { std.sys.Host, http.LiteralLookup, std.tasks.PoolTasks } {
+    provide { std.sys.Host, tls.Disabled, http.LiteralLookup, std.tasks.PoolTasks } {
         let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 1 })?
         defer std.sys.Net.close_quiet(move listener)
         let port = std.sys.Net.local_port(listener)?

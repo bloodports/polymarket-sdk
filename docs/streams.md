@@ -276,6 +276,32 @@ A channel-specific rejection ends the readers of that filter. A request-wide rej
 
 For a custom socket, `FeedDriver.receive` exposes one `PriceRejected` per affected key. `receive_checked` instead fails the whole operation on the first refusal. Authorization rejections are terminal except for `auth_unavailable`.
 
+### Read a PolyBolt price timestamp
+
+The [PolyBolt schema](https://ws-live-v2.polymarket.com/asyncapi.json) separates four clocks. All are Unix milliseconds. On Chainlink v8, v11 and v14 spot feeds, a fresh observation can carry an older measurement.
+
+| Blood field | Wire field | Meaning |
+| --- | --- | --- |
+| `PricePoint.timestamp_ms` | `timestamp` | Observation time used to order and expire points in history |
+| `PricePoint.measurement_ms` | `measurement_timestamp` | Optional original vendor measurement time on a live point or a snapshot row |
+| `PriceData.Update.received_ms` | `received_at` | Optional upstream stream time on a live update |
+| `PriceEvent.timestamp_ms` | `ts` | Producer time for the message envelope |
+
+Use `measurement_ms` to check the age of the underlying data when available. It can repeat, lag or move backwards. Treat `.None` as unknown. Compare the timestamp with the clock before subtracting unsigned values. A malformed measurement rejects the entire event, including any earlier rows in that snapshot.
+
+```blood
+test "Read the original measurement time" {
+    let raw = r#"{"v":1,"seq":12,"ts":1105,"channel":"price.equity","payload":{"symbol":"aapl","source":"chainlink","timestamp":1100,"measurement_timestamp":944,"received_at":1102,"value":7,"full_accuracy_value":"7.0000"}}"#
+    let .Some(event) = polymarket.PriceEvent.decode(raw)? else { fail polymarket.Error.Schema("price event") }
+    let .Update { point, received_ms, .. } = event.data else { fail polymarket.Error.Schema("price update") }
+    assert point.measurement_ms == .Some(944)
+    assert point.timestamp_ms == 1100 && received_ms == .Some(1102)
+    assert event.timestamp_ms == 1105
+}
+```
+
+The [offline price replay](../examples/discover/price_stream.blood) checks a snapshot and two newer observations with vendor times of 945, 944 and 944 ms. All three observations remain in history.
+
 ### Join an active Polybolt filter
 
 A new reader on a shared price key receives its current confirmation, then the latest `PriceData.Snapshot` when available. `.Updates` readers skip the snapshot. The SDK maintains the same two-minute history even if earlier readers selected only updates. Equal timestamps replace a point, a new source starts a new history and an older equity quote can still change market status. A new snapshot keeps the data timestamp, never the reader's join time. Check freshness separately.
@@ -325,7 +351,9 @@ The optional [OpenSSL adapter](../examples/discover/system_tls.blood) implements
 blood --frozen run discover.pool.main -- "$ASSET_ID" --system-proxy
 ```
 
-Use a trusted executable and system trust store. The example fails closed on a certificate error. It never switches providers automatically. In the Linux test environment, Blood 0.0.26 rejected the proxy's leaf certificate with `CertError.BadEncoding`. The explicit system adapter verified the same host with OpenSSL 3.5.7 and delivered a public CLOB snapshot to both readers. The same network delivered a public perps ticker and a sports event. These checks cover one environment and time window. Authenticated channels remain offline-only in development.
+Use a trusted executable and system trust store. The example fails closed on a certificate error. It never switches providers automatically.
+
+On the Linux test network the pure Blood provider in 0.0.26 and 0.0.28 rejected the proxy's leaf certificate with `CertError.BadEncoding`. On 0.0.28, the [AWS-LC consumer](clients.md#opt-in-to-aws-lc-in-a-consumer) verified the proxy connection and read both outcomes using `scripts/check-consumer --aws-lc --pair proxy`. This example uses curl for HTTP discovery and Blood's native WebSocket over AWS-LC for the quotes. The system adapter verified the same host with OpenSSL 3.5.7, recovered a book after disconnect, and received a public perps ticker and a sports score. These checks cover one environment and time window. Authenticated channels remain offline-only in development.
 
 To exercise reconnect and the two other public channels, run the [read-only probe](../examples/discover/recovery.blood) explicitly.
 
