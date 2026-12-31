@@ -134,3 +134,56 @@ test "indexed ingest replaces warmed two-sided quotes without heap allocation" {
     let _ = books.ingest(start, mut decoder)?
     assert replace_warm_pair(mut books, mut decoder, update, a, b)?
 }
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn switch_publisher(mut books: LiveBooks, mut decoder: MarketDecoder, first: str, second: str)
+    -> bool fails { Error } {
+    let a = books.ingest(first, mut decoder)?
+    let b = books.ingest(second, mut decoder)?
+    a.decoded == 1 && b.decoded == 1 && a.dropped == 0 && b.dropped == 0
+}
+
+test "alternating publisher UUIDs retain their own watermarks without allocating on warmed edits" {
+    let pairs = book_pairs()?
+    let books = LiveBooks.new(pairs)?
+    let decoder = MarketDecoder.new()
+    let alpha = "01234567-89ab-cdef-0123-000000000001"
+    let beta = "01234567-89ab-cdef-0123-000000000002"
+    let left = local_book()?.market().text()
+    let right = "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    let first = std.text.replace(OPEN_DEPTH, "\"a\"", "\"$alpha\"")
+    let third = std.text.replace(std.text.replace(first, left, right), "\"asset_id\":\"1\"", "\"asset_id\":\"3\"")
+    let other = std.text.replace(third, alpha, beta)
+    let _ = books.ingest("[$first,$other]", mut decoder)?
+    let row = r#""side":"BUY","price":"0.51","size":"2","seq":8"#
+    let a = "{\"event_type\":\"price_change\",\"market\":\"$left\",\"price_changes\":[{\"asset_id\":\"1\",\"epoch\":\"$alpha\",$row}]}"
+    let b = "{\"event_type\":\"price_change\",\"market\":\"$right\",\"price_changes\":[{\"asset_id\":\"3\",\"epoch\":\"$beta\",$row}]}"
+    let _ = books.ingest(a, mut decoder)?
+    let next = std.text.replace(a, "\"seq\":8", "\"seq\":9")
+    assert switch_publisher(mut books, mut decoder, b, next)?
+    assert books.get_view(AssetId.parse("1")?) is .Some(x) &&
+        x.sequence() == .Some(Sequence { epoch: alpha.clone(), value: 9 })
+    assert books.get_view(AssetId.parse("3")?) is .Some(y) &&
+        y.sequence() == .Some(Sequence { epoch: beta.clone(), value: 8 })
+}
+
+test "level parsing uses final decoded keys and rejects malformed siblings in both readers" {
+    let decoder = MarketDecoder.new()
+    let books = LiveBooks.new(book_pairs()?)?
+    let a = AssetId.parse("1")?
+    let original = r#"{"price":"0.51","size":"40"}"#
+    let replacement = r#"{"size":null,"price":1,"future":{},"pri\u0063e":"0.5100","s\u0069ze":"400e-1"}"#
+    let good = std.text.replace(OPEN_DEPTH, original, replacement)
+    let strict = parse_frame(good)?
+    assert strict[0].update is .Snapshot { bids, .. } && bids.len() == 1 &&
+        bids[0].price.text() == "0.5100" && bids[0].size.atoms(1)? == 400
+    for bad in ["{}", "[]", "null", r#"{"price":"1","size":"3","size":-1}"#,
+                r#"{"size":"3","price":"1","pric\u0065":"0.x"}"#] {
+        let wire = std.text.replace(OPEN_DEPTH, original, bad)
+        assert (try parse_frame(wire)) is .Err(.Schema(_))
+        assert books.ingest(good, mut decoder)?.decoded == 1
+        assert books.get_view(a) is .Some(book) && book.best_bid() is .Some(bid) && bid.price.text() == "0.5100"
+        assert books.ingest(wire, mut decoder)?.dropped == 1
+        assert books.get_view(a) is .Some(book) && book.state() == .Gap
+    }
+}

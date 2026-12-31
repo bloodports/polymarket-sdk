@@ -5,13 +5,14 @@ pub type PageSize = u64 where self > 0 && self <= 100
 @derive(Eq, Show)
 pub struct AssetId { priv value: str }
 
+// A reduction lets the compiler check a long, valid identifier in
+// parallel across bytes. Empty input is never a number.
 priv fn digits(s: str) -> bool {
     let bytes: [u8] = s
     if bytes.len == 0 { return false }
-    for c in bytes {
-        if c < 48 || c > 57 { return false }
-    }
-    true
+    let bad = 0u8
+    for c in bytes { bad |= if c < 48 || c > 57 { 1 } else { 0 } }
+    bad == 0
 }
 
 priv fn valid_asset_id(s: str) -> bool {
@@ -123,8 +124,10 @@ pub fn Price.atoms(p: Price, places: u64) -> u64 fails { Error } { p.amount.atom
 priv fn valid_hex(s: str) -> bool {
     if !s.starts_with("0x") { return false }
     let bytes: [u8] = s
+    let bad = 0u8
     for c in bytes[2..bytes.len] {
-        if !(c >= 48 && c <= 57 || c >= 65 && c <= 70 || c >= 97 && c <= 102) { return false }
+        let lower = c | 0x20
+        bad |= if c >= 48 && c <= 57 || lower >= 97 && lower <= 102 { 0 } else { 1 }
     }
-    true
+    bad == 0
 }

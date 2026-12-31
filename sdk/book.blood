@@ -31,9 +31,18 @@ priv fn read_levels(a: std.json.DocNode, mut result: Vec<Level>) fails { Error }
     result.clear()
     result.reserve(std.num.min(a.len(), LEVEL_RESERVE_LIMIT))
     while it.next(a) is .Some(row) {
+        // Visit each decoded key once. Like get(), the final spelling
+        // wins and only the selected pair of values is validated.
+        let px: Option<std.json.DocNode> = .None
+        let qty: Option<std.json.DocNode> = .None
+        let fields = row.fields()
+        while fields.next(row) is .Some(f) {
+            if f.key_eq("price") { px = .Some(f.value) }
+            else if f.key_eq("size") { qty = .Some(f.value) }
+        }
         result.push(Level {
-            price: price(nonempty_string(row, "price")?)?,
-            size: amount(nonempty_string(row, "size")?)?,
+            price: price(nonempty_value(px, "price")?)?,
+            size: amount(nonempty_value(qty, "size")?)?,
         })
     }
 }
