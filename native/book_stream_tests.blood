@@ -83,3 +83,52 @@ test "the public book provider requires a secure origin and cleans up a failed d
         }
     }
 }
+
+priv layer UntilResolved(asset: polymarket.AssetId): polymarket.BookObserver, OrderedArrival {
+    let observed: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn trace() -> u64 { observed.load(.Acquire) }
+    fn cancelled() -> bool { false }
+    fn disconnected() { let _ = observed.fetch_add(1, .SeqCst) }
+    fn on_frame(books: polymarket.LiveBooks, stats: polymarket.MarketFrameStats) -> bool {
+        assert stats.decoded == 1 && stats.dropped == 0
+        assert books.get_view(asset) is .Some(book) && book.state() == .Resolved
+        let _ = observed.fetch_add(10, .SeqCst)
+        true
+    }
+}
+
+@timeout(ms: 15000)
+test "the native reader closes on terminal resolution and refuses non-text market data" {
+    let id = polymarket.AssetId.parse("1")?
+    provide { std.sys.Host, tls.Disabled, http.LiteralLookup, std.tasks.PoolTasks, UntilResolved(id) } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 2 })?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let sub = polymarket.Subscription.new([id.clone()], true)?
+        let expected: Vec<str> = [sub.initial()]
+        let resolved = "{\"event_type\":\"market_resolved\",\"market\":\"$BOOK_CONDITION\",\"id\":\"market\"}"
+        provide { LocalBooks("ws://127.0.0.1:$port/ws/market") } {
+            let stream = one_book()?
+            scope {
+                let peer = fork { serve_frames(listener, expected, resolved, opcode: 2, send_pong: true) ?? false }
+                let result = try stream.run(1)
+                assert std.tasks.Task.join_ok(move peer)
+                assert result == .Err(.Schema("binary market frame")) && OrderedArrival.trace() == 1
+            }
+            scope {
+                let peer = fork { serve_frames(listener, expected, resolved, send_pong: true) ?? false }
+                let result = try stream.run(1)
+                assert std.tasks.Task.join_ok(move peer)
+                assert result.is_ok() && OrderedArrival.trace() == 12
+            }
+            assert stream.books().get_view(id) is .Some(book) && book.state() == .Resolved
+            stream.run()?
+            assert OrderedArrival.trace() == 12
+        }
+        provide { PublicProxyBookFeeds(PublicProxy.parse("http://proxy.invalid")?) } {
+            let fresh = one_book()?
+            assert (try fresh.run()) is .Err(.Transport(_))
+            assert OrderedArrival.trace() == 13
+        }
+    }
+}

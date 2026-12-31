@@ -39,3 +39,19 @@ priv fn drive_books(mut stream: polymarket.BookStream, url: str, headers: Vec<po
         }
     }
 }
+
+/// A dedicated, public production CLOB book connection over a trusted
+/// HTTP CONNECT proxy. Use the selected TLS provider for the origin.
+pub layer PublicProxyBookFeeds(proxy: PublicProxy): polymarket.BookConnection needs {
+    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls,
+    http.HostLookup, polymarket.BookObserver, std.tasks.Tasks,
+} {
+    fn listen(mut stream: polymarket.BookStream) fails { polymarket.Error } {
+        let host = shared_origin(.Market, polymarket.MARKET_WS, false)?
+        let config = http.WsDialConfig { allow_private_ips: true, connect_timeout_ms: 10000 }
+        let deadline = http.read_deadline(std.sys.Clock.now(), config.connect_timeout_ms)
+        provide { ProxyLookup(proxy.clone(), host.clone()), ProxyDial(proxy.port, host, deadline) } {
+            drive_books(mut stream, polymarket.MARKET_WS, [], config)?
+        }
+    }
+}

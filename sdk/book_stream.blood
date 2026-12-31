@@ -56,8 +56,9 @@ pub fn BookStream.receive(mut stream: BookStream, raw: str, mut decoder: MarketD
     errdefer stream.disconnected()
     // A blocking receive may complete after the deadline. Never publish
     // a late recovery snapshot merely because the previous poll was timely.
+    let now = std.sys.Clock.now()
+    if heartbeat_stale(pulse, now) { fail .Transport("CLOB pong timeout") }
     if stream.waiting {
-        let now = std.sys.Clock.now()
         for book in stream.group.books {
             if book.snapshot_request_ns is .Some(since) {
                 check_snapshot_deadline(since, now, stream.timeout_ns)?
@@ -65,8 +66,6 @@ pub fn BookStream.receive(mut stream: BookStream, raw: str, mut decoder: MarketD
         }
     }
     if raw == "PONG" {
-        let now = std.sys.Clock.now()
-        if now < pulse.pong || now < pulse.sent { fail .Transport("monotonic clock moved backwards") }
         stream.pulse = .Some(Heartbeat { sent: pulse.sent, pong: now })
         return MarketFrameStats { decoded: 0, dropped: 0 }
     }
@@ -141,6 +140,24 @@ pub shareable service BookConnection {
     fn listen(mut stream: BookStream) fails { Error }
 }
 
+// A terminal resolution must survive re-entry and a simultaneous close.
+priv fn unresolved_books(group: LiveBooks) -> bool {
+    for book in group.books { if book.state != .Resolved { return true } }
+    false
+}
+
+// Task cancellation wakes sleep directly. Observe application cancellation
+// on the same 100 ms cadence as a native reader waiting on an idle socket.
+priv fn book_backoff(delay_ms: u64) needs { BookObserver, std.tasks.Tasks } fails { Error } {
+    let left = delay_ms
+    while left > 0 {
+        if BookObserver.cancelled() || std.tasks.scope_cancelled() { fail .Cancelled }
+        let pause = std.num.min<u64>(left, 100)
+        std.tasks.sleep(std.time.millis(pause.to_i64())) catch { _ => fail .Cancelled }
+        left -= pause
+    }
+}
+
 /// Reconnect at most retries times across the run. Each new socket requests
 /// all unresolved books. No old quote survives a return or a retry delay.
 pub fn BookStream.run(mut stream: BookStream, retries: u64 = 0) needs { BookConnection, BookObserver, std.sys.Random, std.tasks.Tasks } fails { Error } {
@@ -149,14 +166,15 @@ pub fn BookStream.run(mut stream: BookStream, retries: u64 = 0) needs { BookConn
         let attempt = 0u64
         loop {
             if BookObserver.cancelled() || std.tasks.scope_cancelled() { fail .Cancelled }
+            if !unresolved_books(stream.group) { return }
             let result = try BookConnection.listen(mut stream)
             stream.disconnected()
             BookObserver.disconnected()
             let .Err(err) = result else { return }
             if BookObserver.cancelled() || std.tasks.scope_cancelled() { fail .Cancelled }
-            if attempt >= retries { fail err.clone() }
+            if attempt >= retries || !unresolved_books(stream.group) { fail err.clone() }
             let .Some(delay) = Channel.Market.retry_delay_ms(err, attempt)? else { fail err.clone() }
-            std.tasks.sleep(std.time.millis(delay.to_i64())) catch { _ => fail .Cancelled }
+            book_backoff(delay)?
             attempt += 1
         }
     }

@@ -164,3 +164,61 @@ test "book stream retries fresh sockets within budget and refuses policy failure
         assert (try stream.run()) is .Err(.Invalid(_))
     }
 }
+
+test "a late heartbeat or edit cannot revive an expired socket between polls" {
+    let stream = two_books()?
+    let decoder = MarketDecoder.new()
+    for pong in [true, false] {
+        provide { std.sys.Clock.Test } {
+            let raw = if pong { "PONG" } else { skipped_change(8)? }
+            open_books(mut stream)?
+            std.sys.Clock.TestControl.advance(std.time.millis(30001))
+            assert (try stream.receive(raw, mut decoder)) == .Err(.Transport("CLOB pong timeout"))
+            assert stream.books().get_view(AssetId.parse("1")?) is .Some(book) && book.state() == .Missing
+            assert (try stream.poll()) is .Err(.Invalid(_))
+        }
+    }
+}
+
+priv layer EndingBookPeer(resolve: bool): BookConnection, BookObserver, std.sys.Random, PoolCounts needs { std.sys.Clock } {
+    let attempts: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    let ends: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    let waiting: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn opened() -> u64 { attempts.load(.Acquire) }
+    fn released() -> u64 { ends.load(.Acquire) }
+    fn bytes(n: u64) -> Vec<u8> {
+        waiting.store(1, .Release)
+        if n == 2 { [255, 255] } else { [] }
+    }
+    fn cancelled() -> bool { waiting.load(.Acquire) != 0 }
+    fn disconnected() { let _ = ends.fetch_add(1, .SeqCst) }
+    fn on_frame(books: LiveBooks, stats: MarketFrameStats) -> bool { true }
+    fn listen(mut stream: BookStream) fails { Error } {
+        let _ = attempts.fetch_add(1, .SeqCst)
+        open_books(mut stream)?
+        if resolve {
+            let market = local_book()?.market().text()
+            let terminal = "{\"event_type\":\"market_resolved\",\"market\":\"$market\",\"id\":\"market\"}"
+            let decoder = MarketDecoder.new()
+            let _ = stream.receive(terminal, mut decoder)?
+        }
+        fail .SocketClosed(1006)
+    }
+}
+
+test "a resolved stream never redials and cancellation interrupts reconnect backoff" {
+    for resolved in [true, false] {
+        provide { std.tasks.PoolTasks, std.sys.Clock.Test, EndingBookPeer(resolved) } {
+            let stream = two_books()?
+            if resolved {
+                assert (try stream.run(4)) == .Err(.SocketClosed(1006))
+                stream.run(4)?
+                assert stream.books().get_view(AssetId.parse("1")?) is .Some(book) && book.state() == .Resolved
+            } else {
+                assert (try stream.run(4)) == .Err(.Cancelled)
+                assert (try stream.run(4)) == .Err(.Cancelled)
+            }
+            assert PoolCounts.opened() == 1 && PoolCounts.released() == 1
+        }
+    }
+}

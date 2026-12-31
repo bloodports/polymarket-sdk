@@ -187,3 +187,34 @@ test "level parsing uses final decoded keys and rejects malformed siblings in bo
         assert books.get_view(a) is .Some(book) && book.state() == .Gap
     }
 }
+
+test "unindexed tokens, aliases and invalid envelope fields take the same path as owned events" {
+    let books = LiveBooks.new(book_pairs()?)?
+    let owned = LiveBooks.new(book_pairs()?)?
+    let decoder = MarketDecoder.new()
+    let key = "\"asset_id\":\"1\""
+    let market = local_book()?.market().text()
+    let header = "\"event_type\":\"price_change\",\"market\":\"$market\""
+    let partial = r#"{"asset_id":"1","side":"BUY","price":"0.5","size":"2","epoch":"a","seq":8}"#
+    let foreign = std.text.replace(partial, key, "\"asset_id\":\"5\"")
+    let missing = std.text.replace(partial, "$key,", "")
+    let rows = [
+        OPEN_DEPTH, "{$header,\"price_changes\":[]}", "{$header,\"price_changes\":null}",
+        std.text.replace(OPEN_DEPTH, key, "\"token_id\":\"1\""),
+        std.text.replace(OPEN_DEPTH, key, "\"asset_id\":\"4\""),
+        std.text.replace(OPEN_DEPTH, key, "\"asset_id\":1"),
+        std.text.replace(OPEN_DEPTH, "\"$market\"", "123"),
+        std.text.replace(OPEN_DEPTH, "\"book\"", "false"),
+        std.text.replace(OPEN_DEPTH, "$key,", ""),
+        OPEN_DEPTH, "{$header,\"price_changes\":[$partial,$foreign]}",
+        "{$header,\"price_changes\":[$partial,$missing]}",
+    ]
+    for i in 0..rows.len() {
+        let raw = rows[i]
+        let batch = parse_market_batch(raw)?
+        owned.apply_batch(batch)?
+        let counts = books.ingest(raw, mut decoder)?
+        assert counts.decoded == batch.events.len() && counts.dropped == batch.dropped
+        assert equal_depth(books, owned)?
+    }
+}
