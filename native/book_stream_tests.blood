@@ -132,3 +132,51 @@ test "the native reader closes on terminal resolution and refuses non-text marke
         }
     }
 }
+
+priv layer BookByteStream(ending: Ending): polymarket.BookConnection needs { std.sys.Random, std.sys.Clock, polymarket.BookObserver } {
+    fn listen(mut stream: polymarket.BookStream) fails { polymarket.Error } {
+        let peer = WirePeer { ending }
+        let result = try run_public_books(mut peer, mut stream)
+        if ending == .Books {
+            assert peer.pong && peer.closed && peer.writes == 3 && peer.steps == 6
+        }
+        if ending == .UpgradePolicy { assert peer.closed && !peer.subscribed }
+        if ending == .EchoFailure { assert !peer.subscribed }
+        result?
+    }
+}
+
+test "a host TLS book connection handles fragments, control frames and targeted snapshot repair" {
+    let id = polymarket.AssetId.parse("1")?
+    provide { std.sys.Clock.Live, std.sys.Random.Fixed, std.tasks.PoolTasks, ObserveBook(id), BookByteStream(.Books) } {
+        let stream = one_book()?
+        stream.run()?
+        assert OrderedArrival.trace() == 1234
+        assert stream.books().get_view(id) is .Some(book) && book.state() == .Missing
+    }
+}
+
+test "host TLS books preserve terminal close codes and reject a failed upgrade or binary data" {
+    let id = polymarket.AssetId.parse("7")?
+    let condition = polymarket.ConditionId.parse(BOOK_CONDITION)?
+    provide { std.sys.Clock.Live, std.sys.Random.Fixed, std.tasks.PoolTasks, ObserveBook(id) } {
+        for ending in [Ending.Refused, .Peer, .Write, .Truncated, .Local, .UpgradePolicy, .EchoFailure, .Interrupted] {
+            provide { BookByteStream(ending) } {
+                let stream = polymarket.BookStream.new([(condition.clone(), id.clone())], false)?
+                let result = try stream.run()
+                match ending {
+                    .Peer => assert result is .Err(.SocketClosed(1001)),
+                    .Truncated => assert result is .Err(.SocketClosed(1006)),
+                    .Local => assert result is .Err(.Schema("binary market frame")),
+                    .UpgradePolicy | .EchoFailure => assert result is .Err(.SocketClosed(1008)),
+                    _ => assert result is .Err(.Transport(_)),
+                }
+                assert stream.books().get_view(id) is .Some(book) && book.state() == .Missing
+            }
+        }
+    }
+    provide { AdvanceOnSample, std.sys.Random.Fixed, std.tasks.PoolTasks, ObserveBook(id), BookByteStream(.Refused) } {
+        let stream = one_book()?
+        assert (try stream.run()) is .Err(.Timeout("WebSocket handshake"))
+    }
+}

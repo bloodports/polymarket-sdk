@@ -181,8 +181,7 @@ def main():
             run("blood", "--frozen", "build", "--dev", "quotes.pool.main", "-o", str(reader))
             options = [] if args.pair == "direct" else ["--" + args.pair]
             run(str(reader), "--pair", *options)
-            if args.pair != "system-proxy":
-                run(str(replay), "--discover", *options)
+            run(str(replay), "--discover", *options)
         print(f"Consumer verified at {commit}")
 
 

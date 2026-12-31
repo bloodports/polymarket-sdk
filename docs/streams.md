@@ -53,7 +53,7 @@ blood --frozen run discover.books.main -- --discover
 blood --frozen run discover.books.main -- --live "$CONDITION" "$FIRST" "$SECOND"
 ```
 
-The [example](../examples/discover/book_stream.blood) requires both books to be tracking the same revision, each with a bid and ask no more than five seconds old. Live mode stops after the first eligible quote or a 20-second timeout. Supply `--proxy` last to use a trusted HTTP CONNECT proxy from `HTTPS_PROXY`. That mode uses curl for public discovery and `PublicProxyBookFeeds` for the production market socket. Both native socket providers use your chosen [TLS layer](clients.md#choose-a-tls-provider).
+The [example](../examples/discover/book_stream.blood) requires both books to be tracking the same revision, each with a bid and ask no more than five seconds old. Live mode stops after the first eligible quote or a 20-second timeout. Supply `--proxy` last to use a trusted HTTP CONNECT proxy from `HTTPS_PROXY`. That mode uses curl for public discovery and `PublicProxyBookFeeds` for the production market socket. Both native socket providers use your chosen [TLS layer](clients.md#choose-a-tls-provider). To use the example’s [OpenSSL adapter](#try-system-tls-in-the-example) instead, pass `--system-proxy` in place of `--proxy`.
 
 ```blood
 pub fn stream_pair(market: polymarket.ConditionId, first: polymarket.AssetId,
@@ -371,14 +371,14 @@ blood --frozen run discover.pool.main -- "$ASSET_ID" --proxy
 
 ### Supply your own TLS channel
 
-Implement [`SecureFeedStream`](../native/public_wire.blood) for the type that owns a verified TLS connection. Use a `SharedConnection` provider to do the following on every attempt.
+Implement [`SecureFeedStream`](../native/public_wire.blood) for the type that owns a verified TLS connection. Use `SharedConnection` for the pool or `BookConnection` for a dedicated reader. On every attempt follow these steps.
 
-1. Get the server name from `polymarket_native.public_feed_host(stream)?`. This enforces the same public endpoint and header restrictions as the proxy provider.
+1. Get the server name from `polymarket_native.public_feed_host(stream)?` for the pool or `polymarket_native.public_book_host()?` for dedicated CLOB books. Both enforce public production origins.
 2. Open a new TLS connection to that host on port 443. Validate its identity and require HTTP/1.1. The host owns the deadline, trust store and socket lifetime.
-3. Defer closure, then call `polymarket_native.run_public_feed(mut wire, mut stream)?`. Blood's WebSocket client computes the upgrade request, handles framing and masks each outgoing frame with new random bytes.
+3. Defer closure, then call `polymarket_native.run_public_feed(mut wire, mut stream)?` for the pool or `polymarket_native.run_public_books(mut wire, mut stream)?` for dedicated books. Blood's WebSocket client computes the upgrade request, handles framing and masks each outgoing frame with new random bytes.
 4. Implement `read_feed` to append available bytes and return `.Ok(true)`. Return `.Ok(false)` only on a timeout. On EOF or an interrupted write return an error. Bound each read and honor the requested timeout so control changes can proceed. `write_feed` must consume the whole slice or fail.
 
-Keep the byte transport local to one worker. On a clean local stop, Blood sends a normal close frame. The adapter closes the underlying channel on every exit. The pool controls the retry budget. See [the in-memory byte peer](../native/public_wire_tests.blood) for fragmented data, pings, remote close, truncation and rejected writes.
+Keep the byte transport local to one worker. On a clean local stop, Blood sends a normal close frame. The adapter closes the underlying channel on every exit. The pool or `BookStream.run` controls the retry budget. See [the in-memory byte peer](../native/public_wire_tests.blood) for fragmented data, pings, remote close, truncation and rejected writes.
 
 The native adapters return `Error.Cancelled` when a dial is cancelled. For other handshake failures, `Error.Transport` distinguishes a DNS failure, a refused connection, a timeout and a TLS problem. A certificate error includes only Blood's certificate error code and the depth in the chain. Depth zero denotes the peer certificate. Check the trust store and the selected provider before retrying. Never disable certificate or hostname verification.
 
@@ -388,11 +388,12 @@ The optional [OpenSSL adapter](../examples/discover/system_tls.blood) implements
 
 ```bash
 blood --frozen run discover.pool.main -- "$ASSET_ID" --system-proxy
+blood --frozen run discover.books.main -- --discover --system-proxy
 ```
 
 Use a trusted executable and system trust store. The example fails closed on a certificate error. It never switches providers automatically.
 
-On the Linux test network the pure Blood provider in 0.0.26 and 0.0.28 rejected the proxy's leaf certificate with `CertError.BadEncoding`. On 0.0.28, the [AWS-LC consumer](clients.md#opt-in-to-aws-lc-in-a-consumer) verified the proxy connection and read both outcomes using `scripts/check-consumer --aws-lc --pair proxy`. This example uses curl for HTTP discovery and Blood's native WebSocket over AWS-LC for the quotes. The system adapter verified the same host with OpenSSL 3.5.7, recovered a book after disconnect, and received a public perps ticker and a sports score. These checks cover one environment and time window. Authenticated channels remain offline-only in development.
+On the Linux test network, both native providers on Blood 0.0.29 rejected the intercepting proxy’s leaf certificate with `CertError.BadEncoding` at depth zero. The [AWS-LC consumer](clients.md#opt-in-to-aws-lc-in-a-consumer) had accepted this proxy on 0.0.28. With explicit `--system-proxy` both the pool and the dedicated reader returned a synchronized public pair on 0.0.29. These results apply to one proxy and trust store. Authenticated channels remain offline-only in development.
 
 To exercise reconnect and the two other public channels, run the [read-only probe](../examples/discover/recovery.blood) explicitly.
 

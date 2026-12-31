@@ -82,9 +82,9 @@ priv fn watch(candidates: Vec<discover.pool.Candidate>) needs {
     }
 }
 
-priv fn run_live(args: Vec<str>, proxy: Option<polymarket_native.PublicProxy>) needs {
+priv fn run_live(args: Vec<str>, proxy: Option<polymarket_native.PublicProxy>, system_tls: bool = false) needs {
     polymarket.Http, std.sys.Random, std.tasks.Tasks, std.sys.Clock, std.sys.Stdio,
-    std.sys.Net, std.sys.Poll, std.sys.TlsRoots, tls.Tls, http.HostLookup,
+    std.sys.Net, std.sys.Poll, std.sys.TlsRoots, tls.Tls, http.HostLookup, std.sys.Process,
 } fails { polymarket.Error } {
     let candidates: Vec<discover.pool.Candidate> = if args[0] == "--discover" {
         let page = polymarket.list_markets(limit: 5, order: .Some("volume24hr"), ascending: .Some(false))?
@@ -97,7 +97,11 @@ priv fn run_live(args: Vec<str>, proxy: Option<polymarket_native.PublicProxy>) n
     }
     provide { FirstPair(candidates) } {
         if proxy is .Some(tunnel) {
-            provide { polymarket_native.PublicProxyBookFeeds(tunnel) } { watch(candidates)? }
+            if system_tls {
+                provide { discover.pool.SystemBookProxy(tunnel) } { watch(candidates)? }
+            } else {
+                provide { polymarket_native.PublicProxyBookFeeds(tunnel) } { watch(candidates)? }
+            }
         } else {
             let env = polymarket.Environment.production()?
             provide { polymarket_native.BookFeeds(env) } { watch(candidates)? }
@@ -114,10 +118,11 @@ pub fn main() -> u8 {
                 for row in replay()? { std.sys.Stdio.eprintln(row) }
                 return 0
             }
-            let proxy = args[args.len() - 1] == "--proxy"
+            let system_tls = args[args.len() - 1] == "--system-proxy"
+            let proxy = system_tls || args[args.len() - 1] == "--proxy"
             let n = if proxy { args.len() - 1 } else { args.len() }
             if !((n == 1 && args[0] == "--discover") || (n == 4 && args[0] == "--live")) {
-                std.sys.Stdio.eprintln("usage  books [--discover | --live CONDITION ASSET_1 ASSET_2] [--proxy]")
+                std.sys.Stdio.eprintln("usage  books [--discover | --live CONDITION ASSET_1 ASSET_2] [--proxy | --system-proxy]")
                 return 2
             }
             // Public testing only. See docs/clients.md for the AWS-LC provider.
@@ -126,7 +131,7 @@ pub fn main() -> u8 {
                     let origin = std.sys.Env.var("HTTPS_PROXY") ?? (std.sys.Env.var("https_proxy") ?? "")
                     let tunnel = polymarket_native.PublicProxy.parse(origin)?
                     provide { discover.Curl } {
-                        with_timeout(std.time.seconds(20)) { run_live(args, .Some(tunnel.clone()))? }
+                        with_timeout(std.time.seconds(20)) { run_live(args, .Some(tunnel.clone()), system_tls)? }
                     }
                 } else {
                     provide { http.Client.Live, polymarket_native.Public } {
