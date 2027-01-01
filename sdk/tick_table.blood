@@ -72,6 +72,10 @@ priv fn wire_tick_table(n: std.json.DocNode) -> TickTable fails { Error } {
     TickTable.new(move ranges) catch { _ => fail .Schema("tick table") }
 }
 
+priv fn optional_ticks(n: std.json.DocNode, key: str = "tick_table") -> Option<TickTable> fails { Error } {
+    child(n, key, { v => try wire_tick_table(v) })?
+}
+
 /// Parse a saved tick_table object. Decimal strings are mandatory on the wire.
 pub fn TickTable.parse(raw: str) -> TickTable fails { Error } {
     let doc = document(raw)?

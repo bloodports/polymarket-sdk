@@ -29,6 +29,49 @@ BookState.Gap  waiting for a fresh book
 
 `quote.midpoint()?` is the arithmetic mean. It can sit between ticks. `quote.spread()?` is ask minus bid. A negative value indicates a crossed book, even when both sides pass the age check. Neither value accounts for fees or available depth beyond the best levels. For the marginal price at a particular size, use `book.estimate(.Buy(collateral))?` or `book.estimate(.Sell(shares))?`. For a separate venue observation, use `fetch_midpoint(asset)?` or `fetch_spread(asset)?`.
 
+## Price-dependent ticks
+
+**Experimental** · [TypeScript #580 and Python #477](parity.md#reference-pins) are drafts. Use
+`fetch_tick_table(asset)?` when you need a limit price. It reads the same public
+CLOB endpoint as `fetch_tick_size` and creates a single range for a flat market.
+A malformed table fails with `Error.Schema`. The scalar tick is the finest step.
+
+```blood
+pub fn passive_bid(asset: polymarket.AssetId, model: polymarket.Price)
+    -> Option<polymarket.Price> needs { polymarket.Http } fails { polymarket.Error } {
+    let grid = polymarket.fetch_tick_table(asset)?
+    grid.round_to_valid_price(model, .Buy)?
+}
+```
+
+Fetch once per rule change and reuse the grid. For a sheet of already loaded
+markets, read `market.trading.tick_table` (Gamma) or `info.tick_table`
+(CLOB). When absent, use `tick.table()` on the scalar `Tick`. Each range is
+inclusive at its start and exclusive at its end. `ranges()` borrows the validated
+entries. The fields `start_micros`, `end_micros` and `increment_micros` are
+millionths, so one cent is 10,000. Tables must be symmetric across both outcomes.
+Zero and one are never limit prices.
+
+For example, take a market with steps of 0.001 below 0.1 and from 0.9 onward
+and 0.01 between those boundaries. The following prices are exact.
+
+| Input | Valid | Previous | Next | Buy at most | Sell at least |
+| --- | --- | --- | --- | --- | --- |
+| 0.0005 | No | None | 0.001 | None | 0.001 |
+| 0.053 | Yes | 0.052 | 0.054 | 0.053 | 0.053 |
+| 0.1 | Yes | 0.099 | 0.11 | 0.1 | 0.1 |
+| 0.523 | No | 0.52 | 0.53 | 0.52 | 0.53 |
+| 0.9 | Yes | 0.89 | 0.901 | 0.9 | 0.9 |
+
+- `is_valid_price(p)` checks the grid. `validate(p)?` returns exact millionths.
+- `prev_tick(p)?` and `next_tick(p)?` move strictly. A missing price returns `.None`.
+- `round_to_valid_price(p, side)?` preserves valid prices. It rounds buys down and sells up.
+- `around(estimate)?` computes all five columns for a `SignedAmount`. It also handles estimates outside the price domain. Blood preserves nonzero sub-micro residuals, even those smaller than the TypeScript floating-point tolerance.
+
+Inspect the [offline example](../examples/discover/tick_grid.blood) with
+`blood --frozen run discover.tick_grid.main` and see
+[cache invalidation](account.md#order-preparation-and-placement) before preparing limits.
+
 ## Collect a bounded sample
 
 Call `.collect(.Some(n))` on a Data API paginator to collect at most `n` items from its current cursor. Choose `.None` explicitly to materialize every remaining item. This is available for trades, activity, positions, price history, holders, trader rankings, winners, builder rankings, combo activity and combo positions. It also works on market, event, combo, comment, builder trade and reward cursors. The same method on open orders, account trades, wallet orders and earnings preserves the authenticated provider requirements.

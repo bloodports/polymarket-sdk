@@ -108,6 +108,18 @@ Inspect each `Placement` even after HTTP success. A rejected item is a business 
 
 Use `OrderCache.prepare_limit` or `prepare_market` for an unsigned review. Keep one cache per environment. Metadata and builder rates expire after ten minutes. Use `create_limit_order` or `create_market_order` with an external signer to obtain a portable record. These functions have no command authority. The corresponding `place_*` methods also require the account command, credential and allowance policies.
 
+For [price-dependent increments](market-data.md#price-dependent-ticks),
+`OrderMetadata.validate_limit(price)?` and `prepare_limit` use the current table.
+A rejected price prompts at most one metadata refresh. The SDK never rounds a limit
+silently. A failed refresh discards the old grid. Market orders and the standalone
+scalar `limit_amounts(tick, ...)` calculation continue to use the original tick.
+
+When you receive an `Update.Tick` event, call `cache.invalidate_ticks(event)`
+on the cache for that environment. It evicts the condition for **both** assets.
+The next lookup refreshes the table, risk mode and fee terms together. If your
+reader lost events or disconnected, discard the cache or explicitly refresh
+affected assets. The reader does not own or mutate your order cache.
+
 The [trading fixtures](../fixtures/trading.json) adapt the pinned TypeScript SDK's `actions/orders/{limit,market,amounts,orders}.test.ts` cases to all three clients. They compare complete signed records, EIP-712 digests, request MACs and normalized outcomes. Where a row has no explicit `reads` list, the comma-separated prefix counts GETs in [context](../fixtures/trading_context.json) order or the row's own route order.
 
 | Operation | Cases | Checks |

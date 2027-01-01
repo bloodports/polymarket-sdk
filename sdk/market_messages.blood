@@ -5,6 +5,8 @@ namespace polymarket
 pub struct SnapshotInfo {
     pub hash: Option<str>, pub minimum: Option<Decimal>, pub tick: Option<Price>,
     pub neg_risk: Option<bool>, pub last_trade: Option<Price>,
+    /// Present after a tick_size_change with price bands. Reset by a new snapshot.
+    pub tick_table: Option<TickTable> = .None,
 }
 // The CLOB serializes absent optional decimals as empty strings. Only
 // the market transport requires strings here. Other APIs accept numbers.
@@ -61,6 +63,7 @@ pub struct Listing {
     pub condition_id: Option<ConditionId>, pub description: Option<str>,
     pub outcomes: Vec<str>, pub clob_token_ids: Vec<str>, pub sports_market_type: Option<str>,
     pub game_start: Option<std.time.Timestamp>, pub line: Option<SignedAmount>, pub group_title: Option<str>,
+    pub tick_table: Option<TickTable> = .None,
     pub min_tick: Option<Price>, pub taker_base_fee: Option<Decimal>, pub fees_enabled: Option<bool>,
     /// Uninterpreted nested JSON, including any fields added in future versions.
     pub fee_schedule_json: Option<str>,
@@ -86,7 +89,7 @@ priv fn listing(n: std.json.DocNode) -> Listing fails { Error } {
         outcomes: message_strings(n, "outcomes")?, clob_token_ids: message_strings(n, "clob_token_ids")?,
         sports_market_type: optional_string(n, "sports_market_type")?, game_start: game_start(n)?,
         line, group_title: optional_string(n, "group_item_title")?,
-        min_tick: market_price(n, "order_price_min_tick_size")?,
+        min_tick: market_price(n, "order_price_min_tick_size")?, tick_table: optional_ticks(n)?,
         taker_base_fee: market_amount(n, "taker_base_fee")?, fees_enabled: flag(n, "fees_enabled")?,
         fee_schedule_json: schedule,
     }

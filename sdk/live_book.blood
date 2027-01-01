@@ -130,7 +130,7 @@ pub fn LiveBook.materialize(b: LiveBook) -> Option<Book> fails { Error } {
     .Some(Book {
         market: b.market.clone(), asset_id: b.id.clone(), timestamp_ms: b.updated,
         bids: copy_levels(b.bids), asks: copy_levels(b.asks),
-        min_order_size: minimum.clone(), tick_size: tick.clone(), neg_risk,
+        min_order_size: minimum.clone(), tick_size: tick.clone(), tick_table: b.details.tick_table.clone(), neg_risk,
         hash: b.details.hash.clone(), last_trade: b.details.last_trade.clone(),
     })
 }
@@ -179,9 +179,10 @@ pub fn LiveBook.apply(mut b: LiveBook, event: MarketEvent) -> BookState fails { 
         .Changes(changes) => {
             for c in changes { apply_change(mut b, c, event.timestamp_ms)? }
         },
-        .Tick { asset_id, current, .. } if asset_id == b.id && b.has_depth() => {
+        .Tick { asset_id, current, tick_table, .. } if asset_id == b.id && b.has_depth() => {
             if current_message(b.tick_time, event.timestamp_ms) {
                 b.details.tick = .Some(current.clone())
+                b.details.tick_table = tick_table.clone()
                 b.details.hash = .None
                 if event.timestamp_ms.is_some() { b.tick_time = event.timestamp_ms }
             }

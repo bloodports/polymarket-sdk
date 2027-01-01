@@ -164,6 +164,7 @@ priv fn gamma_prices(n: std.json.DocNode) -> MarketPrices fails { Error } {
 pub struct TradingRules {
     pub minimum_size: Option<Decimal> = .None,
     pub tick_size: Option<Tick> = .None,
+    pub tick_table: Option<TickTable> = .None,
     pub seconds_delay: Option<u64> = .None,
     pub taker_delay_ms: Option<u64> = .None,
     pub fees_enabled: Option<bool> = .None,
@@ -173,7 +174,7 @@ pub struct TradingRules {
 priv fn gamma_trading(n: std.json.DocNode) -> TradingRules fails { Error } {
     TradingRules {
         minimum_size: optional_amount(n, "orderMinSize")?,
-        tick_size: gamma_tick(n)?,
+        tick_size: gamma_tick(n)?, tick_table: optional_ticks(n, "tickTable")?,
         seconds_delay: gamma_integer(n, "secondsDelay")?,
         taker_delay_ms: gamma_integer(n, "takerDelayMs")?,
         fees_enabled: flag(n, "feesEnabled")?,

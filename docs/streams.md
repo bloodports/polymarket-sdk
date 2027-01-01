@@ -111,6 +111,15 @@ See the [delivery and overflow measurements](performance.md#dispatch-to-many-rea
 
 ### Follow CLOB depth
 
+A `new_market` carries optional price bands in `Update.Listed.details.tick_table`.
+On `tick_size_change`, match `.Tick { asset_id, current, tick_table, .. }`.
+The new field is experimental. Older exhaustive patterns need `..`.
+A missing or null table on a change restores the scalar tick. The local book
+ignores older tick messages and retains the latest rule in `info()` and
+`materialize()` until replacement or invalidation. A rule change never
+refreshes depth. After a fresh snapshot, fetch [the full grid](market-data.md#price-dependent-ticks)
+when you need to price limits. A book's scalar tick alone cannot establish the grid.
+
 Use `parse_frame` to inspect a whole frame. A future textual trade side is returned as `.Unknown(original)`. For delivery, `parse_market_batch`, `MarketDecoder.decode_into` and the pool count an unsupported side as a dropped event, matching the unified protocols. This invalidates depth at that point in the frame. A later snapshot can restore it. A numeric side always fails the schema.
 
 [Market messages](../fixtures/clob_stream.json) carry prices, quantities and timestamps as strings. A blank optional decimal means no value. Absent or null timestamps remain unknown. A numeric or blank timestamp makes the message unusable. The [wire comparisons](differences.csv) record Python's more permissive decoding.

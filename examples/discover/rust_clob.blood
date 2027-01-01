@@ -44,7 +44,7 @@ priv fn project_frame(raw: str) -> str fails { polymarket.Error } {
         .Trade { asset_id, side, price, size, fee_bps, .. } => {
             "trade $key ${asset_id.text()} ${side_name(side)} ${price.text()} ${amount(size)} ${amount(fee_bps)}"
         },
-        .Tick { asset_id, old, current } => "tick $key ${asset_id.text()} ${opt(old)} ${current.text()}",
+        .Tick { asset_id, old, current, .. } => "tick $key ${asset_id.text()} ${opt(old)} ${current.text()}",
         .Best { asset_id, bid, ask, spread } => "best $key ${asset_id.text()} ${opt(bid)} ${opt(ask)} ${opt(spread)}",
         .Listed { id, question, details } => {
             let a = details.announcement.assets

@@ -80,7 +80,7 @@ priv fn project(i: u64, e: polymarket.MarketEvent) -> str fails { polymarket.Err
             for a in details.announcement.assets { row.push(.Some(a.text())) }
             for o in details.outcomes { row.push(.Some(o.clone())) }
         },
-        .Tick { asset_id, old, current } => {
+        .Tick { asset_id, old, current, .. } => {
             row[1] = .Some("tick_size_change")
             row.push(.Some(asset_id.text()))
             row.push(price(old))
