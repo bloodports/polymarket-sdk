@@ -2,15 +2,15 @@
 
 On 2027-01-01, we compared [v0.1.3](https://github.com/bloodports/polymarket-sdk/commit/f4baa6f1a3a222b6f781eae79efe2b8339835091) and four other decoders on the same synthetic public CLOB frames. This run used an AMD EPYC 9V74 on a shared Linux x86-64 machine. Each decoding process used one logical CPU. Native builds and shared-reader timings used two. The benchmark runs locally with networking limited to loopback. It uses no credentials, exchange calls or signing.
 
-[0.1.4 preview](#preview-websocket-measurements) · [v0.1.3 quote latency](#from-a-websocket-frame-to-a-checked-quote) · [Decoding](../assets/campaign/polymarket-benchmarks.png) · [Market replay](../assets/campaign/polymarket-replay.png) · [Memory and startup](../assets/campaign/polymarket-memory-startup.png) · [Development builds](../assets/campaign/polymarket-builds.png) · [Runtime samples](runtime.json) · [Build trials](builds.json) · [Replay samples](market-replay.json.gz)
+[v0.1.4 WebSocket results](#websocket-measurements) · [v0.1.3 quote latency](#from-a-websocket-frame-to-a-checked-quote) · [Decoding](../assets/campaign/polymarket-benchmarks.png) · [Market replay](../assets/campaign/polymarket-replay.png) · [Memory and startup](../assets/campaign/polymarket-memory-startup.png) · [Development builds](../assets/campaign/polymarket-builds.png) · [Runtime samples](runtime.json) · [Build trials](builds.json) · [Replay samples](market-replay.json.gz)
 
 The [v0.1.2 reports](https://github.com/bloodports/polymarket-sdk/tree/abfae02b14722b6db0caff18760102ab889c27b9/benchmarks) used Blood 0.0.28. For the earlier v0.1.1 measurements with Blood 0.0.26, see the [archived reports and matching scripts](https://github.com/bloodports/polymarket-sdk/tree/5f341e1f34ff9aac89241c7c069e2f0b4272820c/benchmarks). The runs took place at different times on a shared host. Use paired measurements from one run to compare SDK revisions.
 
 The five-SDK charts and `run.py` stay pinned to v0.1.3 and Blood 0.0.29. Use the [v0.1.3 checkout](https://github.com/bloodports/polymarket-sdk/tree/v0.1.3/benchmarks) for that environment. The current replay, market event and quote comparison tools build both sides against the root workspace and lockfile on Blood 0.0.30. Historical report verification uses the original input digests and rechecks the generated tape and statistics.
 
-## Preview WebSocket measurements
+## WebSocket measurements
 
-On 2027-01-01 we compared v0.1.3 (`7fcb766`) with the 0.1.4 development tree (`b410959`). We built both with Blood 0.0.30 and the same dependencies on one shared AMD EPYC 9V74 Linux host. Each trial ran with only the loopback interface. These times exclude the network, TLS, order processing and exchange latency.
+On 2027-01-01 we compared v0.1.3 (`7fcb766`) with the [v0.1.4 package source](https://github.com/bloodports/polymarket-sdk/commit/b410959ae5778d09db7c2588779e4cfb1ba29724) (`b410959`). We built both with Blood 0.0.30 and the same dependencies on one shared AMD EPYC 9V74 Linux host. Each trial ran with only the loopback interface. These times exclude the network, TLS, order processing and exchange latency.
 
 ### From a complete frame to a quote
 
@@ -18,7 +18,7 @@ The [direct reader](quotes/main.blood.in) decodes the WebSocket frame, checks UT
 
 We ran one process at a time across five logical CPUs. Each CPU ran all six orders twice. Each process warmed up on 2,048 frames, then measured 32,768 frames across 64 markets. The first three columns show the median of the 60 process percentiles in **nanoseconds**. The last two count improvements against the same v0.1.3 direct reader in each group.
 
-| Percentile | v0.1.3 direct | Preview direct | Preview BookStream | Direct lower | BookStream lower |
+| Percentile | v0.1.3 direct | v0.1.4 direct | v0.1.4 BookStream | Direct lower | BookStream lower |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | p50 | 1,843.0 | 1,402.0 | 1,412.0 | 60/60 | 60/60 |
 | p95 | 2,068.0 | 1,633.0 | 1,647.5 | 57/60 | 58/60 |
@@ -31,7 +31,7 @@ Direct p50 fell 23.9% and p99 fell 23.0%. The p99.9 result was less consistent. 
 
 This separate run compares the same two direct readers with two [queued workloads](quotes/reader.blood.in). The producer waits for an acknowledgement after one frame or after a burst of 64. Each frame in a burst uses the same arrival timestamp, so later frames include time spent waiting in the queue. Each row reports the median process percentile in **nanoseconds** across 12 alternating process pairs. The direct run uses CPU 3. Queued runs use CPUs 3 and 2.
 
-| Workload | v0.1.3 | Preview | Preview lower |
+| Workload | v0.1.3 | v0.1.4 | v0.1.4 lower |
 | --- | ---: | ---: | ---: |
 | Direct p50 | 1,833.0 | 1,387.0 | 12/12 |
 | Direct p99 | 2,794.5 | 2,283.0 | 11/12 |
@@ -57,7 +57,7 @@ This separate run compares the same two direct readers with two [queued workload
 
 We ran a follow-up with the same executables, inputs, 2,048 warmup frames and 32,768 measured frames. Each of 12 rounds visits all five pairs in rotating order. We use CPUs (0, 4), (1, 0), (2, 1), (3, 2) and (4, 3). Each CPU runs the direct reader 12 times and participates in 24 queued trials. Each version went first six times per CPU pair. We rotate which workload runs first independently of the version order.
 
-| Workload at p99 | v0.1.3 in ns | Preview in ns | Preview lower |
+| Workload at p99 | v0.1.3 in ns | v0.1.4 in ns | v0.1.4 lower |
 | --- | ---: | ---: | ---: |
 | Direct | 3,040.0 | 2,393.5 | 53/60 |
 | Shared | 50,083.0 | 53,548.5 | 26/60 |
@@ -73,7 +73,7 @@ The rotation records p50, p95, p99, p99.9 and the maximum per process. Use `bala
 
 We also timed individual `LiveBooks.ingest` calls on [the 64-market replay](#time-individual-updates-on-64-markets). Each of eight pairs used 31 measured passes per process. The table covers the 2,432 price-change frames per pass, with two, four or six edits per frame. Framing and quote checks sit outside this timer.
 
-| Price change | v0.1.3 in ns | Preview in ns | Preview lower |
+| Price change | v0.1.3 in ns | v0.1.4 in ns | v0.1.4 lower |
 | --- | ---: | ---: | ---: |
 | p50 | 2,179.0 | 1,998.0 | 8/8 |
 | p95 | 3,380.0 | 3,239.5 | 7/8 |
@@ -82,7 +82,7 @@ We also timed individual `LiveBooks.ingest` calls on [the 64-market replay](#tim
 
 Across **all 2,645 frames**, the median sum of ingest times fell from 9.72 to 9.19 ms. Both builds recorded six heap allocations, 1,894,240 heap bytes and zero buffer copies per warmed pass. On the large opening snapshot, p99 rose from 2.82 to 4.03 ms. Each process sees only 31 such snapshots, so that percentile is its maximum. [Chart](../assets/campaign/polymarket-replay-v014.png) · [Frame timings](v0.1.4/market-replay.json.gz)
 
-### Verify the preview results
+### Verify the v0.1.4 results
 
 `python3 -B benchmarks/stream_report.py` checks every stored histogram and replay, rebuilds the synthetic inputs, and prints JSON. It rejects a mixture of SDK revisions, workloads, CPUs, compilers or reader binaries across experiments. Only the identical-binary control compares `b410959` with `9ca5f81`, which has the same SDK source. To measure a different checkout, select available CPUs, keep the compiler fixed and use fresh output paths. Both SDKs must be present in local Git history.
 
@@ -104,11 +104,11 @@ run_loopback_benchmark python3 -B benchmarks/compare-replay.py --cpu 3 --pairs 8
 
 For the alternate run, rerun `compare-quotes.py` with `--cpus 0,4`. The repeat uses `--cpus 3,2`. For the control, use `--baseline "$rev" --candidate 9ca5f817efccf5b022e4fc722f7587d51dbea2d7` and check that both `program_sha256` values match. Give each run a separate `--out` path. The JSON field `p99_lower_pairs` counts the 36 version comparisons and excludes the control.
 
-After installing the [chart dependencies](#rebuild-the-cards), render and validate the three preview charts with these commands.
+After installing the [chart dependencies](#rebuild-the-cards), render and validate the three v0.1.4 charts with these commands.
 
 ```bash
-node benchmarks/cards/render.cjs --v014 build/preview
-python3 -B benchmarks/cards/check.py --v014 build/preview
+node benchmarks/cards/render.cjs --v014 build/v014
+python3 -B benchmarks/cards/check.py --v014 build/v014
 ```
 
 ## Decoding
