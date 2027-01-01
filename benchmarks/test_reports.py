@@ -303,7 +303,7 @@ class IngestTimingTests(unittest.TestCase):
 
     def test_workspace_comparison_requires_the_selected_toolchain(self):
         require_compiler = self.module["COMPARE"]["require_compiler"]
-        for version in ("0.0.26", "0.0.28", "0.0.29"):
+        for version in ("0.0.26", "0.0.28", "0.0.29", "0.0.30"):
             pin = f'Workspace {{\n    toolchain: "{version}"\n}}\n'
             require_compiler(pin, f"blood {version} (#1234)")
             for manifest, compiler in (("", version), (pin + pin, version),
@@ -445,6 +445,18 @@ class QuoteTimingTests(unittest.TestCase):
                     self.assertEqual(book["seq"], event["seq"])
                     self.assertEqual(book["epoch"], event["epoch"])
                     self.assertEqual(book[side][-1], {k: event[k] for k in ("price", "size")})
+
+    def test_current_and_archived_workload_pins_are_distinct(self):
+        runner = quotes_card.RUNNER
+        workload = runner["BOOKS"]["workload"]
+        current = workload("blood 0.0.30 (test)", runner["FILES"])
+        self.assertEqual(current, runner["hashes"](HERE.parent, runner["FILES"]))
+        with gzip.open(HERE / "quote-latency.json.gz", "rt") as stream:
+            old = json.load(stream)
+        self.assertNotEqual(old["workload_sha256"]["package.lock"], current["package.lock"])
+        for compiler in ("blood 0.0.30 (test)", "blood 0.0.29 (other)", "blood 0.0.300 (test)"):
+            with self.assertRaises(ValueError):
+                runner["verify"]({**old, "compiler": compiler})
 
     def test_published_quote_medians_are_reproducible(self):
         runtime = json.loads((HERE / "runtime.json").read_text())

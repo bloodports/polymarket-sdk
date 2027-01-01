@@ -13,7 +13,7 @@ import tarfile
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-REVISION = "e81cbcb1b714fe58b5f7105029795fb684385674"
+REVISION = "c28f09053cb2fdabfd3bd6ee6aa8222ad3614309"
 
 
 def inputs():
@@ -126,11 +126,11 @@ def build_scanner(checkout, work):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("compiler", type=Path, help="Blood Git repository containing the v0.0.29 commit")
+    parser.add_argument("compiler", type=Path, help="Blood Git repository containing the v0.0.30 commit")
     args = parser.parse_args()
     version = subprocess.check_output(["blood", "--version"], text=True).strip()
-    if not version.startswith("blood 0.0.29 "):
-        raise SystemExit("Install Blood 0.0.29 first")
+    if not version.startswith("blood 0.0.30 "):
+        raise SystemExit("Install Blood 0.0.30 first")
     with tempfile.TemporaryDirectory(prefix="statements-", dir=ROOT.parent) as temp:
         work = Path(temp)
         scanner = build_scanner(args.compiler.resolve(), work)

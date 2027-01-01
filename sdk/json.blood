@@ -30,7 +30,7 @@ priv fn wire_string(n: std.json.DocNode, key: str) -> str fails { Error } {
 }
 // Decode through the tape, including escaped spellings. Only reuse a
 // previous value after exact byte equality. Rotating publisher UUIDs
-// can reuse their buffer too. Blood 0.0.29 appends up to 46 UTF-8 bytes
+// can reuse their buffer too. Blood 0.0.30 appends up to 46 UTF-8 bytes
 // without an intermediate allocation. Leave larger inputs to the tape.
 @inline
 priv fn decoded_text(v: std.json.DocNode, move previous: str) -> Option<str> {

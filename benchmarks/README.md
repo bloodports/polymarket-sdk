@@ -6,6 +6,8 @@ On 2027-01-01, we compared [v0.1.3](https://github.com/bloodports/polymarket-sdk
 
 The [v0.1.2 reports](https://github.com/bloodports/polymarket-sdk/tree/abfae02b14722b6db0caff18760102ab889c27b9/benchmarks) used Blood 0.0.28. For the earlier v0.1.1 measurements with Blood 0.0.26, see the [archived reports and matching scripts](https://github.com/bloodports/polymarket-sdk/tree/5f341e1f34ff9aac89241c7c069e2f0b4272820c/benchmarks). The runs took place at different times on a shared host. Use paired measurements from one run to compare SDK revisions.
 
+The five-SDK charts and `run.py` stay pinned to v0.1.3 and Blood 0.0.29. Use the [v0.1.3 checkout](https://github.com/bloodports/polymarket-sdk/tree/v0.1.3/benchmarks) for that environment. The current replay, market event and quote comparison tools build both sides against the root workspace and lockfile on Blood 0.0.30. Historical report verification uses the original input digests and rechecks the generated tape and statistics.
+
 ## Decoding
 
 Each cell shows the median throughput across 15 processes, in **complete JSON frames per second**. A two-row update counts as one frame. A book counts once for all 128 levels. Higher rates are faster.

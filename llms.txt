@@ -1,12 +1,12 @@
 # Polymarket SDK for Blood
 
-> Unofficial, pre-alpha native Blood 0.0.29 library. Use only public reads and offline fixtures in development. Blood's TLS and cryptography are unaudited. Never supply real keys or sign, submit, approve or spend with this checkout.
+> Unofficial, pre-alpha native Blood 0.0.30 library. Use only public reads and offline fixtures in development. Blood's TLS and cryptography are unaudited. Never supply real keys or sign, submit, approve or spend with this checkout.
 
 ## Start here
 
 - [Installation](README.md#add-the-package) includes a pinned dependency manifest. [Offline replay](README.md#run-an-offline-replay) demonstrates a gap and recovery.
 - [Agent workflow](AGENTS.md) explains offline operation, type, effect and fixture lookup.
-- [Native TLS](docs/clients.md#choose-a-tls-provider) explains the `tls.Tls` effect required by Blood 0.0.29. Provide it at the host entry point and keep it through shutdown.
+- [Native TLS](docs/clients.md#choose-a-tls-provider) explains the `tls.Tls` effect required by Blood 0.0.30. Provide it at the host entry point and keep it through shutdown.
 - [Dedicated book reader](docs/streams.md#run-a-dedicated-book-reader) uses `BookStream`, `BookConnection` and `BookObserver`. Run `blood --frozen run discover.books.main` offline. Only use a pair after `checked_pair_view` succeeds. Drop retained quotes on disconnect and use a fresh decoder per socket.
 - [Reader measurements](benchmarks/README.md#time-the-dedicated-reader) compare the dedicated path and direct book updates on the same input. Verify reports offline with `python3 -B benchmarks/test_reports.py`. These timings exclude network and exchange latency.
 - [Price timestamps](docs/streams.md#read-a-polybolt-price-timestamp) separates vendor measurement time from observation and delivery times. Preserve a missing `PricePoint.measurement_ms` as `.None`.

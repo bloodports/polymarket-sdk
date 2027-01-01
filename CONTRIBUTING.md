@@ -4,7 +4,7 @@ Start with one observable behavior. Pick a row in [the operation inventory](docs
 
 ## Set up the compiler once
 
-Use Linux x86-64, Linux arm64 or macOS arm64 with a native C toolchain, Bash, Git, curl, tar, shasum and Python 3. Blood **0.0.29** is pinned in the workspace. The installer checks the official archive against the platform digest before extraction. It takes an unused destination.
+Use Linux x86-64, Linux arm64 or macOS arm64 with a native C toolchain, Bash, Git, curl, tar, shasum and Python 3. Blood **0.0.30** is pinned in the workspace. Use Clang 16 or later on x86-64. On arm64, use Clang 18 or later or Apple Clang 17 or later. Set `BLOOD_CC` to the compiler path when several versions are installed. The installer checks the official archive against the platform digest before extraction. It takes an unused destination.
 
 ```bash
 toolchain="$(mktemp -d)/blood"
@@ -157,7 +157,7 @@ For a short run that skips the wrapper, use `blood --frozen bench examples/disco
 
 ### Compare market streams across revisions
 
-The [64-market replay](benchmarks/README.md#time-individual-updates-on-64-markets) builds the core SDK twice with a common Blood 0.0.29 workspace and lockfile. Use it to compare v0.1.2 and v0.1.3.
+The [64-market replay](benchmarks/README.md#time-individual-updates-on-64-markets) builds the core SDK twice with the current workspace's compiler and lockfile. Use it to compare any two compatible SDK commits.
 
 For delivery through the native package, use two commits with the **same** workspace, grants, toolchain and lockfile. The market runner exports both SDKs, overlays one copy of the example sources and rejects unrelated changes. Only the libraries' own version numbers may differ in their manifests. It records Git revisions, source digests and individual runs. Choose a new output path each time.
 

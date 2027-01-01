@@ -19,7 +19,7 @@
 Find a prediction market, follow both outcomes and compute an exact midpoint in [Blood](https://github.com/anomalyco/blood). If an update goes missing, the [dedicated book reader](docs/streams.md#run-a-dedicated-book-reader) requests fresh snapshots for the affected tokens. For several independent consumers, use a [shared connection](docs/streams.md#share-connections-between-readers) with bounded queues.
 
 > [!WARNING]
-> **Independent · v0.1.3 experimental · Blood 0.0.29 pre-alpha**
+> **Independent · v0.1.4 development · Blood 0.0.30 pre-alpha**
 >
 > Built by [bloodports](https://bloodports.org). Unaffiliated with Polymarket and the Blood language project. Blood's TLS and cryptography are unaudited. Keep keys in the host, use synthetic account fixtures and never use this build with funds. [Security policy](SECURITY.md)
 
@@ -27,7 +27,7 @@ Find a prediction market, follow both outcomes and compute an exact midpoint in 
 
 Use Linux x86-64, Linux arm64 or macOS on Apple silicon. Check the [build prerequisites](CONTRIBUTING.md#set-up-the-compiler-once) first. Setup downloads the compiler and locked dependencies. The replay runs offline without an account.
 
-For a fresh checkout, run the following commands. If you already have the source, start with the `toolchain` line from the repository root.
+The commands below check out the latest published SDK, v0.1.3. To test the development version on Blood 0.0.30, start at the `toolchain` line from this checkout.
 
 ```bash
 git clone https://github.com/bloodports/polymarket-sdk.git
@@ -88,7 +88,7 @@ Pin all SDK packages, including [optional Arrow support](docs/frames.md), to the
 ```blood
 Package {
     name: "quotes"
-    toolchain: "0.0.29"
+    toolchain: "0.0.30"
     deps: [
         Dep { name: "polymarket", source: .Git { url: "https://github.com/bloodports/polymarket-sdk.git", rev: "f4baa6f1a3a222b6f781eae79efe2b8339835091", path: "sdk" }, caps: [.Clock, .Random, .Scheduler] }
         Dep { name: "polymarket_native", source: .Git { url: "https://github.com/bloodports/polymarket-sdk.git", rev: "f4baa6f1a3a222b6f781eae79efe2b8339835091", path: "native" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }

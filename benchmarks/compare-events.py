@@ -17,7 +17,8 @@ ROOT = HERE.parent
 PROJECT = HERE / "market-events"
 TS = "4e6c363532876956054865efe5648f4b5e4e2f93"
 PY = "8d7f6a75524375a5fcbf08cea9d137c0d262021a"
-SCENARIO = runpy.run_path(str(HERE / "verify-books.py"))["scenario"]
+BOOKS = runpy.run_path(str(HERE / "verify-books.py"))
+SCENARIO = BOOKS["scenario"]
 GIT = runpy.run_path(str(HERE / "compare-market.py"))
 KINDS = ("book", "price_change", "last_trade_price", "tick_size_change", "best_bid_ask", "new_market", "market_resolved")
 SEED = 20261229
@@ -202,8 +203,8 @@ def compare_boundaries(frames, streams):
 def build(tmp, sdk):
     GIT["READERS"]["export"](ROOT, sdk, tmp, ("sdk",))
     (tmp / "measure").mkdir()
-    for src, dest in [("workspace.blood.in", "workspace.blood"), ("package.lock", "package.lock"),
-                      ("package.blood.in", "measure/package.blood"),
+    BOOKS["workspace"](tmp)
+    for src, dest in [("package.blood.in", "measure/package.blood"),
                       ("market-events/project.blood.in", "measure/main.blood")]:
         (tmp / dest).write_bytes((HERE / src).read_bytes())
     for args in (["check"], ["lint"], ["build", "measure.main", "-o", "project"]):
@@ -249,7 +250,7 @@ def main():
     pinned(py, PY, ["src/polymarket"])
     sdk = GIT["commit"](args.sdk)
     compiler = subprocess.check_output(["blood", "--version"], text=True).strip()
-    require(compiler.startswith("blood 0.0.29 "), "Use pinned Blood 0.0.29")
+    GIT["require_compiler"]((ROOT / "workspace.blood").read_text(), compiler)
     with tempfile.TemporaryDirectory(prefix="market-events-") as path:
         tmp = Path(path)
         build(tmp, sdk)
@@ -261,9 +262,9 @@ def main():
             require(mixed["counts"][key] == counts[key], f"Simulated {key} count differs")
         tools = [
             "compare-events.py", "market-events/project.blood.in", "market-events/project.mjs",
-            "market-events/project.py", "verify-books.py", "package.blood.in", "workspace.blood.in", "package.lock",
+            "market-events/project.py", "verify-books.py", "package.blood.in",
         ]
-        hashes = {name: sha256((HERE / name).read_bytes()).hexdigest() for name in tools}
+        hashes = BOOKS["workload"](compiler, ["workspace.blood", "package.lock", *("benchmarks/" + x for x in tools)])
         result = dict(sdk=sdk, typescript=TS, python=PY, compiler=compiler, workload_sha256=hashes,
                       fixtures=examples, boundaries=boundaries, seed=SEED, synthetic=mixed)
         if args.tape:

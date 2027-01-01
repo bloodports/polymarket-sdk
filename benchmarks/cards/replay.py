@@ -22,7 +22,8 @@ def validate(data, runtime):
             and data["machine"] == runtime["arch"] and data["compiler"] == runtime["versions"]["Blood"]
             and [data["cpu"]] == runtime["cpus"] and data["loopback_only"] is True, "Replay host mismatch")
     require(len(data["pairs"]) == 8, "Expected eight paired trials")
-    pins = {name: digest(HERE / name) for name in RUNNER["WORKLOAD_FILES"]}
+    names = ["benchmarks/" + name for name in RUNNER["WORKLOAD_FILES"]]
+    pins = {k.removeprefix("benchmarks/"): v for k, v in RUNNER["BOOKS"]["workload"](data["compiler"], names).items()}
     require(pins == data["workload_sha256"], "Replay workload changed")
     with TemporaryDirectory() as name:
         folder = Path(name)

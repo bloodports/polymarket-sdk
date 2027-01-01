@@ -23,7 +23,8 @@ READERS = COMPARE["READERS"]
 SIDES = COMPARE["SIDES"]
 BASELINE = "abfae02b14722b6db0caff18760102ab889c27b9"  # v0.1.2
 digest = READERS["digest"]
-SCENARIO = runpy.run_path(str(HERE / "verify-books.py"))["scenario"]
+BOOKS = runpy.run_path(str(HERE / "verify-books.py"))
+SCENARIO = BOOKS["scenario"]
 SEED, MARKETS, REPETITIONS = 20261229, 64, 31
 WORKLOAD_FILES = (
     "compare-replay.py", "replay.blood.in", "verify-books.py", "workspace.blood.in",
@@ -64,9 +65,8 @@ def program(tmp, rev, events):
     app = folder / "measure"
     app.mkdir(parents=True)
     READERS["export"](ROOT, rev, folder, ("sdk",))
-    for source, target in [("workspace.blood.in", "workspace.blood"), ("package.lock", "package.lock"),
-                           ("package.blood.in", "measure/package.blood")]:
-        (folder / target).write_bytes((HERE / source).read_bytes())
+    BOOKS["workspace"](folder)
+    (app / "package.blood").write_bytes((HERE / "package.blood.in").read_bytes())
     code = (HERE / "replay.blood.in").read_text().replace("EXPECTED_EVENTS", str(events))
     (app / "main.blood").write_text(code)
     for args in (["check"], ["lint"], ["build", "measure.main", "-o", "replay"]):
@@ -170,7 +170,7 @@ def verify(data):
 
 def measure(cpu, n, revisions):
     compiler = subprocess.check_output(["blood", "--version"], text=True).strip()
-    require(compiler.startswith("blood 0.0.29 "), "Use pinned compiler")
+    COMPARE["require_compiler"]((ROOT / "workspace.blood").read_text(), compiler)
     before, after = revisions["before"], revisions["after"]
     with tempfile.TemporaryDirectory(prefix="book-times-") as work:
         tmp = Path(work)
@@ -189,7 +189,8 @@ def measure(cpu, n, revisions):
             order = list(SIDES if i % 2 == 0 else reversed(SIDES))
             pairs.append({"order": order, **{s: trial(tmp, binaries[s], expected, len(labels)) for s in order}})
             print(f"Replay pair {i + 1}/{n}", flush=True)
-        pins = {name: digest(HERE / name) for name in WORKLOAD_FILES}
+        tools = ["benchmarks/" + name for name in WORKLOAD_FILES if name not in ("workspace.blood.in", "package.lock")]
+        pins = BOOKS["workload"](compiler, [*tools, "workspace.blood", "package.lock"])
         cpuinfo = Path("/proc/cpuinfo")
         lines = cpuinfo.read_text().splitlines() if cpuinfo.exists() else []
         processor = next((line.split(":", 1)[1].strip() for line in lines if line.startswith("model name")), "")
