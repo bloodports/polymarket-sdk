@@ -309,6 +309,13 @@ Each row identifies a suite and a one-based output line. Select `match`, `differ
 | [Blood v0.0.30](https://github.com/anomalyco/blood/tree/c28f09053cb2fdabfd3bd6ee6aa8222ad3614309) | `c28f09053cb2fdabfd3bd6ee6aa8222ad3614309` | Compiler, standard library and first-party packages |
 | [Blood skill](https://github.com/anomalyco/blood/blob/c28f09053cb2fdabfd3bd6ee6aa8222ad3614309/skills/blood/SKILL.md) | `c28f09053cb2fdabfd3bd6ee6aa8222ad3614309` | Authoring guide |
 
+The experimental tick-table helpers use two additional draft references from 2026-12-29.
+[TypeScript #580 at `b216af1b15851f153135e3e0573a5bb3abab5856`](https://github.com/Polymarket/ts-sdk/blob/b216af1b15851f153135e3e0573a5bb3abab5856/packages/client/src/tick-table.test.ts) and
+[Python #477 at `778fd27a2f74f45de39765855ef3a761f9095c8a`](https://github.com/Polymarket/py-sdk/blob/778fd27a2f74f45de39765855ef3a761f9095c8a/tests/unit/test_tick_table.py)
+supply the 38 price vectors and 16 invalid tables in [tick_grid.json](../fixtures/tick_grid.json).
+These MIT-licensed examples carry the [Polymarket notice](../THIRD_PARTY_NOTICES).
+[Compare the drafts separately](../CONTRIBUTING.md#check-the-tick-table-drafts). Draft checks do not count toward stable parity.
+
 Official API documentation takes precedence on wire behavior. The [migration guide](https://docs.polymarket.com/migrate/clob-sdk-to-unified-sdk) explains the change from legacy clients. For example, discovery uses Gamma keyset pagination and history uses the Data v2 envelope. Market WebSocket book ordering uses the per-asset cursor.
 
 The following mutable pages were first read on 2026-12-27 unless a different date is shown. SHA-256 identifies the exact responses used. On 2026-12-30 we rechecked all 27 references below. Only the PolyBolt schema changed. It adds optional [measurement times](streams.md#read-a-polybolt-price-timestamp) without changing the protocol version. The three new price comparisons check the common fields against both SDKs and check the vendor times separately in Blood. On 2027-01-01 the digests of all 27 documents still matched. The three official SDK default branches also matched the revisions above.

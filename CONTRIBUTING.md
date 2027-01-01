@@ -242,3 +242,21 @@ To include the heartbeat and recovery checks of `BookStream`, use the [dedicated
 ### Compare five SDKs
 
 Follow the [benchmark guide](benchmarks/README.md) to reproduce CLOB decoding, process startup and native development builds. Pin the workload and SDKs before changing either code or hardware. Keep the original reports alongside any new results. The workflow checks the stored samples and never runs a speed contest on shared CI workers.
+
+## Check the tick-table drafts
+
+The default offline tests run the Blood [fixture consumer](examples/discover/tick_grid.blood).
+For a three-way comparison, use separate TypeScript and Python working trees at
+the [draft pins](docs/parity.md#reference-pins). Fetch the pull request heads
+and verify each SHA before installing dependencies. Use the pinned package managers
+and lockfiles in those trees. Keep the ordinary comparison on the stable pins.
+
+```bash
+scripts/compare-ticks ../ts-ticks ../py-ticks
+```
+
+The command requires Node with the TypeScript checkout's pnpm-installed `tsx`
+loader and the Python checkout's `.venv/bin/python`. Pass `--interpreter PATH`
+to select an existing interpreter with those dependencies. It checks both commits,
+replays the same fixture in all three SDKs and fails on the first difference.
+No exchange connection, keys or signer are involved.

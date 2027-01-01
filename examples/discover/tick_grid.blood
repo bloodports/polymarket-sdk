@@ -1,0 +1,52 @@
+namespace discover.tick_grid
+
+// Public-only consumer of the shared draft examples in fixtures/tick_grid.json.
+// See docs/parity.md for the pinned TypeScript and Python sources and attribution.
+priv fn text(value: Option<polymarket.Price>) -> str {
+    if value is .Some(p) { p.text() } else { "-" }
+}
+
+priv fn project(table: polymarket.TickTable, raw: str) -> str fails { polymarket.Error } {
+    let q = table.around(polymarket.SignedAmount.parse(raw)?)?
+    if (try polymarket.Price.parse(raw)) is .Ok(p) {
+        if table.is_valid_price(p) != q.valid || table.prev_tick(p)? != q.previous || table.next_tick(p)? != q.next ||
+            table.round_to_valid_price(p, .Buy)? != q.buy || table.round_to_valid_price(p, .Sell)? != q.sell {
+            fail .Schema("price and estimate disagree")
+        }
+    }
+    "${q.valid} ${text(q.previous)} ${text(q.next)} ${text(q.buy)} ${text(q.sell)}"
+}
+
+priv fn cases() -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    let doc = discover.replay.parse(std.sys.Fs.read_text("fixtures/tick_grid.json")?)?
+    let tables = discover.replay.need(doc.root().get("tables"))?
+    let valid = discover.replay.need(doc.root().get("cases"))?
+    let bad = discover.replay.need(doc.root().get("invalid"))?
+    if valid.len() != 38 || bad.len() != 16 { fail .Schema("tick fixture count") }
+    let it = valid.elems()
+    let result = ""
+    while it.next(valid) is .Some(row) {
+        let name = discover.replay.read(row, "table")?
+        let raw = discover.replay.read(row, "price")?
+        let table = polymarket.TickTable.parse(discover.replay.raw(tables, name)?)?
+        let got = project(table, raw)?
+        if got != discover.replay.read(row, "expected")? { fail .Schema("$name $raw $got") }
+        result.push("$got\n")
+    }
+    let invalid = bad.elems()
+    while invalid.next(bad) is .Some(row) {
+        if !((try polymarket.TickTable.parse(std.bytes.to_str(row.raw_bytes())?)) is .Err(.Schema(_))) {
+            fail .Schema("malformed tick table accepted")
+        }
+        result.push("schema\n")
+    }
+    result
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } { std.sys.Stdio.write_out(cases()?)? }
+}
+
+test "tick tables match draft prices and reject every malformed table" {
+    provide { std.sys.Host } { assert !cases()?.is_empty() }
+}

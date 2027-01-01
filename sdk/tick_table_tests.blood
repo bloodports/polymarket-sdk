@@ -1,0 +1,90 @@
+namespace polymarket
+
+// Examples adapted from the two unified SDK tick-table drafts, listed in docs/parity.md.
+priv const TAPERED_TICKS: str = r#"{"ranges":[{"start":"0","end":"0.1","increment":"0.001"},{"start":"0.1","end":"0.9","increment":"0.01"},{"start":"0.9","end":"1","increment":"0.001"}]}"#
+
+priv fn tick_text(p: Option<Price>) -> str {
+    if p is .Some(x) { x.text() } else { "-" }
+}
+
+test "tick tables walk the same valid prices in both directions" {
+    let steps: Vec<(TickTable, u64)> = [
+        (TickTable.parse(TAPERED_TICKS)?, 279),
+        (TickTable.parse(TAPERED_TICKS.replace("0.1\"", "0.04\"").replace("0.9\"", "0.96\""))?, 171),
+        (Tick.table(.Milli), 999), (Tick.table(.Cent), 99), (Tick.table(.QuarterCent), 399),
+    ]
+    for (table, count) in steps {
+        let cursor = Price.parse("0")?
+        for i in 0..count {
+            let .Some(higher) = table.next_tick(cursor)? else { fail Error.Schema("missing higher price") }
+            assert table.is_valid_price(higher)
+            let back = table.prev_tick(higher)?
+            if i == 0 { assert back.is_none() } else { assert back == .Some(cursor.clone()) }
+            cursor = higher.clone()
+        }
+        assert table.next_tick(cursor)?.is_none()
+        assert table.prev_tick(Price.parse("1")?)? == .Some(cursor.clone())
+    }
+}
+
+test "tick tables preserve arbitrarily small residuals and a one micro increment" {
+    let t = TickTable.parse(TAPERED_TICKS)?
+    let p = Price.parse("0.10000000000000000000000000001")?
+    assert !t.is_valid_price(p)
+    assert tick_text(t.prev_tick(p)?) == "0.1" && tick_text(t.next_tick(p)?) == "0.11"
+    let exact = Price.parse("0.10000000000000000000000000000")?
+    assert t.validate(exact)? == 100000 && tick_text(t.prev_tick(exact)?) == "0.099"
+    let fine = TickTable.new([TickRange { start_micros: 0, end_micros: 1000000, increment_micros: 1 }])?
+    assert fine.ranges()[0].increment_micros == 1
+    assert tick_text(fine.next_tick(Price.parse("0")?)?) == "0.000001"
+    assert tick_text(fine.prev_tick(Price.parse("1")?)?) == "0.999999"
+    let far = t.around(SignedAmount.parse("123456789123456789123456789")?)?
+    assert !far.valid && far.sell.is_none() && tick_text(far.buy) == "0.999"
+}
+
+test "tick table construction rejects untrusted ranges before arithmetic" {
+    let first = TickRange { start_micros: 0, end_micros: 1000000, increment_micros: 1 }
+    for edge in [0u64, 1000001, std.u64.MAX] {
+        let row = first
+        row.end_micros = edge
+        assert (try TickTable.new([row])) is .Err(.Invalid(_))
+        row = first
+        row.increment_micros = edge
+        assert (try TickTable.new([row])) is .Err(.Invalid(_))
+    }
+    for raw in ["null", "{}", "[]", "1e-3", "\"1e-3\"", "\"0.0100000\"", "0.01", "\".001\""] {
+        assert (try TickTable.parse(TAPERED_TICKS.replace("\"0.001\"", raw))) is .Err(.Schema(_))
+    }
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn exact_grid(t: TickTable, p: Price) -> bool { t.is_valid_price(p) }
+
+test "tick table side rounding is monotone and complementary at submicro prices" (seed: u64) {
+    // Draw a reference price at 1e-7. Vary the two mirrored band boundaries.
+    let edge = (1 + seed / 10000001 % 49) * 10000
+    let table = TickTable.new([
+        TickRange { start_micros: 0, end_micros: edge, increment_micros: 1000 },
+        TickRange { start_micros: edge, end_micros: TICK_ONE - edge, increment_micros: 10000 },
+        TickRange { start_micros: TICK_ONE - edge, end_micros: TICK_ONE, increment_micros: 1000 },
+    ])?
+    let n = seed % 10000001
+    let p = Price { amount: compact_quote(n, 7)? }
+    let mirror = Price { amount: compact_quote(10000000 - n, 7)? }
+    let valid = exact_grid(table, p)
+    assert valid == exact_grid(table, mirror)
+    let bid = table.round_to_valid_price(p, .Buy)?
+    let ask = table.round_to_valid_price(p, .Sell)?
+    if bid is .Some(b) {
+        assert exact_grid(table, b) && b.atoms(7)? <= n
+        let .Some(other) = table.round_to_valid_price(mirror, .Sell)? else { fail Error.Schema("missing complement") }
+        assert other.atoms(6)? + b.atoms(6)? == TICK_ONE
+        assert table.round_to_valid_price(b, .Buy)? == bid
+        if !valid { assert table.next_tick(b)? == ask }
+    } else { assert n < 10000 }
+    if ask is .Some(a) {
+        assert exact_grid(table, a) && a.atoms(7)? >= n
+        if !valid { assert table.prev_tick(a)? == bid }
+    } else { assert n > 9990000 }
+    assert valid == (bid == ask)
+}
