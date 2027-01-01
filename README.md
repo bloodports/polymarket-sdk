@@ -138,15 +138,18 @@ Use the second command to inspect a type and the third to explain a wallet misma
 
 ## From a WebSocket frame to a quote
 
-With v0.1.3, a complete WebSocket frame in memory became a synchronized two-outcome quote in **1.85 µs** at p50, down from **2.37 µs** on v0.1.2. The p99 fell from **3.73 to 2.97 µs**. Both improved in every paired trial. At p99.9, the median rose from **38.56 to 51.00 µs**. The shared reader’s single-frame p99 barely changed.
+In the [0.1.4 preview](benchmarks/README.md#preview-websocket-measurements), direct frame-to-quote latency fell **23.9% at p50** (1.843 to 1.402 µs) and **23.0% at p99** (3.00 to 2.31 µs) against v0.1.3. Both versions ran on Blood 0.0.30. The p50 improved in all 60 pairs and the p99 in 53. At p99.9, results varied by CPU.
 
-The [12 paired trials](benchmarks/README.md#from-a-websocket-frame-to-a-checked-quote) used Blood 0.0.29 for both versions on a shared AMD EPYC 9V74. The direct reader runs on one CPU and includes WebSocket framing, UTF-8 checks, the book update and `checked_pair_view`. It excludes network transit, TLS, heartbeats and callbacks.
+For a single reader, [`BookStream`](docs/streams.md#run-a-dedicated-book-reader) adds heartbeat and snapshot deadlines. It measured 1.412 µs at p50. For independent consumers, [shared watches](docs/streams.md#choose-a-delivery-model) provide bounded queues. In a [separate 60-pair comparison](benchmarks/README.md#rotate-both-readers-across-five-cpu-pairs), **shared p99 rose 6.9%** for single frames and fell 8.2% for bursts of 64. Queue timings varied by CPU.
 
-In the [five-CPU follow-up](benchmarks/README.md#time-the-dedicated-reader), we ran one process at a time on each CPU. Direct p99.9 fell in 43 of 60 pairs. The new `BookStream` reader, including heartbeat and snapshot deadline checks, measured 1.883 µs at p50 and 3.075 µs at p99.
+The timer starts with a complete frame in memory and stops at a synchronized two-outcome quote. It includes WebSocket framing, UTF-8 checks, both book updates and `checked_pair_view`. It excludes network transit, TLS and exchange latency. One process ran at a time on a shared AMD EPYC 9V74.
 
 <p align="center">
-  <a href="assets/campaign/polymarket-quotes.png"><img src="assets/campaign/polymarket-quotes.png" width="520" alt="Direct and queued time from frame to quote at p50, p99 and p99.9 for v0.1.2 and v0.1.3"></a>
+  <a href="assets/campaign/polymarket-direct-v014.png"><img src="assets/campaign/polymarket-direct-v014.png" width="46%" alt="Direct quote latency for v0.1.3 and the 0.1.4 preview, with the p99.9 results on a separate scale"></a>
+  <a href="assets/campaign/polymarket-quotes-v014.png"><img src="assets/campaign/polymarket-quotes-v014.png" width="46%" alt="Direct, shared and 64-frame burst latency across 60 trials on five CPU pairs"></a>
 </p>
+
+[64-market replay](benchmarks/README.md#changes-duplicates-and-recovery-on-128-books) · [Allocation checks](docs/coverage.md#guard-allocations-in-the-hot-path) · [Earlier v0.1.3 results](benchmarks/README.md#from-a-websocket-frame-to-a-checked-quote)
 
 ## Five SDKs on one CPU
 

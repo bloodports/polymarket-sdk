@@ -4,8 +4,9 @@
 
 ### Order books
 
-- `LiveBooks.ingest` and `BookStream.receive` now stage single price changes with Blood's streaming JSON parser. They validate the whole message before moving a cursor. Mixed batches and less common wire formats use the document reader.
+- `LiveBooks.ingest` and `BookStream.receive` now use Blood's streaming JSON parser for single `price_change` objects, including multi-row updates. They validate the whole message before moving a cursor. Mixed batches and less common wire formats use the document reader.
 - [Borrow a complete text payload](docs/streams.md#read-a-borrowed-text-payload) with `LiveBooks.ingest_bytes` or `BookStream.receive_bytes`. A host transport can recycle the input buffer immediately. Invalid UTF-8 invalidates the group. The dedicated reader also ends the session.
+- In [60 local trials](benchmarks/README.md#preview-websocket-measurements), direct quote latency dropped 23.9% at p50 and 23.0% at p99 against v0.1.3. Both versions used the same compiler and fixtures. In a [separate test of shared readers](benchmarks/README.md#rotate-both-readers-across-five-cpu-pairs), p99 rose 6.9% for single frames and fell 8.2% for bursts of 64.
 
 ### Market rules
 
