@@ -1,0 +1,117 @@
+namespace measure
+
+// Observable loss starts when the next cursor skips one revision. The
+// synthetic clock controls arrival times, independently of machine load.
+priv fn available(books: polymarket.LiveBooks, pair: Pair) -> bool {
+    (try books.checked_pair_view(pair.a, pair.b, START_MS + 2 * MARKETS, 1000)).is_ok()
+}
+
+priv fn recover(tape: Tape, replacements: Vec<str>) needs { std.sys.Stdio } fails { std.sys.IoError, polymarket.Error } {
+    let stream = polymarket.BookStream.new(tape.inputs)?
+    let decoder = polymarket.MarketDecoder.new()
+    provide { std.sys.Clock.Test } {
+        let .Some(request) = stream.initial()? else { fail .Schema("missing subscription") }
+        for i in 0..MARKETS {
+            let _ = stream.receive(tape.opening[i], mut decoder)?
+            if !available(stream.books(), tape.pairs[i]) { fail .Schema("missing opening pair") }
+        }
+        // Withhold a complete lap. Drain all later changes before polling.
+        let gap = std.sys.Clock.now()
+        for i in 0..MARKETS {
+            let raw = message(tape.frames[MARKETS + i])?
+            let stats = stream.receive(raw, mut decoder)?
+            if stats.decoded != 1 || stats.dropped != 0 || available(stream.books(), tape.pairs[i]) {
+                fail .Schema("gap published a quote")
+            }
+        }
+        let .Some(repair) = stream.poll()? else { fail .Schema("unexpected close") }
+        if repair.len() != 2 || !repair[0].contains("\"unsubscribe\"") || !repair[1].contains("\"subscribe\"") {
+            fail .Schema("missing resubscription")
+        }
+        for input in tape.inputs {
+            let (_, token) = input
+            if !repair[0].contains(token.text()) || !repair[1].contains(token.text()) { fail .Schema("missed asset") }
+        }
+        // One outcome arrives every millisecond. Reject incomplete depth.
+        for i in 0..MARKETS {
+            let pair = tape.pairs[i]
+            std.sys.Clock.TestControl.advance(std.time.millis(1))
+            let _ = stream.receive(replacements[2 * i], mut decoder)?
+            if available(stream.books(), pair) { fail .Schema("half recovered") }
+            let .Some(pending) = stream.poll()? else { fail .Schema("closed during repair") }
+            if !pending.is_empty() { fail .Schema("duplicate repair") }
+            std.sys.Clock.TestControl.advance(std.time.millis(1))
+            let _ = stream.receive(replacements[2 * i + 1], mut decoder)?
+            let _ = quote_time(stream.books(), pair, MARKETS + i)?
+            if std.sys.Clock.now() - gap != 2000000 * (i + 1) { fail .Schema("gap window") }
+        }
+        let reconnect = std.sys.Clock.now()
+        stream.disconnected()
+        for pair in tape.pairs {
+            if available(stream.books(), pair) { fail .Schema("stale on disconnect") }
+        }
+        std.sys.Clock.TestControl.advance(std.time.millis(37))
+        if stream.initial()? != .Some(request) { fail .Schema("wrong reconnect subscription") }
+        let next = polymarket.MarketDecoder.new()
+        for i in 0..MARKETS {
+            let pair = tape.pairs[i]
+            if available(stream.books(), pair) { fail .Schema("early quote on reconnect") }
+            std.sys.Clock.TestControl.advance(std.time.millis(2))
+            let _ = stream.receive(tape.opening[i], mut next)?
+            if !available(stream.books(), pair) || std.sys.Clock.now() - reconnect != 37000000 + 2000000 * (i + 1) {
+                fail .Schema("reconnect window")
+            }
+        }
+        stream.disconnected()
+    }
+    std.sys.Stdio.write_out("simulated 64 skipped frames, 128 recovered books, pair outage 2..128 ms, reconnect 39..165 ms\n")?
+}
+
+// Let two readers establish valid books. One then stops draining its
+// inbox. The other must still observe every revision, including warmup.
+priv fn stalled(tape: Tape) needs { std.sys.Random, std.sys.Clock, std.tasks.Tasks } fails { polymarket.Error } {
+    let pool = polymarket.Client.production()?.stream_pool()?
+    defer pool.close()
+    let slow = polymarket.LiveBooks.new(tape.inputs)?
+    let fast = polymarket.LiveBooks.new(tape.inputs)?
+    let topics: Vec<polymarket.Topic> = [.Market(fast.subscription())]
+    let lag = pool.subscribe(topics, 2 * MARKETS)?
+    defer lag.close()
+    let watch = pool.subscribe(topics, 2 * MARKETS)?
+    defer watch.close()
+    provide { Source(tape, MARKETS) } {
+        scope {
+            let runner = fork { try pool.run(0, true) }
+            let result = try {
+                for _ in 0..2 * MARKETS {
+                    if !(slow.read(lag, .Some(3000))? is .Message(.Event { .. })) { fail polymarket.Error.Schema("slow opening") }
+                }
+                for pair in tape.pairs {
+                    if !available(slow, pair) { fail polymarket.Error.Schema("slow initial quote") }
+                }
+                let _ = consume(mut fast, watch, tape, MARKETS)?
+                if !lag.closed() || watch.closed() || !((try slow.read(lag, .Some(0))) is .Err(.StreamOverflow(128))) {
+                    fail polymarket.Error.Schema("overflow isolation")
+                }
+                for pair in tape.pairs {
+                    if available(slow, pair) { fail polymarket.Error.Schema("stale on overflow") }
+                }
+            }
+            pool.cancel()
+            let stopped = std.tasks.Task.join_ok(move runner)
+            stopped?
+            result?
+        }
+    }
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let tape = load()?
+        let snapshots = std.sys.Fs.read_text("replacement.ndjson")?.lines()
+        if snapshots.len() != 2 * MARKETS { fail .Schema("replacement depth") }
+        recover(tape, snapshots)?
+        stalled(tape)?
+        std.sys.Stdio.write_out("one stalled watch rejected, 34816 complete quotes on the other watch\n")?
+    }
+}

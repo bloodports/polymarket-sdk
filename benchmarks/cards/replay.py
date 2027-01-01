@@ -16,7 +16,7 @@ digest = RUNNER["digest"]
 
 def validate(data, runtime):
     """The card compares one fixed pair of SDKs on the same host as the decoding chart."""
-    expected = {"before": RUNNER["COMPARE"]["BASELINE"], "after": runtime["pins"]["Blood"]}
+    expected = {"before": RUNNER["BASELINE"], "after": runtime["pins"]["Blood"]}
     require(data["revisions"] == expected, "Wrong SDK revisions for the replay")
     require(data["processor"] == runtime["cpu"] and data["system"] == runtime["system"]
             and data["machine"] == runtime["arch"] and data["compiler"] == runtime["versions"]["Blood"]

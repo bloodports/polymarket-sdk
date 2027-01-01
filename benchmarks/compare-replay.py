@@ -21,6 +21,7 @@ ROOT = HERE.parent
 COMPARE = runpy.run_path(str(HERE / "compare-market.py"))
 READERS = COMPARE["READERS"]
 SIDES = COMPARE["SIDES"]
+BASELINE = "abfae02b14722b6db0caff18760102ab889c27b9"  # v0.1.2
 digest = READERS["digest"]
 SCENARIO = runpy.run_path(str(HERE / "verify-books.py"))["scenario"]
 SEED, MARKETS, REPETITIONS = 20261229, 64, 31
@@ -105,6 +106,8 @@ def summarize(runs, labels):
         ordered = sorted(measurements)
         n = len(ordered)
         summary[name] = {"n": n, **{f"p{p}_ns": ordered[(n * p + 99) // 100 - 1] for p in (50, 95, 99, 100)}}
+        if n >= 1000:
+            summary[name]["p999_ns"] = ordered[(n * 999 + 999) // 1000 - 1]
     summary["full_replay"] = dict(
         **{k: median(r[k] for r in runs) for k in ("allocs", "heap_bytes", "buffer_copies")},
         summed_ns=median(sum(r["ns"]) for r in runs))
@@ -167,7 +170,7 @@ def verify(data):
 
 def measure(cpu, n, revisions):
     compiler = subprocess.check_output(["blood", "--version"], text=True).strip()
-    require(compiler.startswith("blood 0.0.28 "), "Use pinned compiler")
+    require(compiler.startswith("blood 0.0.29 "), "Use pinned compiler")
     before, after = revisions["before"], revisions["after"]
     with tempfile.TemporaryDirectory(prefix="book-times-") as work:
         tmp = Path(work)
@@ -204,7 +207,7 @@ def measure(cpu, n, revisions):
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("--baseline", default=COMPARE["BASELINE"])
+    cli.add_argument("--baseline", default=BASELINE)
     cli.add_argument("--candidate", default="HEAD")
     cli.add_argument("--cpu", type=int)
     cli.add_argument("--pairs", type=int, default=8)
