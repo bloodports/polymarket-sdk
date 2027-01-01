@@ -301,6 +301,18 @@ class IngestTimingTests(unittest.TestCase):
     def setUpClass(cls):
         cls.module = run_path(str(HERE / "compare-replay.py"))
 
+    def test_core_reader_uses_the_workspace_uint_without_http_grants(self):
+        with TemporaryDirectory() as tmp:
+            self.module["BOOKS"]["core_workspace"](Path(tmp))
+            manifest = Path(tmp, "workspace.blood").read_text()
+            self.assertIn(manifest.splitlines()[1], (HERE.parent / "workspace.blood").read_text())
+            self.assertNotIn("grants", manifest)
+            lock = Path(tmp, "package.lock").read_text()
+            self.assertEqual(lock.count("LockedDep {"), 1)
+            self.assertIn('name: "uint"', lock)
+            self.assertIn(lock.split("deps: [", 1)[1].rsplit("]", 1)[0].strip(),
+                          (HERE.parent / "package.lock").read_text())
+
     def test_workspace_comparison_requires_the_selected_toolchain(self):
         require_compiler = self.module["COMPARE"]["require_compiler"]
         for version in ("0.0.26", "0.0.28", "0.0.29", "0.0.30"):

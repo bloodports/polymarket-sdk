@@ -65,7 +65,7 @@ def program(tmp, rev, events):
     app = folder / "measure"
     app.mkdir(parents=True)
     READERS["export"](ROOT, rev, folder, ("sdk",))
-    BOOKS["workspace"](folder)
+    BOOKS["core_workspace"](folder)
     (app / "package.blood").write_bytes((HERE / "package.blood.in").read_bytes())
     code = (HERE / "replay.blood.in").read_text().replace("EXPECTED_EVENTS", str(events))
     (app / "main.blood").write_text(code)
@@ -190,7 +190,7 @@ def measure(cpu, n, revisions):
             pairs.append({"order": order, **{s: trial(tmp, binaries[s], expected, len(labels)) for s in order}})
             print(f"Replay pair {i + 1}/{n}", flush=True)
         tools = ["benchmarks/" + name for name in WORKLOAD_FILES if name not in ("workspace.blood.in", "package.lock")]
-        pins = BOOKS["workload"](compiler, [*tools, "workspace.blood", "package.lock"])
+        pins = BOOKS["workload"](compiler, [*tools, "workspace.blood", "benchmarks/core.lock"])
         cpuinfo = Path("/proc/cpuinfo")
         lines = cpuinfo.read_text().splitlines() if cpuinfo.exists() else []
         processor = next((line.split(":", 1)[1].strip() for line in lines if line.startswith("model name")), "")

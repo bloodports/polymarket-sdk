@@ -203,7 +203,7 @@ def compare_boundaries(frames, streams):
 def build(tmp, sdk):
     GIT["READERS"]["export"](ROOT, sdk, tmp, ("sdk",))
     (tmp / "measure").mkdir()
-    BOOKS["workspace"](tmp)
+    BOOKS["core_workspace"](tmp)
     for src, dest in [("package.blood.in", "measure/package.blood"),
                       ("market-events/project.blood.in", "measure/main.blood")]:
         (tmp / dest).write_bytes((HERE / src).read_bytes())
@@ -264,7 +264,7 @@ def main():
             "compare-events.py", "market-events/project.blood.in", "market-events/project.mjs",
             "market-events/project.py", "verify-books.py", "package.blood.in",
         ]
-        hashes = BOOKS["workload"](compiler, ["workspace.blood", "package.lock", *("benchmarks/" + x for x in tools)])
+        hashes = BOOKS["workload"](compiler, ["workspace.blood", "benchmarks/core.lock", *("benchmarks/" + x for x in tools)])
         result = dict(sdk=sdk, typescript=TS, python=PY, compiler=compiler, workload_sha256=hashes,
                       fixtures=examples, boundaries=boundaries, seed=SEED, synthetic=mixed)
         if args.tape:

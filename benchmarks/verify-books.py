@@ -178,6 +178,16 @@ def scenario(root, seed, n):
     return dict(counts)
 
 
+def core_workspace(root):
+    """SDK-only readers need uint, with no transport dependencies or grants."""
+    pins = re.findall(r'toolchain: "(\d+\.\d+\.\d+)"', (HERE.parent / "workspace.blood").read_text())
+    if len(pins) != 1:
+        raise ValueError("Missing workspace toolchain")
+    (root / "workspace.blood").write_text(
+        f'Workspace {{\n    toolchain: "{pins[0]}"\n    members: ["sdk", "measure"]\n}}\n')
+    shutil.copyfile(HERE / "core.lock", root / "package.lock")
+
+
 def workspace(root):
     """Compile both readers with the checkout's toolchain and locked first-party packages."""
     source = HERE.parent
@@ -216,7 +226,7 @@ def compile_reader(root):
     for path in (HERE.parent / "sdk").glob("*.blood"):
         shutil.copyfile(path, root / "sdk" / path.name)
     (root / "measure").mkdir()
-    workspace(root)
+    core_workspace(root)
     shutil.copyfile(HERE / "package.blood.in", root / "measure/package.blood")
     shutil.copyfile(HERE / "books.blood.in", root / "measure/main.blood")
     for args in (["check"], ["lint"], ["build", "--dev", "measure.main", "-o", "replay"]):
