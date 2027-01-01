@@ -44,12 +44,14 @@ test "perps placement correlates event before or after ack without consuming use
     }
 }
 test "perps command loss and event timeout never replay a write" {
-    for mode in 0..5 {
+    for mode in 0..7 {
         let reply = match mode {
             0 => "eof",
             1 => r#"{"id":3,"data":[{"status":"ok","oid":21}]}"#,
             2 => r#"{"id":3,"data":[{"status":"err","error":"risk"}]}"#,
             3 => r#"{"id":3,"data":[{"status":"ok"}]}"#,
+            5 => r#"{"id":3,"data":[{"status":"err","error":"instrument_not_open"}]}"#,
+            6 => r#"{"id":3,"data":[{"status":"err","error":"instrument_post_only"}]}"#,
             _ => r#"{"id":3,"data":[{"status":"ok","oid":42}]}"#,
         }
         let frames: Vec<str> = [AUTH_OK.clone(), SUB_OK.clone(), reply, if mode == 4 { SAMPLE_EVENT.clone() } else { "timeout" }]
@@ -62,6 +64,8 @@ test "perps command loss and event timeout never replay a write" {
             if mode == 0 { assert result is .Err(.Transport(_)) && SocketStats.closes() == 1 }
             else if mode == 1 { assert result is .Err(.Timeout(_)) }
             else if mode == 2 { assert result is .Err(.PerpsRejected(.Other)) }
+            else if mode == 5 { assert result is .Err(.PerpsRejected(.InstrumentNotOpen)) }
+            else if mode == 6 { assert result is .Err(.PerpsRejected(.InstrumentPostOnly)) }
             else { assert result is .Err(.Schema(_)) }
             assert SocketStats.sends() == 3
         }

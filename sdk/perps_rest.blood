@@ -10,11 +10,15 @@ priv fn rest_reply(s: PerpsSession, method: Method, path: str, op: PerpsOp, expi
     let payload = proxy_payload(s, op, expiry)?
     let response = PerpsWrites.send(method, path, payload, s.auth)?
     if response.status < 200 || response.status >= 300 {
-        if path == "/v1/trade/auto-cancel" {
-            if (try document(response.body)) is .Ok(err) {
-                if (try wire_string(err.root(), "error")) is .Ok("auto_cancel_daily_limit_reached") {
-                    fail .PerpsRejected(.AutoCancelDailyLimit)
-                }
+        if (response.status == 400 || path == "/v1/trade/auto-cancel") &&
+            (try document(response.body)) is .Ok(err) &&
+            (try wire_string(err.root(), "error")) is .Ok(code) {
+            let reason = rejection_reason(code)
+            if path == "/v1/trade/auto-cancel" && reason == .AutoCancelDailyLimit {
+                fail .PerpsRejected(reason)
+            }
+            if method == .Post && response.status == 400 && (reason == .InstrumentNotOpen || reason == .InstrumentPostOnly) {
+                fail .PerpsRejected(reason)
             }
         }
         fail .AccountStatus(response.status)

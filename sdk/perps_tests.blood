@@ -2,11 +2,12 @@ namespace polymarket
 
 // Reduced public responses from /v1/info. The negative rate and the
 // unrecognized category exercise signs and forwards compatibility.
+priv const SAMPLE_INSTRUMENTS: str = r#"[{"instrument_id":1,"instrument_type":"perpetual","category":"next/index","isolated_only":false,"symbol":"SP500-USD","display_symbol":"USA500-USD","close_only":false,"post_only":false,"base_asset":"SP500","quote_asset":"pUSD","funding_interval":"1h","quantity_decimals":5,"price_decimals":1,"price_bounds":"0.02","liquidation_fee":"0.01","max_order_count":200,"min_notional":"10","max_market_notional":"1000000","max_limit_notional":"5000000","max_leverage":50,"risk_tiers":[{"lower_bound":"0","max_leverage":50}],"ui_live_time":1785542400000,"fee_override":null,"funding_multiplier":null,"logo":{"light":"light.svg","dark":"dark.svg"}}]"#
 priv layer PerpsInfo: Http {
     fn get(api: Api, path: str) -> Response fails { Error } {
         if api != .Perps { fail .Transport("unexpected service") }
         let body = match path {
-            "/v1/info/instruments?instrument_id=1&category=next%2Findex" => r#"[{"instrument_id":1,"instrument_type":"perpetual","category":"next/index","isolated_only":false,"symbol":"SP500-USD","display_symbol":"USA500-USD","close_only":false,"post_only":false,"base_asset":"SP500","quote_asset":"pUSD","funding_interval":"1h","quantity_decimals":5,"price_decimals":1,"price_bounds":"0.02","liquidation_fee":"0.01","max_order_count":200,"min_notional":"10","max_market_notional":"1000000","max_limit_notional":"5000000","max_leverage":50,"risk_tiers":[{"lower_bound":"0","max_leverage":50}],"ui_live_time":1785542400000,"fee_override":null,"funding_multiplier":null,"logo":{"light":"light.svg","dark":"dark.svg"}}]"#,
+            "/v1/info/instruments?instrument_id=1&category=next%2Findex" => SAMPLE_INSTRUMENTS.clone(),
             "/v1/info/fees" => r#"{"fee_schedule":[{"instrument_type":"perpetual","category":"equity","taker_fee_rate":"0.0005","maker_fee_rate":"0.0002","tiers":[{"min_volume_30d":"1000000000","taker_fee_rate":"0.0002","maker_fee_rate":"-0.0001"}]}]}"#,
             "/v1/info/fees?instrument_id=1" => r#"{"fee_schedule":[{"instrument_id":1,"taker_fee_rate":"0.0005","maker_fee_rate":"0.0002","volume_window_hours":720,"tiers":[{"min_volume_30d":"0.000000","taker_fee_rate":"0.0005","maker_fee_rate":"0.0002","volume_window_hours":720}],"fee_override":{"start_time":10,"end_time":null,"tiers":[{"taker_fee_rate":"0.01","maker_fee_rate":"0"}]}}]}"#,
             "/v1/info/book?instrument_id=1&depth=100" => r#"{"instrument_id":1,"bids":[["7404.5","1.07017"]],"asks":[["7404.6","0.3"]],"timestamp":1798394465427,"sequence":151062772077}"#,
@@ -24,6 +25,7 @@ test "perpetual instruments and rates preserve decimals and new categories" {
         assert instruments[0].category == "next/index"
         assert instruments[0].risk_tiers[0].max_leverage == 50
         assert instruments[0].live_ms == .Some(1785542400000)
+        assert instruments[0].opens_at_ms.is_none() && instruments[0].opening_delay_ms(0) == 0
         assert perps_fees()?[0].tiers[0].rates.maker.text() == "-0.0001"
         let effective = instrument_fees(1)?
         assert effective[0].tiers[0].window_hours == .Some(720)
@@ -73,4 +75,53 @@ test "perps instrument override requires a nullable end and numeric start" {
     ] { assert (try override_fee(document(bad)?.root())) is .Err(.Schema(_)) }
     let open = document(r#"{"fee_override":{"start_time":1,"end_time":null,"tiers":[]}}"#)?
     assert override_fee(open.root())? is .Some(o) && o.end_ms.is_none()
+}
+
+priv layer ScheduledListing(opening: str, now: str): Http {
+    fn get(api: Api, path: str) -> Response fails { Error } {
+        if api != .Perps { fail .Transport("wrong venue") }
+        let body = match path {
+            "/v1/info/time" => "{\"time\":$now}",
+            "/v1/info/instruments" => SAMPLE_INSTRUMENTS.replace("\"ui_live_time\":1785542400000", "\"ui_live_time\":null,\"opens_at\":$opening"),
+            _ => fail .Transport("unexpected scheduled listing request"),
+        }
+        Response { status: 200, body }
+    }
+}
+test "perps scheduled opening uses exchange milliseconds independent of display time" (seed: u64) {
+    let start: u64 = 1797500000000 + seed % 100000000
+    let earlier = start - (1 + seed % 3600000)
+    provide { ScheduledListing("$start", "$earlier") } {
+        let rows = perps_instruments()?
+        let now = perps_server_time_ms()?
+        assert rows[0].live_ms.is_none() && rows[0].opens_at_ms == .Some(start)
+        assert now == earlier && rows[0].opening_delay_ms(now) == start - earlier
+        assert rows[0].opening_delay_ms(start - 1) == 1
+        assert rows[0].opening_delay_ms(start) == 0
+        assert rows[0].opening_delay_ms(std.u64.MAX) == 0
+    }
+}
+test "perps opening and exchange clock require exact unsigned JSON milliseconds" {
+    provide { ScheduledListing("null", "0") } {
+        let rows = perps_instruments()?
+        assert rows[0].opens_at_ms.is_none() && rows[0].opening_delay_ms(0) == 0
+        assert perps_server_time_ms()? == 0
+    }
+    provide { ScheduledListing("9007199254740993", "9007199254740992") } {
+        let rows = perps_instruments()?
+        assert rows[0].opening_delay_ms(perps_server_time_ms()?) == 1
+    }
+    for raw in ["-1", "1.5", "true", "\"1797500000000\"", "18446744073709551616"] {
+        provide { ScheduledListing(raw, raw) } {
+            assert (try perps_instruments()) is .Err(.Schema(_))
+            assert (try perps_server_time_ms()) is .Err(.Schema(_))
+        }
+    }
+}
+test "perps placement replies classify opening rejections without printing the raw response" {
+    assert OrderAck.decode_post(r#"{"status":"ok","oid":1}"#)?.rejection().is_none()
+    assert OrderAck.decode_post(r#"{"status":"err","error":"instrument_not_open"}"#)?.rejection() == .Some(.InstrumentNotOpen)
+    assert OrderAck.decode_post(r#"{"status":"err","error":"instrument_post_only"}"#)?.rejection() == .Some(.InstrumentPostOnly)
+    let future = OrderAck.decode_post(r#"{"status":"err","error":"future"}"#)?
+    assert future.rejection() == .Some(.Other) && future.error == .Some("future")
 }

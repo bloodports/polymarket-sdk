@@ -9,6 +9,7 @@ price through the prediction-market probability type.
 | Need | Blood call | Result and invariants |
 | --- | --- | --- |
 | Discover instruments | `perps_instruments(id, category)` | Either filter can be absent. Inspect decimal places, notional limits, leverage tiers, trading restrictions, settlement, fee overrides and funding multipliers. Keep unfamiliar category names. |
+| Check the exchange clock | `perps_server_time_ms()` | Public `GET /v1/info/time`. Returns Unix milliseconds with no client cache. |
 | Inspect fee tiers | `perps_fees()` | Tier volume thresholds, maker and taker rates. Maker rates can be negative. `instrument_fees(id)` reads effective rates with instrument-specific volume windows. |
 | Inspect depth | `perps_book(id)` | Defaults to 100. Use `PerpsDepth.check(n)` to validate 10, 100, 500 or 1,000. The response instrument must match. Retain the sequence and timestamp with the levels. |
 | Join latest quotes | `perps_ticker(id)`, `perps_tickers(id)` | Two concurrent requests join by instrument ID. Open price and 24-hour volume are optional if statistics are absent. An empty single-ticker result fails. |
@@ -16,6 +17,34 @@ price through the prediction-market probability type.
 | Walk history | `perps_candles(cursor)`, `perps_funding(window)`, `perps_trades(cursor)` | Use `HistoryPage.next` until absent. Carry the entire cursor. An empty page can still have a continuation. |
 | Check builder and registration | `perps_builder(address)`, `perps_registered(address)` | Registration, enabled and admission enabled are independent flags. Verify the fee limit before consent. |
 | Inspect positions | `perps_snapshots(address, selection)` | Request up to 20 distinct active instruments and four distinct historical fills. Match each row's status before accessing a chart. The wire trade ID is a decimal string, including unsigned 64-bit values. |
+
+### Scheduled openings
+
+An instrument can already have a price while trading is still closed. Read the
+[scheduled opening](https://docs.polymarket.com/changelog/perps) from
+`Instrument.opens_at_ms`. The separate `live_ms` comes from `ui_live_time`
+and controls display. Missing or null `opens_at` means the response gives no
+scheduled delay.
+
+```blood
+let instruments = polymarket.perps_instruments()?
+let now = polymarket.perps_server_time_ms()?
+for instrument in instruments {
+    let delay = instrument.opening_delay_ms(now)
+    if delay > 0 { continue }
+    // Refresh restrictions before using this listing. Zero only clears the time check.
+}
+```
+
+The delay reaches zero exactly at the opening millisecond. Newly opened markets
+start in post-only mode. Refresh the instrument and check `post_only` and
+`close_only`. Keep the exchange clock separate from your local monotonic timer.
+
+For batch results, inspect `OrderAck.rejection()` on every row. A single placement
+can fail with `Error.PerpsRejected(.InstrumentNotOpen)` or
+`Error.PerpsRejected(.InstrumentPostOnly)`. Neither rejection causes a retry.
+See the [venue errors](https://docs.polymarket.com/perps/errors).
+Keep raw acknowledgement text private.
 
 For a saved ticker response, call `parse_perps_tickers(tickers, statistics)` with both raw response bodies. It has no transport or clock effects. The [13 join fixtures](../fixtures/perps_join.json) pass through both reference actions and the [public Blood client and parser](../examples/discover/perps_join_tests.blood). All three keep the quote order and duplicate IDs. The last statistic with the same instrument ID supplies the opening price and 24-hour volume. Both amounts stay absent if no row matches. An invalid statistic fails the entire join, including a malformed row that would have been overwritten. For a filtered single-ticker call, both reference clients take the first returned row. Blood searches for the requested ID and fails if it is missing, so an unrelated instrument cannot supply a trading signal.
 

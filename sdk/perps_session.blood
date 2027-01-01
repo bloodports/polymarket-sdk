@@ -3,13 +3,18 @@ namespace polymarket
 /// Only recognized reasons are surfaced through printable errors. A rejection
 /// may echo authenticated input, so arbitrary response text stays private.
 @derive(Copy, Eq, Show)
-pub enum PerpsRejection { AutoCancelDailyLimit, OrderInFlight, Other }
-priv fn perps_rejection(code: str) -> Error {
-    .PerpsRejected(match code {
+pub enum PerpsRejection { AutoCancelDailyLimit, OrderInFlight, InstrumentNotOpen, InstrumentPostOnly, Other }
+priv fn rejection_reason(code: str) -> PerpsRejection {
+    match code {
         "auto_cancel_daily_limit_reached" => .AutoCancelDailyLimit,
         "order_in_flight" => .OrderInFlight,
+        "instrument_not_open" => .InstrumentNotOpen,
+        "instrument_post_only" => .InstrumentPostOnly,
         _ => .Other,
-    })
+    }
+}
+priv fn perps_rejection(code: str) -> Error {
+    .PerpsRejected(rejection_reason(code))
 }
 
 pub service PerpsReads {
