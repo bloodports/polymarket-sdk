@@ -41,7 +41,7 @@ Run `scripts/check-consumer` in a Git checkout to test installation and the READ
 
 Local and remote installations both compile the [borrowed reads](examples/discover/levels.blood) and [strict callback examples](examples/discover/bench_callbacks.blood) and run their tests.
 
-The consumer check also compiles the pooled WebSocket examples and runs them against synthetic peers. Only `--pair direct`, `--pair proxy` or `--pair system-proxy` connects the [paired reader](docs/streams.md#read-a-live-pair) to a live public stream. If none of the markets supplies fresh, aligned depth, the live example can time out. Keep that option out of CI.
+The consumer check also compiles the pooled and dedicated readers and exercises them against synthetic peers. Only `--pair direct`, `--pair proxy` or `--pair system-proxy` connects [both readers](docs/streams.md#read-a-live-pair) to live public streams. If none of the markets supplies fresh, aligned depth, the examples can time out. Keep those options out of CI.
 
 The optional `--aws-lc` flag explicitly enables [native FFI in the disposable consumer](docs/clients.md#opt-in-to-aws-lc-in-a-consumer). Inspect `scripts/check-consumer --frames --aws-lc --print-manifest` before running it. With a trusted HTTP CONNECT proxy, `--aws-lc --pair proxy` exercises the AWS-LC WebSocket. The `system-proxy` example uses a different TLS channel.
 
@@ -157,7 +157,7 @@ For a short run that skips the wrapper, use `blood --frozen bench examples/disco
 
 ### Compare market streams across revisions
 
-The [64-market replay](benchmarks/README.md#time-individual-updates-on-64-markets) builds the core SDK twice with a common Blood 0.0.29 workspace and lockfile. Use it to compare v0.1.0 and v0.1.3.
+The [64-market replay](benchmarks/README.md#time-individual-updates-on-64-markets) builds the core SDK twice with a common Blood 0.0.29 workspace and lockfile. Use it to compare v0.1.2 and v0.1.3.
 
 For delivery through the native package, use two commits with the **same** workspace, grants, toolchain and lockfile. The market runner exports both SDKs, overlays one copy of the example sources and rejects unrelated changes. Only the libraries' own version numbers may differ in their manifests. It records Git revisions, source digests and individual runs. Choose a new output path each time.
 
@@ -184,7 +184,9 @@ On Linux substitute available logical CPUs. Omit `--cpu` on platforms without af
 - The [borrowed-read suite](examples/discover/levels.blood) compares two public APIs on a single checkout. Run it on v0.1.1 or later. The calculations consume the same values and reject lost precision.
 - The [strict callback and inspection cases](examples/discover/bench_callbacks.blood) alternate between two valid frames on the same revision. They compare the one-off and reusable decoders in the same executable. Neither method can publish a valid prefix of a malformed array.
 
-For p50, p95 and p99 of **individual** `LiveBooks.ingest` calls, use the [64-market replay](benchmarks/README.md#time-individual-updates-on-64-markets). It separates two-, four- and six-row changes from snapshots. See [the development measurements](docs/market-performance.md) for the exact SDK revisions and limits.
+Before measuring [frame-to-quote latency](benchmarks/README.md#from-a-websocket-frame-to-a-checked-quote), commit the library changes and run `python3 -B benchmarks/compare-quotes.py --check-recovery`. This tests `HEAD` against dropped edits, partial snapshots, a reconnect and queue overflow. Use `--candidate` for a different local commit. The injected outage durations test correctness. Keep them separate from measured wall time.
+
+For p50, p95, p99 and p99.9 of **individual** `LiveBooks.ingest` calls, use the [64-market replay](benchmarks/README.md#time-individual-updates-on-64-markets). It separates two-, four- and six-row changes from snapshots. See [the development measurements](docs/market-performance.md) for the exact SDK revisions and limits.
 
 ### Check the effect of process scheduling
 
@@ -234,6 +236,8 @@ Use the same Blood version and benchmark source on both sides of a comparison. A
 ### Check depth across missed frames
 
 Run `python3 -B benchmarks/verify-books.py --markets 40 --seed 42 --seed 721` after changing sequence handling, level order, duplicate suppression or recovery. The [offline replay](benchmarks/README.md#replay-missing-and-duplicate-updates) builds a Blood consumer using this checkout. It compares every observed quote with an independent integer model.
+
+To include the heartbeat and recovery checks of `BookStream`, use the [dedicated reader benchmark](benchmarks/README.md#time-the-dedicated-reader). The report retains per-CPU histograms. Verify it with `python3 -B benchmarks/compare-dedicated.py --verify benchmarks/book-stream.json.gz`.
 
 ### Compare five SDKs
 

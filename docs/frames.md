@@ -69,7 +69,7 @@ Choose the output by consumer and maximum **column** precision. The widest integ
 
 The IPC functions return `std.bytes.Bytes` containing a single uncompressed Arrow stream. The SDK keeps Decimal128 for precision 1–38 and uses Decimal256 only for 39–76. It fails with `Error.DecimalPrecision` on overflow. A maximum-width unsigned EVM integer can require 78 digits. Use an explicit text column if you need to store that range.
 
-The signed coefficients use exact integer arithmetic. The [schema writer](../frames/ipc.blood) uses Blood's Arrow FlatBuffers builder to describe Decimal256 fields. The first-party writer handles the validity bits, alignment and data buffers. Blood v0.0.28 has no Decimal256 in its in-memory Arrow type. Read a wide stream with a compatible reader. Sending it through this version of Blood's `arrow.read_stream` or Polars is unsupported.
+The signed coefficients use exact integer arithmetic. The [schema writer](../frames/ipc.blood) uses Blood's Arrow FlatBuffers builder to describe Decimal256 fields. The first-party writer handles the validity bits, alignment and data buffers. Blood v0.0.29 [omits Decimal256](https://github.com/anomalyco/blood/blob/e81cbcb1b714fe58b5f7105029795fb684385674/pkg/arrow/README.md#L55) in its in-memory Arrow type. Read a wide stream with a compatible reader. Sending it through this version of Blood's `arrow.read_stream` or Polars is unsupported.
 
 ```bash
 blood --frozen build --dev discover.frames.main -o build/frames

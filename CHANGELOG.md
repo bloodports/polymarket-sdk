@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.1.3 — Experimental
+
+This release pairs Blood 0.0.29 with a faster CLOB book reader. Existing `LiveBooks` consumers get the decoding changes when they rebuild. The dedicated WebSocket reader is opt-in.
+
+### Market data
+
+- Use [`BookStream`](docs/streams.md#run-a-dedicated-book-reader) for one fixed set of outcomes. `BookObserver.on_frame` sees an entire message before the next socket read. A gap requests replacement depth for just the affected assets. Unresolved books start empty on each reconnect. Long callbacks delay heartbeats, so keep independent consumers on the [stream pool](docs/streams.md#share-connections-between-readers).
+- `LiveBooks.ingest` routes known asset IDs directly from parsed bytes, reuses bounded buffers and validates every edit in an event before advancing cursors. Decimal strings retain their original scale. Aliases and other markets still go through the general decoder.
+- [Replay an interrupted pair](examples/discover/book_stream.blood) with `blood --frozen run discover.books.main`. After setup it runs without credentials or network access. Append `-- --discover` for read-only public discovery.
+- The [latency comparison](benchmarks/README.md#from-a-websocket-frame-to-a-checked-quote) measures complete local frames through a synchronized quote. The [loss check](benchmarks/README.md#check-recovery-and-a-stalled-reader) tests a stalled watch, missing updates and reconnects separately.
+
+### Upgrade from 0.1.2
+
+1. Install [Blood 0.0.29](CONTRIBUTING.md#set-up-the-compiler-once). Update the toolchain and all [SDK revisions](README.md#add-the-package) together. The optional Arrow package now uses the 0.0.29 IPC interfaces.
+2. Keep the explicit `tls.Tls` layer. Review [proxy certificate handling](docs/clients.md#opt-in-to-aws-lc-in-a-consumer) if upgrading an AWS-LC application. On one intercepting proxy, both native providers rejected the leaf on 0.0.29. The public examples offer a separate, explicit `--system-proxy` mode with hostname and certificate verification.
+3. Run `blood pkg update` and `blood pkg fetch`. Review the changed lockfile, then run `blood --frozen check` and `blood --frozen test`.
+
+Blood is pre-alpha. Its TLS and cryptography are unaudited. Keep live credentials, orders and funds out of development and testing.
+
 ## 0.1.2 — Experimental
 
 This update preserves the age of PolyBolt measurements and moves the SDK to Blood 0.0.28. **Native consumers must update their TLS setup.** The library remains experimental. Use public data and synthetic account fixtures only.
