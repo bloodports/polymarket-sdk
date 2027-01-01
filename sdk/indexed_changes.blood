@@ -1,0 +1,112 @@
+namespace polymarket
+
+// A single price_change is common enough to read directly with the standard
+// JSON cursor. This is only a shortcut for staging. Until the closing brace,
+// trailing input and every market/asset pair have been checked, the only
+// mutations are to private decoder scratch. The document reader has final
+// say on schema errors, alternate spellings, extensions and mixed batches.
+priv fn ingest_changes(mut group: LiveBooks, raw: [u8], mut storage: IndexedStorage) -> bool fails { Error } {
+    if raw.len == 0 || raw[0] != '{' { return false }
+    let staged: Option<IndexedUpdate> = try pull_changes(group, raw, mut storage)
+    let .Some(.Changes(time)) = staged else { return false }
+    // Never fall back after a depth or cursor mutation.
+    apply_edits(mut group, storage.edits, time)?
+    true
+}
+
+priv fn pull_changes(group: LiveBooks, raw: [u8], mut storage: IndexedStorage)
+    -> IndexedUpdate fails { std.json.Bad, Error } {
+    let p = std.json.Pull.new(raw)
+    p.enter_object()?
+    let market: [u8] = raw[0..0]
+    let time: Option<u64> = .None
+    let change = false
+    let count = 0u64
+    while p.next_field_key()? is .Some(key) {
+        match key.len {
+            6 => {
+                if !std.bytes.eq(key, "market") { return .General }
+                // The ID may follow the edits. Borrow from the original input,
+                // as the cursor's own view expires at the next parser call.
+                let len = p.read_str_raw()?.len
+                let end = p.offset() - 1
+                market = raw[end - len..end]
+            },
+            9 => {
+                if !std.bytes.eq(key, "timestamp") { return .General }
+                time = .Some(clob_millis(p.read_str_raw()?)?)
+            },
+            10 => {
+                if !std.bytes.eq(key, "event_type") || !std.bytes.eq(p.read_str_raw()?, "price_change") {
+                    return .General
+                }
+                change = true
+            },
+            13 => {
+                if !std.bytes.eq(key, "price_changes") || count != 0 { return .General }
+                p.enter_array()?
+                while p.next_elem_kind()?.is_some() {
+                    if count == ARRAY_RESERVE_LIMIT { return .General }
+                    let epoch = if count < storage.edits.len() && storage.edits[count].values.sequence.take() is .Some(last) {
+                        last.epoch
+                    } else { "" }
+                    let .Some(edit) = pull_edit(group, mut p, move epoch)? else { return .General }
+                    if count < storage.edits.len() { storage.edits[count] = move edit }
+                    else { storage.edits.push(move edit) }
+                    count += 1
+                }
+            },
+            _ => return .General,
+        }
+    }
+    if !p.at_end() || !change || count == 0 { return .General }
+    storage.edits.truncate(count)
+    for edit in storage.edits {
+        if !std.bytes.eq(market, group.books[edit.slot].market.value) { return .General }
+    }
+    .Changes(time)
+}
+
+priv fn pull_edit(group: LiveBooks, mut p: std.json.Pull, move previous: str)
+    -> Option<IndexedEdit> fails { std.json.Bad, Error } {
+    let slot: Option<u64> = .None
+    let side: Option<TradeSide> = .None
+    let cost: Option<Price> = .None
+    let size: Option<Decimal> = .None
+    let seq: Option<u64> = .None
+    let epoch = ""
+    let hash: Option<str> = .None
+    let scratch = std.bytes.Bytes.new()
+    p.enter_object()?
+    while p.next_field_key()? is .Some(key) {
+        match change_key(key) {
+            .Token => slot = group.index.lookup_bytes(p.read_str_raw()?),
+            .Side => side = .Some(market_side(p.read_str()?, true)?),
+            .Price => cost = .Some(price(p.read_str()?)?),
+            .Size => size = .Some(amount(p.read_str()?)?),
+            .Bid | .Ask => {
+                let hint = p.read_str_raw()?
+                if hint.len != 0 && !fractional_price(hint) { return .None }
+            },
+            .Seq => {
+                let n = p.read_u64()?
+                if n > 9007199254740991 { return .None }
+                seq = .Some(n)
+            },
+            .Epoch => {
+                let bytes = p.read_str_bytes(mut scratch)?
+                let .Some(name) = reused_text(bytes, std.mem.take(mut previous)) else { return .None }
+                epoch = move name
+            },
+            .Hash => hash = hash_text(p.read_str_bytes(mut scratch)?),
+            .Alias | .Other => return .None,
+        }
+    }
+    let .Some(idx) = slot else { return .None }
+    let .Some(direction) = side else { return .None }
+    let .Some(quote) = cost else { return .None }
+    let .Some(quantity) = size else { return .None }
+    let sequence: Option<Sequence> = .None
+    if !epoch.is_empty() && seq is .Some(value) { sequence = .Some(Sequence { epoch, value }) }
+    .Some(IndexedEdit { slot: idx, values: ChangeValues { side: direction, price: quote, size: quantity, sequence, hash } })
+}

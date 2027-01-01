@@ -28,21 +28,25 @@ priv fn wire_string(n: std.json.DocNode, key: str) -> str fails { Error } {
     let .Some(s) = field(n, key)?.as_str() else { fail .Schema(key.clone()) }
     s
 }
-// Decode through the tape, including escaped spellings. Only reuse a
-// previous value after exact byte equality. Rotating publisher UUIDs
-// can reuse their buffer too. Blood 0.0.30 appends up to 46 UTF-8 bytes
-// without an intermediate allocation. Leave larger inputs to the tape.
+// Both JSON readers pass decoded bytes, including escaped spellings. Only
+// retain a previous value after exact byte equality. Rotating publisher
+// UUIDs can reuse their buffer too. Blood 0.0.30 appends up to 46 UTF-8
+// bytes without an intermediate allocation.
+@inline
+priv fn reused_text(bytes: [u8], move previous: str) -> Option<str> {
+    if std.bytes.eq(bytes, previous) { return .Some(move previous) }
+    if bytes.len > 23 && bytes.len <= 46 && previous.len() > 23 && previous.len() <= 46 {
+        std.text.clear(mut previous)
+        std.text.push_utf8(mut previous, bytes) catch { std.Malformed { .. } => return .None }
+        return .Some(move previous)
+    }
+    try std.bytes.to_str(bytes)
+}
 @inline
 priv fn decoded_text(v: std.json.DocNode, move previous: str) -> Option<str> {
-    if !previous.is_empty() && v.as_str_bytes() is .Some(bytes) {
-        if std.bytes.eq(bytes, previous) { return .Some(move previous) }
-        if bytes.len > 23 && bytes.len <= 46 && previous.len() > 23 && previous.len() <= 46 {
-            std.text.clear(mut previous)
-            std.text.push_utf8(mut previous, bytes) catch { std.Malformed { .. } => return .None }
-            return .Some(move previous)
-        }
-    }
-    v.as_str()
+    if previous.is_empty() { return v.as_str() }
+    let .Some(bytes) = v.as_str_bytes() else { return .None }
+    reused_text(bytes, move previous)
 }
 priv fn optional_string(n: std.json.DocNode, key: str) -> Option<str> fails { Error } {
     string_value(n.get(key), key)?
@@ -74,10 +78,14 @@ priv fn integer(n: std.json.DocNode, key: str) -> u64 fails { Error } {
     let s = required(n, key)?
     std.num.parse_u64(s) catch { _ => fail .Schema(key.clone()) }
 }
+@inline
+priv fn fractional_price(bytes: [u8]) -> bool {
+    bytes.len > 2 && bytes[0] == '0' && bytes[1] == '.' && digit_bytes(bytes[2..bytes.len])
+}
 priv fn price(s: str) -> Price fails { Error } {
     // A nonempty fractional digit string after "0." is already a valid
     // price in [0,1]. Keep its full scale without integer conversion.
-    if s.starts_with("0.") && digits(s[2..s.len()]) {
+    if fractional_price(s) {
         return Price { amount: Decimal { value: s.clone(), point: 1 } }
     }
     // Most wire values already use fixed point. Parse those once and

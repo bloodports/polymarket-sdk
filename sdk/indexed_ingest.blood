@@ -16,6 +16,9 @@ pub fn LiveBooks.ingest(mut group: LiveBooks, raw: str, mut decoder: MarketDecod
         let temporary = IndexedStorage {}
         return ingest_rows(mut group, doc, mut temporary)?
     }
+    if ingest_changes(mut group, raw, mut decoder.indexed)? {
+        return MarketFrameStats { decoded: 1, dropped: 0 }
+    }
     decoder.doc.parse_into(raw) catch { _ => fail .Schema("JSON") }
     ingest_rows(mut group, decoder.doc, mut decoder.indexed)?
 }
@@ -41,6 +44,19 @@ priv fn slot_for(group: LiveBooks, market: [u8], token: Option<std.json.DocNode>
     let .Some(slot) = group.index.lookup_bytes(bytes) else { return .None }
     if !std.bytes.eq(market, group.books[slot].market.value) { return .None }
     .Some(slot)
+}
+
+// Indexed depth derives its own best levels. Validate the optional wire hints
+// without retaining prices that cannot affect depth. Reuse the normal parser
+// for alternate formats, including exponents and the upper endpoint.
+@inline
+priv fn validate_hint(node: Option<std.json.DocNode>, key: str) fails { Error } {
+    let .Some(v) = node else { return }
+    if v.is_null() { return }
+    let .Some(raw) = v.as_str_bytes() else { fail .Schema(key.clone()) }
+    if raw.len == 0 { return }
+    if fractional_price(raw) { return }
+    let _ = market_price_value(node, key)?
 }
 
 priv fn stage_row(group: LiveBooks, row: std.json.DocNode, mut storage: IndexedStorage) -> IndexedUpdate fails { Error } {
@@ -70,6 +86,8 @@ priv fn stage_row(group: LiveBooks, row: std.json.DocNode, mut storage: IndexedS
         let f = change_fields(item)
         if f.alias.is_some() { return .General }
         let .Some(slot) = slot_for(group, market, f.token) else { return .General }
+        validate_hint(f.bid, "best_bid")?
+        validate_hint(f.ask, "best_ask")?
         if i < storage.edits.len() {
             let epoch = if storage.edits[i].values.sequence.take() is .Some(last) { last.epoch } else { "" }
             storage.edits[i] = IndexedEdit { slot, values: change_values(f, true, move epoch)? }
@@ -77,6 +95,14 @@ priv fn stage_row(group: LiveBooks, row: std.json.DocNode, mut storage: IndexedS
         i += 1
     }
     .Changes(time)
+}
+
+priv fn apply_edits(mut group: LiveBooks, edits: Vec<IndexedEdit>, time: Option<u64>) fails { Error } {
+    for edit in edits {
+        let c = edit.values
+        apply_values(mut group.books[edit.slot], c.side, c.price, c.size, c.sequence, c.hash, time)?
+        if group.books[edit.slot].state == .Gap { group.review = true }
+    }
 }
 
 // Return false for a malformed sibling. Depth errors after validation
@@ -89,13 +115,7 @@ priv fn ingest_row(mut group: LiveBooks, row: std.json.DocNode, mut storage: Ind
     match update {
         .Snapshot { slot, time, cursor, info } =>
             apply_snapshot(mut group.books[slot], storage.bids, storage.asks, cursor, info, time)?,
-        .Changes(time) => {
-            for edit in storage.edits {
-                let c = edit.values
-                apply_values(mut group.books[edit.slot], c.side, c.price, c.size, c.sequence, c.hash, time)?
-                if group.books[edit.slot].state == .Gap { group.review = true }
-            }
-        },
+        .Changes(time) => apply_edits(mut group, storage.edits, time)?,
         .General => {
             storage.edits.clear()
             let .Ok(event) = try market_event(row, true) else { return false }
