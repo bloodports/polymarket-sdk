@@ -45,6 +45,12 @@ EXPECTED = {
     "escaped_pair": "view_escapes",
     "stale_top": "live_view",
     "escaped_top": "view_escapes",
+    "stale_stream_books": "live_view",
+    "stale_stream_quote": "live_view",
+    "escaped_stream_books": "view_escapes",
+    "missing_book_observer": "service_wiring",
+    "missing_book_transport": "service_wiring",
+    "missing_book_tls": "missing_provider",
 }
 
 with tempfile.TemporaryDirectory(prefix="type-contracts-", dir=ROOT.parent) as tmp:
@@ -71,7 +77,7 @@ with tempfile.TemporaryDirectory(prefix="type-contracts-", dir=ROOT.parent) as t
         method = re.search(r"discover\.negative\.(\w+)\)", header)
         if not code or not method or "rejected.blood:" not in header:
             raise SystemExit(f"Unexpected compiler failure: {message}")
-        if method[1] in ("missing_websocket_tls", "missing_http_tls") and "tls.Tls" not in header:
+        if method[1] in ("missing_websocket_tls", "missing_http_tls", "missing_book_tls") and "tls.Tls" not in header:
             raise SystemExit(f"Expected a missing TLS provider: {message}")
         reasons[method[1], code[1]] += 1
     want = Counter(EXPECTED.items())

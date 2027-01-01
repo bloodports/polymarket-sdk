@@ -140,3 +140,40 @@ pub fn escaped_top(market: polymarket.ConditionId, id: polymarket.AssetId) -> Op
     let book = polymarket.LiveBook.new(market, id)
     book.fresh_top_view(100, 0)
 }
+
+pub fn stale_stream_books(mut reader: polymarket.BookStream) -> u64 {
+    let books = reader.books()
+    reader.disconnected()
+    books.len()
+}
+
+pub fn stale_stream_quote(mut reader: polymarket.BookStream, a: polymarket.AssetId, b: polymarket.AssetId,
+    frame: str, mut decoder: polymarket.MarketDecoder) -> u64 needs { std.sys.Clock }
+    fails { polymarket.PairUnavailable, polymarket.Error } {
+    let view = reader.books().checked_pair_view(a, b, 100, 0)?
+    let _ = reader.receive(frame, mut decoder)?
+    view.sequence.value
+}
+
+pub fn escaped_stream_books(market: polymarket.ConditionId, asset: polymarket.AssetId)
+    -> view polymarket.LiveBooks fails { polymarket.Error } {
+    let reader = polymarket.BookStream.new([(market.clone(), asset.clone())])?
+    reader.books()
+}
+
+pub fn missing_book_observer(mut reader: polymarket.BookStream)
+    needs { polymarket.BookConnection, std.sys.Random, std.tasks.Tasks } fails { polymarket.Error } {
+    reader.run()?
+}
+
+pub fn missing_book_transport(mut reader: polymarket.BookStream)
+    needs { polymarket.BookObserver, std.sys.Random, std.tasks.Tasks } fails { polymarket.Error } {
+    reader.run()?
+}
+
+pub fn missing_book_tls(mut reader: polymarket.BookStream, env: polymarket.Environment) needs {
+    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots,
+    http.HostLookup, std.tasks.Tasks, polymarket.BookObserver,
+} fails { polymarket.Error } {
+    provide { polymarket_native.BookFeeds(env) } { reader.run()? }
+}
