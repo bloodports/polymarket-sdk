@@ -115,6 +115,23 @@ class CampaignTests(unittest.TestCase):
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, message):
                 replay_card.validate({**data, key: value}, self.runtime)
 
+    def test_replay_cli_verifies_the_experiment(self):
+        with gzip.open(HERE / "market-replay.json.gz", "rt") as stream:
+            data = json.load(stream)
+        check = replay_card.RUNNER["verify_report"]
+        for key, value, message in (
+            ("compiler", "blood 0.0.30 (test)", "workload"),
+            ("program_sha256", {}, "program_sha256"),
+            ("revisions", dict.fromkeys(data["revisions"], "0" * 40), "Identical revisions"),
+            ("loopback_only", False, "loopback"),
+            ("cpu", True, "CPU"),
+            ("observer_sha256", "", "program changed"),
+            ("asset_sha256", "", "inputs changed"),
+            ("tape_sha256", "", "inputs changed"),
+        ):
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, message):
+                check({**data, key: value})
+
     def test_rotation(self):
         for names in (NATIVE, LANGUAGES):
             for position in range(len(names)):

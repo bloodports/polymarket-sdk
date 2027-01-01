@@ -201,6 +201,7 @@ def workspace(root):
 
 # These inputs changed after v0.1.3. Keep verifying the original measurements
 # without requiring a full Git history or refreshing the archived timings.
+V013_COMPILER = "blood 0.0.29 (#60aab0c7, store vintage #0a10e4f8)"
 V013 = {
     "package.lock": "6cef381302a8be5460890e6f007c6a33ca882a699df69ea1264d328cca68d8d2",
     "workspace.blood": "f340321cdd8a8727ad616c14e61a10eca9e7932d447c64293a9fe0ac390d3551",
@@ -213,7 +214,7 @@ V013 = {
 
 def workload(compiler, files):
     """Paths are relative to the repository root. Reject mixed compiler/input sets."""
-    old = compiler == "blood 0.0.29 (#60aab0c7, store vintage #0a10e4f8)"
+    old = compiler == V013_COMPILER
     if not old and not compiler.startswith("blood 0.0.30 "):
         raise ValueError("Wrong toolchain")
     return {name: V013[name] if old and name in V013 else sha256((HERE.parent / name).read_bytes()).hexdigest()
