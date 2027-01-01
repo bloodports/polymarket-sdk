@@ -23,8 +23,8 @@ def check(condition, field):
         raise ValueError(f"Invalid chart element {field}")
 
 
-def image(folder, name, preview=False):
-    stem = "polymarket-" + name + ("-v014" if preview else "")
+def image(folder, name, v014=False):
+    stem = "polymarket-" + name + ("-v014" if v014 else "")
     svg = xml.parse(folder / f"{stem}.svg").getroot()
     check(svg.get("viewBox") == "0 0 1024 1280", stem)
     check(not svg.findall(".//" + SVG + "text"), "font dependency")
@@ -33,7 +33,7 @@ def image(folder, name, preview=False):
     by_id = {e.get("id"): e for e in groups}
     check(len(by_id) == len(groups) and "plug-drop" in by_id, "lockup or duplicate id")
     versions = [p.get("aria-label") for p in by_id["release"].findall(SVG + "path")]
-    expected = ["sdk v0.1.4 dev", "/", "blood 0.0.30"] if preview else ["sdk v0.1.3", "/", "blood 0.0.29"]
+    expected = ["sdk v0.1.4", "/", "blood 0.0.30"] if v014 else ["sdk v0.1.3", "/", "blood 0.0.29"]
     check(versions == expected, "release label")
     [embedded] = [e.get(HREF) for e in svg.iter() if HREF in e.attrib]
     prefix = "data:image/png;base64,"
@@ -94,7 +94,7 @@ def series(groups, data, metric, prefix=None):
 
 
 RELEASE = (("before", "v0.1.2", "#AAAAAA"), ("after", "v0.1.3", "#DC1F3A"))
-PREVIEW = (("before", "v0.1.3", "#AAAAAA"), ("after", "v0.1.4", "#DC1F3A"))
+V014 = (("before", "v0.1.3", "#AAAAAA"), ("after", "v0.1.4", "#DC1F3A"))
 
 
 def stream(groups, report, sides=RELEASE, direct=False):
@@ -168,11 +168,11 @@ def main(runtime, builds, folder, replay, quotes):
     print(f"Checked {count} data labels and positions, {cards} outlined SVGs and {2 * cards} PNG dimensions.")
 
 
-def preview(folder):
+def v014(folder):
     data = run_path(str(ROOT / "benchmarks/stream_report.py"))["load"]()
-    count = stream(image(folder, "direct", True), data["readers"], PREVIEW, direct=True)
-    count += stream(image(folder, "replay", True), data["replay"], PREVIEW)
-    count += latency(image(folder, "quotes", True), {"summary_ns": data["balanced"]["summary_ns"]["all"]}, PREVIEW)
+    count = stream(image(folder, "direct", True), data["readers"], V014, direct=True)
+    count += stream(image(folder, "replay", True), data["replay"], V014)
+    count += latency(image(folder, "quotes", True), {"summary_ns": data["balanced"]["summary_ns"]["all"]}, V014)
     print(f"Checked {count} data labels and positions, 3 outlined SVGs and 6 PNG dimensions.")
 
 
@@ -188,7 +188,7 @@ if __name__ == "__main__":
     if args.v014:
         if args.runtime or args.builds or args.quotes or args.replay:
             parser.error("Use --v014 OUTPUT on its own.")
-        preview(args.folder)
+        v014(args.folder)
     elif args.runtime and args.builds:
         main(args.runtime, args.builds, args.folder, args.replay, args.quotes)
     else:

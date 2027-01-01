@@ -16,15 +16,14 @@ const native = names.slice(0, 3)
 const {positionals, values} = parseArgs({allowPositionals:true, options:{
   replay:{type:"string"}, quotes:{type:"string"}, v014:{type:"string"}
 }})
-const preview = Boolean(values.v014)
-if (preview && (positionals.length || values.replay || values.quotes)) throw Error("Use --v014 OUTPUT on its own.")
+const v014 = Boolean(values.v014)
+if (v014 && (positionals.length || values.replay || values.quotes)) throw Error("Use --v014 OUTPUT on its own.")
 const [runtimeFile, buildsFile, output, assetDir] = positionals
 const destination = values.v014 || output
 if (!destination) throw Error("Pass runtime.json, builds.json, destination and optionally the SDK assets folder.")
-const version = preview ? "v0.1.4" : "v0.1.3"
-const previous = preview ? "v0.1.3" : "v0.1.2"
-const compiler = preview ? "0.0.30" : "0.0.29"
-const edition = version+(preview ? " dev" : "")
+const version = v014 ? "v0.1.4" : "v0.1.3"
+const previous = v014 ? "v0.1.3" : "v0.1.2"
+const compiler = v014 ? "0.0.30" : "0.0.29"
 const release = "f4baa6f1a3a222b6f781eae79efe2b8339835091"
 const read = name => fs.readFileSync(name,"utf8")
 const assets = assetDir || path.resolve(__dirname, "../../assets")
@@ -60,8 +59,8 @@ function hero(a,b,sz) {
     '<g id="lockup" transform="translate(50 45) scale(.61)">'+parent+'</g>\n'+
     type(a,45,207,sz,light,semi,-.061,false,593)+
     type(b,45,311,sz,red,semi,-.061,false,593)+
-    group("release",type("sdk "+edition,51,365,27,light,semi,-.025)+
-      type("/",preview?284:222,365,27,red,semi)+type("blood "+compiler,preview?315:253,365,27,gray)))
+    group("release",type("sdk "+version,51,365,27,light,semi,-.025)+
+      type("/",222,365,27,red,semi)+type("blood "+compiler,253,365,27,gray)))
 }
 
 function footer(caption, community, id) {
@@ -155,9 +154,9 @@ function write(id,title,details,heading,body,caption,community=true) {
   const svg='<?xml version="1.0" encoding="UTF-8"?>\n'+
     '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" '+
     'role="img" width="1024" height="1280" viewBox="0 0 1024 1280">\n'+
-    '<title>'+attr(title+" · "+edition)+'</title>\n<desc>'+attr(description)+'</desc>\n'+
+    '<title>'+attr(title+" · "+version)+'</title>\n<desc>'+attr(description)+'</desc>\n'+
     heading+rect(0,399,1024,881,ink)+line(0,398.5,1024,1.75)+body+footer(caption,community,id)+'</svg>\n'
-  const name=path.join(destination,"polymarket-"+id+(preview?"-v014":""))
+  const name=path.join(destination,"polymarket-"+id+(v014?"-v014":""))
   fs.writeFileSync(name+".svg",svg)
   for (const width of [1024,2048]) {
     const image=new Resvg(svg,{fitTo:{mode:"width",value:width}}).render()
@@ -301,15 +300,15 @@ function quotes(report) {
     }
     details.push(label+", "+note+". "+rows.join(". "))
   }
-  const subtitle = preview ? report.pairs+" trials · 5 CPU pairs · bars scaled per comparison" :
+  const subtitle = v014 ? report.pairs+" trials · 5 CPU pairs · bars scaled per comparison" :
     "offline · "+report.pairs+" pairs · bars scaled per comparison"
   write("quotes", "Polymarket SDK local frame to checked quote latency",
     "Microseconds from a complete frame or burst through a synchronized quote. "+
     report.count.toLocaleString("en-US")+" measured updates per run, excluding network and TLS. "+
-    details.join(". "), preview ? hero("direct and","shared.",98) : hero("frame to","quote.",100),body,subtitle,false)
+    details.join(". "), v014 ? hero("direct and","shared.",98) : hero("frame to","quote.",100),body,subtitle,false)
 }
 
-if (preview) {
+if (v014) {
   const report = JSON.parse(execFileSync("python3",["-B",path.join(__dirname,"../stream_report.py")],{encoding:"utf8"}))
   fs.mkdirSync(destination,{recursive:true})
   stream(report.readers,true)
