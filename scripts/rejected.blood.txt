@@ -30,6 +30,12 @@ pub fn wrong_token(c: polymarket.ConditionId) needs { polymarket.Http } fails { 
 
 pub fn forged_asset() -> polymarket.AssetId { polymarket.AssetId { value: "invalid" } }
 pub fn forged_amount() -> polymarket.Decimal { polymarket.Decimal { value: "NaN", point: 0 } }
+pub fn forged_table() -> polymarket.TickTable { polymarket.TickTable { bands: [] } }
+pub fn escaped_grid() -> view Vec<polymarket.TickRange> {
+    let table = polymarket.Tick.table(.Cent)
+    table.ranges()
+}
+
 pub fn excessive_retries() -> polymarket.ReadPolicy { polymarket.ReadPolicy { retries: 6 } }
 pub fn empty_page() -> polymarket.PageSize { 0 }
 pub fn excessive_page() -> polymarket.PageSize { 101 }
@@ -152,6 +158,14 @@ pub fn stale_stream_quote(mut reader: polymarket.BookStream, a: polymarket.Asset
     fails { polymarket.PairUnavailable, polymarket.Error } {
     let view = reader.books().checked_pair_view(a, b, 100, 0)?
     let _ = reader.receive(frame, mut decoder)?
+    view.sequence.value
+}
+
+pub fn stale_payload_quote(mut reader: polymarket.BookStream, a: polymarket.AssetId, b: polymarket.AssetId,
+    payload: [u8], mut decoder: polymarket.MarketDecoder) -> u64 needs { std.sys.Clock }
+    fails { polymarket.PairUnavailable, polymarket.Error } {
+    let view = reader.books().checked_pair_view(a, b, 100, 0)?
+    let _ = reader.receive_bytes(payload, mut decoder)?
     view.sequence.value
 }
 

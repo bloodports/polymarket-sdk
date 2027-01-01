@@ -9,17 +9,24 @@ pub struct MarketFrameStats { pub decoded: u64, pub dropped: u64 }
 /// JSON envelope has unknown scope and invalidates every unresolved book.
 /// Call disconnected() after a disconnect, even after a PONG.
 pub fn LiveBooks.ingest(mut group: LiveBooks, raw: str, mut decoder: MarketDecoder) -> MarketFrameStats fails { Error } {
-    if raw == "PONG" { return MarketFrameStats { decoded: 0, dropped: 0 } }
+    group.ingest_bytes(raw, mut decoder)?
+}
+
+/// Accept one complete, unmasked text message from a host WebSocket.
+/// The slice is borrowed only for this call. JSON strings are UTF-8 checked.
+/// Framing, fragmentation, compression and control frames belong to the host.
+pub fn LiveBooks.ingest_bytes(mut group: LiveBooks, raw: [u8], mut decoder: MarketDecoder) -> MarketFrameStats fails { Error } {
+    if std.bytes.eq(raw, "PONG") { return MarketFrameStats { decoded: 0, dropped: 0 } }
     errdefer interrupt_books(mut group, .Gap)
-    if raw.len() > MARKET_TAPE_LIMIT {
-        let doc = document(raw)?
+    if raw.len > MARKET_TAPE_LIMIT {
+        let doc = std.json.Doc.parse_bytes(raw) catch { _ => fail .Schema("JSON") }
         let temporary = IndexedStorage {}
         return ingest_rows(mut group, doc, mut temporary)?
     }
     if ingest_changes(mut group, raw, mut decoder.indexed)? {
         return MarketFrameStats { decoded: 1, dropped: 0 }
     }
-    decoder.doc.parse_into(raw) catch { _ => fail .Schema("JSON") }
+    decoder.doc.parse_bytes_into(raw) catch { _ => fail .Schema("JSON") }
     ingest_rows(mut group, decoder.doc, mut decoder.indexed)?
 }
 
