@@ -29,11 +29,18 @@ priv fn wire_string(n: std.json.DocNode, key: str) -> str fails { Error } {
     s
 }
 // Decode through the tape, including escaped spellings. Only reuse a
-// previous owned value after exact equality of the decoded UTF-8 bytes.
+// previous value after exact byte equality. Rotating publisher UUIDs
+// can reuse their buffer too. Blood 0.0.29 appends up to 46 UTF-8 bytes
+// without an intermediate allocation. Leave larger inputs to the tape.
 @inline
 priv fn decoded_text(v: std.json.DocNode, move previous: str) -> Option<str> {
     if !previous.is_empty() && v.as_str_bytes() is .Some(bytes) {
         if std.bytes.eq(bytes, previous) { return .Some(move previous) }
+        if bytes.len > 23 && bytes.len <= 46 && previous.len() > 23 && previous.len() <= 46 {
+            std.text.clear(mut previous)
+            std.text.push_utf8(mut previous, bytes) catch { std.Malformed { .. } => return .None }
+            return .Some(move previous)
+        }
     }
     v.as_str()
 }
@@ -68,6 +75,11 @@ priv fn integer(n: std.json.DocNode, key: str) -> u64 fails { Error } {
     std.num.parse_u64(s) catch { _ => fail .Schema(key.clone()) }
 }
 priv fn price(s: str) -> Price fails { Error } {
+    // A nonempty fractional digit string after "0." is already a valid
+    // price in [0,1]. Keep its full scale without integer conversion.
+    if s.starts_with("0.") && digits(s[2..s.len()]) {
+        return Price { amount: Decimal { value: s.clone(), point: 1 } }
+    }
     // Most wire values already use fixed point. Parse those once and
     // expand exponents only when the ordinary domain parser rejects them.
     if (try Price.parse(s)) is .Ok(p) { return p }

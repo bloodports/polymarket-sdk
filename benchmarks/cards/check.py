@@ -9,6 +9,7 @@ from pathlib import Path
 import struct
 from xml.etree import ElementTree as xml
 
+from quotes import load as load_quotes
 from replay import load as load_replay
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -31,7 +32,7 @@ def image(folder, name):
     by_id = {e.get("id"): e for e in groups}
     check(len(by_id) == len(groups) and "plug-drop" in by_id, "lockup or duplicate id")
     versions = [p.get("aria-label") for p in by_id["release"].findall(SVG + "path")]
-    check(versions == ["sdk v0.1.2", "/", "blood 0.0.28"], "release label")
+    check(versions == ["sdk v0.1.3", "/", "blood 0.0.29"], "release label")
     [embedded] = [e.get(HREF) for e in svg.iter() if HREF in e.attrib]
     prefix = "data:image/png;base64,"
     art = ROOT / "assets/artwork/sculpture-dark.png"
@@ -92,7 +93,7 @@ def series(groups, data, metric, prefix=None):
 
 def stream(groups, report):
     summary = report["summary"]
-    sides = (("before", "v0.1.0", "#AAAAAA"), ("after", "v0.1.2", "#DC1F3A"))
+    sides = (("before", "v0.1.2", "#AAAAAA"), ("after", "v0.1.3", "#DC1F3A"))
     rows = {p: summary["all_changes"][p + "_ns"] for p in ("p50", "p95", "p99")}
     maximum = max(row[k] for row in rows.values() for k, _, _ in sides)
     rows["allocs"] = summary["full_replay"]["allocs"]
@@ -103,7 +104,8 @@ def stream(groups, report):
         check(change.endswith("%"), change)
         printed = Decimal(change[:-1].replace("−", "-"))
         measured = 100 * (Decimal(str(row["after"])) / Decimal(str(row["before"])) - 1)
-        check(abs(printed - measured) <= Decimal("0.05"), change)
+        tolerance = Decimal("0.005" if metric == "allocs" else "0.05")
+        check(abs(printed - measured) <= tolerance, change)
         for key, version, color in sides:
             group = groups[metric + "-" + key]
             label(group, version, row[key] if metric == "allocs" else row[key] / 1000)
@@ -112,7 +114,27 @@ def stream(groups, report):
     return len(rows) * len(sides)
 
 
-def main(runtime, builds, folder, replay):
+def latency(groups, report):
+    count = 0
+    for mode in ("direct", "single", "burst"):
+        for side, version, color in (("before", "v0.1.2", "#AAAAAA"), ("after", "v0.1.3", "#DC1F3A")):
+            key = f"{mode}-{side}"
+            [tag] = groups[key].findall(SVG + "path")
+            check(tag.get("aria-label") == version, key)
+            for field in ("p50", "p99", "p999"):
+                metric = report["summary_ns"][mode][field]
+                group = groups[key + "-" + field]
+                [number] = group.findall(SVG + "path")
+                value = Decimal(str(metric[side])) / 1000
+                printed = Decimal(number.get("aria-label"))
+                check(printed.as_tuple().exponent == -2 and abs(value - printed) <= Decimal("0.005"), key)
+                shape = bar(group, metric[side] / max(metric["before"], metric["after"]))
+                check(shape.get("fill") == color, key)
+                count += 1
+    return count
+
+
+def main(runtime, builds, folder, replay, quotes):
     speed, process, dev = (image(folder, k) for k in ("benchmarks", "memory-startup", "builds"))
     observed = json.loads(runtime.read_text())["summary"]
     compiled = json.loads(builds.read_text())["summary"]
@@ -128,6 +150,10 @@ def main(runtime, builds, folder, replay):
         report = load_replay(replay, json.loads(runtime.read_text()))
         count += stream(image(folder, "replay"), report)
         cards += 1
+    if quotes:
+        report = load_quotes(quotes, json.loads(runtime.read_text()))
+        count += latency(image(folder, "quotes"), report)
+        cards += 1
     print(f"Checked {count} data labels and positions, {cards} outlined SVGs and {2 * cards} PNG dimensions.")
 
 
@@ -137,4 +163,5 @@ if __name__ == "__main__":
     parser.add_argument("builds", type=Path)
     parser.add_argument("folder", type=Path)
     parser.add_argument("--replay", type=Path)
+    parser.add_argument("--quotes", type=Path)
     main(**vars(parser.parse_args()))

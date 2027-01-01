@@ -56,6 +56,12 @@ priv fn sequence_values(publisher: Option<std.json.DocNode>, counter: Option<std
     let .Some(epoch) = decoded_text(e, move previous) else { return .None }
     if epoch.is_empty() { return .None }
     let .Some(number) = counter else { return .None }
+    // JSON integers already have an exact unsigned value on the tape.
+    // For strings and raw numbers keep the strict decimal spelling checks.
+    if number.as_u64() is .Some(n) {
+        if n > 9007199254740991 { return .None }
+        return .Some(Sequence { epoch, value: n })
+    }
     let .Ok(s) = try scalar(number) else { return .None }
     let .Some(value) = safe_wire_uint(s) else { return .None }
     .Some(Sequence { epoch, value })

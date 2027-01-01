@@ -22,21 +22,38 @@ priv const LEVEL_RESERVE_LIMIT: u64 = 1024
 
 priv fn levels(n: std.json.DocNode, key: str) -> Vec<Level> fails { Error } {
     let a = field(n, key)?
+    let result: Vec<Level> = []
+    read_levels(a, mut result)?
+    result
+}
+priv fn read_levels(a: std.json.DocNode, mut result: Vec<Level>) fails { Error } {
     let it = array(a)?
-    let result = Vec.with_capacity<Level>(std.num.min(a.len(), LEVEL_RESERVE_LIMIT))
+    result.clear()
+    result.reserve(std.num.min(a.len(), LEVEL_RESERVE_LIMIT))
     while it.next(a) is .Some(row) {
+        // Visit each decoded key once. Like get(), the final spelling
+        // wins and only the selected pair of values is validated.
+        let px: Option<std.json.DocNode> = .None
+        let qty: Option<std.json.DocNode> = .None
+        let fields = row.fields()
+        while fields.next(row) is .Some(f) {
+            if f.key_eq("price") { px = .Some(f.value) }
+            else if f.key_eq("size") { qty = .Some(f.value) }
+        }
         result.push(Level {
-            price: price(nonempty_string(row, "price")?)?,
-            size: amount(nonempty_string(row, "size")?)?,
+            price: price(nonempty_value(px, "price")?)?,
+            size: amount(nonempty_value(qty, "size")?)?,
         })
     }
-    result
 }
 // CLOB HTTP and market WebSocket timestamps are millisecond strings.
 priv fn book_timestamp(n: std.json.DocNode) -> Option<u64> fails { Error } {
-    let .Some(s) = optional_string(n, "timestamp")? else { return .None }
-    if !digits(s) { fail .Schema("timestamp") }
-    .Some(std.num.parse_u64(s) catch { _ => fail .Schema("timestamp") })
+    let .Some(field) = n.get("timestamp") else { return .None }
+    if field.is_null() { return .None }
+    let .Some(s) = field.as_str_bytes() else { fail .Schema("timestamp") }
+    // parse_u64_bytes accepts an optional plus sign. The wire format does not.
+    if s.len == 0 || s[0] == '+' { fail .Schema("timestamp") }
+    .Some(std.num.parse_u64_bytes(s) catch { _ => fail .Schema("timestamp") })
 }
 priv fn book_node(n: std.json.DocNode) -> Book fails { Error } {
     let last: Option<Price> = .None

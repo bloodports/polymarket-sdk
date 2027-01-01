@@ -1,12 +1,14 @@
 # Polymarket SDK for Blood
 
-> Unofficial, pre-alpha native Blood 0.0.28 library. Use only public reads and offline fixtures in development. Blood's TLS and cryptography are unaudited. Never supply real keys or sign, submit, approve or spend with this checkout.
+> Unofficial, pre-alpha native Blood 0.0.29 library. Use only public reads and offline fixtures in development. Blood's TLS and cryptography are unaudited. Never supply real keys or sign, submit, approve or spend with this checkout.
 
 ## Start here
 
 - [Installation](README.md#add-the-package) includes a pinned dependency manifest. [Offline replay](README.md#run-an-offline-replay) demonstrates a gap and recovery.
 - [Agent workflow](AGENTS.md) explains offline operation, type, effect and fixture lookup.
-- [Native TLS](docs/clients.md#choose-a-tls-provider) explains the `tls.Tls` effect required by Blood 0.0.28. Provide it at the host entry point and keep it through shutdown.
+- [Native TLS](docs/clients.md#choose-a-tls-provider) explains the `tls.Tls` effect required by Blood 0.0.29. Provide it at the host entry point and keep it through shutdown.
+- [Dedicated book reader](docs/streams.md#run-a-dedicated-book-reader) uses `BookStream`, `BookConnection` and `BookObserver`. Run `blood --frozen run discover.books.main` offline. Only use a pair after `checked_pair_view` succeeds. Drop retained quotes on disconnect and use a fresh decoder per socket.
+- [Reader measurements](benchmarks/README.md#time-the-dedicated-reader) compare the dedicated path and direct book updates on the same input. Verify reports offline with `python3 -B benchmarks/test_reports.py`. These timings exclude network and exchange latency.
 - [Price timestamps](docs/streams.md#read-a-polybolt-price-timestamp) separates vendor measurement time from observation and delivery times. Preserve a missing `PricePoint.measurement_ms` as `.None`.
 - [Development](CONTRIBUTING.md) covers the pinned compiler, package cache and local CI.
 - [Security](SECURITY.md) describes the host boundary and failure handling.
@@ -20,6 +22,7 @@ scripts/lookup get_order_book --context
 scripts/lookup --context ./actions/cancelOrder PerpsSession.cancelOrder
 scripts/lookup --public-http --context list_markets get_order_book fetchOrderBooks
 scripts/lookup --symbol Book --package polymarket --one --source --json
+scripts/lookup --symbol BookStream.run --one --source --json
 scripts/lookup --ts-type ./actions/MarketEvent --one --json
 scripts/fields data/fetchOrderBook --json
 scripts/fields --python OrderBook --json
@@ -62,6 +65,7 @@ Use [qualified names](docs/parity.md#locate-an-upstream-declaration) such as `Pu
 - [Reference agreement](docs/parity.md#use-a-parity-report-from-an-agent) is in `comparisons.agreement` from `scripts/parity --require-complete --json`. Use `shared.matched_both` for three-way matches. Keep single-reference rows separate. Export the checked row index with `scripts/evidence --require-current --csv`.
 - [Differences](docs/differences.csv) records the reasons for unequal reference results.
 - [Coverage](docs/coverage.md) explains the test counters and how to reproduce them.
+- [Local quote latency](benchmarks/README.md#from-a-websocket-frame-to-a-checked-quote) reports nanoseconds in `summary_ns` for direct, shared and burst delivery. Recheck the candidate with `python3 -B benchmarks/compare-quotes.py --check-recovery`. The recovery clock uses injected delays.
 - [Performance](docs/performance.md) distinguishes frame decoding, filtering and delivery to a live book.
 - [Market event comparison](benchmarks/README.md#compare-decoded-market-events) checks projections from all three decoders against each other and the source prices. `--tape` takes a local recording of public market messages only.
 - [Market stream measurements](docs/market-performance.md) compare revision pairs, individual `LiveBooks.ingest` calls and borrowed reads. Choose a workload before quoting a timing.

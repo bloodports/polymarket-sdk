@@ -22,9 +22,12 @@ pub fn Heartbeat.start() -> Heartbeat needs { std.sys.Clock } {
     let now = std.sys.Clock.now()
     Heartbeat { sent: now, pong: now }
 }
+priv fn heartbeat_stale(h: Heartbeat, now: u64) -> bool {
+    now < h.pong || now < h.sent || now - h.pong > 30000000000
+}
 pub fn Heartbeat.poll(mut h: Heartbeat) -> Pulse needs { std.sys.Clock } {
     let now = std.sys.Clock.now()
-    if now < h.pong || now < h.sent || now - h.pong > 30000000000 { return .Stale }
+    if heartbeat_stale(h, now) { return .Stale }
     if now - h.sent < 10000000000 { return .Wait }
     h.sent = now
     .Ping

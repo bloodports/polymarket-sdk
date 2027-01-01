@@ -5,12 +5,14 @@ pub type PageSize = u64 where self > 0 && self <= 100
 @derive(Eq, Show)
 pub struct AssetId { priv value: str }
 
+// A reduction lets the compiler check a long, valid identifier in
+// parallel across bytes. Empty input is never a number.
 priv fn digits(s: str) -> bool {
-    if s.is_empty() { return false }
-    for i in 0..s.len() {
-        if s.byte(i) < 48 || s.byte(i) > 57 { return false }
-    }
-    true
+    let bytes: [u8] = s
+    if bytes.len == 0 { return false }
+    let bad = 0u8
+    for c in bytes { bad |= if c < 48 || c > 57 { 1 } else { 0 } }
+    bad == 0
 }
 
 priv fn valid_asset_id(s: str) -> bool {
@@ -50,11 +52,12 @@ pub struct Decimal { priv value: str, priv point: u64 }
 
 pub fn Decimal.parse(s: str) -> Decimal fails { Error } {
     if s.is_empty() { fail .Invalid("decimal") }
-    let point = s.len()
-    for i in 0..s.len() {
-        let c = s.byte(i)
+    let bytes: [u8] = s
+    let point = bytes.len
+    for i in 0..bytes.len {
+        let c = bytes[i]
         if c >= 48 && c <= 57 { continue }
-        if c != 46 || i == 0 || i + 1 == s.len() || point != s.len() { fail .Invalid("decimal") }
+        if c != 46 || i == 0 || i + 1 == bytes.len || point != bytes.len { fail .Invalid("decimal") }
         point = i
     }
     Decimal { value: s.clone(), point }
@@ -120,9 +123,11 @@ pub fn Price.atoms(p: Price, places: u64) -> u64 fails { Error } { p.amount.atom
 
 priv fn valid_hex(s: str) -> bool {
     if !s.starts_with("0x") { return false }
-    for i in 2..s.len() {
-        let c = s.byte(i)
-        if !(c >= 48 && c <= 57 || c >= 65 && c <= 70 || c >= 97 && c <= 102) { return false }
+    let bytes: [u8] = s
+    let bad = 0u8
+    for c in bytes[2..bytes.len] {
+        let lower = c | 0x20
+        bad |= if c >= 48 && c <= 57 || lower >= 97 && lower <= 102 { 0 } else { 1 }
     }
-    true
+    bad == 0
 }

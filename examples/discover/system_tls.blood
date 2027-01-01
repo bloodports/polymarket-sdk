@@ -35,14 +35,26 @@ priv fn connector(host: str, proxy: polymarket_native.PublicProxy) -> std.sys.Co
         "-proxy", proxy.authority()]
     cmd
 }
+priv fn connect(host: str, proxy: polymarket_native.PublicProxy) -> Pipe needs { std.sys.Process } fails { polymarket.Error } {
+    let cmd = connector(host, proxy)
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped()) catch {
+        _ => fail .Transport("could not start openssl")
+    }
+    Pipe { child: move child }
+}
+pub layer SystemBookProxy(proxy: polymarket_native.PublicProxy): polymarket.BookConnection needs {
+    std.sys.Process, std.sys.Random, std.sys.Clock, polymarket.BookObserver,
+} {
+    fn listen(mut stream: polymarket.BookStream) fails { polymarket.Error } {
+        let pipe = connect(polymarket_native.public_book_host()?, proxy)?
+        defer finish(move pipe)
+        polymarket_native.run_public_books(mut pipe, mut stream)?
+    }
+}
 priv layer SystemProxy(proxy: polymarket_native.PublicProxy): polymarket.SharedConnection needs { std.sys.Process, std.sys.Random, std.sys.Clock } {
     fn listen(mut stream: polymarket.SharedFeed) fails { polymarket.Error } {
         let host = polymarket_native.public_feed_host(stream)?
-        let cmd = connector(host, proxy)
-        let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped()) catch {
-            _ => fail .Transport("could not start openssl")
-        }
-        let pipe = Pipe { child: move child }
+        let pipe = connect(host, proxy)?
         defer finish(move pipe)
         polymarket_native.run_public_feed(mut pipe, mut stream)?
     }

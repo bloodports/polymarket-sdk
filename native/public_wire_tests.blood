@@ -1,7 +1,7 @@
 namespace polymarket_native
 
 @derive(Copy, Eq)
-priv enum Ending { Rotate, Local, Refused, Peer, Interrupted, Write, Truncated, UpgradePolicy, EchoFailure, SportsPolicy }
+priv enum Ending { Rotate, Local, Refused, Peer, Interrupted, Write, Truncated, UpgradePolicy, EchoFailure, SportsPolicy, Books }
 priv struct WirePeer {
     ending: Ending, reply: str = "", steps: u64 = 0, subscribed: bool = false,
     pong: bool = false, closed: bool = false,
@@ -37,7 +37,16 @@ priv fn peer_write(mut s: WirePeer, bytes: [u8]) fails { polymarket.Error } {
         match frame.opcode {
             1 => {
                 let payload = frame.payload.to_str() catch { _ => fail .Schema("subscription") }
-                if s.ending == .Rotate {
+                if s.ending == .Books {
+                    let expected = match s.writes {
+                        0 => r#"{"assets_ids":["1"],"custom_feature_enabled":true,"type":"market"}"#,
+                        1 => r#"{"assets_ids":["1"],"operation":"unsubscribe"}"#,
+                        2 => r#"{"assets_ids":["1"],"custom_feature_enabled":true,"operation":"subscribe"}"#,
+                        _ => fail .Schema("duplicate recovery"),
+                    }
+                    assert payload == expected
+                    s.writes += 1
+                } else if s.ending == .Rotate {
                     let expected = match s.writes {
                         0 => r#"{"assets_ids":["1"],"custom_feature_enabled":true,"type":"market"}"#,
                         1 => r#"{"assets_ids":["2"],"custom_feature_enabled":true,"operation":"subscribe"}"#,
@@ -97,6 +106,29 @@ impl SecureFeedStream for WirePeer {
             packet(mut out, 1, "{")
             packet(mut out, 2, "unknown")
             packet(mut out, 1, r#"{"event_type":"best_bid_ask","market":"0xabababababababababababababababababababababababababababababababab","asset_id":"2","best_bid":"0.51"}"#)
+            return .Ok(true)
+        }
+        if s.ending == .Books {
+            let header = "\"market\":\"$BOOK_CONDITION\",\"timestamp\":\"100\""
+            let snapshot = "{\"event_type\":\"book\",$header,\"asset_id\":\"1\",\"epoch\":\"a\",\"seq\":7,\"bids\":[{\"price\":\"0.51\",\"size\":\"40\"}],\"asks\":[]}"
+            if s.steps == 4 {
+                packet(mut out, 1, snapshot[..18], false)
+                packet(mut out, 9, "hello")
+                return .Ok(true)
+            }
+            if s.steps == 5 {
+                assert s.pong && s.writes == 1
+                packet(mut out, 0, snapshot[18..])
+                packet(mut out, 1, "PONG")
+                let row = r#"{"asset_id":"1","side":"BUY","price":"0.5","size":"2","epoch":"a","seq":9}"#
+                packet(mut out, 1, "{\"event_type\":\"price_change\",$header,\"price_changes\":[$row]}")
+                return .Ok(true)
+            }
+            if s.steps != 6 || s.writes != 3 { return .Err(.Schema("missing recovery")) }
+            let replacement = std.text.replace(snapshot, "\"seq\":7", "\"seq\":9")
+            packet(mut out, 1, replacement)
+            // The observer's stop takes effect before the next buffered event.
+            packet(mut out, 2, "ignored")
             return .Ok(true)
         }
         if s.ending == .Local && s.steps == 4 {

@@ -30,3 +30,191 @@ test "indexed ingest isolates ordered damage and clears the whole set on invalid
     assert books.get_view(a) is .Some(x) && x.state() == .Gap
     assert books.get_view(b) is .Some(y) && y.state() == .Gap
 }
+
+priv fn equal_depth(a: LiveBooks, b: LiveBooks) -> bool fails { Error } {
+    for pair in book_pairs()? {
+        let .Some(left) = a.get_view(pair.1) else { return false }
+        let .Some(right) = b.get_view(pair.1) else { return false }
+        if left.state() != right.state() || left.sequence() != right.sequence() ||
+            left.timestamp_ms() != right.timestamp_ms() || left.info() != right.info() { return false }
+        for side in [Side.Buy, .Sell] {
+            if left.level_count(side) != right.level_count(side) { return false }
+            for rank in 0..left.level_count(side) {
+                if left.level(side, rank) != right.level(side, rank) { return false }
+            }
+        }
+    }
+    true
+}
+
+test "indexed ingest agrees with the owned event reader across changes, fallback and loss" (seed: u64) {
+    let direct = LiveBooks.new(book_pairs()?)?
+    let owned = LiveBooks.new(book_pairs()?)?
+    let decoder = MarketDecoder.new()
+    let market = local_book()?.market().text()
+    let epoch = "publisher-$seed-with-a-long-name"
+    let size = "${1 + seed % 600}.001230000000000000000000000000000000000000000"
+    let initial = std.text.replace(OPEN_DEPTH, "\"a\"", "\"$epoch\"")
+    let second = std.text.replace(initial, "\"asset_id\":\"1\"", "\"asset_id\":\"2\"")
+    let left = r#""asset\u005fid":"\u0031","price":"4.5010e-1","side":"bUy""#
+    let right = r#""asset_id":"2","price":"0.54990","side":"SELL""#
+    let rest = "\"size\":\"$size\",\"epoch\":\"$epoch\",\"seq\":8,\"hash\":\"0123456789012345678901234567890123456789\""
+    let head = "\"event_type\":\"price_change\",\"market\":\"$market\",\"timestamp\":\"101\""
+    let valid = "{$head,\"price_changes\":[{$left,$rest},{$right,$rest}]}"
+    let alias = "{$head,\"price_changes\":[{$left,$rest,\"token_id\":\"1\"}]}"
+    let wrong = "{$head,\"price_changes\":[{$left,$rest,\"token_id\":\"2\"}]}"
+    let unknown = r#"{"event_type":"next","extra":true}"#
+    let other = std.text.replace(valid, "0xa46", "0xA46")
+    let missed = std.text.replace(valid, "\"seq\":8", "\"seq\":10")
+    let invalid = std.text.replace(valid, "\"side\":\"SELL\"", "\"side\":\"SELL\",\"best_bid\":1")
+    let newer = std.text.replace(initial, "\"seq\":7", "\"seq\":10")
+    let more = std.text.replace(second, "\"seq\":7", "\"seq\":10")
+    let wires = ["[$initial,$second]", valid, alias, other, unknown, missed, newer, more, wrong,
+        "[$newer,null,0,$more,$invalid,$unknown,$newer]", "[[$more],$more]", "[]"]
+    for i in 0..wires.len() {
+        let row = wires[(i + seed % wires.len()) % wires.len()]
+        let batch = parse_market_batch(row)?
+        owned.apply_batch(batch)?
+        let stats = direct.ingest(row, mut decoder)?
+        assert stats.decoded == batch.events.len() && stats.dropped == batch.dropped
+        assert equal_depth(direct, owned)?
+    }
+}
+
+test "a bad final row cannot advance a hidden recovery cursor or publish partial changes" {
+    let books = LiveBooks.new(book_pairs()?)?
+    let decoder = MarketDecoder.new()
+    let a = AssetId.parse("1")?
+    let market = local_book()?.market().text()
+    let _ = books.ingest(OPEN_DEPTH, mut decoder)?
+    let head = "\"event_type\":\"price_change\",\"market\":\"$market\",\"price_changes\":["
+    let row = r#"{"asset_id":"1","epoch":"a","seq":8,"side":"BUY","price":"0.51","size":"5"}"#
+    let errors = ["null", r#"{"asset_id":"2","side":"FUTURE","price":"1","size":"0"}"#,
+        r#"{"asset_id":"2","side":"SELL","price":"0.3","size":"0","best_ask":"1.1"}"#]
+    for bad in errors {
+        let wire = "{$head$row,$bad]}"
+        let result = books.ingest(wire, mut decoder)?
+        assert result.decoded == 0 && result.dropped == 1
+        assert books.get_view(a) is .Some(book) && book.state() == .Gap
+        let _ = books.ingest(OPEN_DEPTH, mut decoder)?
+        assert books.get_view(a) is .Some(book) && book.fresh(100, 0)
+    }
+    let wrong_order = std.text.replace(OPEN_DEPTH, "\"seq\":7", "\"seq\":8")
+    let duplicate = std.text.replace(wrong_order, "\"bids\":[", "\"bids\":[{\"price\":\"0.510\",\"size\":\"5\"},")
+    assert (try books.ingest(duplicate, mut decoder)) is .Err(.Schema("book ordering"))
+    assert books.get_view(a) is .Some(book) && book.state() == .Gap && book.level_count(.Buy) == 0
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn replace_warm_pair(mut group: LiveBooks, mut decoder: MarketDecoder, frame: str, a: AssetId, b: AssetId)
+    -> bool fails { Error } {
+    let stats = group.ingest(frame, mut decoder)?
+    let .Ok(pair) = try group.checked_pair_view(a, b, 102, 0) else { return false }
+    stats.decoded == 1 && stats.dropped == 0 && pair.sequence.value == 9 &&
+        pair.first.bid.size.text() == "33.400" && pair.second.ask.size.text() == "33.400"
+}
+
+test "indexed ingest replaces warmed two-sided quotes without heap allocation" {
+    let market = local_book()?.market()
+    let long = "1000000000000000000000000000000000000000000000000000000000000000000000000000"
+    let a = AssetId.parse("${long}1")?
+    let b = AssetId.parse("${long}2")?
+    let books = LiveBooks.new([(market.clone(), a.clone()), (market.clone(), b.clone())])?
+    let decoder = MarketDecoder.new()
+    let first = std.text.replace(OPEN_DEPTH, "\"asset_id\":\"1\"", "\"asset_id\":\"${a.text()}\"")
+    let bid = std.text.replace(first, "\"asks\":[]", "\"asks\":[{\"price\":\"0.52\",\"size\":\"1\"}]")
+    let ask = std.text.replace(bid, a.text(), b.text())
+    let change = "\"event_type\":\"price_change\",\"market\":\"${market.text()}\",\"timestamp\":\"102\""
+    let sell = "{\"asset_id\":\"${b.text()}\",\"seq\":8,\"epoch\":\"a\",\"price\":\"0.52\",\"side\":\"SELL\",\"size\":\"33.100\"}"
+    let buy = "{\"asset_id\":\"${a.text()}\",\"seq\":8,\"epoch\":\"a\",\"price\":\"0.51\",\"side\":\"BUY\",\"size\":\"33.100\"}"
+    let start = "{$change,\"price_changes\":[$buy,$sell]}"
+    let next = "{$change,\"price_changes\":[$sell,$buy]}"
+    let update = std.text.replace(std.text.replace(next, "\"seq\":8", "\"seq\":9"), "33.100", "33.400")
+    let _ = books.ingest("[$bid,$ask]", mut decoder)?
+    let _ = books.ingest(start, mut decoder)?
+    assert replace_warm_pair(mut books, mut decoder, update, a, b)?
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn switch_publisher(mut books: LiveBooks, mut decoder: MarketDecoder, first: str, second: str)
+    -> bool fails { Error } {
+    let a = books.ingest(first, mut decoder)?
+    let b = books.ingest(second, mut decoder)?
+    a.decoded == 1 && b.decoded == 1 && a.dropped == 0 && b.dropped == 0
+}
+
+test "alternating publisher UUIDs retain their own watermarks without allocating on warmed edits" {
+    let pairs = book_pairs()?
+    let books = LiveBooks.new(pairs)?
+    let decoder = MarketDecoder.new()
+    let alpha = "01234567-89ab-cdef-0123-000000000001"
+    let beta = "01234567-89ab-cdef-0123-000000000002"
+    let left = local_book()?.market().text()
+    let right = "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    let first = std.text.replace(OPEN_DEPTH, "\"a\"", "\"$alpha\"")
+    let third = std.text.replace(std.text.replace(first, left, right), "\"asset_id\":\"1\"", "\"asset_id\":\"3\"")
+    let other = std.text.replace(third, alpha, beta)
+    let _ = books.ingest("[$first,$other]", mut decoder)?
+    let row = r#""side":"BUY","price":"0.51","size":"2","seq":8"#
+    let a = "{\"event_type\":\"price_change\",\"market\":\"$left\",\"price_changes\":[{\"asset_id\":\"1\",\"epoch\":\"$alpha\",$row}]}"
+    let b = "{\"event_type\":\"price_change\",\"market\":\"$right\",\"price_changes\":[{\"asset_id\":\"3\",\"epoch\":\"$beta\",$row}]}"
+    let _ = books.ingest(a, mut decoder)?
+    let next = std.text.replace(a, "\"seq\":8", "\"seq\":9")
+    assert switch_publisher(mut books, mut decoder, b, next)?
+    assert books.get_view(AssetId.parse("1")?) is .Some(x) &&
+        x.sequence() == .Some(Sequence { epoch: alpha.clone(), value: 9 })
+    assert books.get_view(AssetId.parse("3")?) is .Some(y) &&
+        y.sequence() == .Some(Sequence { epoch: beta.clone(), value: 8 })
+}
+
+test "level parsing uses final decoded keys and rejects malformed siblings in both readers" {
+    let decoder = MarketDecoder.new()
+    let books = LiveBooks.new(book_pairs()?)?
+    let a = AssetId.parse("1")?
+    let original = r#"{"price":"0.51","size":"40"}"#
+    let replacement = r#"{"size":null,"price":1,"future":{},"pri\u0063e":"0.5100","s\u0069ze":"400e-1"}"#
+    let good = std.text.replace(OPEN_DEPTH, original, replacement)
+    let strict = parse_frame(good)?
+    assert strict[0].update is .Snapshot { bids, .. } && bids.len() == 1 &&
+        bids[0].price.text() == "0.5100" && bids[0].size.atoms(1)? == 400
+    for bad in ["{}", "[]", "null", r#"{"price":"1","size":"3","size":-1}"#,
+                r#"{"size":"3","price":"1","pric\u0065":"0.x"}"#] {
+        let wire = std.text.replace(OPEN_DEPTH, original, bad)
+        assert (try parse_frame(wire)) is .Err(.Schema(_))
+        assert books.ingest(good, mut decoder)?.decoded == 1
+        assert books.get_view(a) is .Some(book) && book.best_bid() is .Some(bid) && bid.price.text() == "0.5100"
+        assert books.ingest(wire, mut decoder)?.dropped == 1
+        assert books.get_view(a) is .Some(book) && book.state() == .Gap
+    }
+}
+
+test "unindexed tokens, aliases and invalid envelope fields take the same path as owned events" {
+    let books = LiveBooks.new(book_pairs()?)?
+    let owned = LiveBooks.new(book_pairs()?)?
+    let decoder = MarketDecoder.new()
+    let key = "\"asset_id\":\"1\""
+    let market = local_book()?.market().text()
+    let header = "\"event_type\":\"price_change\",\"market\":\"$market\""
+    let partial = r#"{"asset_id":"1","side":"BUY","price":"0.5","size":"2","epoch":"a","seq":8}"#
+    let foreign = std.text.replace(partial, key, "\"asset_id\":\"5\"")
+    let missing = std.text.replace(partial, "$key,", "")
+    let rows = [
+        OPEN_DEPTH, "{$header,\"price_changes\":[]}", "{$header,\"price_changes\":null}",
+        std.text.replace(OPEN_DEPTH, key, "\"token_id\":\"1\""),
+        std.text.replace(OPEN_DEPTH, key, "\"asset_id\":\"4\""),
+        std.text.replace(OPEN_DEPTH, key, "\"asset_id\":1"),
+        std.text.replace(OPEN_DEPTH, "\"$market\"", "123"),
+        std.text.replace(OPEN_DEPTH, "\"book\"", "false"),
+        std.text.replace(OPEN_DEPTH, "$key,", ""),
+        OPEN_DEPTH, "{$header,\"price_changes\":[$partial,$foreign]}",
+        "{$header,\"price_changes\":[$partial,$missing]}",
+    ]
+    for i in 0..rows.len() {
+        let raw = rows[i]
+        let batch = parse_market_batch(raw)?
+        owned.apply_batch(batch)?
+        let counts = books.ingest(raw, mut decoder)?
+        assert counts.decoded == batch.events.len() && counts.dropped == batch.dropped
+        assert equal_depth(books, owned)?
+    }
+}

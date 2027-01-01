@@ -19,6 +19,6 @@ priv fn history_batch(values: [polymarket.Point], end: polymarket.CollectionEnd,
     }
     t.add("timestamp", utc_column(times)?)?
     t.add("price", encode_decimals(move prices, mut plan)?)?
-    t.add("resolution_seconds", arrow.Array.from_i64s(resolutions))?
+    t.add("resolution_seconds", arrow.Array.from_slice<i64>(resolutions))?
     t.finish(end)?
 }

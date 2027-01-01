@@ -4,7 +4,7 @@ Start with `polymarket.Client.production()?` or pass an `Environment` to `Client
 
 ## Choose a TLS provider
 
-Blood 0.0.28 makes TLS an explicit effect. The core `polymarket` package has no TLS dependency. Native HTTP and WebSocket applications declare `Dep { name: "tls", source: .Blood, caps: [.Fs] }` in their package. When upgrading, remove the old `["http", "tls"]` grant, add `source: .Blood` to the remaining HTTP grants and regenerate the lock with `blood pkg update`. The [consumer manifest](../README.md#add-the-package) shows the whole dependency list.
+Blood 0.0.29 uses an explicit TLS effect. The core `polymarket` package has no TLS dependency. Native HTTP and WebSocket applications declare `Dep { name: "tls", source: .Blood, caps: [.Fs] }` in their package. When upgrading, remove the old `["http", "tls"]` grant, add `source: .Blood` to the remaining HTTP grants and regenerate the lock with `blood pkg update`. The [consumer manifest](../README.md#add-the-package) shows the whole dependency list.
 
 Provide a single `tls.Tls` layer around the entire connection lifetime, including worker tasks and cleanup. Pass it through helpers with `needs { tls.Tls }`. The [HTTP example](../examples/discover/main.blood) and [shared reader](../examples/discover/pool.blood) use Blood's pure implementation, `tls.Unaudited`, for public data. It requires the host trust roots and is experimental. Do not send secrets or use live funds. No native TLS backend is selected inside the SDK.
 
@@ -18,9 +18,11 @@ If your application permits native code, add this dependency alongside `tls` in 
 Dep { name: "tls.awslc", source: .Blood, allow_ffi: true, caps: [.Fs, .Random] }
 ```
 
-Replace `tls.Unaudited` in your entry point's `provide` list with `tls.awslc.Sys, tls.awslc.Live`. Run `blood pkg lock` and `blood pkg fetch`. Blood's [AWS-LC adapter](https://github.com/anomalyco/blood/tree/c3b7430d145ebedb7248e0b92a86780d14c8c211/pkg/tls/awslc) uses pinned static archives and a C shim. Enabling FFI trusts native code with the privileges of the process. AWS-LC uses its own system randomness. A mock Blood random source cannot make a handshake deterministic.
+Replace `tls.Unaudited` in your entry point's `provide` list with `tls.awslc.Sys, tls.awslc.Live`. Run `blood pkg lock` and `blood pkg fetch`. Blood's [AWS-LC adapter](https://github.com/anomalyco/blood/tree/e81cbcb1b714fe58b5f7105029795fb684385674/pkg/tls/awslc) uses pinned static archives and a C shim. Enabling FFI trusts native code with the privileges of the process. AWS-LC uses its own system randomness. A mock Blood random source cannot make a handshake deterministic.
 
 Use `scripts/check-consumer --aws-lc --print-manifest` to inspect the manifest without fetching anything. `scripts/check-consumer --aws-lc` installs and tests that choice in a temporary project. Only a host that opts in needs these archives. The SDK packages and default checks do not enable FFI.
+
+Blood 0.0.29 [parses peer certificates in its AWS-LC adapter](https://github.com/anomalyco/blood/blob/e81cbcb1b714fe58b5f7105029795fb684385674/pkg/tls/awslc/live.blood#L542-L585). An intercepting proxy that worked with 0.0.28 may now return `CertError.BadEncoding`. Check the proxy and certificate chain. The [public stream examples](streams.md#try-system-tls-in-the-example) can explicitly use a verified system channel for testing. The SDK never switches providers on a handshake failure.
 
 ## Measure HTTP requests
 

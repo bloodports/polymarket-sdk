@@ -7,11 +7,11 @@ priv fn pair_timeout(message: str, last: Option<polymarket.PairUnavailable>) -> 
     .Timeout(message.clone())
 }
 
-priv struct Candidate {
-    row: u64,
-    condition: polymarket.ConditionId,
-    first: polymarket.AssetId,
-    second: polymarket.AssetId,
+pub struct Candidate {
+    pub row: u64,
+    pub condition: polymarket.ConditionId,
+    pub first: polymarket.AssetId,
+    pub second: polymarket.AssetId,
 }
 
 priv fn candidate(market: polymarket.Market, row: u64) -> Candidate fails { polymarket.Error } {
@@ -19,6 +19,29 @@ priv fn candidate(market: polymarket.Market, row: u64) -> Candidate fails { poly
     let .Some(first) = market.book_asset(true) else { fail .Invalid("first outcome missing") }
     let .Some(second) = market.book_asset(false) else { fail .Invalid("second outcome missing") }
     Candidate { row, condition: condition.clone(), first: first.clone(), second: second.clone() }
+}
+
+// The shared watch and dedicated book examples use the same discovery
+// filters and never infer binary positions from titles or outcome labels.
+pub fn eligible_pairs(items: Vec<polymarket.Market>) -> Vec<Candidate> {
+    let candidates = Vec.with_capacity<Candidate>(items.len())
+    for row in 0..items.len() {
+        let market = items[row]
+        if market.active == .Some(false) || market.closed == .Some(true) || market.archived == .Some(true) { continue }
+        if market.accepting_orders == .Some(false) || market.enable_order_book == .Some(false) { continue }
+        if (try candidate(market, row)) is .Ok(c) { candidates.push(c.clone()) }
+    }
+    candidates
+}
+
+pub fn assets_for(candidates: Vec<Candidate>) -> Vec<(polymarket.ConditionId, polymarket.AssetId)> fails { polymarket.Error } {
+    if candidates.is_empty() { fail .Schema("no open market with two outcomes on this page") }
+    let assets = Vec.with_capacity<(polymarket.ConditionId, polymarket.AssetId)>(2 * candidates.len())
+    for c in candidates {
+        assets.push((c.condition.clone(), c.first.clone()))
+        assets.push((c.condition.clone(), c.second.clone()))
+    }
+    assets
 }
 
 priv fn next_pair(w: polymarket.StreamWatch, mut books: polymarket.LiveBooks, candidates: Vec<Candidate>,
@@ -50,12 +73,7 @@ priv fn next_pair(w: polymarket.StreamWatch, mut books: polymarket.LiveBooks, ca
 priv fn watch_pairs(client: polymarket.Client, candidates: Vec<Candidate>, max_age_ms: u64)
     -> (u64, polymarket.QuotePair) needs { polymarket.SharedConnection, std.tasks.Tasks, std.sys.Clock, std.sys.Random }
     fails { polymarket.Error } {
-    if candidates.is_empty() { fail .Schema("no open market with two outcomes on this page") }
-    let assets = Vec.with_capacity<(polymarket.ConditionId, polymarket.AssetId)>(2 * candidates.len())
-    for c in candidates {
-        assets.push((c.condition.clone(), c.first.clone()))
-        assets.push((c.condition.clone(), c.second.clone()))
-    }
+    let assets = assets_for(candidates)?
     let books = polymarket.LiveBooks.new(assets)?
     let pool = client.stream_pool()?
     defer pool.close()
@@ -88,13 +106,7 @@ priv fn show_pair() -> str needs { polymarket.Http, polymarket.SharedConnection,
     // High volume alone doesn't guarantee two-sided depth. Watch the whole
     // shortlist on one socket and display the first complete, fresh pair.
     let page = polymarket.list_markets(limit: 5, order: .Some("volume24hr"), ascending: .Some(false))?
-    let candidates = Vec.with_capacity<Candidate>(page.items.len())
-    for row in 0..page.items.len() {
-        let market = page.items[row]
-        if market.active == .Some(false) || market.closed == .Some(true) || market.archived == .Some(true) { continue }
-        if market.accepting_orders == .Some(false) || market.enable_order_book == .Some(false) { continue }
-        if (try candidate(market, row)) is .Ok(c) { candidates.push(c.clone()) }
-    }
+    let candidates = eligible_pairs(page.items)
     let client = polymarket.Client.production()?
     let max_age_ms: u64 = 30000
     let (row, pair) = if candidates.len() == 1 {

@@ -266,7 +266,7 @@ def metadata(action, checkouts, cpus, rounds):
         for s in Path("/proc/cpuinfo").read_text().splitlines()
         if s.startswith("model name")
     )
-    require(versions["Blood"].startswith("blood 0.0.28 "), "Install the pinned Blood compiler")
+    require(versions["Blood"].startswith("blood 0.0.29 "), "Install the pinned Blood compiler")
     return dict(
         kind=action,
         network="loopback only",
@@ -291,7 +291,7 @@ def verify_report(report):
     require(len(set(cpus)) == len(cpus) == (1 if kind == "runtime" else 2), "affinity")
     require(all(type(cpu) is int and cpu >= 0 for cpu in cpus), "CPU identifiers")
     require(
-        report["system"] == "Linux" and report["versions"]["Blood"].startswith("blood 0.0.28 "),
+        report["system"] == "Linux" and report["versions"]["Blood"].startswith("blood 0.0.29 "),
         "host and toolchain",
     )
     require(type(report["rounds"]) is int and report["rounds"] > 0, "trial count")

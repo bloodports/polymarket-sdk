@@ -249,7 +249,7 @@ def main():
     pinned(py, PY, ["src/polymarket"])
     sdk = GIT["commit"](args.sdk)
     compiler = subprocess.check_output(["blood", "--version"], text=True).strip()
-    require(compiler.startswith("blood 0.0.28 "), "Use pinned Blood 0.0.28")
+    require(compiler.startswith("blood 0.0.29 "), "Use pinned Blood 0.0.29")
     with tempfile.TemporaryDirectory(prefix="market-events-") as path:
         tmp = Path(path)
         build(tmp, sdk)

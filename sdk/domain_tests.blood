@@ -35,3 +35,26 @@ test "wire decimals preserve the spelling and errors of expanded values" (seed: 
         assert (try amount(s)) == (try expanded_amount(s))
     }
 }
+
+test "asset and condition parsers reject a bad byte in every part of a wide identifier" (seed: u64) {
+    let base = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    let token = "12345678901234567890123456789012345678901234567890123456789012345678901234567"
+    let i = seed % base.len()
+    let j = seed % token.len()
+    for c in ["0", "5", "9", "A", "B", "F", "a", "b", "f", "g", "G", "@", ":", "[", "`", "/", " ", "é", "０"] {
+        let numeric = c == "0" || c == "5" || c == "9"
+        let hex = numeric || c == "A" || c == "B" || c == "F" || c == "a" || c == "b" || c == "f"
+        let id = "0x${base[0..i]}$c${base[i + 1..base.len()]}"
+        let decimal = "${token[0..j]}$c${token[j + 1..token.len()]}"
+        assert (try ConditionId.parse(id)).is_ok() == hex
+        assert (try AssetId.parse(id)).is_ok() == hex
+        assert (try AssetId.parse(decimal)).is_ok() == (numeric && !(j == 0 && c == "0"))
+    }
+}
+
+test "zero-prefixed wire prices keep exact fractional scales and only expand valid exponents" (seed: u64) {
+    for tail in ["", "0", "00", "00${seed}0", ".", "1.", "e0", "1e-3", "02E+1", "11E+1", "١", "0x2", "5 ", "-1"] {
+        let s = "0.$tail"
+        assert (try price(s)) == (try expanded_price(s))
+    }
+}

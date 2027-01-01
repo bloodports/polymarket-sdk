@@ -1,0 +1,181 @@
+namespace polymarket
+
+/// One dedicated public CLOB connection. The caller drives initial, poll,
+/// receive and disconnected, or supplies BookConnection and calls run.
+/// Only a new, valid snapshot can restore a missing or gapped book.
+pub struct BookStream {
+    priv group: LiveBooks, priv custom: bool,
+    priv timeout_ns: u64, priv pulse: Option<Heartbeat> = .None,
+    priv waiting: bool = false,
+}
+
+pub fn BookStream.new(pairs: Vec<(ConditionId, AssetId)>, custom: bool = true,
+    snapshot_timeout_ms: u64 = 10000) -> BookStream fails { Error } {
+    if snapshot_timeout_ms == 0 || snapshot_timeout_ms > std.u64.MAX / 1000000 {
+        fail .Invalid("snapshot timeout")
+    }
+    BookStream {
+        group: LiveBooks.new(pairs)?, custom,
+        timeout_ns: snapshot_timeout_ms * 1000000,
+    }
+}
+
+/// Borrow the books until the next protocol operation. Use checked_pair_view
+/// for synchronized quotes and copy only the values you intend to keep.
+pub fn BookStream.books(stream: BookStream) -> view LiveBooks { stream.group }
+
+/// Clear depth, timers and recovery requests. Resolved outcomes stay terminal.
+pub fn BookStream.disconnected(mut stream: BookStream) {
+    stream.pulse = .None
+    stream.waiting = false
+    stream.group.disconnected()
+}
+
+/// Call once on each fresh socket. None means all markets have resolved.
+pub fn BookStream.initial(mut stream: BookStream) -> Option<str> needs { std.sys.Clock } fails { Error } {
+    if stream.pulse.is_some() { fail .Invalid("book stream already started") }
+    let heartbeat = Heartbeat.start()
+    let ids = std.Set.with_capacity<str>(stream.group.len())
+    for book in mut stream.group.books {
+        if book.state == .Resolved { continue }
+        let _ = ids.insert_str_view(book.id.value)
+        book.snapshot_request_ns = .Some(heartbeat.sent)
+    }
+    if ids.is_empty() { return .None }
+    stream.pulse = .Some(heartbeat)
+    stream.waiting = true
+    let sub = Subscription { ids, custom: stream.custom }
+    .Some(sub.initial())
+}
+
+/// Apply one frame with a decoder dedicated to this physical connection.
+/// A damaged sibling invalidates unresolved books at its wire position.
+/// An invalid envelope ends this session.
+pub fn BookStream.receive(mut stream: BookStream, raw: str, mut decoder: MarketDecoder) -> MarketFrameStats needs { std.sys.Clock } fails { Error } {
+    let .Some(pulse) = stream.pulse else { fail .Invalid("book stream not started") }
+    errdefer stream.disconnected()
+    // A blocking receive may complete after the deadline. Never publish
+    // a late recovery snapshot merely because the previous poll was timely.
+    let now = std.sys.Clock.now()
+    if heartbeat_stale(pulse, now) { fail .Transport("CLOB pong timeout") }
+    if stream.waiting {
+        for book in stream.group.books {
+            if book.snapshot_request_ns is .Some(since) {
+                check_snapshot_deadline(since, now, stream.timeout_ns)?
+            }
+        }
+    }
+    if raw == "PONG" {
+        stream.pulse = .Some(Heartbeat { sent: pulse.sent, pong: now })
+        return MarketFrameStats { decoded: 0, dropped: 0 }
+    }
+    stream.group.ingest(raw, mut decoder)?
+}
+
+priv fn check_snapshot_deadline(since: u64, now: u64, timeout_ns: u64) fails { Error } {
+    if now < since || now - since >= timeout_ns { fail .Transport("CLOB snapshot timeout") }
+}
+
+// The opening request and each subsequent recovery have a finite deadline.
+// A gap while already waiting must not push it back. A snapshot clears its
+// own request when applied, even between two gaps in the same JSON array.
+priv fn snapshot_requests(mut stream: BookStream, mut frames: Vec<str>) -> bool needs { std.sys.Clock } fails { Error } {
+    if !stream.waiting && !stream.group.review { return true }
+    let now = std.sys.Clock.now()
+    let missing: Vec<str> = []
+    let active = false
+    stream.waiting = false
+    stream.group.review = false
+    for b in mut stream.group.books {
+        if b.state == .Resolved { continue }
+        active = true
+        if b.snapshot_request_ns is .Some(since) {
+            check_snapshot_deadline(since, now, stream.timeout_ns)?
+            stream.waiting = true
+        } else if b.state == .Gap {
+            missing.push(b.id.text())
+            b.snapshot_request_ns = .Some(now)
+            stream.waiting = true
+        }
+    }
+    if !missing.is_empty() {
+        frames.push(market_update(missing, false, false))
+        frames.push(market_update(missing, stream.custom, true))
+    }
+    active
+}
+
+/// Call before each read, including on idle connections. Write every returned
+/// frame in order before the next read. Discard the socket on a failed write.
+/// None means all outcomes resolved. An empty list keeps the connection open.
+pub fn BookStream.poll(mut stream: BookStream) -> Option<Vec<str>> needs { std.sys.Clock } fails { Error } {
+    let .Some(heartbeat) = stream.pulse else { fail .Invalid("book stream not started") }
+    errdefer stream.disconnected()
+    let frames: Vec<str> = []
+    if !snapshot_requests(mut stream, mut frames)? {
+        stream.disconnected()
+        return .None
+    }
+    let pulse = heartbeat
+    match pulse.poll() {
+        .Stale => fail .Transport("CLOB pong timeout"),
+        .Ping => frames.push("PING"),
+        .Wait => (),
+    }
+    stream.pulse = .Some(pulse)
+    .Some(frames)
+}
+
+/// A synchronous reader on a dedicated socket. Return false to finish.
+/// Inspect freshness before using a book. Drop retained quotes on disconnect.
+pub shareable service BookObserver {
+    fn on_frame(books: LiveBooks, stats: MarketFrameStats) -> bool
+    fn disconnected()
+    fn cancelled() -> bool
+}
+
+/// Own one physical connection. Write initial and poll results in order,
+/// call receive for complete messages and close the socket on every exit.
+pub shareable service BookConnection {
+    fn listen(mut stream: BookStream) fails { Error }
+}
+
+// A terminal resolution must survive re-entry and a simultaneous close.
+priv fn unresolved_books(group: LiveBooks) -> bool {
+    for book in group.books { if book.state != .Resolved { return true } }
+    false
+}
+
+// Task cancellation wakes sleep directly. Observe application cancellation
+// on the same 100 ms cadence as a native reader waiting on an idle socket.
+priv fn book_backoff(delay_ms: u64) needs { BookObserver, std.tasks.Tasks } fails { Error } {
+    let left = delay_ms
+    while left > 0 {
+        if BookObserver.cancelled() || std.tasks.scope_cancelled() { fail .Cancelled }
+        let pause = std.num.min<u64>(left, 100)
+        std.tasks.sleep(std.time.millis(pause.to_i64())) catch { _ => fail .Cancelled }
+        left -= pause
+    }
+}
+
+/// Reconnect at most retries times across the run. Each new socket requests
+/// all unresolved books. No old quote survives a return or a retry delay.
+pub fn BookStream.run(mut stream: BookStream, retries: u64 = 0) needs { BookConnection, BookObserver, std.sys.Random, std.tasks.Tasks } fails { Error } {
+    if stream.pulse.is_some() { fail .Invalid("book stream already started") }
+    scope {
+        let attempt = 0u64
+        loop {
+            if BookObserver.cancelled() || std.tasks.scope_cancelled() { fail .Cancelled }
+            if !unresolved_books(stream.group) { return }
+            let result = try BookConnection.listen(mut stream)
+            stream.disconnected()
+            BookObserver.disconnected()
+            let .Err(err) = result else { return }
+            if BookObserver.cancelled() || std.tasks.scope_cancelled() { fail .Cancelled }
+            if attempt >= retries || !unresolved_books(stream.group) { fail err.clone() }
+            let .Some(delay) = Channel.Market.retry_delay_ms(err, attempt)? else { fail err.clone() }
+            book_backoff(delay)?
+            attempt += 1
+        }
+    }
+}

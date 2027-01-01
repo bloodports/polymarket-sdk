@@ -215,3 +215,21 @@ test "partial cursors never borrow old fields or refresh a book during recovery"
     assert book.apply(recovery_snapshot(8, 112)?)? == .Tracking
     assert book.fresh(112, 0)
 }
+
+test "book timestamps stay unsigned decimal strings and cursors stay within the exact wire range" {
+    let decoder = MarketDecoder.new()
+    for stamp in ["0", r#""+1""#, r#""-0""#, r#""1.0""#, r#""18446744073709551616""#, r#"" 10""#, r#""""#] {
+        let wire = std.text.replace(OPEN_DEPTH, "\"100\"", stamp)
+        assert decoder.decode(wire)?.dropped == 1
+    }
+    let opening = std.text.replace(OPEN_DEPTH, "\"100\"", r#""1844674407370955161\u0035""#)
+    for seq in ["9007199254740992", "18446744073709551615", "-0", "1.0", "1e0", r#""+4""#, "null", "false"] {
+        let batch = decoder.decode(std.text.replace(opening, "\"seq\":7", "\"seq\":$seq"))?
+        assert batch.dropped == 0 && batch.events[0].timestamp_ms == .Some(std.u64.MAX)
+        assert batch.events[0].update is .Snapshot { sequence: .None, .. }
+    }
+    for seq in ["0", "9007199254740991", r#""00001""#] {
+        let batch = decoder.decode(std.text.replace(opening, "\"seq\":7", "\"seq\":$seq"))?
+        assert batch.events[0].update is .Snapshot { sequence: .Some(_), .. }
+    }
+}

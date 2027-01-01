@@ -18,6 +18,7 @@ scripts/lookup --fixture streams:11:ts --one --json
 scripts/lookup --group data --needs Http
 scripts/lookup list_events --paginators --exact --json
 scripts/lookup --symbol LiveBook.apply --exact --json
+scripts/lookup --symbol BookStream.run --one --source --json
 scripts/lookup --symbol TagQuery --source
 scripts/lookup --values PRICE_E6_NOT_POSITIVE --exact --json
 scripts/lookup --symbol Error --package polymarket_frames --json
@@ -72,12 +73,13 @@ blood --frozen test
 scripts/ci
 python3 -B benchmarks/test_reports.py
 python3 -B benchmarks/verify-books.py --markets 5 --seed 42
+python3 -B benchmarks/compare-quotes.py --check-recovery
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) to populate the package cache and prepare the optional pinned upstream comparisons. A passing inventory checks names and evidence links. Full parity requires the strict gate and executed differential tests.
 
 [Benchmark reports](benchmarks/README.md) record synthetic input and specific SDK commits. Run the offline verification above before quoting them. Use the documented command with a new output path for different code or hardware.
 
-For book changes, [replay gaps and duplicates](benchmarks/README.md#replay-missing-and-duplicate-updates) before timing. The final command prints one JSON object per seed after checking every quote against an integer model. A failed comparison identifies the first mismatch and exits nonzero.
+For book changes, [replay gaps and duplicates](benchmarks/README.md#replay-missing-and-duplicate-updates) before timing. The integer replay prints one JSON object per seed after checking every quote against an integer model. A failed comparison identifies the first mismatch and exits nonzero. The [recovery check](benchmarks/README.md#check-recovery-and-a-stalled-reader) separately builds the last committed SDK and checks that a gap, reconnect or overflow never exposes a stale quote. Its clock uses synthetic delays. Use [paired measurements](benchmarks/README.md#from-a-websocket-frame-to-a-checked-quote) for performance claims.
 
 Keep local commits small. Batch pushes. Never change repository visibility, transfer ownership, publish packages or create releases without explicit approval.

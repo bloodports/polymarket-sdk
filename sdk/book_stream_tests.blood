@@ -1,0 +1,224 @@
+namespace polymarket
+
+priv fn two_books(custom: bool = true, timeout_ms: u64 = 10000) -> BookStream fails { Error } {
+    let pairs = book_pairs()?
+    pairs.truncate(2)
+    BookStream.new(pairs, custom, timeout_ms)?
+}
+priv fn open_books(mut stream: BookStream) needs { std.sys.Clock } fails { Error } {
+    let decoder = MarketDecoder.new()
+    let .Some(opening) = stream.initial()? else { fail .Schema("no open books") }
+    assert opening == stream.books().subscription(stream.custom).initial()
+    let second = std.text.replace(OPEN_DEPTH, "\"asset_id\":\"1\"", "\"asset_id\":\"2\"")
+    assert stream.receive("[$OPEN_DEPTH,$second]", mut decoder)?.decoded == 2
+    assert stream.poll()? is .Some(messages) && messages.is_empty()
+}
+priv fn skipped_change(n: u64, asset: str = "1", epoch: str = "a") -> str fails { Error } {
+    let market = local_book()?.market().text()
+    let change = "{\"asset_id\":\"$asset\",\"side\":\"BUY\",\"price\":\"0.51\",\"size\":\"7\",\"epoch\":\"$epoch\",\"seq\":$n}"
+    "{\"event_type\":\"price_change\",\"market\":\"$market\",\"timestamp\":\"101\",\"price_changes\":[$change]}"
+}
+
+test "book stream resubscribes only damaged outcomes and coalesces losses until anchored" (seed: u64) {
+    let a = AssetId.parse("1")?
+    let b = AssetId.parse("2")?
+    let custom = seed % 2 == 0
+    let n = 9 + seed % 512
+    let target = Subscription.new([a.clone()], custom)?
+    provide { std.sys.Clock.Test } {
+        let decoder = MarketDecoder.new()
+        let stream = two_books(custom)?
+        open_books(mut stream)?
+        let _ = stream.receive(skipped_change(n)?, mut decoder)?
+        assert stream.books().get_view(a) is .Some(first) && first.state() == .Gap && first.best_bid().is_none()
+        assert stream.books().get_view(b) is .Some(second) && second.fresh(100, 0)
+        assert stream.poll()? == .Some([target.update(false), target.update(true)])
+        let _ = stream.receive(skipped_change(n + 1)?, mut decoder)?
+        let late = std.text.replace(OPEN_DEPTH, "\"seq\":7", "\"seq\":$n")
+        let _ = stream.receive(late, mut decoder)?
+        assert stream.books().get_view(a) is .Some(first) && first.state() == .Gap
+        assert stream.poll()? is .Some(frames) && frames.is_empty()
+        let restored = std.text.replace(OPEN_DEPTH, "\"seq\":7", "\"seq\":${n + 1}")
+        let _ = stream.receive(restored, mut decoder)?
+        assert stream.books().get_view(a) is .Some(first) && first.fresh(100, 0)
+        let _ = stream.receive(skipped_change(0, "1", "new")?, mut decoder)?
+        assert stream.poll()? == .Some([target.update(false), target.update(true)])
+        // A recovered snapshot followed immediately by another gap in the
+        // same frame must begin another request on the next poll.
+        let next = std.text.replace(OPEN_DEPTH, "\"a\"", "\"new\"")
+        let _ = stream.receive("[$next,${skipped_change(9, "1", "new")?}]", mut decoder)?
+        assert stream.poll()? == .Some([target.update(false), target.update(true)])
+    }
+}
+
+test "a snapshot timeout clears all live quotes and resends the set on a new socket" {
+    assert (try two_books(true, 0)) is .Err(.Invalid(_))
+    assert (try two_books(true, std.u64.MAX)) is .Err(.Invalid(_))
+    let decoder = MarketDecoder.new()
+    let stream = two_books(true, 100)?
+    let b = AssetId.parse("2")?
+    provide { std.sys.Clock.Test } {
+        assert (try stream.receive("PONG", mut decoder)) is .Err(.Invalid(_))
+        assert (try stream.poll()) is .Err(.Invalid(_))
+        open_books(mut stream)?
+        assert (try stream.initial()) is .Err(.Invalid(_))
+        let _ = stream.receive(skipped_change(10)?, mut decoder)?
+        assert stream.poll()? is .Some(frames) && frames.len() == 2
+        std.sys.Clock.TestControl.advance(std.time.millis(99))
+        let _ = stream.receive(skipped_change(11)?, mut decoder)?
+        assert stream.poll()? is .Some(frames) && frames.is_empty()
+        std.sys.Clock.TestControl.advance(std.time.millis(1))
+        assert (try stream.poll()) == .Err(.Transport("CLOB snapshot timeout"))
+        assert stream.books().get_view(b) is .Some(second) && second.state() == .Missing
+        open_books(mut stream)?
+        assert stream.books().get_view(b) is .Some(second) && second.fresh(100, 0)
+        stream.disconnected()
+        let _ = stream.initial()?
+        std.sys.Clock.TestControl.advance(std.time.millis(100))
+        assert (try stream.receive(OPEN_DEPTH, mut decoder)) == .Err(.Transport("CLOB snapshot timeout"))
+        assert stream.books().get_view(b) is .Some(book) && book.state() == .Missing
+    }
+}
+
+test "book stream preserves wire order on damage and stops requesting resolved markets" {
+    let decoder = MarketDecoder.new()
+    let stream = two_books()?
+    let market = local_book()?.market().text()
+    let resolved = "{\"event_type\":\"market_resolved\",\"market\":\"$market\",\"id\":\"market\"}"
+    provide { std.sys.Clock.Test } {
+        open_books(mut stream)?
+        let damaged = stream.receive("[false,{},$OPEN_DEPTH]", mut decoder)?
+        assert damaged.dropped == 2 && damaged.decoded == 1
+        assert stream.poll()? is .Some(frames) && frames.len() == 2 &&
+            frames[0] == r#"{"assets_ids":["2"],"operation":"unsubscribe"}"#
+        let _ = stream.receive(resolved, mut decoder)?
+        assert stream.poll()?.is_none()
+        assert stream.initial()?.is_none()
+        stream.disconnected()
+        assert stream.books().get_view(AssetId.parse("2")?) is .Some(b) && b.state() == .Resolved
+    }
+}
+
+test "book stream requires a live heartbeat and discards bad envelopes" {
+    let decoder = MarketDecoder.new()
+    let stream = two_books()?
+    provide { std.sys.Clock.Test } {
+        open_books(mut stream)?
+        std.sys.Clock.TestControl.advance(std.time.seconds(10))
+        assert stream.poll()? == .Some(["PING"])
+        assert stream.receive("PONG", mut decoder)? == MarketFrameStats { decoded: 0, dropped: 0 }
+        std.sys.Clock.TestControl.advance(std.time.seconds(30))
+        assert stream.poll()? == .Some(["PING"])
+        std.sys.Clock.TestControl.advance(std.time.millis(1))
+        assert (try stream.poll()) == .Err(.Transport("CLOB pong timeout"))
+        open_books(mut stream)?
+        assert (try stream.receive("{", mut decoder)) == .Err(.Schema("JSON"))
+        assert stream.books().get_view(AssetId.parse("1")?) is .Some(a) && a.state() == .Missing
+    }
+    provide { std.sys.Clock.Test } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(2))
+        open_books(mut stream)?
+    }
+    provide { std.sys.Clock.Test } {
+        assert (try stream.receive("PONG", mut decoder)) is .Err(.Transport(_))
+    }
+}
+
+priv layer BookPeer(code: u16, stop: bool): BookConnection, BookObserver, std.sys.Random, PoolCounts needs { std.sys.Clock } {
+    let attempts: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    let ends: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn opened() -> u64 { attempts.load(.SeqCst) }
+    fn released() -> u64 { ends.load(.SeqCst) }
+    fn bytes(n: u64) -> Vec<u8> { if n == 2 { [0, 0] } else { [] } }
+    fn cancelled() -> bool { stop && attempts.load(.SeqCst) != 0 }
+    fn disconnected() { let _ = ends.fetch_add(1, .SeqCst) }
+    fn on_frame(books: LiveBooks, stats: MarketFrameStats) -> bool { false }
+    fn listen(mut stream: BookStream) fails { Error } {
+        let n = attempts.fetch_add(1, .SeqCst)
+        assert stream.books().get_view(AssetId.parse("1")?) is .Some(a) && a.state() == .Missing
+        open_books(mut stream)?
+        if n == 0 { fail .SocketClosed(code) }
+    }
+}
+
+test "book stream retries fresh sockets within budget and refuses policy failures or cancellation" {
+    for code in [1006u16, 1008u16] {
+        for stop in [false, true] {
+            provide { std.tasks.PoolTasks, std.sys.Clock.Test, BookPeer(code, stop) } {
+                let stream = two_books()?
+                let result = try stream.run(1)
+                if stop { assert result is .Err(.Cancelled) }
+                else if code == 1008 { assert result is .Err(.SocketClosed(1008)) }
+                else { assert result.is_ok() }
+                let count = if result.is_ok() { 2u64 } else { 1u64 }
+                assert PoolCounts.opened() == count && PoolCounts.released() == count
+                assert stream.books().get_view(AssetId.parse("1")?) is .Some(a) && a.state() == .Missing
+            }
+        }
+    }
+    provide { std.tasks.PoolTasks, std.sys.Clock.Test, BookPeer(1006, false) } {
+        let stream = two_books()?
+        assert (try stream.run()) is .Err(.SocketClosed(1006))
+        assert PoolCounts.opened() == 1 && PoolCounts.released() == 1
+        let _ = stream.initial()?
+        assert (try stream.run()) is .Err(.Invalid(_))
+    }
+}
+
+test "a late heartbeat or edit cannot revive an expired socket between polls" {
+    let stream = two_books()?
+    let decoder = MarketDecoder.new()
+    for pong in [true, false] {
+        provide { std.sys.Clock.Test } {
+            let raw = if pong { "PONG" } else { skipped_change(8)? }
+            open_books(mut stream)?
+            std.sys.Clock.TestControl.advance(std.time.millis(30001))
+            assert (try stream.receive(raw, mut decoder)) == .Err(.Transport("CLOB pong timeout"))
+            assert stream.books().get_view(AssetId.parse("1")?) is .Some(book) && book.state() == .Missing
+            assert (try stream.poll()) is .Err(.Invalid(_))
+        }
+    }
+}
+
+priv layer EndingBookPeer(resolve: bool): BookConnection, BookObserver, std.sys.Random, PoolCounts needs { std.sys.Clock } {
+    let attempts: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    let ends: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    let waiting: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn opened() -> u64 { attempts.load(.Acquire) }
+    fn released() -> u64 { ends.load(.Acquire) }
+    fn bytes(n: u64) -> Vec<u8> {
+        waiting.store(1, .Release)
+        if n == 2 { [255, 255] } else { [] }
+    }
+    fn cancelled() -> bool { waiting.load(.Acquire) != 0 }
+    fn disconnected() { let _ = ends.fetch_add(1, .SeqCst) }
+    fn on_frame(books: LiveBooks, stats: MarketFrameStats) -> bool { true }
+    fn listen(mut stream: BookStream) fails { Error } {
+        let _ = attempts.fetch_add(1, .SeqCst)
+        open_books(mut stream)?
+        if resolve {
+            let market = local_book()?.market().text()
+            let terminal = "{\"event_type\":\"market_resolved\",\"market\":\"$market\",\"id\":\"market\"}"
+            let decoder = MarketDecoder.new()
+            let _ = stream.receive(terminal, mut decoder)?
+        }
+        fail .SocketClosed(1006)
+    }
+}
+
+test "a resolved stream never redials and cancellation interrupts reconnect backoff" {
+    for resolved in [true, false] {
+        provide { std.tasks.PoolTasks, std.sys.Clock.Test, EndingBookPeer(resolved) } {
+            let stream = two_books()?
+            if resolved {
+                assert (try stream.run(4)) == .Err(.SocketClosed(1006))
+                stream.run(4)?
+                assert stream.books().get_view(AssetId.parse("1")?) is .Some(book) && book.state() == .Resolved
+            } else {
+                assert (try stream.run(4)) == .Err(.Cancelled)
+                assert (try stream.run(4)) == .Err(.Cancelled)
+            }
+            assert PoolCounts.opened() == 1 && PoolCounts.released() == 1
+        }
+    }
+}

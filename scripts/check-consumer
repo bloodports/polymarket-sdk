@@ -54,7 +54,7 @@ def populate(root, docs, manifest, frames):
         code = (ROOT / "examples/discover" / name).read_text()
         (src / name).write_text(code.replace("namespace discover\n", "namespace quotes\n", 1))
     for name in ("pool.blood", "pool_tests.blood", "pool_pair.blood", "pool_pair_tests.blood",
-                 "system_tls.blood", "recovery.blood"):
+                 "system_tls.blood", "recovery.blood", "book_stream.blood"):
         code = (ROOT / "examples/discover" / name).read_text()
         (src / name).write_text(code.replace("discover.", "quotes."))
     quote = (ROOT / "examples/discover/quote.blood").read_text()
@@ -135,7 +135,7 @@ def main():
         root = Path(name)
         populate(root, docs, manifest, args.frames)
         if args.aws_lc:
-            for entry in ("main.blood", "pool.blood"):
+            for entry in ("main.blood", "pool.blood", "book_stream.blood"):
                 path = root / "src" / entry
                 code = path.read_text()
                 if code.count("tls.Unaudited") != 1:
@@ -143,6 +143,9 @@ def main():
                 path.write_text(code.replace("tls.Unaudited", "tls.awslc.Sys, tls.awslc.Live"))
         levels = (ROOT / "examples/discover/levels.blood").read_text()
         streams = (ROOT / "docs/streams.md").read_text()
+        books = (ROOT / "examples/discover/book_stream.blood").read_text()
+        if books.count(snippet(streams, "pub fn stream_pair(")) != 1:
+            raise SystemExit("The dedicated book example differs from its tested source")
         price = snippet(streams, 'test "Read the original measurement time"')
         (root / "src/price_tests.blood").write_text("namespace quotes\n\n" + price)
         for name in ("fresh_metrics", "bid_size_micros", "paired_ask_micros"):
@@ -168,6 +171,9 @@ def main():
             run("blood", "--frozen", command)
         executable = root / "read-book"
         run("blood", "--frozen", "build", "--dev", "quotes.main", "-o", str(executable))
+        replay = root / "book-stream"
+        run("blood", "--frozen", "build", "--dev", "quotes.books.main", "-o", str(replay))
+        run(str(replay))
         if args.public:
             run(str(executable))
         if args.pair:
@@ -175,6 +181,7 @@ def main():
             run("blood", "--frozen", "build", "--dev", "quotes.pool.main", "-o", str(reader))
             options = [] if args.pair == "direct" else ["--" + args.pair]
             run(str(reader), "--pair", *options)
+            run(str(replay), "--discover", *options)
         print(f"Consumer verified at {commit}")
 
 

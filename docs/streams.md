@@ -1,6 +1,6 @@
 # WebSocket subscriptions
 
-Use [a stream pool](#share-connections-between-readers) for independently cancellable readers. For a single fixed group create a client and a list of typed interests. `subscribe` validates the list, builds a connection plan and returns a linear handle. **Network activity starts at `run`.** There are no background tasks after `run` returns.
+For low-latency CLOB quotes on a fixed list, start with [a dedicated book reader](#run-a-dedicated-book-reader). Use [a stream pool](#share-connections-between-readers) for independently cancellable readers. For a single fixed group create a client and a list of typed interests. `subscribe` validates the list, builds a connection plan and returns a linear handle. **Network activity starts at `run`.** There are no background tasks after `run` returns.
 
 ```blood
 pub fn watch(c: polymarket.Client, asset: polymarket.AssetId) needs {
@@ -29,6 +29,7 @@ If the network requires a proxy, [choose a provider](#public-feeds-over-a-proxy)
 
 | Provider | Callback or effect | Use |
 | --- | --- | --- |
+| [`BookFeeds`](#run-a-dedicated-book-reader) | `BookObserver.on_frame` | Apply one complete market frame, borrow the current books and request fresh snapshots for individual gaps. |
 | `SharedFeeds` | `StreamWatch.next` or `poll` | Subscribe and unsubscribe while running. Independent readers share sockets within one pool. |
 | `Feeds` | `RealtimeObserver.on_event` | Receive one event per decoded message or batch element. A rejected price filter fails the complete group. |
 | `IndexedFeeds` | Also `TopicObserver.on_topic` | Receive one additional callback per matching topic in original input order. For example, a change to both assets may match two subscribers. Process the event only once if updating shared state. |
@@ -36,6 +37,44 @@ If the network requires a proxy, [choose a provider](#public-feeds-over-a-proxy)
 | Host transport | `Subscriptions.driver(index)` | Send `initial()`, process `receive_checked` or `receive`, transmit pending frames from `poll` and `FeedStep.send`. Discard the driver after any socket loss. |
 
 The connection observer runs before the indexed callbacks. Returning false stops sibling workers. Different sockets may call the observer concurrently. Keep handlers bounded and coordinate shared state explicitly. `Feed.recipients(event)` gives the original static listener indices for offline replay. Sequence gaps belong to a physical channel. The connection observer receives them even when there is no logical recipient.
+
+## Run a dedicated book reader
+
+Choose `BookStream` for one fixed set of outcomes with a single consumer. The callback runs on the socket reader. It sees all changes in a complete message before the next read, including both halves of a mirrored update. Keep it short. A slow callback delays the next message, heartbeats and recovery. Use [a pool](#share-connections-between-readers) when independent readers need their own bounded queues.
+
+```bash
+# Replay a missed change and recovery offline
+blood --frozen run discover.books.main
+
+# Read the first fresh, synchronized pair from five high-volume candidates
+blood --frozen run discover.books.main -- --discover
+
+# Or supply the condition and the two token IDs in display order
+blood --frozen run discover.books.main -- --live "$CONDITION" "$FIRST" "$SECOND"
+```
+
+The [example](../examples/discover/book_stream.blood) requires both books to be tracking the same revision, each with a bid and ask no more than five seconds old. Live mode stops after the first eligible quote or a 20-second timeout. Supply `--proxy` last to use a trusted HTTP CONNECT proxy from `HTTPS_PROXY`. That mode uses curl for public discovery and `PublicProxyBookFeeds` for the production market socket. Both native socket providers use your chosen [TLS layer](clients.md#choose-a-tls-provider). To use the example’s [OpenSSL adapter](#try-system-tls-in-the-example) instead, pass `--system-proxy` in place of `--proxy`.
+
+```blood
+pub fn stream_pair(market: polymarket.ConditionId, first: polymarket.AssetId,
+    second: polymarket.AssetId) needs {
+    polymarket.BookObserver, polymarket.BookConnection, std.sys.Random, std.tasks.Tasks,
+} fails { polymarket.Error } {
+    let stream = polymarket.BookStream.new([
+        (market.clone(), first.clone()), (market.clone(), second.clone()),
+    ])?
+    stream.run(2)?
+}
+```
+
+Provide `std.sys.Host`, `http.DnsLookup`, `std.tasks.PoolTasks`, your TLS provider, a shareable `polymarket.BookObserver` and `polymarket_native.BookFeeds(env)`. The example shows the full composition. See [the CLOB protocol](https://docs.polymarket.com/api-reference/wss/market) for the wire rules.
+
+- In `on_frame(books, stats)`, inspect `stats.dropped` and call `books.checked_pair_view(first, second, now_ms, max_age_ms)`. Decode counts include duplicates and unrelated assets. The [pair check](#find-out-why-a-pair-is-unavailable) determines whether a price is usable. Copy a quote only when it must outlive the callback.
+- Return false to shut down cleanly. Clear retained prices in `disconnected()`, including on normal completion. `run(2)` permits two retries in total with jitter. Terminal errors such as a policy refusal stop the run. Cancel the task scope to interrupt waits or signal `cancelled()`. The native reader checks the observer between reads and every 100 ms during long backoff.
+- `BookStream.new` requests custom events by default. On a gap or changed publisher epoch it withholds that outcome, unsubscribes and subscribes again. It coalesces further requests until a full snapshot arrives. Other outcomes remain readable. A malformed sibling invalidates all unresolved books at its position. Later valid snapshots in the same frame can restore them.
+- The default `snapshot_timeout_ms` is 10,000. An overdue opening or replacement snapshot ends the connection. On reconnect every unresolved book starts empty. A tracking quote requires a sequenced snapshot. The [freshness rules](#follow-clob-depth) explain cached snapshots without a cursor.
+
+For a custom transport implement `BookConnection.listen`. On each new socket send `initial()?` once, create a new `MarketDecoder`, then call `poll()?` before every read, including while idle. Write **every** returned text frame in order. `.None` stops the socket. Pass complete UTF-8 messages, including `PONG`, to `receive(raw, mut decoder)?`. Forward data or loss to the observer and close the socket on every exit. `run` clears the stream and notifies the observer. If you drive these methods yourself without `run`, call `disconnected()` after a failed write, disconnect or cancellation.
 
 ## Share connections between readers
 
@@ -332,14 +371,14 @@ blood --frozen run discover.pool.main -- "$ASSET_ID" --proxy
 
 ### Supply your own TLS channel
 
-Implement [`SecureFeedStream`](../native/public_wire.blood) for the type that owns a verified TLS connection. Use a `SharedConnection` provider to do the following on every attempt.
+Implement [`SecureFeedStream`](../native/public_wire.blood) for the type that owns a verified TLS connection. Use `SharedConnection` for the pool or `BookConnection` for a dedicated reader. On every attempt follow these steps.
 
-1. Get the server name from `polymarket_native.public_feed_host(stream)?`. This enforces the same public endpoint and header restrictions as the proxy provider.
+1. Get the server name from `polymarket_native.public_feed_host(stream)?` for the pool or `polymarket_native.public_book_host()?` for dedicated CLOB books. Both enforce public production origins.
 2. Open a new TLS connection to that host on port 443. Validate its identity and require HTTP/1.1. The host owns the deadline, trust store and socket lifetime.
-3. Defer closure, then call `polymarket_native.run_public_feed(mut wire, mut stream)?`. Blood's WebSocket client computes the upgrade request, handles framing and masks each outgoing frame with new random bytes.
+3. Defer closure, then call `polymarket_native.run_public_feed(mut wire, mut stream)?` for the pool or `polymarket_native.run_public_books(mut wire, mut stream)?` for dedicated books. Blood's WebSocket client computes the upgrade request, handles framing and masks each outgoing frame with new random bytes.
 4. Implement `read_feed` to append available bytes and return `.Ok(true)`. Return `.Ok(false)` only on a timeout. On EOF or an interrupted write return an error. Bound each read and honor the requested timeout so control changes can proceed. `write_feed` must consume the whole slice or fail.
 
-Keep the byte transport local to one worker. On a clean local stop, Blood sends a normal close frame. The adapter closes the underlying channel on every exit. The pool controls the retry budget. See [the in-memory byte peer](../native/public_wire_tests.blood) for fragmented data, pings, remote close, truncation and rejected writes.
+Keep the byte transport local to one worker. On a clean local stop, Blood sends a normal close frame. The adapter closes the underlying channel on every exit. The pool or `BookStream.run` controls the retry budget. See [the in-memory byte peer](../native/public_wire_tests.blood) for fragmented data, pings, remote close, truncation and rejected writes.
 
 The native adapters return `Error.Cancelled` when a dial is cancelled. For other handshake failures, `Error.Transport` distinguishes a DNS failure, a refused connection, a timeout and a TLS problem. A certificate error includes only Blood's certificate error code and the depth in the chain. Depth zero denotes the peer certificate. Check the trust store and the selected provider before retrying. Never disable certificate or hostname verification.
 
@@ -349,11 +388,12 @@ The optional [OpenSSL adapter](../examples/discover/system_tls.blood) implements
 
 ```bash
 blood --frozen run discover.pool.main -- "$ASSET_ID" --system-proxy
+blood --frozen run discover.books.main -- --discover --system-proxy
 ```
 
 Use a trusted executable and system trust store. The example fails closed on a certificate error. It never switches providers automatically.
 
-On the Linux test network the pure Blood provider in 0.0.26 and 0.0.28 rejected the proxy's leaf certificate with `CertError.BadEncoding`. On 0.0.28, the [AWS-LC consumer](clients.md#opt-in-to-aws-lc-in-a-consumer) verified the proxy connection and read both outcomes using `scripts/check-consumer --aws-lc --pair proxy`. This example uses curl for HTTP discovery and Blood's native WebSocket over AWS-LC for the quotes. The system adapter verified the same host with OpenSSL 3.5.7, recovered a book after disconnect, and received a public perps ticker and a sports score. These checks cover one environment and time window. Authenticated channels remain offline-only in development.
+On the Linux test network, both native providers on Blood 0.0.29 rejected the intercepting proxy’s leaf certificate with `CertError.BadEncoding` at depth zero. The [AWS-LC consumer](clients.md#opt-in-to-aws-lc-in-a-consumer) had accepted this proxy on 0.0.28. With explicit `--system-proxy` both the pool and the dedicated reader returned a synchronized public pair on 0.0.29. These results apply to one proxy and trust store. Authenticated channels remain offline-only in development.
 
 To exercise reconnect and the two other public channels, run the [read-only probe](../examples/discover/recovery.blood) explicitly.
 

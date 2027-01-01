@@ -1,7 +1,9 @@
 """Small offline checks. This never starts a compiler or imports another SDK."""
 
 import copy
+from contextlib import redirect_stdout
 from decimal import Decimal
+from io import StringIO
 import gzip
 import json
 from pathlib import Path
@@ -11,7 +13,7 @@ from statistics import median
 from tempfile import TemporaryDirectory
 import unittest
 
-from cards import replay as replay_card
+from cards import quotes as quotes_card, replay as replay_card
 from inputs import BATCH, KINDS, ROWS, frames, projection
 from run import verify_report
 from summary import LANGUAGES, NATIVE, build_summary, runtime_summary, schedule
@@ -92,8 +94,8 @@ class CampaignTests(unittest.TestCase):
         report = replay_card.load(HERE / "market-replay.json.gz", self.runtime)
         summary = report["summary"]
         guide = (HERE / "README.md").read_text().splitlines()
-        for p in ("p50", "p95", "p99"):
-            metric = summary["all_changes"][p + "_ns"]
+        for p, key in (("p50", "p50"), ("p95", "p95"), ("p99", "p99"), ("p99.9", "p999")):
+            metric = summary["all_changes"][key + "_ns"]
             a, b = metric["before"] / 1000, metric["after"] / 1000
             self.assertIn(f"| Price change {p} | {a:.2f} µs | {b:.2f} µs | {metric['lower_pairs']}/8 |", guide)
         m = summary["full_replay"]["allocs"]
@@ -301,7 +303,7 @@ class IngestTimingTests(unittest.TestCase):
 
     def test_workspace_comparison_requires_the_selected_toolchain(self):
         require_compiler = self.module["COMPARE"]["require_compiler"]
-        for version in ("0.0.26", "0.0.28"):
+        for version in ("0.0.26", "0.0.28", "0.0.29"):
             pin = f'Workspace {{\n    toolchain: "{version}"\n}}\n'
             require_compiler(pin, f"blood {version} (#1234)")
             for manifest, compiler in (("", version), (pin + pin, version),
@@ -340,6 +342,30 @@ class IngestTimingTests(unittest.TestCase):
         self.assertEqual(data["summary"]["full_replay"]["allocs"]["before"], 23)
         self.assertNotIn("change_pct", data["summary"]["full_replay"]["buffer_copies"])
 
+    def test_nonzero_remaining_allocations_do_not_round_to_a_total_reduction(self):
+        # The displayed precision should preserve the stored percentage.
+        original = self.sample()["summary"]["full_replay"]["allocs"]
+        values = dict(before=11964, after=6, change_pct=-99.95, lower_pairs=8)
+        self.assertEqual(set(values), set(original))
+        report = {name: {} for name in ("all_changes", "changes_2", "changes_4", "changes_6",
+                                         "initial", "snapshot", "snapshot_pair", "PONG")}
+        report["full_replay"] = {"allocs": values}
+        text = StringIO()
+        with redirect_stdout(text):
+            self.module["show"](report)
+        self.assertIn("-99.950%", text.getvalue())
+
+    def test_replay_extreme_tail_requires_enough_observations(self):
+        def replay(n):
+            row = dict(allocs=12, heap_bytes=3328, buffer_copies=0, ns=list(range(1, n + 1)))
+            return self.module["summarize"]([row] * self.module["REPETITIONS"], ["changes_2"] * n)
+
+        self.assertNotIn("p999_ns", replay(32)["all_changes"])
+        # Each latency occurs 31 times in this artificial replay.
+        stats = replay(2000)["all_changes"]
+        self.assertEqual(stats["p999_ns"], 1998)
+        self.assertEqual(stats["p100_ns"], 2000)
+
     def test_reject_missing_samples_and_inconsistent_timing_reports(self):
         for case in ("frame", "zero", "count", "class", "trial", "order", "pair", "summary", "counter"):
             with self.subTest(case=case), self.assertRaises(ValueError):
@@ -364,6 +390,153 @@ class IngestTimingTests(unittest.TestCase):
                 else:
                     first[1]["allocs"] = -1
                 self.module["verify"](data)
+
+
+
+class QuoteTimingTests(unittest.TestCase):
+    def test_nearest_rank_uses_integer_counts_and_preserves_the_tail(self):
+        fn = quotes_card.RUNNER["summarize"]
+        hist = [[1, 500], [12, 450], [13, 40], [42, 9], [100, 1]]
+        self.assertEqual(fn(hist, 1000), dict(p50=1, p95=12, p99=13, p999=42, maximum=100))
+        self.assertEqual(fn([[20, 1], [21, 2]], 3)["p50"], 21)
+        for bad in ([], hist[:-1], hist + [[101, 1]], hist[::-1], [[1, 500], [1, 500]], [[0, 1000]],
+                    [[1, 0], [2, 1000]], [[2, 1000.0]], [[True, 1000]], [[1, -3], [2, 1003]]):
+            with self.subTest(invalid=bad), self.assertRaises(ValueError):
+                fn(bad, 1000)
+
+    def test_balanced_mode_rotation_and_paired_tails(self):
+        mod = quotes_card.RUNNER
+        pairs = []
+        for i in range(6):
+            modes, order = mod["schedule"](i)
+            hist = dict(before=[[12, mod["COUNT"]]], after=[[10 + i, mod["COUNT"]]])
+            pairs.append({"modes": modes, "order": order, **{k: copy.deepcopy(hist) for k in modes}})
+        self.assertEqual([p["modes"][0] for p in pairs[::2]], list(mod["MODES"]))
+        metric = mod["compare"](pairs)["burst"]["p999"]
+        self.assertEqual(metric["after_range"], [10, 15])
+        self.assertEqual((metric["after"], metric["lower_pairs"]), (12.5, 2))
+        for key in ("modes", "order", "burst", "single", "direct"):
+            bad = copy.deepcopy(pairs)
+            if key in ("modes", "order"):
+                bad[1][key].reverse()
+            else:
+                del bad[2][key]["after"]
+            with self.subTest(invalid=key), self.assertRaises(ValueError):
+                mod["compare"](bad)
+        with self.assertRaises(ValueError):
+            mod["compare"](pairs[:-1])
+
+    def test_recovery_snapshot_carries_the_skipped_depth(self):
+        tape = quotes_card.RUNNER["TAPE"]
+        with TemporaryDirectory() as path:
+            tmp = Path(path)
+            tape["write"](tmp, recovery=True)
+            n = tape["MARKETS"]
+            with (tmp / "edits.ndjson").open() as stream:
+                edits = [json.loads(next(stream)) for _ in range(n * 2)]
+            fresh = [json.loads(row) for row in (tmp / "replacement.ndjson").read_text().splitlines()]
+            self.assertEqual(len(fresh), 2 * n)
+            for i in range(n):
+                snapshots = fresh[2 * i:2 * i + 2]
+                changes = {c["asset_id"]: c for c in edits[i + n]["price_changes"]}
+                for book, side in zip(snapshots, ["bids", "asks"]):
+                    event = changes[book["asset_id"]]
+                    self.assertEqual(book["timestamp"], edits[i + n]["timestamp"])
+                    self.assertEqual(book["seq"], event["seq"])
+                    self.assertEqual(book["epoch"], event["epoch"])
+                    self.assertEqual(book[side][-1], {k: event[k] for k in ("price", "size")})
+
+    def test_published_quote_medians_are_reproducible(self):
+        runtime = json.loads((HERE / "runtime.json").read_text())
+        with gzip.open(HERE / "quote-latency.json.gz", "rt") as stream:
+            data = json.load(stream)
+        report = quotes_card.validate(data, runtime)
+        self.assertEqual(report["count"], 32768)
+        guide = (HERE / "README.md").read_text().splitlines()
+        for mode, title in (("direct", "Direct"), ("single", "Shared"), ("burst", "Shared burst")):
+            for key, label in (("p50", "p50"), ("p95", "p95"), ("p99", "p99"), ("p999", "p99.9")):
+                row = report["summary_ns"][mode][key]
+                times = [f"{row[k] / 1000:,.2f} µs" for k in ("before", "after")]
+                self.assertIn(f"| {title} {label} | {times[0]} | {times[1]} | {row['lower_pairs']}/12 |", guide)
+        for key, value in (("cpus", [3, 3]), ("processor", "other"), ("workload_sha256", {}),
+                           ("loopback_only", False), ("revisions", {}), ("program_sha256", {}),
+                           ("count", 0), ("tape_sha256", {}), ("pairs", data["pairs"][:-2]), ("summary_ns", {})):
+            with self.subTest(invalid=key), self.assertRaises(ValueError):
+                quotes_card.validate({**data, key: value}, runtime)
+
+
+class DedicatedReaderTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.reader = run_path(str(HERE / "compare-dedicated.py"))
+
+    def test_rotates_cpus_and_balances_every_position(self):
+        plan = self.reader["plan"]
+        self.assertEqual(len(list(plan([3]))), 12)
+        cpus = [3, 0, 4, 1, 2]
+        ordered = list(plan(cpus))
+        self.assertEqual([cpu for cpu, _ in ordered[::5]][:5], cpus)
+        for c in cpus:
+            methods = [row for cpu, row in ordered if cpu == c]
+            self.assertEqual(len(methods), 12)
+            self.assertEqual(len({tuple(order) for order in methods}), 6)
+            self.assertEqual(methods, methods[::-1])
+            for positions in zip(*methods):
+                for method in self.reader["METHODS"]:
+                    self.assertEqual(positions.count(method), 4)
+        for bad in ([], [-1], [2, 2], [True], [2.0], ["3"]):
+            with self.subTest(cpus=bad), self.assertRaises(ValueError):
+                list(plan(bad))
+
+    def test_recomputes_paired_counts_within_each_cpu_and_rejects_lost_readings(self):
+        cpus = [2, 0]
+        count = self.reader["QUOTE"]["COUNT"]
+        trials = [dict(cpu=c, order=order, before=[[10, count]], after=[[10 + c, count]],
+                       dedicated=[[8 + c, count]]) for c, order in self.reader["plan"](cpus)]
+        calculate = self.reader["summarize"]
+        actual = calculate(cpus, trials)
+        self.assertEqual(actual["all"]["p999"]["dedicated"], dict(median=9, minimum=8, maximum=10, lower=12))
+        self.assertEqual(actual["2"]["p99"]["dedicated"]["lower"], 0)
+        self.assertEqual(actual["0"]["p99"]["dedicated"]["lower"], 12)
+        self.assertEqual(actual["all"]["p50"]["after"]["lower"], 0)
+        for case in ("cpu", "order", "lost", "extra", "missing", "histogram"):
+            bad = copy.deepcopy(trials)
+            if case == "cpu":
+                bad[0]["cpu"] = 0
+            elif case == "order":
+                bad[0]["order"].reverse()
+            elif case == "lost":
+                bad.pop()
+            elif case == "extra":
+                bad[0]["extra"] = []
+            elif case == "missing":
+                del bad[0]["dedicated"]
+            else:
+                bad[-1]["after"][0][1] -= 1
+            with self.subTest(case=case), self.assertRaises(ValueError):
+                calculate(cpus, bad)
+
+    def test_published_dedicated_trials_use_the_quote_inputs(self):
+        with gzip.open(HERE / "book-stream.json.gz", "rt") as stream:
+            data = json.load(stream)
+        with gzip.open(HERE / "quote-latency.json.gz", "rt") as stream:
+            quotes = json.load(stream)
+        self.reader["verify"](data)
+        for field in ("tape_sha256", "compiler", "revisions", "processor", "system", "machine"):
+            self.assertEqual(data[field], quotes[field])
+        self.assertEqual(data["cpus"], list(range(5)))
+        self.assertEqual(len(data["trials"]), 60)
+        guide = (HERE / "README.md").read_text().splitlines()
+        for method, label in (("before", "v0.1.2 direct"), ("after", "v0.1.3 direct"),
+                              ("dedicated", "v0.1.3 BookStream")):
+            row = [label]
+            for key in ("p50", "p95", "p99", "p999"):
+                row.append(f"{data['summary_ns']['all'][key][method]['median'] / 1000:,.3f} µs")
+            self.assertIn("| " + " | ".join(row) + " |", guide)
+        for key, value in (("format", True), ("cpus", [0]), ("loopback_only", False), ("program_sha256", {}),
+                           ("workload_sha256", {}), ("summary_ns", {}), ("tape_sha256", {})):
+            with self.subTest(invalid=key), self.assertRaises(ValueError):
+                self.reader["verify"]({**data, key: value})
 
 
 class EventProjectionTests(unittest.TestCase):

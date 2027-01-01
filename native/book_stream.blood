@@ -1,0 +1,113 @@
+namespace polymarket_native
+
+/// Drive a dedicated public order book reader on a trusted secure endpoint.
+/// There is no intermediate queue. The observer runs on the reader's task.
+pub layer BookFeeds(env: polymarket.Environment): polymarket.BookConnection needs {
+    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls,
+    http.HostLookup, polymarket.BookObserver, std.tasks.Tasks,
+} {
+    fn listen(mut stream: polymarket.BookStream) fails { polymarket.Error } {
+        if !env.market_socket.starts_with("wss://") { fail .Invalid("expected a secure WebSocket origin") }
+        drive_books(mut stream, env.market_socket, env.headers(.ClobMarket), http.WsDialConfig {})?
+    }
+}
+
+priv fn drive_books(mut stream: polymarket.BookStream, url: str, headers: Vec<polymarket.EndpointHeader>,
+    config: http.WsDialConfig) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls, http.HostLookup, polymarket.BookObserver, std.tasks.Tasks } fails { polymarket.Error } {
+    scope {
+        let socket = open_feed(url, headers, config)?
+        defer socket.close(http.WsClose.normal(), 1000)
+        let .Some(initial) = stream.initial()? else { return }
+        send_frame(mut socket, .Some(std.Redacted.new(move initial)))?
+        let decoder = polymarket.MarketDecoder.new()
+        loop {
+            if polymarket.BookObserver.cancelled() || std.tasks.scope_cancelled() { fail .Cancelled }
+            if socket.phase() is .Open {
+                let .Some(frames) = stream.poll()? else { return }
+                for frame in move frames { send_frame(mut socket, .Some(std.Redacted.new(move frame)))? }
+            }
+            match read_stream_frame(mut socket)? {
+                .Text(text) => {
+                    if !deliver_book(mut stream, mut decoder, text)? { return }
+                },
+                .Binary => fail .Schema("binary market frame"),
+                .Wait => (),
+            }
+        }
+    }
+}
+
+/// A dedicated, public production CLOB book connection over a trusted
+/// HTTP CONNECT proxy. Use the selected TLS provider for the origin.
+pub layer PublicProxyBookFeeds(proxy: PublicProxy): polymarket.BookConnection needs {
+    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, tls.Tls,
+    http.HostLookup, polymarket.BookObserver, std.tasks.Tasks,
+} {
+    fn listen(mut stream: polymarket.BookStream) fails { polymarket.Error } {
+        let host = public_book_host()?
+        let config = http.WsDialConfig { allow_private_ips: true, connect_timeout_ms: 10000 }
+        let deadline = http.read_deadline(std.sys.Clock.now(), config.connect_timeout_ms)
+        provide { ProxyLookup(proxy.clone(), host.clone()), ProxyDial(proxy.port, host, deadline) } {
+            drive_books(mut stream, polymarket.MARKET_WS, [], config)?
+        }
+    }
+}
+
+priv fn deliver_book(mut stream: polymarket.BookStream, mut decoder: polymarket.MarketDecoder,
+    text: str) -> bool needs { std.sys.Clock, polymarket.BookObserver } fails { polymarket.Error } {
+    let stats = stream.receive(text, mut decoder)?
+    if stats.decoded == 0 && stats.dropped == 0 { return true }
+    if polymarket.BookObserver.cancelled() || std.tasks.scope_cancelled() { fail .Cancelled }
+    polymarket.BookObserver.on_frame(stream.books(), stats)
+}
+
+/// Resolve and verify this production hostname before calling run_public_books.
+pub fn public_book_host() -> str fails { polymarket.Error } {
+    shared_origin(.Market, polymarket.MARKET_WS, false)?
+}
+
+/// One dedicated public CLOB connection on a host-supplied verified TLS
+/// stream. The provider is responsible for closing the transport on exit.
+pub fn run_public_books<T: ?Discard + SecureFeedStream>(mut wire: T, mut stream: polymarket.BookStream) needs { std.sys.Clock, std.sys.Random, polymarket.BookObserver } fails { polymarket.Error } {
+    if polymarket.BookObserver.cancelled() || std.tasks.scope_cancelled() { fail .Cancelled }
+    let client = wire_handshake(public_book_host()?, polymarket.MARKET_WS)?
+    let deadline = http.read_deadline(std.sys.Clock.now(), 10000)
+    flush_frames(mut wire, mut client)?
+    let rx = std.bytes.Bytes.new()
+    let events: Vec<http.WsEvent> = []
+    let decoder = polymarket.MarketDecoder.new()
+    loop {
+        if polymarket.BookObserver.cancelled() || std.tasks.scope_cancelled() { fail .Cancelled }
+        if client.phase() is .Open {
+            let .Some(messages) = stream.poll()? else { break }
+            for message in move messages {
+                write_message(mut wire, mut client, .Some(std.Redacted.new(move message)))?
+            }
+        } else if std.sys.Clock.now() >= deadline { fail .Timeout("WebSocket handshake") }
+        let .Some(WireStatus { invalid, flushed }) = read_wire(mut wire, mut client, mut rx, mut events)? else { continue }
+        let writable = flushed.is_ok() && client.phase() is .Open
+        let active = for i in 0..events.len() {
+            if !wire_book_event(mut wire, mut client, mut stream, mut decoder, events[i], writable)? { break false }
+        } else { true }
+        flushed?
+        if invalid { fail .Transport("invalid WebSocket frame or upgrade response") }
+        if !active { break }
+    }
+    close_wire(mut wire, mut client)?
+}
+
+priv fn wire_book_event<T: ?Discard + SecureFeedStream>(mut wire: T, mut client: http.WsClient,
+    mut stream: polymarket.BookStream, mut decoder: polymarket.MarketDecoder, event: http.WsEvent,
+    writable: bool) -> bool needs { std.sys.Clock, std.sys.Random, polymarket.BookObserver } fails { polymarket.Error } {
+    match event {
+        .Opened { .. } => {
+            let .Some(initial) = stream.initial()? else { return false }
+            if writable { write_message(mut wire, mut client, .Some(std.Redacted.new(move initial)))? }
+            true
+        },
+        .Message(.Text(text)) => deliver_book(mut stream, mut decoder, text)?,
+        .Message(.Binary(_)) => fail .Schema("binary market frame"),
+        .Closed(status) => fail socket_closed(status),
+        .Ping(_) | .Pong(_) => true,
+    }
+}

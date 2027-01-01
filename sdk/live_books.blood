@@ -5,6 +5,8 @@ namespace polymarket
 pub struct LiveBooks {
     priv index: Map<str, u64>,
     priv books: Vec<LiveBook>,
+    // Avoid scanning every outcome in BookStream.poll on ordinary changes.
+    priv review: bool = false,
 }
 
 /// Pass one (condition, asset) pair per book. Keep this set aligned with
@@ -31,11 +33,12 @@ pub fn LiveBooks.subscription(group: LiveBooks, custom: bool = true) -> Subscrip
 /// The view borrows the set until its last use. Take an owned quote with
 /// fresh_top before processing the next message.
 pub fn LiveBooks.get_view(group: LiveBooks, id: AssetId) -> Option<view LiveBook> from { group } {
-    let .Some(i) = group.index.get_cloned(id.value) else { return .None }
+    let .Some(i) = group.index.get_cloned_str(id.value) else { return .None }
     .Some(group.books[i])
 }
 
 priv fn interrupt_books(mut group: LiveBooks, state: BookState) {
+    group.review = state == .Gap
     for i in 0..group.len() {
         if group.books[i].state != .Resolved { invalidate(mut group.books[i], state) }
     }
@@ -44,6 +47,7 @@ priv fn interrupt_books(mut group: LiveBooks, state: BookState) {
 /// Reset every book, including previously resolved assets. On a routine
 /// disconnect use disconnected() instead to keep resolutions terminal.
 pub fn LiveBooks.reset(mut group: LiveBooks) {
+    group.review = false
     for i in 0..group.len() { group.books[i].reset() }
 }
 pub fn LiveBooks.disconnected(mut group: LiveBooks) { interrupt_books(mut group, .Missing) }
@@ -55,18 +59,20 @@ pub fn LiveBooks.apply(mut group: LiveBooks, event: MarketEvent) fails { Error }
     match event.update {
         .Changes(changes) => {
             for change in changes {
-                let .Some(i) = group.index.get_cloned(change.asset_id.value) else { continue }
+                let .Some(i) = group.index.get_cloned_str(change.asset_id.value) else { continue }
                 if same_market(group.books[i], event.market) {
                     apply_change(mut group.books[i], change, event.timestamp_ms)?
+                    if group.books[i].state == .Gap { group.review = true }
                 }
             }
         },
         .Snapshot { asset_id, .. } | .Tick { asset_id, .. } | .Trade { asset_id, .. } => {
-            if group.index.get_cloned(asset_id.value) is .Some(i) {
+            if group.index.get_cloned_str(asset_id.value) is .Some(i) {
                 let _ = group.books[i].apply(event)?
             }
         },
         .Resolved { .. } => {
+            group.review = true
             for i in 0..group.len() { let _ = group.books[i].apply(event)? }
         },
         .Best { .. } | .Listed { .. } | .Unknown { .. } => (),

@@ -1,11 +1,12 @@
 # Market stream performance
 
-For the v0.1.2 results, see the [v0.1.0 and v0.1.2 replay on Blood 0.0.28](../benchmarks/README.md#compare-two-releases-on-64-markets). The measurements below come from a separate run during development.
+For v0.1.3 use the [paired 64-market replay](../benchmarks/README.md#compare-two-releases-on-64-markets) and [frame-to-quote latency](../benchmarks/README.md#from-a-websocket-frame-to-a-checked-quote). Both rebuild the v0.1.2 core on Blood 0.0.29. The measurements below come from a separate run during development.
 
 Choose the read path by what should happen to an incomplete message.
 
 | Consumer | Use | What the caller gets |
 | --- | --- | --- |
+| Watch one fixed set of outcomes | [`BookStream`](streams.md#run-a-dedicated-book-reader) | The observer sees all updates in a complete frame. Gaps request fresh depth only for affected assets. |
 | Keep one or many books current | `LiveBook.ingest` or `LiveBooks.ingest` | Valid updates applied in order. A lost sibling invalidates depth at its position. |
 | Inspect a message as a unit | `MarketDecoder.parse_frame_into` or `Heartbeat.receive_reusing` | Complete inspection results, including unknown textual side names. A malformed sibling rejects the frame. |
 | Distribute updates to readers | `SharedFeed.receive_reusing` | Each matching queue owns its copy. A consumer can cancel or overflow independently. |
@@ -13,7 +14,7 @@ Choose the read path by what should happen to an incomplete message.
 | Inspect a price level | `level_view` | A reference into the book. Check freshness separately. |
 | Read two aligned outcomes | `checked_pair_view` | Two fresh, two-sided books at a common cursor. Use only on feeds that share the cursor. |
 
-Use one decoder per physical market connection. [The streaming guide](streams.md#follow-clob-depth) covers the lifetime, loss and disconnect rules. The experimental v0.1.1 release includes these APIs.
+Use one decoder per physical market connection. [The streaming guide](streams.md#follow-clob-depth) covers the lifetime, loss and disconnect rules. The dedicated reader requires v0.1.3. The other read paths are available in v0.1.1 and later.
 
 ## Test conditions
 

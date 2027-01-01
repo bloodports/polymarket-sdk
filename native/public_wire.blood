@@ -1,6 +1,6 @@
 namespace polymarket_native
 
-/// One verified TLS connection to the host returned by public_feed_host.
+/// One verified TLS connection to public_feed_host or public_book_host.
 /// Reading appends bytes and returns true. A timeout returns false, EOF or
 /// a failed write returns an error. The caller owns closure on every exit.
 pub trait SecureFeedStream {
@@ -71,6 +71,21 @@ priv fn wire_event<T: ?Discard + SecureFeedStream>(mut wire: T, mut client: http
     }
 }
 
+// A single read can contain the upgrade, data and a final close. Return
+// the flush status separately so callers can still deliver valid messages
+// and the original policy code if the peer rejects our close echo.
+priv struct WireStatus { invalid: bool, flushed: Result<(), polymarket.Error> }
+priv fn read_wire<T: ?Discard + SecureFeedStream>(mut wire: T, mut client: http.WsClient,
+    mut rx: std.bytes.Bytes, mut events: Vec<http.WsEvent>) -> Option<WireStatus> needs { std.sys.Random } fails { polymarket.Error } {
+    rx.clear()
+    if !T.read_feed(mut wire, mut rx, 100000000)? { return .None }
+    if rx.is_empty() { fail .SocketClosed(1006) }
+    events.clear()
+    let received = try client.receive(rx.view_of(), mut events)
+    let flushed = try flush_frames(mut wire, mut client)
+    .Some(WireStatus { invalid: received.is_err(), flushed })
+}
+
 priv fn wire_pump<T: ?Discard + SecureFeedStream>(mut wire: T, mut client: http.WsClient, mut stream: polymarket.SharedFeed) needs { std.sys.Clock, std.sys.Random } fails { polymarket.Error } {
     let deadline = http.read_deadline(std.sys.Clock.now(), 10000)
     flush_frames(mut wire, mut client)?
@@ -87,22 +102,14 @@ priv fn wire_pump<T: ?Discard + SecureFeedStream>(mut wire: T, mut client: http.
             }
             stream.written()
         } else if std.sys.Clock.now() >= deadline { fail .Timeout("WebSocket handshake") }
-        rx.clear()
-        if !T.read_feed(mut wire, mut rx, 100000000)? { continue }
-        if rx.is_empty() { fail .SocketClosed(1006) }
-        events.clear()
-        let received = try client.receive(rx.view_of(), mut events)
-        // One read can contain the upgrade, messages and a final Close.
-        // Preserve decoded events (especially terminal policy codes) even
-        // if the peer already hung up before accepting the Close echo.
-        let flushed = try flush_frames(mut wire, mut client)
+        let .Some(WireStatus { invalid, flushed }) = read_wire(mut wire, mut client, mut rx, mut events)? else { continue }
         let writable = flushed.is_ok() && client.phase() is .Open
         for i in 0..events.len() {
             if stream.closed() { return }
             wire_event(mut wire, mut client, mut stream, mut decoder, events[i], writable)?
         }
         flushed?
-        if received.is_err() { fail .Transport("invalid WebSocket frame or upgrade response") }
+        if invalid { fail .Transport("invalid WebSocket frame or upgrade response") }
     }
 }
 
@@ -113,6 +120,10 @@ pub fn run_public_feed<T: ?Discard + SecureFeedStream>(mut wire: T, mut stream: 
     if stream.closed() || std.tasks.scope_cancelled() { fail .Cancelled }
     let client = wire_handshake(public_feed_host(stream)?, stream.url())?
     wire_pump(mut wire, mut client, mut stream)?
+    close_wire(mut wire, mut client)?
+}
+
+priv fn close_wire<T: ?Discard + SecureFeedStream>(mut wire: T, mut client: http.WsClient) needs { std.sys.Random } fails { polymarket.Error } {
     if client.phase() is .Open {
         client.close(http.WsClose.normal(), feed_mask()?) catch { _ => fail .Transport("WebSocket close failed") }
         flush_frames(mut wire, mut client)?

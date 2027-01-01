@@ -306,12 +306,12 @@ Each row identifies a suite and a one-based output line. Select `match`, `differ
 | [TypeScript](https://github.com/Polymarket/ts-sdk/tree/4e6c363532876956054865efe5648f4b5e4e2f93) | `4e6c363532876956054865efe5648f4b5e4e2f93` | Unified client, decorators, bindings, fixtures |
 | [Python](https://github.com/Polymarket/py-sdk/tree/8d7f6a75524375a5fcbf08cea9d137c0d262021a) | `8d7f6a75524375a5fcbf08cea9d137c0d262021a` | Precision, validation, serialized requests, pagination |
 | [Rust](https://github.com/Polymarket/rs-clob-client-v2/tree/2a608dbbc5884be7076e2b33635318ceec2c5975) | `2a608dbbc5884be7076e2b33635318ceec2c5975` | Domain types, capability separation, CLOB cross-checks |
-| [Blood v0.0.28](https://github.com/anomalyco/blood/tree/c3b7430d145ebedb7248e0b92a86780d14c8c211) | `c3b7430d145ebedb7248e0b92a86780d14c8c211` | Compiler, standard library and first-party packages |
-| [Blood skill](https://github.com/anomalyco/blood/blob/c3b7430d145ebedb7248e0b92a86780d14c8c211/skills/blood/SKILL.md) | `c3b7430d145ebedb7248e0b92a86780d14c8c211` | Authoring guide |
+| [Blood v0.0.29](https://github.com/anomalyco/blood/tree/e81cbcb1b714fe58b5f7105029795fb684385674) | `e81cbcb1b714fe58b5f7105029795fb684385674` | Compiler, standard library and first-party packages |
+| [Blood skill](https://github.com/anomalyco/blood/blob/e81cbcb1b714fe58b5f7105029795fb684385674/skills/blood/SKILL.md) | `e81cbcb1b714fe58b5f7105029795fb684385674` | Authoring guide |
 
 Official API documentation takes precedence on wire behavior. The [migration guide](https://docs.polymarket.com/migrate/clob-sdk-to-unified-sdk) explains the change from legacy clients. For example, discovery uses Gamma keyset pagination and history uses the Data v2 envelope. Market WebSocket book ordering uses the per-asset cursor.
 
-The following mutable pages were first read on 2026-12-27 unless a different date is shown. SHA-256 identifies the exact responses used. On 2026-12-30 we rechecked all 27 references below. Only the PolyBolt schema changed. It adds optional [measurement times](streams.md#read-a-polybolt-price-timestamp) without changing the protocol version. The three new price comparisons check the common fields against both SDKs and check the vendor times separately in Blood.
+The following mutable pages were first read on 2026-12-27 unless a different date is shown. SHA-256 identifies the exact responses used. On 2026-12-30 we rechecked all 27 references below. Only the PolyBolt schema changed. It adds optional [measurement times](streams.md#read-a-polybolt-price-timestamp) without changing the protocol version. The three new price comparisons check the common fields against both SDKs and check the vendor times separately in Blood. On 2027-01-01 the digests of all 27 documents still matched. The three official SDK default branches also matched the revisions above.
 
 | Page | SHA-256 |
 | --- | --- |

@@ -58,7 +58,7 @@ priv fn Depth.finish(move d: Depth, end: polymarket.CollectionEnd, mut plan: Dec
     }
     if !d.sides.is_empty() {
         t.add("side", text_column(d.sides)?)?
-        t.add("level", arrow.Array.from_i64s(d.indices))?
+        t.add("level", arrow.Array.from_slice<i64>(d.indices))?
         t.add("price", encode_decimals(move d.prices, mut plan)?)?
         t.add("size", encode_decimals(move d.sizes, mut plan)?)?
     }

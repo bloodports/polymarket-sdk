@@ -37,9 +37,9 @@ test "decimal columns compose with Arrow arrays and explicit page limit metadata
     let t = Table.new()
     let val = polymarket.SignedAmount.parse("0.1000")?
     t.add("price", decimal_column([.None, .Some(val)])?)?
-    assert (try t.add("price", arrow.Array.from_i64s([0, 1]))) is .Err(Error.DuplicateColumn)
-    assert (try t.add("id", arrow.Array.from_i64s([1]))) is .Err(Error.Arrow(.LengthMismatch))
-    t.add("id", arrow.Array.from_i64s([1, 2]))?
+    assert (try t.add("price", arrow.Array.from_slice<i64>([0, 1]))) is .Err(Error.DuplicateColumn)
+    assert (try t.add("id", arrow.Array.from_slice<i64>([1]))) is .Err(Error.Arrow(.LengthMismatch))
+    t.add("id", arrow.Array.from_slice<i64>([1, 2]))?
     let batch = t.finish(.DepthLimit)?
     assert batch.num_rows() == 2 && batch.num_columns() == 2
     assert batch.schema().metadata[0].key == "polymarket_truncated"

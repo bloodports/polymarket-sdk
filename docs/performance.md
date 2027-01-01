@@ -1,5 +1,7 @@
 # Local performance
 
+For v0.1.3 start with [time to a checked quote](../benchmarks/README.md#from-a-websocket-frame-to-a-checked-quote) and [allocations per replay](../benchmarks/README.md#compare-two-releases-on-64-markets). Use [a dedicated reader](streams.md#run-a-dedicated-book-reader) if you can perform the entire callback promptly. Use [separate bounded watches](streams.md#share-connections-between-readers) if one consumer could delay another.
+
 For the stream changes in v0.1.1, see [market stream performance](market-performance.md). It compares two revisions on the same inputs, including individual update latencies across 64 markets. The figures below describe earlier builds.
 
 How much time does a new market update spend in the SDK before the reader can use it? The [delivery benchmark](../examples/discover/delivery.blood) follows a message from an in-memory WebSocket frame to a live book. The [CPU benchmarks](../examples/discover/bench.blood) separate the cost of decoding, filtering, updating levels and reading quotes.
