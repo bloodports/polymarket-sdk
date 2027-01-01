@@ -60,7 +60,10 @@ def check(path, url):
 
 
 def main():
-    files = sorted([*ROOT.glob("*.md"), *ROOT.glob("llms.txt"), *(ROOT / "docs").rglob("*.md"), *(ROOT / "assets").rglob("*.md")])
+    files = sorted([
+        *ROOT.glob("*.md"), ROOT / "llms.txt", ROOT / "benchmarks/README.md",
+        *(ROOT / "docs").rglob("*.md"), *(ROOT / "assets").rglob("*.md"),
+    ])
     count = 0
     errors = []
     for path in files:
