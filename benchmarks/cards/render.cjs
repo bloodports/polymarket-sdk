@@ -13,12 +13,12 @@ const red = "#DC1F3A", ink = "#090909", light = "#E3E1DD", gray = "#AAAAAA"
 const hair = "#363636", rail = "#202020"
 const names = ["Blood", "Go", "Rust", "TypeScript", "Python"]
 const native = names.slice(0, 3)
-const {positionals, values} = parseArgs({allowPositionals:true, options:{replay:{type:"string"}}})
+const {positionals, values} = parseArgs({allowPositionals:true, options:{replay:{type:"string"},quotes:{type:"string"}}})
 const [runtimeFile, buildsFile, destination, assetDir] = positionals
 if (!destination) throw Error("Pass runtime.json, builds.json, destination and optionally the SDK assets folder.")
-const version = "v0.1.2"
-const previous = "v0.1.0"
-const release = "e017500e4d57db3117c4ed4f0063930edf796391"
+const version = "v0.1.3"
+const previous = "v0.1.2"
+const release = "f4baa6f1a3a222b6f781eae79efe2b8339835091"
 const read = name => fs.readFileSync(name,"utf8")
 const assets = assetDir || path.resolve(__dirname, "../../assets")
 const parent = read(path.join(assets, "svg/ecosystem-dark.svg")).split("</desc>")[1].split("</svg>")[0]
@@ -54,11 +54,11 @@ function hero(a,b,sz) {
     type(a,45,207,sz,light,semi,-.061,false,593)+
     type(b,45,311,sz,red,semi,-.061,false,593)+
     group("release",type("sdk "+version,51,365,27,light,semi,-.025)+
-      type("/",222,365,27,red,semi)+type("blood 0.0.28",253,365,27,gray)))
+      type("/",222,365,27,red,semi)+type("blood 0.0.29",253,365,27,gray)))
 }
 
-function footer(caption, community) {
-  const host = "AMD EPYC 9V74" + (community ? " · * community Go SDK" : " · 1 logical CPU")
+function footer(caption, community, id) {
+  const host = "AMD EPYC 9V74" + (community ? " · * community Go SDK" : id==="quotes" ? " · shared host" : " · 1 logical CPU")
   return group("method", line(51,1119,922)+
     type(caption,50,1181,31,gray,regular,-.026,false,925)+
     type(host,50,1240,27,gray,regular,-.03,false,600)+
@@ -143,13 +143,13 @@ function formatRate(v) {
   return String(Math.round(v))
 }
 function write(id,title,details,heading,body,caption,community=true) {
-  const description=details+". "+caption+". AMD EPYC 9V74. Blood 0.0.28."+
+  const description=details+". "+caption+". AMD EPYC 9V74. Blood 0.0.29."+
     (community ? " Go uses the community GoPolymarket SDK." : "")
   const svg='<?xml version="1.0" encoding="UTF-8"?>\n'+
     '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" '+
     'role="img" width="1024" height="1280" viewBox="0 0 1024 1280">\n'+
     '<title>'+attr(title+" · "+version)+'</title>\n<desc>'+attr(description)+'</desc>\n'+
-    heading+rect(0,399,1024,881,ink)+line(0,398.5,1024,1.75)+body+footer(caption,community)+'</svg>\n'
+    heading+rect(0,399,1024,881,ink)+line(0,398.5,1024,1.75)+body+footer(caption,community,id)+'</svg>\n'
   const name=path.join(destination,"polymarket-"+id)
   fs.writeFileSync(name+".svg",svg)
   for (const width of [1024,2048]) {
@@ -209,7 +209,7 @@ function stream(report) {
   const details = []
   function pair(id,label,top,row,scale,format) {
     const delta = 100*(row.after/row.before-1)
-    const change = (delta<0?"−":delta>0?"+":"")+Math.abs(delta).toFixed(1)+"%"
+    const change = (delta<0?"−":delta>0?"+":"")+Math.abs(delta).toFixed(id==="allocs" ? 2 : 1)+"%"
     let body = type(label,51,top+31,36,light,semi,-.04)+
       type(change,973,top+31,35,light,semi,-.04,true)
     for (const [i,key] of ["before","after"].entries()) {
@@ -242,9 +242,56 @@ function stream(report) {
     body,"offline replay · medians of "+report.pairs+" paired runs",false)
 }
 
+function quotes(report) {
+  const columns = [["p50", "p50"], ["p99", "p99"], ["p999", "p99.9"]]
+  const modes = [
+    ["direct", "direct", "one reader · 1 CPU"],
+    ["single", "shared", "one at a time · 2 CPUs"],
+    ["burst", "shared burst", "64 frames · 2 CPUs"],
+  ]
+  let body = type("latency",51,454,30,gray,regular)
+  for (const [j,[,label]] of columns.entries())
+    body += type(label+" · µs",441+266*j,454,29,gray,regular,-.03,true)
+  const details = []
+  for (const [i,[mode,label,note]] of modes.entries()) {
+    const y = 518 + 212*i
+    const results = report.summary_ns[mode]
+    if (i) body += line(51,y-54,922)
+    body += type(label,51,y,38,light,semi,-.04)+type(note,973,y,28,gray,regular,-.03,true)
+    const rows = []
+    for (const [k,key] of ["before","after"].entries()) {
+      const tag = k===0 ? previous : version
+      const base = y+54+51*k
+      const readings = []
+      body += group(mode+"-"+key,type(tag,51,base,32,k?light:gray,k?semi:regular,-.035))
+      for (const [j,[metric,heading]] of columns.entries()) {
+        const x = 441 + 266*j
+        const pair = results[metric]
+        const value = (pair[key]/1000).toFixed(2)
+        const scale = Math.max(pair.before,pair.after)
+        body += group([mode,key,metric].join("-"),
+          bar(x-231,base-21,90,18,k?"Blood":"baseline",pair[key]/scale)+
+          type(value,x,base,32,light,semi,-.038,true,131))
+        readings.push(heading+" "+value)
+      }
+      rows.push(tag+" "+readings.join(", "))
+    }
+    details.push(label+", "+note+". "+rows.join(". "))
+  }
+  const subtitle = "offline · "+report.pairs+" pairs · bars scaled per comparison"
+  write("quotes", "Polymarket SDK local frame to checked quote latency",
+    "Microseconds from a complete frame or burst through a synchronized quote. "+
+    report.count.toLocaleString("en-US")+" measured updates per run, excluding network and TLS. "+
+    details.join(". "), hero("frame to","quote.",100),body,subtitle,false)
+}
+
 execFileSync("python3",["-B",path.join(__dirname,"../run.py"),"verify",runtimeFile,buildsFile],{stdio:"inherit"})
 const replay = values.replay && JSON.parse(execFileSync("python3",[
   "-B",path.join(__dirname,"replay.py"),values.replay,runtimeFile
 ],{encoding:"utf8"}))
+const latency = values.quotes && JSON.parse(execFileSync("python3",[
+  "-B",path.join(__dirname,"quotes.py"),values.quotes,runtimeFile
+],{encoding:"utf8"}))
 render(JSON.parse(read(runtimeFile)), JSON.parse(read(buildsFile)))
 if (replay) stream(replay)
+if (latency) quotes(latency)

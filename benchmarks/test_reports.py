@@ -465,6 +465,80 @@ class QuoteTimingTests(unittest.TestCase):
                 quotes_card.validate({**data, key: value}, runtime)
 
 
+class DedicatedReaderTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.reader = run_path(str(HERE / "compare-dedicated.py"))
+
+    def test_rotates_cpus_and_balances_every_position(self):
+        plan = self.reader["plan"]
+        self.assertEqual(len(list(plan([3]))), 12)
+        cpus = [3, 0, 4, 1, 2]
+        ordered = list(plan(cpus))
+        self.assertEqual([cpu for cpu, _ in ordered[::5]][:5], cpus)
+        for c in cpus:
+            methods = [row for cpu, row in ordered if cpu == c]
+            self.assertEqual(len(methods), 12)
+            self.assertEqual(len({tuple(order) for order in methods}), 6)
+            self.assertEqual(methods, methods[::-1])
+            for positions in zip(*methods):
+                for method in self.reader["METHODS"]:
+                    self.assertEqual(positions.count(method), 4)
+        for bad in ([], [-1], [2, 2], [True], [2.0], ["3"]):
+            with self.subTest(cpus=bad), self.assertRaises(ValueError):
+                list(plan(bad))
+
+    def test_recomputes_paired_counts_within_each_cpu_and_rejects_lost_readings(self):
+        cpus = [2, 0]
+        count = self.reader["QUOTE"]["COUNT"]
+        trials = [dict(cpu=c, order=order, before=[[10, count]], after=[[10 + c, count]],
+                       dedicated=[[8 + c, count]]) for c, order in self.reader["plan"](cpus)]
+        calculate = self.reader["summarize"]
+        actual = calculate(cpus, trials)
+        self.assertEqual(actual["all"]["p999"]["dedicated"], dict(median=9, minimum=8, maximum=10, lower=12))
+        self.assertEqual(actual["2"]["p99"]["dedicated"]["lower"], 0)
+        self.assertEqual(actual["0"]["p99"]["dedicated"]["lower"], 12)
+        self.assertEqual(actual["all"]["p50"]["after"]["lower"], 0)
+        for case in ("cpu", "order", "lost", "extra", "missing", "histogram"):
+            bad = copy.deepcopy(trials)
+            if case == "cpu":
+                bad[0]["cpu"] = 0
+            elif case == "order":
+                bad[0]["order"].reverse()
+            elif case == "lost":
+                bad.pop()
+            elif case == "extra":
+                bad[0]["extra"] = []
+            elif case == "missing":
+                del bad[0]["dedicated"]
+            else:
+                bad[-1]["after"][0][1] -= 1
+            with self.subTest(case=case), self.assertRaises(ValueError):
+                calculate(cpus, bad)
+
+    def test_published_dedicated_trials_use_the_quote_inputs(self):
+        with gzip.open(HERE / "book-stream.json.gz", "rt") as stream:
+            data = json.load(stream)
+        with gzip.open(HERE / "quote-latency.json.gz", "rt") as stream:
+            quotes = json.load(stream)
+        self.reader["verify"](data)
+        for field in ("tape_sha256", "compiler", "revisions", "processor", "system", "machine"):
+            self.assertEqual(data[field], quotes[field])
+        self.assertEqual(data["cpus"], list(range(5)))
+        self.assertEqual(len(data["trials"]), 60)
+        guide = (HERE / "README.md").read_text().splitlines()
+        for method, label in (("before", "v0.1.2 direct"), ("after", "v0.1.3 direct"),
+                              ("dedicated", "v0.1.3 BookStream")):
+            row = [label]
+            for key in ("p50", "p95", "p99", "p999"):
+                row.append(f"{data['summary_ns']['all'][key][method]['median'] / 1000:,.3f} µs")
+            self.assertIn("| " + " | ".join(row) + " |", guide)
+        for key, value in (("format", True), ("cpus", [0]), ("loopback_only", False), ("program_sha256", {}),
+                           ("workload_sha256", {}), ("summary_ns", {}), ("tape_sha256", {})):
+            with self.subTest(invalid=key), self.assertRaises(ValueError):
+                self.reader["verify"]({**data, key: value})
+
+
 class EventProjectionTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

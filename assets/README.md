@@ -35,9 +35,9 @@ The two [dark](artwork/sculpture-dark.png) and [light](artwork/sculpture-light.p
 
 ## Benchmark artwork
 
-[Decoding](campaign/polymarket-benchmarks.png) · [Market replay](campaign/polymarket-replay.png) · [Memory and startup](campaign/polymarket-memory-startup.png) · [Development builds](campaign/polymarket-builds.png)
+[Frame to checked quote](campaign/polymarket-quotes.png) · [Decoding](campaign/polymarket-benchmarks.png) · [Market replay](campaign/polymarket-replay.png) · [Memory and startup](campaign/polymarket-memory-startup.png) · [Development builds](campaign/polymarket-builds.png)
 
-These four cards show local Linux measurements for v0.1.2 on the same AMD EPYC host. The replay compares the v0.1.0 and v0.1.2 cores on Blood 0.0.28. The asterisk on the other cards identifies the community Go SDK. Keep the workload labels, units and sampling notes visible when sharing. [Rebuild the cards](../benchmarks/README.md#rebuild-the-cards) to export outlined SVGs and double-resolution PNGs.
+These five cards show local Linux measurements for v0.1.3 on the same AMD EPYC host. The quote and replay charts compare the v0.1.2 and v0.1.3 cores on Blood 0.0.29. Each pair of bars in the quote chart uses a separate scale. The asterisk on the other cards identifies the community Go SDK. Keep the workload labels, units and sampling notes visible when sharing. [Rebuild the cards](../benchmarks/README.md#rebuild-the-cards) to export outlined SVGs and double-resolution PNGs.
 
 ## README
 
