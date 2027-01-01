@@ -1,7 +1,9 @@
 """Small offline checks. This never starts a compiler or imports another SDK."""
 
 import copy
+from contextlib import redirect_stdout
 from decimal import Decimal
+from io import StringIO
 import gzip
 import json
 from pathlib import Path
@@ -339,6 +341,19 @@ class IngestTimingTests(unittest.TestCase):
         self.assertEqual(edits["p99_ns"]["before"], 90)
         self.assertEqual(data["summary"]["full_replay"]["allocs"]["before"], 23)
         self.assertNotIn("change_pct", data["summary"]["full_replay"]["buffer_copies"])
+
+    def test_nonzero_remaining_allocations_do_not_round_to_a_total_reduction(self):
+        # The displayed precision should preserve the stored percentage.
+        original = self.sample()["summary"]["full_replay"]["allocs"]
+        values = dict(before=11964, after=6, change_pct=-99.95, lower_pairs=8)
+        self.assertEqual(set(values), set(original))
+        report = {name: {} for name in ("all_changes", "changes_2", "changes_4", "changes_6",
+                                         "initial", "snapshot", "snapshot_pair", "PONG")}
+        report["full_replay"] = {"allocs": values}
+        text = StringIO()
+        with redirect_stdout(text):
+            self.module["show"](report)
+        self.assertIn("-99.950%", text.getvalue())
 
     def test_replay_extreme_tail_requires_enough_observations(self):
         def replay(n):

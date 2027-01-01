@@ -137,12 +137,12 @@ def compare(data):
 
 def show(summary):
     print("Single ingest calls in ns, full replay counters per pass. Lower counts trial pairs.")
-    print(f"{'workload':16s} {'metric':13s} {'baseline':>12s} {'candidate':>12s}  change  lower")
+    print(f"{'workload':16s} {'metric':13s} {'baseline':>12s} {'candidate':>12s}    change  lower")
     for kind in ("all_changes", "changes_2", "changes_4", "changes_6", "initial", "snapshot", "snapshot_pair",
                  "PONG", "full_replay"):
         for metric, stats in summary[kind].items():
             if metric not in ("n", "p100_ns"):
-                delta = f"{stats['change_pct']:+6.1f}%" if "change_pct" in stats else "    n/a"
+                delta = f"{stats['change_pct']:+8.3f}%" if "change_pct" in stats else "      n/a"
                 print(f"{kind:16s} {metric:13s} {stats['before']:12,.1f} {stats['after']:12,.1f}"
                       f" {delta} {stats['lower_pairs']:4d}")
 
