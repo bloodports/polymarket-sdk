@@ -47,6 +47,8 @@ def render(typ, var, queue):
         return f"std.json.encode(std.time.format_rfc3339({var}))"
     if typ in ("TradeSide", "ActivityDetails", "WinningPosition"):
         return f"{TOOLS['snake'](typ)}({var})"
+    if typ == "TickTable":
+        return render("Vec<TickRange>", f"{var}.ranges()", queue)
     if typ == "Tick":
         return f"std.json.encode({var}.micros())"
     if typ in ("Units", "ClientOrderId", "Price", "Decimal", "SignedAmount", "ConditionId", "Address", "AssetId", "BuilderCode", "ComboId"):
