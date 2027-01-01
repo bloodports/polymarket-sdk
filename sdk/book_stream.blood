@@ -52,6 +52,12 @@ pub fn BookStream.initial(mut stream: BookStream) -> Option<str> needs { std.sys
 /// A damaged sibling invalidates unresolved books at its wire position.
 /// An invalid envelope ends this session.
 pub fn BookStream.receive(mut stream: BookStream, raw: str, mut decoder: MarketDecoder) -> MarketFrameStats needs { std.sys.Clock } fails { Error } {
+    stream.receive_bytes(raw, mut decoder)?
+}
+
+/// Like receive, for a complete WebSocket text payload held in a byte buffer.
+/// A malformed payload ends the session, including invalid UTF-8.
+pub fn BookStream.receive_bytes(mut stream: BookStream, raw: [u8], mut decoder: MarketDecoder) -> MarketFrameStats needs { std.sys.Clock } fails { Error } {
     let .Some(pulse) = stream.pulse else { fail .Invalid("book stream not started") }
     errdefer stream.disconnected()
     // A blocking receive may complete after the deadline. Never publish
@@ -65,11 +71,11 @@ pub fn BookStream.receive(mut stream: BookStream, raw: str, mut decoder: MarketD
             }
         }
     }
-    if raw == "PONG" {
+    if std.bytes.eq(raw, "PONG") {
         stream.pulse = .Some(Heartbeat { sent: pulse.sent, pong: now })
         return MarketFrameStats { decoded: 0, dropped: 0 }
     }
-    stream.group.ingest(raw, mut decoder)?
+    stream.group.ingest_bytes(raw, mut decoder)?
 }
 
 priv fn check_snapshot_deadline(since: u64, now: u64, timeout_ns: u64) fails { Error } {

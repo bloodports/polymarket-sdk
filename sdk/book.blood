@@ -11,6 +11,8 @@ pub struct Book {
     pub asks: Vec<Level>,
     pub min_order_size: Decimal,
     pub tick_size: Price,
+    /// Optional price bands learned while materializing a live book.
+    pub tick_table: Option<TickTable> = .None,
     pub neg_risk: bool,
     pub last_trade: Option<Price>,
     pub hash: Option<str> = .None,
@@ -51,9 +53,13 @@ priv fn book_timestamp(n: std.json.DocNode) -> Option<u64> fails { Error } {
     let .Some(field) = n.get("timestamp") else { return .None }
     if field.is_null() { return .None }
     let .Some(s) = field.as_str_bytes() else { fail .Schema("timestamp") }
+    .Some(clob_millis(s)?)
+}
+@inline
+priv fn clob_millis(s: [u8]) -> u64 fails { Error } {
     // parse_u64_bytes accepts an optional plus sign. The wire format does not.
     if s.len == 0 || s[0] == '+' { fail .Schema("timestamp") }
-    .Some(std.num.parse_u64_bytes(s) catch { _ => fail .Schema("timestamp") })
+    std.num.parse_u64_bytes(s) catch { _ => fail .Schema("timestamp") }
 }
 priv fn book_node(n: std.json.DocNode) -> Book fails { Error } {
     let last: Option<Price> = .None
@@ -107,9 +113,12 @@ priv fn hash_value(node: Option<std.json.DocNode>) -> Option<str> {
     // Inspect the decoded bytes, including JSON escapes. Allocate only the
     // identifier a consumer will keep, even on malformed input.
     let .Some(bytes) = value.as_str_bytes() else { return .None }
+    hash_text(bytes)
+}
+priv fn hash_text(bytes: [u8]) -> Option<str> {
     if bytes.len != 40 { return .None }
     for c in bytes {
         if !(c >= 48 && c <= 57 || c >= 97 && c <= 102) { return .None }
     }
-    value.as_str()
+    try std.bytes.to_str(bytes)
 }

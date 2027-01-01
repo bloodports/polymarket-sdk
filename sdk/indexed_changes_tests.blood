@@ -1,0 +1,90 @@
+namespace polymarket
+
+// Exercise the same complete messages through the public document reader and
+// indexed ingestion. Compare all levels, metadata, timestamps and watermarks.
+priv fn compare_indexed_frame(wire: str, mut decoder: MarketDecoder) fails { Error } {
+    let direct = LiveBooks.new(book_pairs()?)?
+    let owned = LiveBooks.new(book_pairs()?)?
+    let _ = direct.ingest(OPEN_DEPTH, mut decoder)?
+    owned.apply_batch(parse_market_batch(OPEN_DEPTH)?)?
+    let expected = parse_market_batch(wire)?
+    owned.apply_batch(expected)?
+    let actual = direct.ingest(wire, mut decoder)?
+    assert actual.decoded == expected.events.len() && actual.dropped == expected.dropped
+    assert equal_depth(direct, owned)?
+}
+
+test "streamed changes preserve final field values, escaped publishers, exact amounts and hashes" (seed: u64) {
+    let decoder = MarketDecoder.new()
+    let market = local_book()?.market().text()
+    let price = if seed % 2 == 0 { "5.10000000000000000001e-1" } else { "0.510" }
+    let amount = "${seed % 10000}.0000000000000000001"
+    let prefix = r#""asset_id":"2","side":"SELL","seq":77,"hash":"","epoch":"b","size":"0","price":"0.49""#
+    let suffix = r#""asset_id":"1","side":"bu\u0079","epoch":"\u0061","seq":8,"best_bid":"0.50","best_ask":"0.55","hash":"012345678901234567890123456789012345678\u0039""#
+    let fields = "\"price\":\"$price\",\"size\":\"$amount\""
+    let final = if seed % 3 == 0 { "$fields,$suffix" } else { "$suffix,$fields" }
+    let changes = "\"price_changes\":[{$prefix,$final}]"
+    let head = "\"event_type\":\"price_change\",\"market\":\"$market\""
+    let time = "\"timestamp\":\"99\",\"timestamp\":\"101\""
+    let wire = if seed % 2 == 0 { "{$changes, $head, $time} " } else { "{$head, $time, $changes}" }
+    compare_indexed_frame(wire, mut decoder)?
+    let books = LiveBooks.new(book_pairs()?)?
+    let _ = books.ingest(OPEN_DEPTH, mut decoder)?
+    assert ingest_changes(mut books, wire, mut decoder.indexed)?
+    let .Some(book) = books.get_view(AssetId.parse("1")?) else { fail Error.Schema("asset 1") }
+    assert book.timestamp_ms() == .Some(101) && book.sequence() == .Some(Sequence { epoch: "a", value: 8 })
+    assert book.best_bid() is .Some(quote) && quote.size.text() == amount
+    assert book.info() is .Some(info) && info.hash == .Some("0123456789012345678901234567890123456789")
+}
+
+test "streamed changes fall back without weakening schema checks or accepting a stale edit" {
+    let decoder = MarketDecoder.new()
+    let plain = skipped_change(8)?
+    let replace = r#""seq":8"#
+    let alternatives = [
+        r#""seq":"8","extra":{"v":0}"#, r#""s\u0065q":8"#, r#""seq":8,"epoch":null"#,
+        r#""seq":9007199254740992"#, r#""seq":8.0"#, r#""seq":8e0"#, r#""seq":-0"#,
+        r#""seq":8,"best_bid":"5.1e-1","best_ask":"1""#, r#""seq":8,"best_ask":null"#,
+        r#""seq":8,"best_bid":"0.1.0""#, r#""seq":8,"best_ask":false"#,
+        r#""seq":8,"best_bid":"1.01","best_bid":"0.5""#, r#""seq":8,"hash":42"#,
+        r#""seq":8,"token_id":"2""#, r#""seq":8,"asset_id":"\u0031""#,
+        r#""seq":8,"size":"""#, r#""seq":8,"side":"""#, r#""seq":8,"price":"""#,
+    ]
+    for i in 0..alternatives.len() {
+        compare_indexed_frame(std.text.replace(plain, replace, alternatives[i]), mut decoder)?
+    }
+    for time in ["null", "101", "\"+101\"", "\"18446744073709551616\"", "\"000101\""] {
+        compare_indexed_frame(std.text.replace(plain, "\"101\"", time), mut decoder)?
+    }
+    let prefix = plain[0..plain.len() - 1].clone()
+    let extras = [r#""price_changes":[]"#, r#""event_type":"future""#, r#""market":null"#]
+    for i in 0..extras.len() {
+        let wire = "$prefix,${extras[i]}}"
+        compare_indexed_frame(wire, mut decoder)?
+    }
+    let rows: Vec<str> = []
+    for _ in 0..ARRAY_RESERVE_LIMIT + 1 { rows.push(r#"{"asset_id":"1","side":"BUY","price":"0.51","size":"5","epoch":"a","seq":8}"#) }
+    compare_indexed_frame("$prefix,\"price_changes\":[${std.text.join(rows, ",")}]}", mut decoder)?
+    let market = local_book()?.market().text()
+    compare_indexed_frame("{\"price_changes\":[${std.text.join(rows, ",")}],\"market\":\"$market\",\"event_type\":\"price_change\"}", mut decoder)?
+}
+
+test "streamed changes never commit a valid prefix of a damaged message" (seed: u64) {
+    let books = LiveBooks.new(book_pairs()?)?
+    let decoder = MarketDecoder.new()
+    let id = AssetId.parse("1")?
+    let plain = skipped_change(8)?
+    let middle = plain[0..seed % plain.len()].clone()
+    let damaged = [middle, "$plain {}", "$plain!", plain[0..plain.len() - 1].clone()]
+    for i in 0..damaged.len() {
+        let _ = books.ingest(OPEN_DEPTH, mut decoder)?
+        assert books.get_view(id) is .Some(book) && book.fresh(100, 0)
+        assert (try books.ingest(damaged[i], mut decoder)) is .Err(.Schema("JSON"))
+        assert books.get_view(id) is .Some(book) && book.state() == .Gap && book.best_bid().is_none()
+    }
+    // The last staged edit must not raise the recovery watermark from 7 to 8.
+    let _ = books.ingest(OPEN_DEPTH, mut decoder)?
+    assert books.get_view(id) is .Some(book) && book.fresh(100, 0)
+    assert books.ingest(plain, mut decoder)?.decoded == 1
+    assert books.get_view(id) is .Some(book) && book.fresh(101, 0)
+}

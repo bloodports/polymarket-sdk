@@ -63,8 +63,14 @@ pub fn OrderCache.prepare_limit(mut cache: OrderCache, c: Contracts, wallet: Wal
     if order.size.is_zero() || order.price.amount.is_zero() { fail .Invalid("positive price and size required") }
     if order.expiration_s is .Some(exp) && exp < seconds_now()? + 180 { fail .Invalid("expiration must be at least 180 seconds away") }
     let metadata = cache.market(order.asset_id)?
-    if (try metadata.tick.validate(order.price)).is_err() { metadata = cache.market(order.asset_id, true)? }
-    let amounts = limit_amounts(metadata.tick, order.side, order.price, order.size)?
+    let micros = metadata.validate_limit(order.price) catch {
+        Error.Invalid(_) => {
+            metadata = cache.market(order.asset_id, true)?
+            metadata.validate_limit(order.price)?
+        },
+        _ => ?,
+    }
+    let amounts = limit_units(metadata.tick, order.side, micros, order.size)?
     let kind: OrderType = if order.expiration_s.is_some() { .Gtd } else { .Gtc }
     draft(c, wallet, order.asset_id, amounts, metadata.neg_risk, order.side, kind, order.builder, order.post_only, order.expiration_s ?? 0)?
 }

@@ -93,7 +93,7 @@ pub enum Update {
     Snapshot { asset_id: AssetId, bids: Vec<Level>, asks: Vec<Level>, sequence: Option<Sequence>, info: SnapshotInfo },
     Changes(Vec<Change>),
     Trade { asset_id: AssetId, side: TradeSide, price: Price, size: Option<Decimal>, fee_bps: Option<Decimal>, transaction_hash: Option<str> },
-    Tick { asset_id: AssetId, old: Option<Price>, current: Price },
+    Tick { asset_id: AssetId, old: Option<Price>, current: Price, tick_table: Option<TickTable> },
     Best { asset_id: AssetId, bid: Option<Price>, ask: Option<Price>, spread: Option<Price> },
     Listed { id: str, question: Option<str>, details: Listing },
     Resolved { id: str, winner: Option<str>, outcome: Option<str>, announcement: MarketAnnouncement },
@@ -135,6 +135,7 @@ priv fn market_event(n: std.json.DocNode, live: bool = false, move spare: Change
         },
         "tick_size_change" => .Tick {
             asset_id: exchange_asset(n)?, old: market_price(n, "old_tick_size")?, current: price(nonempty_string(n, "new_tick_size")?)?,
+            tick_table: optional_ticks(n)?,
         },
         "best_bid_ask" => .Best {
             asset_id: exchange_asset(n)?, bid: market_price(n, "best_bid")?, ask: market_price(n, "best_ask")?, spread: market_price(n, "spread")?,

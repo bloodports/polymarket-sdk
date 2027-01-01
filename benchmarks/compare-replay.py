@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import runpy
 import socket
 from statistics import median
@@ -23,12 +24,19 @@ READERS = COMPARE["READERS"]
 SIDES = COMPARE["SIDES"]
 BASELINE = "abfae02b14722b6db0caff18760102ab889c27b9"  # v0.1.2
 digest = READERS["digest"]
-SCENARIO = runpy.run_path(str(HERE / "verify-books.py"))["scenario"]
+BOOKS = runpy.run_path(str(HERE / "verify-books.py"))
+SCENARIO = BOOKS["scenario"]
 SEED, MARKETS, REPETITIONS = 20261229, 64, 31
-WORKLOAD_FILES = (
-    "compare-replay.py", "replay.blood.in", "verify-books.py", "workspace.blood.in",
-    "package.lock", "package.blood.in",
-)
+TOOLS = ("compare-replay.py", "replay.blood.in", "verify-books.py", "package.blood.in")
+
+
+def workload(compiler):
+    tools = ["benchmarks/" + name for name in TOOLS]
+    if compiler == BOOKS["V013_COMPILER"]:
+        # v0.1.3 recorded paths relative to benchmarks/ and used the old benchmark package.
+        archived = BOOKS["workload"](compiler, [*tools, "benchmarks/workspace.blood.in", "benchmarks/package.lock"])
+        return {name.removeprefix("benchmarks/"): pin for name, pin in archived.items()}
+    return BOOKS["workload"](compiler, [*tools, "workspace.blood", "benchmarks/core.lock"])
 
 
 def require(value, why):
@@ -64,9 +72,8 @@ def program(tmp, rev, events):
     app = folder / "measure"
     app.mkdir(parents=True)
     READERS["export"](ROOT, rev, folder, ("sdk",))
-    for source, target in [("workspace.blood.in", "workspace.blood"), ("package.lock", "package.lock"),
-                           ("package.blood.in", "measure/package.blood")]:
-        (folder / target).write_bytes((HERE / source).read_bytes())
+    BOOKS["core_workspace"](folder)
+    (app / "package.blood").write_bytes((HERE / "package.blood.in").read_bytes())
     code = (HERE / "replay.blood.in").read_text().replace("EXPECTED_EVENTS", str(events))
     (app / "main.blood").write_text(code)
     for args in (["check"], ["lint"], ["build", "measure.main", "-o", "replay"]):
@@ -168,9 +175,31 @@ def verify(data):
     require(data["summary"] == compare(data), "Summary mismatch")
 
 
+def verify_report(data):
+    """Check the recorded experiment as well as its statistics, without compiling or using Git."""
+    require(data["loopback_only"] is True, "Run with only the loopback interface")
+    require(type(data["cpu"]) is int and data["cpu"] >= 0, "Wrong CPU")
+    require(data["system"] == "Linux" and data["processor"] and data["machine"], "Missing host details")
+    for key, width in (("revisions", 40), ("program_sha256", 64)):
+        values = data[key]
+        require(set(values) == set(SIDES) and all(re.fullmatch(r"[a-f0-9]+", v) and len(v) == width
+                                                  for v in values.values()), f"Bad {key}")
+    require(data["revisions"]["before"] != data["revisions"]["after"], "Identical revisions")
+    require(workload(data["compiler"]) == data["workload_sha256"], "Replay workload changed")
+    with tempfile.TemporaryDirectory() as name:
+        folder = Path(name)
+        counts, _, labels = inputs(folder)
+        require(counts == data["counts"] and labels == data["labels"]
+                and digest(folder / "frames.ndjson") == data["tape_sha256"]
+                and digest(folder / "assets.txt") == data["asset_sha256"], "Replay inputs changed")
+    source = (HERE / "replay.blood.in").read_text().replace("EXPECTED_EVENTS", str(counts["events"]))
+    require(sha256(source.encode()).hexdigest() == data["observer_sha256"], "Replay program changed")
+    verify(data)
+
+
 def measure(cpu, n, revisions):
     compiler = subprocess.check_output(["blood", "--version"], text=True).strip()
-    require(compiler.startswith("blood 0.0.29 "), "Use pinned compiler")
+    COMPARE["require_compiler"]((ROOT / "workspace.blood").read_text(), compiler)
     before, after = revisions["before"], revisions["after"]
     with tempfile.TemporaryDirectory(prefix="book-times-") as work:
         tmp = Path(work)
@@ -189,7 +218,6 @@ def measure(cpu, n, revisions):
             order = list(SIDES if i % 2 == 0 else reversed(SIDES))
             pairs.append({"order": order, **{s: trial(tmp, binaries[s], expected, len(labels)) for s in order}})
             print(f"Replay pair {i + 1}/{n}", flush=True)
-        pins = {name: digest(HERE / name) for name in WORKLOAD_FILES}
         cpuinfo = Path("/proc/cpuinfo")
         lines = cpuinfo.read_text().splitlines() if cpuinfo.exists() else []
         processor = next((line.split(":", 1)[1].strip() for line in lines if line.startswith("model name")), "")
@@ -198,7 +226,7 @@ def measure(cpu, n, revisions):
                       loopback_only=[name for _, name in socket.if_nameindex()] == ["lo"],
                       python=platform.python_version(), system=platform.system(), machine=platform.machine(),
                       asset_sha256=digest(tmp / "assets.txt"), tape_sha256=digest(tmp / "frames.ndjson"),
-                      workload_sha256=pins, observer_sha256=digest(tmp / after / "measure/main.blood"),
+                      workload_sha256=workload(compiler), observer_sha256=digest(tmp / after / "measure/main.blood"),
                       program_sha256={k: digest(p) for k, p in binaries.items()}, counts=counts,
                       labels=labels, class_sha256=label_hash(labels), pairs=pairs)
     report["summary"] = compare(report)
@@ -218,7 +246,7 @@ def main():
     if args.verify:
         with gzip.open(args.verify, "rt") as stream:
             report = json.load(stream)
-        verify(report)
+        verify_report(report)
         show(report["summary"])
         return
     if not hasattr(os, "sched_getaffinity") or args.cpu not in os.sched_getaffinity(0):
@@ -229,7 +257,7 @@ def main():
     if revisions["before"] == revisions["after"]:
         cli.error("Select two different SDK revisions")
     report = measure(args.cpu, args.pairs, revisions)
-    verify(report)
+    verify_report(report)
     args.out.parent.mkdir(exist_ok=True, parents=True)
     with args.out.open("xb") as stream:
         stream.write(gzip.compress(json.dumps(report, separators=(",", ":"), allow_nan=False).encode(), mtime=0))

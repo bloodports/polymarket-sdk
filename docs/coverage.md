@@ -12,25 +12,25 @@ The negative cases cover leaked groups, pools and readers, double close, consumi
 
 The private test wrappers in [levels.blood](../examples/discover/levels.blood) and [bench_pairs.blood](../examples/discover/bench_pairs.blood) set Blood budgets of zero heap allocations and zero buffer copies. The read tests check a borrowed scan of 32 long decimal sizes, a paired quote with wire-decoded IDs and midpoint and spread calculations on two padded CLOB prices. The [decimal tests](../sdk/decimal_tests.blood) check long operands that share a prefix. The stream test warms both books and the decoder, reloads the snapshot, applies one change frame, then checks 62 more frames of two or six changes. The rows keep their token order and epoch and have no legacy hash. Setup runs outside both budgets.
 
-The [indexed reader tests](../sdk/indexed_ingest_tests.blood) also cover a two-sided edit and a checked quote with long asset IDs, plus alternating publisher UUIDs after warmup. These tests enforce the same two zero budgets on those specific calls.
+The [indexed reader tests](../sdk/indexed_ingest_tests.blood) also cover a two-sided edit and a checked quote with long asset IDs, plus alternating publisher UUIDs after warmup. The [borrowed payload test](../sdk/book_payload_tests.blood) enforces both budgets on a warmed `BookStream.receive_bytes` call. It overwrites the input buffer and then checks the retained book. WebSocket framing, TLS and socket reads sit outside that measurement.
 
 ```bash
 blood --frozen test -k 'zero allocation budget' -k 'warmed paired changes' -k 'decimal ordering compares' \
-  -k 'warmed two-sided quotes' -k 'alternating publisher UUIDs'
+  -k 'warmed two-sided quotes' -k 'alternating publisher UUIDs' -k 'a borrowed text payload may be reused'
 ```
 
 These budgets cover specific synthetic inputs. Reordered tokens, new publishers, legacy hashes, growing depth, snapshots and owned return values can allocate. The budget annotations apply only to test functions. They do not add traps or counters to a consumer build.
 
 ## Inspect missed paths
 
-Blood 0.0.29 has no built-in source coverage command. For a more detailed local run, use Python 3.12 or newer and a sibling checkout containing Blood's official release. Dependency setup is described in [CONTRIBUTING](../CONTRIBUTING.md).
+Blood 0.0.30 has no built-in source coverage command. For a more detailed local run, use Python 3.12 or newer and a sibling checkout containing Blood's official release. Dependency setup is described in [CONTRIBUTING](../CONTRIBUTING.md).
 
 ```bash
-git clone --branch v0.0.29 --depth=1 https://github.com/anomalyco/blood.git ../blood
+git clone --branch v0.0.30 --depth=1 https://github.com/anomalyco/blood.git ../blood
 scripts/statement-coverage ../blood
 ```
 
-This optional command exports [the pinned Git object](https://github.com/anomalyco/blood/tree/e81cbcb1b714fe58b5f7105029795fb684385674) into a temporary directory. It builds [the scanner](../scripts/coverage_points.blood) there against the official parser. It runs the suite in a separate disposable directory with the compiler's default engine selection and cached verdicts disabled. Empty blocks contribute no implicit unit expression to the statement count. The report goes under the SDK's ignored `build/` directory. After setup the run works offline.
+This optional command exports [the pinned Git object](https://github.com/anomalyco/blood/tree/c28f09053cb2fdabfd3bd6ee6aa8222ad3614309) into a temporary directory. It builds [the scanner](../scripts/coverage_points.blood) there against the official parser. It runs the suite in a separate disposable directory with the compiler's default engine selection and cached verdicts disabled. Empty blocks contribute no implicit unit expression to the statement count. The report goes under the SDK's ignored `build/` directory. After setup the run works offline.
 
 | Counter | What earns a hit |
 | --- | --- |
@@ -66,10 +66,15 @@ These local baselines use the [pinned revisions](parity.md) and each SDK's own t
 | Blood development at `e840775` | 932 | 2,462 / 2,462 (100.00%) | Block statements 13,761 / 14,079 (97.74%), written arms 4,952 / 5,427 (91.25%) |
 | Blood v0.1.2 at [e017500](https://github.com/bloodports/polymarket-sdk/commit/e017500e4d57db3117c4ed4f0063930edf796391) | 938 | 2,462 / 2,462 (100.00%) | Block statements 13,761 / 14,079 (97.74%), written arms 4,952 / 5,427 (91.25%) |
 | Blood v0.1.3 at [f4baa6f](https://github.com/bloodports/polymarket-sdk/commit/f4baa6f1a3a222b6f781eae79efe2b8339835091) | 961 | 2,491 / 2,491 (100.00%) | Block statements 14,052 / 14,383 (97.70%), written arms 5,048 / 5,534 (91.22%) |
+| Blood v0.1.4 at [b410959](https://github.com/bloodports/polymarket-sdk/commit/b410959ae5778d09db7c2588779e4cfb1ba29724) | 979 | 2,531 / 2,531 (100.00%) | Block statements 14,278 / 14,619 (97.67%), written arms 5,123 / 5,620 (91.16%) |
+
+On Blood 0.0.30, [the runtime checks](../CONTRIBUTING.md#check-a-release-build-or-sanitizer) passed in release, AddressSanitizer, UndefinedBehaviorSanitizer, guard and guard-underflow modes. Every run used 972 native tests and seven tests that require the VM. All 44 invalid consumers were rejected. A separate uncached run with `blood --frozen test --seeds 1024` passed all 99 properties across 101,376 generated cases. The [tick-table draft comparison](../CONTRIBUTING.md#check-the-tick-table-drafts) adds 38 price cases and 16 malformed tables outside the stable upstream counts.
+
+For v0.1.4, Linux ARM64 under QEMU 10.0.13 reproduced all 78 x86-64 comparison transcripts (2,947 rows), 23,408 order calculations, 54 draft grid cases and both offline book examples byte for byte. Across both targets, the regular and dedicated readers passed 64 local TLS cases with the two providers. These used temporary certificates and tested P-256 and RSA, hostname and issuer rejection, and both directions of a normal close. For Apple silicon the local check covered cross-compilation of seven consumers to Mach-O objects only. Linking and execution still require macOS.
 
 The v0.1.3 run on Blood 0.0.29 included 95 properties at 64 seeds each and 41 rejected programs. A separate uncached `blood --frozen test --seeds 1024` passed all 97,280 generated cases. The [recovery check](../benchmarks/README.md#check-recovery-and-a-stalled-reader) also verifies that one stalled subscriber cannot block the other.
 
-The release, AddressSanitizer, UndefinedBehaviorSanitizer, guard and guard-underflow runs each passed 954 native tests and seven VM tests without cached verdicts. [Run the same modes locally](../CONTRIBUTING.md#check-a-release-build-or-sanitizer) with `scripts/check-runtime release asan ubsan guard guard=underflow`.
+For v0.1.3, the release, AddressSanitizer, UndefinedBehaviorSanitizer, guard and guard-underflow runs each passed 954 native tests and seven VM tests without cached verdicts. [Run the same modes locally](../CONTRIBUTING.md#check-a-release-build-or-sanitizer) with `scripts/check-runtime release asan ubsan guard guard=underflow`.
 
 For v0.1.3, the Linux ARM64 binaries under QEMU 10.0.13 matched x86-64 byte for byte on 78 fixture transcripts (2,947 rows), 23,408 order calculations and both offline book examples. Two public readers, both native TLS providers and both Linux targets passed 64 loopback cases with ephemeral certificates. The cases include valid P-256 and RSA certificates, a mismatched hostname, an untrusted issuer and both close directions.
 

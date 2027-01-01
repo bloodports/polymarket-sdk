@@ -7,8 +7,9 @@ pub struct AssetId { priv value: str }
 
 // A reduction lets the compiler check a long, valid identifier in
 // parallel across bytes. Empty input is never a number.
-priv fn digits(s: str) -> bool {
-    let bytes: [u8] = s
+priv fn digits(s: str) -> bool { digit_bytes(s) }
+@inline
+priv fn digit_bytes(bytes: [u8]) -> bool {
     if bytes.len == 0 { return false }
     let bad = 0u8
     for c in bytes { bad |= if c < 48 || c > 57 { 1 } else { 0 } }

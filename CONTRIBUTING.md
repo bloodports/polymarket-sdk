@@ -4,7 +4,7 @@ Start with one observable behavior. Pick a row in [the operation inventory](docs
 
 ## Set up the compiler once
 
-Use Linux x86-64, Linux arm64 or macOS arm64 with a native C toolchain, Bash, Git, curl, tar, shasum and Python 3. Blood **0.0.29** is pinned in the workspace. The installer checks the official archive against the platform digest before extraction. It takes an unused destination.
+Use Linux x86-64, Linux arm64 or macOS arm64 with a native C toolchain, Bash, Git, curl, tar, shasum and Python 3. Blood **0.0.30** is pinned in the workspace. Use Clang 16 or later on x86-64. On arm64, use Clang 18 or later or Apple Clang 17 or later. Set `BLOOD_CC` to the compiler path when several versions are installed. The installer checks the official archive against the platform digest before extraction. It takes an unused destination.
 
 ```bash
 toolchain="$(mktemp -d)/blood"
@@ -44,6 +44,24 @@ Local and remote installations both compile the [borrowed reads](examples/discov
 The consumer check also compiles the pooled and dedicated readers and exercises them against synthetic peers. Only `--pair direct`, `--pair proxy` or `--pair system-proxy` connects [both readers](docs/streams.md#read-a-live-pair) to live public streams. If none of the markets supplies fresh, aligned depth, the examples can time out. Keep those options out of CI.
 
 The optional `--aws-lc` flag explicitly enables [native FFI in the disposable consumer](docs/clients.md#opt-in-to-aws-lc-in-a-consumer). Inspect `scripts/check-consumer --frames --aws-lc --print-manifest` before running it. With a trusted HTTP CONNECT proxy, `--aws-lc --pair proxy` exercises the AWS-LC WebSocket. The `system-proxy` example uses a different TLS channel.
+
+### Install a local revision
+
+To try an unreleased SDK from another project, generate its manifest from a trusted checkout. This uses the exact commit at `HEAD`. Commit any SDK edits you intend to test first. The example creates an empty project in a fresh directory.
+
+```bash
+project="$(mktemp -d)"
+scripts/check-consumer --print-local-manifest > "$project/package.blood"
+mkdir "$project/src"
+cd "$project"
+printf '%s\n' 'namespace quotes' 'test "one cent" { assert polymarket.Tick.table(.Cent).is_valid_price(polymarket.Price.parse("0.51")?) }' > src/grid_tests.blood
+BLOOD_PKG_ALLOW_LOCAL=1 blood pkg lock
+BLOOD_PKG_ALLOW_LOCAL=1 blood pkg fetch
+blood --frozen check
+blood --frozen test
+```
+
+Use `--frames` for Arrow or `--aws-lc` for the optional native TLS provider when generating the manifest. Local manifests and locks contain machine-specific file URLs. Keep them out of published projects. Use `--print-manifest` for the shared GitHub pin.
 
 Batch small local commits before pushing. The hosted matrix checks the main branch and pull requests. Please include the compiler version, the commands you ran and any checks you skipped with the reason. Keep the Git history free of local compiler installations, dependency checkouts, captures with private headers and build products.
 
@@ -157,7 +175,7 @@ For a short run that skips the wrapper, use `blood --frozen bench examples/disco
 
 ### Compare market streams across revisions
 
-The [64-market replay](benchmarks/README.md#time-individual-updates-on-64-markets) builds the core SDK twice with a common Blood 0.0.29 workspace and lockfile. Use it to compare v0.1.2 and v0.1.3.
+The [64-market replay](benchmarks/README.md#time-individual-updates-on-64-markets) builds the core SDK twice with the current workspace's compiler and lockfile. Use it to compare any two compatible SDK commits.
 
 For delivery through the native package, use two commits with the **same** workspace, grants, toolchain and lockfile. The market runner exports both SDKs, overlays one copy of the example sources and rejects unrelated changes. Only the libraries' own version numbers may differ in their manifests. It records Git revisions, source digests and individual runs. Choose a new output path each time.
 
@@ -242,3 +260,21 @@ To include the heartbeat and recovery checks of `BookStream`, use the [dedicated
 ### Compare five SDKs
 
 Follow the [benchmark guide](benchmarks/README.md) to reproduce CLOB decoding, process startup and native development builds. Pin the workload and SDKs before changing either code or hardware. Keep the original reports alongside any new results. The workflow checks the stored samples and never runs a speed contest on shared CI workers.
+
+## Check the tick-table drafts
+
+The default offline tests run the Blood [fixture consumer](examples/discover/tick_grid.blood).
+For a three-way comparison, use separate TypeScript and Python working trees at
+the [draft pins](docs/parity.md#reference-pins). Fetch the pull request heads
+and verify each SHA before installing dependencies. Use the pinned package managers
+and lockfiles in those trees. Keep the ordinary comparison on the stable pins.
+
+```bash
+scripts/compare-ticks ../ts-ticks ../py-ticks
+```
+
+The command requires Node with the TypeScript checkout's pnpm-installed `tsx`
+loader and the Python checkout's `.venv/bin/python`. Pass `--interpreter PATH`
+to select an existing interpreter with those dependencies. It checks both commits,
+replays the same fixture in all three SDKs and fails on the first difference.
+No exchange connection, keys or signer are involved.

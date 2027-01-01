@@ -15,6 +15,9 @@ priv layer ScheduledCommands(mode: u64): PerpsWrites, Attempts {
         if mode == 2 { return Response { status: 400, body: r#"{"status":"err","error":"auto_cancel_daily_limit_reached"}"# } }
         if mode == 3 { return Response { status: 200, body: r#"{"status":"err","error":"schedule_unavailable"}"# } }
         if mode == 4 { return Response { status: 200, body: r#"{"status":"ok","deadline":999}"# } }
+        if mode == 5 { return Response { status: 400, body: r#"{"error":"instrument_not_open"}"# } }
+        if mode == 6 { return Response { status: 400, body: r#"{"error":"instrument_post_only"}"# } }
+        if mode == 7 { return Response { status: 503, body: r#"{"error":"instrument_not_open"}"# } }
         let ok = r#"{"status":"ok"}"#
         let response = match path {
             "/v1/trade/orders/all" => {
@@ -79,13 +82,17 @@ test "perps auto cancel verifies deadline echo and sends a zero deadline when di
     }
 }
 test "perps REST command never resubmits a failed create and classifies a daily limit" {
-    for mode in 1..5 {
+    for mode in 1..8 {
         provide { ScheduledCommands(mode), ProxySigner, BloodKeccak, std.sys.Random.Fixed, std.sys.Clock.Test } {
             std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
             let s = PerpsSession.new(137, synthetic_perps()?)?
-            if mode == 1 {
+            if mode == 1 || mode >= 5 {
                 let op = ChaseInput { instrument_id: 7, side: .Sell, quantity: amount("1")? }
-                assert (try s.create_chase(op)) is .Err(.Transport(_))
+                let result = try s.create_chase(op)
+                if mode == 5 { assert result is .Err(.PerpsRejected(.InstrumentNotOpen)) }
+                else if mode == 6 { assert result is .Err(.PerpsRejected(.InstrumentPostOnly)) }
+                else if mode == 7 { assert result is .Err(.AccountStatus(503)) }
+                else { assert result is .Err(.Transport(_)) }
             } else {
                 let result = try s.arm_auto_cancel(1700000010000)
                 if mode == 2 { assert result is .Err(.PerpsRejected(.AutoCancelDailyLimit)) }

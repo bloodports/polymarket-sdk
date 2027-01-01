@@ -19,20 +19,22 @@
 Find a prediction market, follow both outcomes and compute an exact midpoint in [Blood](https://github.com/anomalyco/blood). If an update goes missing, the [dedicated book reader](docs/streams.md#run-a-dedicated-book-reader) requests fresh snapshots for the affected tokens. For several independent consumers, use a [shared connection](docs/streams.md#share-connections-between-readers) with bounded queues.
 
 > [!WARNING]
-> **Independent · v0.1.3 experimental · Blood 0.0.29 pre-alpha**
+> **Independent · v0.1.4 experimental · Blood 0.0.30 pre-alpha**
 >
 > Built by [bloodports](https://bloodports.org). Unaffiliated with Polymarket and the Blood language project. Blood's TLS and cryptography are unaudited. Keep keys in the host, use synthetic account fixtures and never use this build with funds. [Security policy](SECURITY.md)
+
+[v0.1.4](CHANGELOG.md) adds [price-dependent ticks](docs/market-data.md#price-dependent-ticks), [scheduled Perps openings](docs/perpetuals.md#scheduled-openings) and [a borrowed WebSocket payload API](docs/streams.md#read-a-borrowed-text-payload). The tick-table format follows two upstream drafts. Markets without a table continue to use a scalar tick.
 
 ## Run an offline replay
 
 Use Linux x86-64, Linux arm64 or macOS on Apple silicon. Check the [build prerequisites](CONTRIBUTING.md#set-up-the-compiler-once) first. Setup downloads the compiler and locked dependencies. The replay runs offline without an account.
 
-For a fresh checkout, run the following commands. If you already have the source, start with the `toolchain` line from the repository root.
+If you already have v0.1.4 checked out, start at the `toolchain` line.
 
 ```bash
 git clone https://github.com/bloodports/polymarket-sdk.git
 cd polymarket-sdk
-git checkout --detach v0.1.3
+git checkout --detach v0.1.4
 toolchain="$(mktemp -d)/blood"
 scripts/install-blood "$toolchain"
 export PATH="$toolchain:$PATH"
@@ -83,15 +85,15 @@ Provide `std.sys.Host`, [a TLS layer](docs/clients.md#choose-a-tls-provider), `h
 
 ## Add the package
 
-Pin all SDK packages, including [optional Arrow support](docs/frames.md), to the same v0.1.3 source revision. When upgrading from v0.1.2, change the toolchain and Git revisions together, then run `blood pkg update` and review the new lockfile. Keep your existing [TLS provider](docs/clients.md#choose-a-tls-provider). The [example](examples/discover/main.blood) uses `tls.Unaudited` for direct public reads.
+The manifest pins [the v0.1.4 package source](https://github.com/bloodports/polymarket-sdk/commit/b410959ae5778d09db7c2588779e4cfb1ba29724) for Blood 0.0.30. Keep all packages, including [optional Arrow support](docs/frames.md), on the same Git revision. To try local changes, [generate a manifest from a checkout](CONTRIBUTING.md#install-a-local-revision). After an upgrade run `blood pkg update` and review the new lockfile. Keep your existing [TLS provider](docs/clients.md#choose-a-tls-provider). The [example](examples/discover/main.blood) uses `tls.Unaudited` for direct public reads.
 
 ```blood
 Package {
     name: "quotes"
-    toolchain: "0.0.29"
+    toolchain: "0.0.30"
     deps: [
-        Dep { name: "polymarket", source: .Git { url: "https://github.com/bloodports/polymarket-sdk.git", rev: "f4baa6f1a3a222b6f781eae79efe2b8339835091", path: "sdk" }, caps: [.Clock, .Random, .Scheduler] }
-        Dep { name: "polymarket_native", source: .Git { url: "https://github.com/bloodports/polymarket-sdk.git", rev: "f4baa6f1a3a222b6f781eae79efe2b8339835091", path: "native" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "polymarket", source: .Git { url: "https://github.com/bloodports/polymarket-sdk.git", rev: "b410959ae5778d09db7c2588779e4cfb1ba29724", path: "sdk" }, caps: [.Clock, .Random, .Scheduler] }
+        Dep { name: "polymarket_native", source: .Git { url: "https://github.com/bloodports/polymarket-sdk.git", rev: "b410959ae5778d09db7c2588779e4cfb1ba29724", path: "native" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "tls", source: .Blood, caps: [.Fs] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
     ]
@@ -113,6 +115,8 @@ Run `scripts/check-consumer --frames` from a checkout to test the local commit i
 | Find markets and events | [Discovery](docs/discovery.md) · [Cursors](docs/checkpoints.md) | Keep the last successful checkpoint. Preserve filters when resuming. |
 | Calculate quotes | [Books and price history](docs/market-data.md) · [Two outcomes](examples/discover/pair.blood) | Check age, condition and sequence before comparing two prices. Inspect depth before using a marginal price. |
 | Keep a socket open | [Feed selection](docs/streams.md#choose-a-delivery-model) · [Loss and recovery](docs/streams.md#track-readiness-and-loss) | Close handles with `defer`. Wait for a new snapshot after a gap or disconnect. Handle [sports scores without a slug](docs/streams.md#read-sports-updates) separately from full results. |
+| Check a limit price | [Price-dependent ticks](docs/market-data.md#price-dependent-ticks) | Reuse a validated grid. Evict cached market rules after a tick change. |
+| Check when a Perps market opens | [Scheduled openings](docs/perpetuals.md#scheduled-openings) | Compare exchange milliseconds with `opens_at_ms`. Check post-only and close-only separately. |
 | Check a reference price's age | [PolyBolt timestamps](docs/streams.md#read-a-polybolt-price-timestamp) | Use `measurement_ms` for vendor time when present. New observations can carry older measurements. |
 | Export data | [Arrow and IPC](docs/frames.md) | Inspect scale, nullable values and the collection stop reason. |
 | Test account flows | [Account](docs/account.md) · [Wallet](docs/wallet.md) · [RFQ](docs/rfq.md) · [Experimental perpetuals](docs/perpetuals.md) | Inject external signing. Reconcile an uncertain command before deciding what to do next. |
@@ -134,15 +138,18 @@ Use the second command to inspect a type and the third to explain a wallet misma
 
 ## From a WebSocket frame to a quote
 
-With v0.1.3, a complete WebSocket frame in memory became a synchronized two-outcome quote in **1.85 µs** at p50, down from **2.37 µs** on v0.1.2. The p99 fell from **3.73 to 2.97 µs**. Both improved in every paired trial. At p99.9, the median rose from **38.56 to 51.00 µs**. The shared reader’s single-frame p99 barely changed.
+In [v0.1.4](benchmarks/README.md#websocket-measurements), direct frame-to-quote latency fell **23.9% at p50** (1.843 to 1.402 µs) and **23.0% at p99** (3.00 to 2.31 µs) against v0.1.3. Both versions ran on Blood 0.0.30. The p50 improved in all 60 pairs and the p99 in 53. At p99.9, results varied by CPU.
 
-The [12 paired trials](benchmarks/README.md#from-a-websocket-frame-to-a-checked-quote) used Blood 0.0.29 for both versions on a shared AMD EPYC 9V74. The direct reader runs on one CPU and includes WebSocket framing, UTF-8 checks, the book update and `checked_pair_view`. It excludes network transit, TLS, heartbeats and callbacks.
+For a single reader, [`BookStream`](docs/streams.md#run-a-dedicated-book-reader) adds heartbeat and snapshot deadlines. It measured 1.412 µs at p50. For independent consumers, [shared watches](docs/streams.md#choose-a-delivery-model) provide bounded queues. In a [separate 60-pair comparison](benchmarks/README.md#rotate-both-readers-across-five-cpu-pairs), **shared p99 rose 6.9%** for single frames and fell 8.2% for bursts of 64. Queue timings varied by CPU.
 
-In the [five-CPU follow-up](benchmarks/README.md#time-the-dedicated-reader), we ran one process at a time on each CPU. Direct p99.9 fell in 43 of 60 pairs. The new `BookStream` reader, including heartbeat and snapshot deadline checks, measured 1.883 µs at p50 and 3.075 µs at p99.
+The timer starts with a complete frame in memory and stops at a synchronized two-outcome quote. It includes WebSocket framing, UTF-8 checks, both book updates and `checked_pair_view`. It excludes network transit, TLS and exchange latency. One process ran at a time on a shared AMD EPYC 9V74.
 
 <p align="center">
-  <a href="assets/campaign/polymarket-quotes.png"><img src="assets/campaign/polymarket-quotes.png" width="520" alt="Direct and queued time from frame to quote at p50, p99 and p99.9 for v0.1.2 and v0.1.3"></a>
+  <a href="assets/campaign/polymarket-direct-v014.png"><img src="assets/campaign/polymarket-direct-v014.png" width="46%" alt="Direct quote latency for v0.1.3 and v0.1.4, with the p99.9 results on a separate scale"></a>
+  <a href="assets/campaign/polymarket-quotes-v014.png"><img src="assets/campaign/polymarket-quotes-v014.png" width="46%" alt="Direct, shared and 64-frame burst latency across 60 trials on five CPU pairs"></a>
 </p>
+
+[64-market replay](benchmarks/README.md#changes-duplicates-and-recovery-on-128-books) · [Allocation checks](docs/coverage.md#guard-allocations-in-the-hot-path) · [Earlier v0.1.3 results](benchmarks/README.md#from-a-websocket-frame-to-a-checked-quote)
 
 ## Five SDKs on one CPU
 

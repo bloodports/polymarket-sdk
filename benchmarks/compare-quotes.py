@@ -18,6 +18,7 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 COMPARE = runpy.run_path(str(HERE / "compare-market.py"))
+BOOKS = runpy.run_path(str(HERE / "verify-books.py"))
 TAPE = runpy.run_path(str(HERE / "quotes/inputs.py"))
 SIDES, COUNT = COMPARE["SIDES"], TAPE["COUNT"]
 digest = COMPARE["READERS"]["digest"]
@@ -38,11 +39,7 @@ def program(tmp, rev, recovery=False):
     app = folder / "measure"
     app.mkdir(parents=True)
     COMPARE["READERS"]["export"](ROOT, rev, folder, ("sdk",))
-    workspace, hits = re.subn(r'members: \[[^\]]+\]', 'members: ["sdk", "measure"]',
-                              (ROOT / "workspace.blood").read_text())
-    require(hits == 1, "Missing workspace members")
-    (folder / "workspace.blood").write_text(workspace)
-    (folder / "package.lock").write_bytes((ROOT / "package.lock").read_bytes())
+    BOOKS["workspace"](folder)
     entry = "recovery.blood.in" if recovery else "main.blood.in"
     for src, dest in [("package.blood.in", "package.blood"), ("reader.blood.in", "reader.blood"),
                       (entry, "main.blood")]:
@@ -115,7 +112,7 @@ def valid_cpus(cpus):
 
 
 def verify(report):
-    require(type(report["format"]) is int and report["format"] == 1 and report["compiler"].startswith("blood 0.0.29 "), "Wrong toolchain")
+    require(type(report["format"]) is int and report["format"] == 1, "Wrong format")
     require(valid_cpus(report["cpus"]), "Wrong CPU set")
     require(report["loopback_only"] is True, "Run with only the loopback interface")
     for field, length in [("revisions", 40), ("program_sha256", 64)]:
@@ -123,7 +120,7 @@ def verify(report):
         require(set(values) == set(SIDES) and all(re.fullmatch(r"[0-9a-f]+", v) and len(v) == length
                                                 for v in values.values()), f"Bad {field}")
     require(report["revisions"]["before"] != report["revisions"]["after"], "Identical revisions")
-    require(report["workload_sha256"] == hashes(ROOT, FILES), "Workload changed")
+    require(report["workload_sha256"] == BOOKS["workload"](report["compiler"], FILES), "Workload changed")
     require((report["markets"], report["warmup"], report["count"]) ==
             (TAPE["MARKETS"], TAPE["WARMUP"], COUNT), "Wrong workload")
     require(report["summary_ns"] == compare(report["pairs"]), "Quote statistics changed")
@@ -135,7 +132,7 @@ def verify(report):
 
 def measure(revisions, cpus, n):
     compiler = subprocess.check_output(["blood", "--version"], text=True).strip()
-    require(compiler.startswith("blood 0.0.29 "), "Use pinned Blood 0.0.29")
+    COMPARE["require_compiler"]((ROOT / "workspace.blood").read_text(), compiler)
     with tempfile.TemporaryDirectory(prefix="quotes-") as path:
         tmp = Path(path)
         TAPE["write"](tmp)

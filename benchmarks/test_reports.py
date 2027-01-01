@@ -16,9 +16,92 @@ import unittest
 from cards import quotes as quotes_card, replay as replay_card
 from inputs import BATCH, KINDS, ROWS, frames, projection
 from run import verify_report
+import stream_report
 from summary import LANGUAGES, NATIVE, build_summary, runtime_summary, schedule
 
 HERE = Path(__file__).resolve().parent
+
+
+class BalancedQueueTests(unittest.TestCase):
+    def test_rotation_balances_each_cpu_and_executable(self):
+        schedule = list(stream_report.BALANCE["plan"]([0, 1, 2, 3, 4]))
+        self.assertEqual(len(schedule), 60)
+        for cpu in range(5):
+            local = [s for s in schedule if s[0][0] == cpu]
+            self.assertEqual(len(local), 12)
+            self.assertEqual({pair[1] for pair, _, _ in local}, {(cpu - 1) % 5})
+            for side in ("before", "after"):
+                self.assertEqual(sum(first == side for _, _, [first, _] in local), 6)
+                for mode in ("direct", "single", "burst"):
+                    self.assertEqual(sum(first == side and modes[0] == mode
+                                         for _, modes, [first, _] in local), 2)
+
+    def test_missing_trials_bad_ranks_and_changed_binaries_fail(self):
+        runner = stream_report.BALANCE
+        data = stream_report.read("queue-balance")
+        cpus = data["cpus"]
+        trials = data["trials"]
+        with self.assertRaisesRegex(ValueError, "Missing trials"):
+            runner["summarize"](cpus, trials[:-1])
+        with self.assertRaisesRegex(ValueError, "order changed"):
+            runner["summarize"](cpus, trials[::-1])
+        with self.assertRaisesRegex(ValueError, "Bad ranks"):
+            bad = copy.deepcopy(trials)
+            bad[25]["burst"]["after"]["p99"] = False
+            runner["summarize"](cpus, bad)
+        with self.assertRaisesRegex(ValueError, "program_sha256"):
+            runner["verify"]({**data, "program_sha256": {}}, data)
+        with self.assertRaisesRegex(ValueError, "statistics"):
+            runner["verify"]({**data, "summary_ns": {}}, data)
+
+
+class StreamPreviewTests(unittest.TestCase):
+    def test_measured_medians_match_the_guide(self):
+        report = stream_report.load()
+        guide = (HERE / "README.md").read_text().splitlines()
+        for metric, label in (("p50", "p50"), ("p95", "p95"), ("p99", "p99"), ("p999", "p99.9")):
+            row = report["readers"]["summary_ns"]["all"][metric]
+            values = " | ".join(f"{row[key]['median']:,.1f}" for key in ("before", "after", "dedicated"))
+            self.assertIn(f"| {label} | {values} | {row['after']['lower']}/60 | {row['dedicated']['lower']}/60 |", guide)
+            replay = report["replay"]["summary"]["all_changes"][metric + "_ns"]
+            self.assertIn(f"| {label} | {replay['before']:,.1f} | {replay['after']:,.1f} | {replay['lower_pairs']}/8 |", guide)
+        for mode, label in (("direct", "Direct"), ("single", "Shared"), ("burst", "Shared burst")):
+            values = report["quotes"]["summary_ns"][mode]
+            for metric, name in (("p50", "p50"), ("p99", "p99"), ("p999", "p99.9")):
+                v = values[metric]
+                self.assertIn(f"| {label} {name} | {v['before']:,.1f} | {v['after']:,.1f} | {v['lower_pairs']}/12 |", guide)
+
+        for mode, label in (("direct", "Direct"), ("single", "Shared"), ("burst", "Shared burst")):
+            row = report["balanced"]["summary_ns"]["all"][mode]["p99"]
+            self.assertIn(f"| {label} | {row['before']:,.1f} | {row['after']:,.1f} | {row['lower_pairs']}/60 |", guide)
+        self.assertEqual(report["p99_lower_pairs"], {"direct": 34, "single": 11, "burst": 16})
+        for name, label in (("alternate", "Alternate"), ("repeat", "Repeat"), ("identical", "Identical binary")):
+            row = report["controls"][name]
+            cpu = ", ".join(map(str, row["cpus"]))
+            metrics = [row["summary_ns"][m]["p99"] for m in ("direct", "single", "burst")]
+            cells = " | ".join(f"{r['before']:,.1f} → {r['after']:,.1f}" for r in metrics)
+            self.assertIn(f"| [{label}](v0.1.4/{name}.json.gz) | {cpu} | {cells} |", guide)
+
+    def test_identical_control_requires_matching_executables(self):
+        quotes = stream_report.read("quote-latency")
+        other = {**quotes, "revisions": stream_report.IDENTICAL}
+        with self.assertRaisesRegex(ValueError, "control binaries"):
+            stream_report.check_control("identical", other, quotes)
+        with self.assertRaisesRegex(ValueError, "control trials"):
+            stream_report.check_control("alternate", quotes, quotes)
+
+    def test_reject_mixed_experiments(self):
+        readers, quotes, replay = map(stream_report.read, ("book-stream", "quote-latency", "market-replay"))
+        for field, value, issue in (
+            ("compiler", "blood 0.0.30 (other)", "host or compiler"),
+            ("revisions", {**stream_report.REVISIONS, "after": "0" * 40}, "revisions"),
+            ("pairs", quotes["pairs"][:-2], "quote pairs"),
+            ("cpus", [2, 3], "quote pairs"),
+            ("tape_sha256", {}, "quote inputs"),
+            ("program_sha256", {**quotes["program_sha256"], "before": "0" * 64}, "quote binaries"),
+        ):
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, issue):
+                stream_report.check_experiment(readers, {**quotes, field: value}, replay)
 
 
 class CampaignTests(unittest.TestCase):
@@ -114,6 +197,23 @@ class CampaignTests(unittest.TestCase):
         ):
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, message):
                 replay_card.validate({**data, key: value}, self.runtime)
+
+    def test_replay_cli_verifies_the_experiment(self):
+        with gzip.open(HERE / "market-replay.json.gz", "rt") as stream:
+            data = json.load(stream)
+        check = replay_card.RUNNER["verify_report"]
+        for key, value, message in (
+            ("compiler", "blood 0.0.30 (test)", "workload"),
+            ("program_sha256", {}, "program_sha256"),
+            ("revisions", dict.fromkeys(data["revisions"], "0" * 40), "Identical revisions"),
+            ("loopback_only", False, "loopback"),
+            ("cpu", True, "CPU"),
+            ("observer_sha256", "", "program changed"),
+            ("asset_sha256", "", "inputs changed"),
+            ("tape_sha256", "", "inputs changed"),
+        ):
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, message):
+                check({**data, key: value})
 
     def test_rotation(self):
         for names in (NATIVE, LANGUAGES):
@@ -301,9 +401,21 @@ class IngestTimingTests(unittest.TestCase):
     def setUpClass(cls):
         cls.module = run_path(str(HERE / "compare-replay.py"))
 
+    def test_core_reader_uses_the_workspace_uint_without_http_grants(self):
+        with TemporaryDirectory() as tmp:
+            self.module["BOOKS"]["core_workspace"](Path(tmp))
+            manifest = Path(tmp, "workspace.blood").read_text()
+            self.assertIn(manifest.splitlines()[1], (HERE.parent / "workspace.blood").read_text())
+            self.assertNotIn("grants", manifest)
+            lock = Path(tmp, "package.lock").read_text()
+            self.assertEqual(lock.count("LockedDep {"), 1)
+            self.assertIn('name: "uint"', lock)
+            self.assertIn(lock.split("deps: [", 1)[1].rsplit("]", 1)[0].strip(),
+                          (HERE.parent / "package.lock").read_text())
+
     def test_workspace_comparison_requires_the_selected_toolchain(self):
         require_compiler = self.module["COMPARE"]["require_compiler"]
-        for version in ("0.0.26", "0.0.28", "0.0.29"):
+        for version in ("0.0.26", "0.0.28", "0.0.29", "0.0.30"):
             pin = f'Workspace {{\n    toolchain: "{version}"\n}}\n'
             require_compiler(pin, f"blood {version} (#1234)")
             for manifest, compiler in (("", version), (pin + pin, version),
@@ -445,6 +557,18 @@ class QuoteTimingTests(unittest.TestCase):
                     self.assertEqual(book["seq"], event["seq"])
                     self.assertEqual(book["epoch"], event["epoch"])
                     self.assertEqual(book[side][-1], {k: event[k] for k in ("price", "size")})
+
+    def test_current_and_archived_workload_pins_are_distinct(self):
+        runner = quotes_card.RUNNER
+        workload = runner["BOOKS"]["workload"]
+        current = workload("blood 0.0.30 (test)", runner["FILES"])
+        self.assertEqual(current, runner["hashes"](HERE.parent, runner["FILES"]))
+        with gzip.open(HERE / "quote-latency.json.gz", "rt") as stream:
+            old = json.load(stream)
+        self.assertNotEqual(old["workload_sha256"]["package.lock"], current["package.lock"])
+        for compiler in ("blood 0.0.30 (test)", "blood 0.0.29 (other)", "blood 0.0.300 (test)"):
+            with self.assertRaises(ValueError):
+                runner["verify"]({**old, "compiler": compiler})
 
     def test_published_quote_medians_are_reproducible(self):
         runtime = json.loads((HERE / "runtime.json").read_text())

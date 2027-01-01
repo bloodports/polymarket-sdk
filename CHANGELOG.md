@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.1.4 — Experimental
+
+### Order books
+
+- `LiveBooks.ingest` and `BookStream.receive` now use Blood's streaming JSON parser for single `price_change` objects, including multi-row updates. They validate the whole message before moving a cursor. Mixed batches and less common wire formats use the document reader.
+- [Borrow a complete text payload](docs/streams.md#read-a-borrowed-text-payload) with `LiveBooks.ingest_bytes` or `BookStream.receive_bytes`. A host transport can recycle the input buffer immediately. Invalid UTF-8 invalidates the group. The dedicated reader also ends the session.
+- In [60 local trials](benchmarks/README.md#websocket-measurements), direct quote latency dropped 23.9% at p50 and 23.0% at p99 against v0.1.3. Both versions used the same compiler and fixtures. In a [separate test of shared readers](benchmarks/README.md#rotate-both-readers-across-five-cpu-pairs), p99 rose 6.9% for single frames and fell 8.2% for bursts of 64.
+
+### Market rules
+
+- [Price-dependent ticks](docs/market-data.md#price-dependent-ticks) follow the pinned TypeScript and Python drafts. Query `fetch_tick_table` or reuse the table on market metadata. Validate limit prices, find the next or previous tick, or round a model price down for a buy and up for a sell. A missing table uses the flat tick. A malformed table fails validation.
+- On a tick update, call `OrderCache.invalidate_ticks` to evict cached metadata for both outcomes. It matches condition IDs regardless of hex letter case. A failed refresh cannot restore an obsolete grid. Limit preparation checks the price against the new grid without silently rounding it. Market orders continue to use the scalar step.
+- [Scheduled Perps openings](docs/perpetuals.md#scheduled-openings) use `Instrument.opens_at_ms`, `perps_server_time_ms()` and `opening_delay_ms`. A visible listing can still be closed to orders. `OrderAck.rejection()` distinguishes a scheduled opening from a post-only restriction. Neither response triggers automatic resubmission.
+
+### Upgrade from 0.1.3
+
+- Use [Blood 0.0.30](CONTRIBUTING.md#set-up-the-compiler-once) and update the lockfile. Keep all SDK packages at one revision. [Test a local commit](CONTRIBUTING.md#install-a-local-revision) before changing a shared manifest.
+- Update exhaustive `Update.Tick` patterns to bind the new `tick_table` field or end the pattern with `..`. Add `tick_table: .None` when constructing a scalar tick event. Handle `InstrumentNotOpen` and `InstrumentPostOnly` in exhaustive matches on `PerpsRejection`.
+- Tick tables are a preview. The [54 draft comparisons](CONTRIBUTING.md#check-the-tick-table-drafts) run separately from released SDK parity checks.
+
 ## 0.1.3 — Experimental
 
 This release pairs Blood 0.0.29 with a faster CLOB book reader. Existing `LiveBooks` consumers get the decoding changes when they rebuild. The dedicated WebSocket reader is opt-in.

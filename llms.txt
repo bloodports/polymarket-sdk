@@ -1,14 +1,15 @@
 # Polymarket SDK for Blood
 
-> Unofficial, pre-alpha native Blood 0.0.29 library. Use only public reads and offline fixtures in development. Blood's TLS and cryptography are unaudited. Never supply real keys or sign, submit, approve or spend with this checkout.
+> Independent experimental SDK v0.1.4 for Blood 0.0.30. Use only public reads and offline fixtures in development. Blood's TLS and cryptography are unaudited. Never supply real keys or sign, submit, approve or spend with this checkout.
 
 ## Start here
 
 - [Installation](README.md#add-the-package) includes a pinned dependency manifest. [Offline replay](README.md#run-an-offline-replay) demonstrates a gap and recovery.
 - [Agent workflow](AGENTS.md) explains offline operation, type, effect and fixture lookup.
-- [Native TLS](docs/clients.md#choose-a-tls-provider) explains the `tls.Tls` effect required by Blood 0.0.29. Provide it at the host entry point and keep it through shutdown.
+- [Native TLS](docs/clients.md#choose-a-tls-provider) explains the `tls.Tls` effect required by Blood 0.0.30. Provide it at the host entry point and keep it through shutdown.
 - [Dedicated book reader](docs/streams.md#run-a-dedicated-book-reader) uses `BookStream`, `BookConnection` and `BookObserver`. Run `blood --frozen run discover.books.main` offline. Only use a pair after `checked_pair_view` succeeds. Drop retained quotes on disconnect and use a fresh decoder per socket.
-- [Reader measurements](benchmarks/README.md#time-the-dedicated-reader) compare the dedicated path and direct book updates on the same input. Verify reports offline with `python3 -B benchmarks/test_reports.py`. These timings exclude network and exchange latency.
+- [Borrowed text payloads](docs/streams.md#read-a-borrowed-text-payload) let a host call `BookStream.receive_bytes` or `LiveBooks.ingest_bytes` with one complete WebSocket text message. Discard stale views after a gap or disconnect.
+- [Reader measurements](benchmarks/README.md#websocket-measurements) compare v0.1.3 and v0.1.4 on Blood 0.0.30. Run `python3 -B benchmarks/stream_report.py` for offline validation and JSON. Use `readers.summary_ns.all` for dedicated and direct readers. Use `balanced.summary_ns.all` for 60 paired direct and shared trials, `quotes.summary_ns` for the first 12 pairs and `controls` for repeats. Measure the shared queue separately. The timings exclude the network, TLS and exchange.
 - [Price timestamps](docs/streams.md#read-a-polybolt-price-timestamp) separates vendor measurement time from observation and delivery times. Preserve a missing `PricePoint.measurement_ms` as `.None`.
 - [Development](CONTRIBUTING.md) covers the pinned compiler, package cache and local CI.
 - [Security](SECURITY.md) describes the host boundary and failure handling.
@@ -36,6 +37,7 @@ Use [qualified names](docs/parity.md#locate-an-upstream-declaration) such as `Pu
 ## Public data
 
 - [Discovery](docs/discovery.md) covers market selection, versions, event search and pagination.
+- [Price-dependent ticks](docs/market-data.md#price-dependent-ticks) covers the draft grid, exact buy and sell rounding and the [order cache](docs/account.md#order-preparation-and-placement).
 - [Market data](docs/market-data.md) covers order books, depth estimates, history and public analytics.
 - [Strict inspection](docs/streams.md#inspect-every-row-or-reject-the-frame) uses `MarketDecoder.parse_frame_into` for whole messages. `decode_into` reports dropped siblings in wire order. Use `ingest` for live depth.
 - [Borrowed quotes](docs/streams.md#read-a-fresh-quote-without-copying-levels) shows `LiveBook.fresh_top_view`. Read a midpoint and signed spread before the next update. `to_outcome_quote()` retains both sides, asset ID and timestamp.
@@ -53,6 +55,7 @@ Use [qualified names](docs/parity.md#locate-an-upstream-declaration) such as `Pu
 - [Accounts](docs/account.md) covers signing boundaries, order lifecycle, balances, rewards and settlement.
 - [Wallets](docs/wallet.md) covers transaction review, approvals and relaying.
 - [RFQ](docs/rfq.md) covers requests, quoting and confirmation.
+- [Scheduled Perps openings](docs/perpetuals.md#scheduled-openings) covers the exchange clock, `opens_at_ms`, post-only status and typed refusals.
 - [Perpetuals](docs/perpetuals.md) covers experimental instruments, sessions and ledgers.
 - [Protocol values](docs/values.md) distinguishes rejection from an unknown command outcome. Never retry an ambiguous write automatically.
 

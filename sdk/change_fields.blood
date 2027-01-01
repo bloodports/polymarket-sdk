@@ -14,28 +14,50 @@ priv struct ChangeFields {
     seq: Option<std.json.DocNode> = .None,
     hash: Option<std.json.DocNode> = .None,
 }
+// Both readers use the same field names. The streaming reader defers
+// aliases, escaped keys and extensions to the decoded document reader.
+@derive(Copy)
+priv enum ChangeKey { Token, Alias, Side, Price, Size, Bid, Ask, Epoch, Seq, Hash, Other }
+@inline(always)
+priv fn change_key(key: [u8]) -> ChangeKey {
+    match key.len {
+        3 => if std.bytes.eq(key, "seq") { return .Seq },
+        4 => {
+            if std.bytes.eq(key, "size") { return .Size }
+            if std.bytes.eq(key, "side") { return .Side }
+            if std.bytes.eq(key, "hash") { return .Hash }
+        },
+        5 => {
+            if std.bytes.eq(key, "price") { return .Price }
+            if std.bytes.eq(key, "epoch") { return .Epoch }
+        },
+        8 => {
+            if std.bytes.eq(key, "asset_id") { return .Token }
+            if std.bytes.eq(key, "best_bid") { return .Bid }
+            if std.bytes.eq(key, "best_ask") { return .Ask }
+            if std.bytes.eq(key, "token_id") { return .Alias }
+        },
+        _ => (),
+    }
+    .Other
+}
+
 priv fn change_fields(n: std.json.DocNode) -> ChangeFields from { n } {
     let fields = ChangeFields {}
     let it = n.fields()
     while it.next(n) is .Some(f) {
-        match f.key().len {
-            3 => if f.key_eq("seq") { fields.seq = .Some(f.value) },
-            4 => {
-                if f.key_eq("size") { fields.size = .Some(f.value) }
-                else if f.key_eq("side") { fields.side = .Some(f.value) }
-                else if f.key_eq("hash") { fields.hash = .Some(f.value) }
-            },
-            5 => {
-                if f.key_eq("price") { fields.price = .Some(f.value) }
-                else if f.key_eq("epoch") { fields.epoch = .Some(f.value) }
-            },
-            8 => {
-                if f.key_eq("asset_id") { fields.token = .Some(f.value) }
-                else if f.key_eq("best_bid") { fields.bid = .Some(f.value) }
-                else if f.key_eq("best_ask") { fields.ask = .Some(f.value) }
-                else if f.key_eq("token_id") { fields.alias = .Some(f.value) }
-            },
-            _ => (),
+        match change_key(f.key()) {
+            .Token => fields.token = .Some(f.value),
+            .Alias => fields.alias = .Some(f.value),
+            .Side => fields.side = .Some(f.value),
+            .Price => fields.price = .Some(f.value),
+            .Size => fields.size = .Some(f.value),
+            .Bid => fields.bid = .Some(f.value),
+            .Ask => fields.ask = .Some(f.value),
+            .Epoch => fields.epoch = .Some(f.value),
+            .Seq => fields.seq = .Some(f.value),
+            .Hash => fields.hash = .Some(f.value),
+            .Other => (),
         }
     }
     fields
@@ -44,7 +66,7 @@ priv fn change_fields(n: std.json.DocNode) -> ChangeFields from { n } {
 // The event reader needs owned identifiers. An indexed book already owns
 // those identifiers, but must validate exactly the same values before applying.
 priv struct ChangeValues {
-    side: TradeSide, price: Price, size: Decimal, best_bid: Option<Price>, best_ask: Option<Price>,
+    side: TradeSide, price: Price, size: Decimal,
     sequence: Option<Sequence>, hash: Option<str>,
 }
 priv fn change_values(f: ChangeFields, live: bool, move epoch: str = "") -> ChangeValues fails { Error } {
@@ -52,8 +74,6 @@ priv fn change_values(f: ChangeFields, live: bool, move epoch: str = "") -> Chan
         side: market_side(nonempty_value(f.side, "side")?, live)?,
         price: price(nonempty_value(f.price, "price")?)?,
         size: amount(nonempty_value(f.size, "size")?)?,
-        best_bid: market_price_value(f.bid, "best_bid")?,
-        best_ask: market_price_value(f.ask, "best_ask")?,
         sequence: sequence_values(f.epoch, f.seq, move epoch),
         hash: hash_value(f.hash),
     }
@@ -65,7 +85,8 @@ priv fn change(n: std.json.DocNode, live: bool, move asset_id: str = "", move ep
     let c = change_values(f, live, move epoch)?
     Change {
         asset_id: id, side: c.side, price: c.price, size: c.size,
-        best_bid: c.best_bid, best_ask: c.best_ask, sequence: c.sequence, hash: c.hash,
+        best_bid: market_price_value(f.bid, "best_bid")?, best_ask: market_price_value(f.ask, "best_ask")?,
+        sequence: c.sequence, hash: c.hash,
     }
 }
 

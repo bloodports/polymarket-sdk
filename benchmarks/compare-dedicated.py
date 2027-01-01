@@ -83,14 +83,14 @@ def summarize(cpus, trials):
 
 def verify(data):
     require(type(data["format"]) is int and data["format"] == 1, "Unexpected format")
-    require(data["compiler"].startswith("blood 0.0.29 ") and data["loopback_only"] is True,
+    require(data["loopback_only"] is True,
             "Expected the pinned toolchain with loopback only")
     require(data["system"] == "Linux" and data["processor"] and data["machine"], "Missing host details")
     for name, keys, length in (("revisions", QUOTE["SIDES"], 40), ("program_sha256", METHODS, 64)):
         values = data[name]
         require(set(values) == set(keys) and len(set(values.values())) == len(keys) and
                 all(re.fullmatch(r"[a-f0-9]+", v) and len(v) == length for v in values.values()), f"Bad {name}")
-    require(data["workload_sha256"] == QUOTE["hashes"](HERE.parent, FILES), "Workload changed")
+    require(data["workload_sha256"] == QUOTE["BOOKS"]["workload"](data["compiler"], FILES), "Workload changed")
     require(data["summary_ns"] == summarize(data["cpus"], data["trials"]), "Statistics changed")
     with tempfile.TemporaryDirectory() as name:
         tmp = Path(name)
@@ -104,7 +104,7 @@ def measure(revisions, cpus):
             "Select available Linux CPU numbers")
     require([name for _, name in socket.if_nameindex()] == ["lo"], "Run with loopback only")
     compiler = subprocess.check_output(["blood", "--version"], text=True).strip()
-    require(compiler.startswith("blood 0.0.29 "), "Use Blood 0.0.29")
+    COMPARE["require_compiler"]((HERE.parent / "workspace.blood").read_text(), compiler)
     with tempfile.TemporaryDirectory(prefix="quotes-") as path:
         tmp = Path(path)
         TAPE["write"](tmp)

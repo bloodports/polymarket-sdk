@@ -1,5 +1,7 @@
 # Market stream performance
 
+For v0.1.4 see the [frame-to-quote measurements](../benchmarks/README.md#websocket-measurements), [shared queue results](../benchmarks/README.md#rotate-both-readers-across-five-cpu-pairs) and [64-market replay](../benchmarks/README.md#changes-duplicates-and-recovery-on-128-books) on Blood 0.0.30.
+
 For v0.1.3 use the [paired 64-market replay](../benchmarks/README.md#compare-two-releases-on-64-markets) and [frame-to-quote latency](../benchmarks/README.md#from-a-websocket-frame-to-a-checked-quote). Both rebuild the v0.1.2 core on Blood 0.0.29. The measurements below come from a separate run during development.
 
 Choose the read path by what should happen to an incomplete message.
@@ -14,7 +16,7 @@ Choose the read path by what should happen to an incomplete message.
 | Inspect a price level | `level_view` | A reference into the book. Check freshness separately. |
 | Read two aligned outcomes | `checked_pair_view` | Two fresh, two-sided books at a common cursor. Use only on feeds that share the cursor. |
 
-Use one decoder per physical market connection. [The streaming guide](streams.md#follow-clob-depth) covers the lifetime, loss and disconnect rules. The dedicated reader requires v0.1.3. The other read paths are available in v0.1.1 and later.
+Use one decoder per physical market connection. [The streaming guide](streams.md#follow-clob-depth) covers the lifetime, loss and disconnect rules. The dedicated reader requires v0.1.3 or later. The other read paths are available in v0.1.1 and later.
 
 ## Test conditions
 

@@ -6,6 +6,7 @@ from decimal import Decimal
 import json
 from math import ceil, floor, isclose, log10
 from pathlib import Path
+from runpy import run_path
 import struct
 from xml.etree import ElementTree as xml
 
@@ -22,8 +23,8 @@ def check(condition, field):
         raise ValueError(f"Invalid chart element {field}")
 
 
-def image(folder, name):
-    stem = "polymarket-" + name
+def image(folder, name, v014=False):
+    stem = "polymarket-" + name + ("-v014" if v014 else "")
     svg = xml.parse(folder / f"{stem}.svg").getroot()
     check(svg.get("viewBox") == "0 0 1024 1280", stem)
     check(not svg.findall(".//" + SVG + "text"), "font dependency")
@@ -32,7 +33,8 @@ def image(folder, name):
     by_id = {e.get("id"): e for e in groups}
     check(len(by_id) == len(groups) and "plug-drop" in by_id, "lockup or duplicate id")
     versions = [p.get("aria-label") for p in by_id["release"].findall(SVG + "path")]
-    check(versions == ["sdk v0.1.3", "/", "blood 0.0.29"], "release label")
+    expected = ["sdk v0.1.4", "/", "blood 0.0.30"] if v014 else ["sdk v0.1.3", "/", "blood 0.0.29"]
+    check(versions == expected, "release label")
     [embedded] = [e.get(HREF) for e in svg.iter() if HREF in e.attrib]
     prefix = "data:image/png;base64,"
     art = ROOT / "assets/artwork/sculpture-dark.png"
@@ -91,16 +93,25 @@ def series(groups, data, metric, prefix=None):
     return len(values)
 
 
-def stream(groups, report):
-    summary = report["summary"]
-    sides = (("before", "v0.1.2", "#AAAAAA"), ("after", "v0.1.3", "#DC1F3A"))
-    rows = {p: summary["all_changes"][p + "_ns"] for p in ("p50", "p95", "p99")}
+RELEASE = (("before", "v0.1.2", "#AAAAAA"), ("after", "v0.1.3", "#DC1F3A"))
+V014 = (("before", "v0.1.3", "#AAAAAA"), ("after", "v0.1.4", "#DC1F3A"))
+
+
+def stream(groups, report, sides=RELEASE, direct=False):
+    if direct:
+        stats = report["summary_ns"]["all"]
+        rows = {p: {key: stats[p][key]["median"] for key, _, _ in sides} for p in ("p50", "p95", "p99")}
+        last = {key: stats["p999"][key]["median"] for key, _, _ in sides}
+    else:
+        summary = report["summary"]
+        rows = {p: summary["all_changes"][p + "_ns"] for p in ("p50", "p95", "p99")}
+        last = summary["full_replay"]["allocs"]
     maximum = max(row[k] for row in rows.values() for k, _, _ in sides)
-    rows["allocs"] = summary["full_replay"]["allocs"]
+    rows["p999" if direct else "allocs"] = last
     for metric, row in rows.items():
-        scale = max(row["before"], row["after"]) if metric == "allocs" else maximum
+        scale = max(row["before"], row["after"]) if metric in ("allocs", "p999") else maximum
         title, change = [p.get("aria-label") for p in groups[metric].findall(SVG + "path")]
-        check(title == ("all" if metric == "allocs" else metric), metric)
+        check(title == {"allocs": "all", "p999": "p99.9"}.get(metric, metric), metric)
         check(change.endswith("%"), change)
         printed = Decimal(change[:-1].replace("−", "-"))
         measured = 100 * (Decimal(str(row["after"])) / Decimal(str(row["before"])) - 1)
@@ -114,10 +125,10 @@ def stream(groups, report):
     return len(rows) * len(sides)
 
 
-def latency(groups, report):
+def latency(groups, report, sides=RELEASE):
     count = 0
     for mode in ("direct", "single", "burst"):
-        for side, version, color in (("before", "v0.1.2", "#AAAAAA"), ("after", "v0.1.3", "#DC1F3A")):
+        for side, version, color in sides:
             key = f"{mode}-{side}"
             [tag] = groups[key].findall(SVG + "path")
             check(tag.get("aria-label") == version, key)
@@ -157,11 +168,28 @@ def main(runtime, builds, folder, replay, quotes):
     print(f"Checked {count} data labels and positions, {cards} outlined SVGs and {2 * cards} PNG dimensions.")
 
 
+def v014(folder):
+    data = run_path(str(ROOT / "benchmarks/stream_report.py"))["load"]()
+    count = stream(image(folder, "direct", True), data["readers"], V014, direct=True)
+    count += stream(image(folder, "replay", True), data["replay"], V014)
+    count += latency(image(folder, "quotes", True), {"summary_ns": data["balanced"]["summary_ns"]["all"]}, V014)
+    print(f"Checked {count} data labels and positions, 3 outlined SVGs and 6 PNG dimensions.")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("runtime", type=Path)
-    parser.add_argument("builds", type=Path)
+    parser.add_argument("runtime", type=Path, nargs="?")
+    parser.add_argument("builds", type=Path, nargs="?")
     parser.add_argument("folder", type=Path)
     parser.add_argument("--replay", type=Path)
     parser.add_argument("--quotes", type=Path)
-    main(**vars(parser.parse_args()))
+    parser.add_argument("--v014", action="store_true")
+    args = parser.parse_args()
+    if args.v014:
+        if args.runtime or args.builds or args.quotes or args.replay:
+            parser.error("Use --v014 OUTPUT on its own.")
+        v014(args.folder)
+    elif args.runtime and args.builds:
+        main(args.runtime, args.builds, args.folder, args.replay, args.quotes)
+    else:
+        parser.error("Pass the runtime report, build report and output folder.")

@@ -1,0 +1,137 @@
+namespace polymarket
+
+priv service GridRequests { fn total() -> u64 }
+priv layer GridVenue(initial: str, refreshed: str): Http, GridRequests {
+    let count: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    fn total() -> u64 { count.load(.SeqCst) }
+    fn get(api: Api, path: str) -> Response fails { Error } {
+        if api != .Clob { fail .Transport("unexpected tick service") }
+        if path == "/tick-size?token_id=1" {
+            return Response { status: 200, body: "{\"minimum_tick_size\":0.001,\"tick_table\":$initial}" }
+        }
+        if path == "/markets-by-token/1" {
+            return Response { status: 200, body: "{\"condition_id\":\"$BUILDER_A\"}" }
+        }
+        if path != "/clob-markets/$BUILDER_A" { fail .Transport("unexpected metadata request") }
+        let i = count.fetch_add(1, .SeqCst)
+        let table = if i == 0 { initial.clone() } else { refreshed.clone() }
+        let body = r#"{"t":[{"t":"1","o":"Yes"},{"t":"2","o":"No"}],"mts":"0.001","nr":false,"tick_table":"#
+        body.push(table)
+        body.push("}")
+        Response { status: 200, body }
+    }
+}
+priv fn gamma_table(raw: str) -> TradingRules fails { Error } {
+    let body = r#"{"markets":[{"id":"1","outcomes":["Yes","No"],"orderPriceMinTickSize":0.001,"tickTable":"#
+    body.push(raw)
+    body.push("}]}")
+    parse_markets(body)?.items[0].trading.clone()
+}
+
+test "tick table discovery matches CLOB metadata and scalar fallback" {
+    let id = AssetId.parse("1")?
+    let condition = ConditionId.parse(BUILDER_A)?
+    let table = TickTable.parse(TAPERED_TICKS)?
+    let rules = gamma_table(TAPERED_TICKS)?
+    assert rules.tick_size == .Some(.Milli) && rules.tick_table == .Some(table.clone())
+    assert gamma_table("null")?.tick_table.is_none()
+    provide { GridVenue(TAPERED_TICKS, "null") } {
+        assert fetch_tick_size(id)?.text() == "0.001"
+        assert fetch_tick_table(id)? == table
+        let market = fetch_market_info(condition)?
+        assert market.tick_table == rules.tick_table && market.tick_size.text() == "0.001"
+    }
+    provide { GridVenue("null", "null") } {
+        assert fetch_tick_table(id)? == Tick.table(.Milli)
+        assert fetch_market_info(condition)?.tick_table.is_none()
+    }
+    for malformed in ["{}", "[]", r#"{"ranges":[]}"#] {
+        assert (try gamma_table(malformed)) is .Err(.Schema(_))
+        provide { GridVenue(malformed, malformed) } {
+            assert (try fetch_tick_table(id)) is .Err(.Schema(_))
+            assert (try fetch_market_info(condition)) is .Err(.Schema(_))
+        }
+    }
+}
+
+priv fn tick_event(raw: str, time: u64) -> MarketEvent fails { Error } {
+    feed_event("\"event_type\":\"tick_size_change\",\"asset_id\":\"1\",\"new_tick_size\":\"0.001\",\"tick_table\":$raw", time)?
+}
+test "tick table lifecycle keeps only the latest live rule without refreshing depth" {
+    let list = feed_event("\"event_type\":\"new_market\",\"id\":\"7\",\"tick_table\":$TAPERED_TICKS", 90)?
+    let .Listed { details, .. } = list.update else { fail Error.Schema("listing") }
+    let event = tick_event(TAPERED_TICKS, 150)?
+    let .Tick { tick_table, .. } = event.update else { fail Error.Schema("tick") }
+    assert tick_table.is_some() && details.tick_table == tick_table
+    let book = local_book()?
+    let _ = book.apply(volume_snapshot()?)?
+    let _ = book.apply(event)?
+    let _ = book.apply(tick_event("null", 149)?)?
+    assert book.info() is .Some(info) && info.tick_table == tick_table && info.hash.is_none()
+    assert book.materialize()? is .Some(b) && b.tick_table == tick_table && b.timestamp_ms == .Some(100)
+    let _ = book.apply(tick_event("null", 151)?)?
+    assert book.info() is .Some(next) && next.tick_table.is_none()
+    assert (try tick_event("{}", 152)) is .Err(.Schema(_))
+    assert (try feed_event(r#""event_type":"new_market","id":"1","tick_table":42"#, 90)) is .Err(.Schema(_))
+    let _ = book.apply(tick_event(TAPERED_TICKS, 160)?)?
+    book.reset()
+    assert book.info().is_none()
+}
+
+test "tick table validation only gates limits and refreshes once before declining" {
+    provide { GridVenue(TAPERED_TICKS, TAPERED_TICKS), std.sys.Clock.Test, std.sys.Random.Fixed } {
+        std.sys.Clock.TestControl.advance(std.time.seconds(1700000000))
+        let cache = OrderCache.new()
+        let c = Contracts.polygon()?
+        let w = demo_wallet()?
+        let order = sample_limit()?
+        order.price = Price.parse("0.053")?
+        assert cache.prepare_limit(c, w, order)?.review().amounts.offered.text() == "530000"
+        order.price = Price.parse("0.523")?
+        assert (try cache.prepare_limit(c, w, order)) is .Err(.Invalid("off tick table"))
+        assert GridRequests.total() == 2
+        let market = MarketOrder { asset_id: order.asset_id, intent: .Sell { shares: order.size, min_price: .Some(order.price) } }
+        assert cache.prepare_market(c, w, market)?.review().amounts.requested.text() == "5230000"
+        assert GridRequests.total() == 2
+    }
+}
+
+test "tick table update invalidates both outcomes and a failed refresh cannot restore stale bands" {
+    let frame = "{\"event_type\":\"tick_size_change\",\"market\":\"$BUILDER_A\",\"asset_id\":\"1\",\"new_tick_size\":\"0.001\",\"tick_table\":$TAPERED_TICKS}"
+    let event = parse_frame(frame)?
+    let first = AssetId.parse("1")?
+    let second = AssetId.parse("2")?
+    let p = Price.parse("0.523")?
+    provide { GridVenue("null", TAPERED_TICKS), std.sys.Clock.Test } {
+        let cache = OrderCache.new()
+        assert cache.market(first)?.validate_limit(p)? == 523000
+        assert !cache.invalidate_ticks(volume_snapshot()?)
+        assert !cache.invalidate_ticks(tick_event(TAPERED_TICKS, 150)?)
+        assert cache.invalidate_ticks(event[0]) && !cache.invalidate_ticks(event[0])
+        let fresh = cache.market(second)?
+        assert (try fresh.validate_limit(p)).is_err()
+        assert cache.market(first)?.tick_table == fresh.tick_table && GridRequests.total() == 2
+    }
+    provide { GridVenue("null", "{}"), std.sys.Clock.Test } {
+        let cache = OrderCache.new()
+        let _ = cache.market(first)?
+        assert (try cache.market(first, true)) is .Err(.Schema(_))
+        assert (try cache.market(second)) is .Err(.Schema(_))
+        assert GridRequests.total() == 3
+    }
+}
+
+test "a differently capitalized condition invalidates the same cached grid" {
+    let other = std.text.replace(BUILDER_A, "a", "A")
+    let events = parse_frame("{\"event_type\":\"tick_size_change\",\"market\":\"$other\",\"asset_id\":\"2\",\"new_tick_size\":\"0.001\"}")?
+    assert events[0].market == .Some(other.clone())
+    provide { GridVenue("null", TAPERED_TICKS), std.sys.Clock.Test } {
+        let cache = OrderCache.new()
+        let one = AssetId.parse("1")?
+        let two = AssetId.parse("2")?
+        assert cache.market(one)?.tick_table.is_none()
+        assert cache.invalidate_ticks(events[0])
+        assert cache.market(two)?.tick_table.is_some()
+        assert cache.market(one)?.tick_table.is_some() && GridRequests.total() == 2
+    }
+}

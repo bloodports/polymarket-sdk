@@ -23,7 +23,23 @@ pub struct Instrument {
     pub max_leverage: u64, pub risk_tiers: Vec<RiskTier>, pub live_ms: Option<u64>,
     pub settlement: Option<PerpsSettlement>, pub override_rates: Option<FeeOverride>,
     pub multiplier: Option<FundingMultiplier>, pub logo_light: Option<str>, pub logo_dark: Option<str>,
+    /// Scheduled trading start in Unix milliseconds. live_ms only governs UI visibility.
+    pub opens_at_ms: Option<u64> = .None,
 }
+
+/// Delay imposed by the scheduled opening only. A zero delay leaves post-only,
+/// close-only and other exchange restrictions in force.
+pub fn Instrument.opening_delay_ms(i: Instrument, server_ms: u64) -> u64 {
+    if i.opens_at_ms is .Some(start) && start > server_ms { return start - server_ms }
+    0
+}
+
+/// Read an uncached reference time for the Perps venue, in Unix milliseconds.
+pub fn perps_server_time_ms() -> u64 needs { Http } fails { Error } {
+    let doc = document(fetch(.Perps, "/v1/info/time")?)?
+    wire_uint(doc.root(), "time")?
+}
+
 priv fn positive(n: std.json.DocNode, key: str) -> u64 fails { Error } {
     let v = wire_uint(n, key)?
     if v == 0 { fail .Schema(key.clone()) }
@@ -85,6 +101,7 @@ priv fn instrument(n: std.json.DocNode) -> Instrument fails { Error } {
         max_limit_notional: amount(nonempty_string(n, "max_limit_notional")?)?, max_leverage: positive(n, "max_leverage")?,
         risk_tiers: collect(field(n, "risk_tiers")?, { r => try risk_tier(r) })?, live_ms,
         settlement, override_rates, multiplier, logo_light: light, logo_dark: dark,
+        opens_at_ms: if supplied(n, "opens_at") { .Some(wire_uint(n, "opens_at")?) } else { .None },
     }
 }
 priv fn instrument_query(id: Option<u64>) -> str {

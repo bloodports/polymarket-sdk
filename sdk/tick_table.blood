@@ -1,0 +1,158 @@
+namespace polymarket
+
+// Experimental tick tables from the unified SDK drafts. The wire prices
+// have at most six decimal places, but callers' reference prices need not.
+priv const TICK_ONE: u64 = 1000000
+
+/// A half-open interval [start, end) in millionths of one unit of collateral.
+@derive(Copy, Eq, Show)
+pub struct TickRange { pub start_micros: u64, pub end_micros: u64, pub increment_micros: u64 }
+
+/// A validated, symmetric partition of [0, 1). Neither endpoint is orderable.
+@derive(Eq, Show)
+pub struct TickTable { priv bands: Vec<TickRange> }
+
+/// Validate all boundaries before using the table. Never sort or repair a wire table.
+pub fn TickTable.new(move ranges: Vec<TickRange>) -> TickTable fails { Error } {
+    let n = ranges.len()
+    if n == 0 || n > 8 { fail .Invalid("tick range count") }
+    let edge = 0u64
+    let last_step = 0u64
+    for i in 0..n {
+        let r = ranges[i]
+        let step = r.increment_micros
+        if r.start_micros != edge || r.end_micros <= edge || r.end_micros > TICK_ONE {
+            fail .Invalid("tick range boundaries")
+        }
+        if step == 0 || TICK_ONE % step != 0 || edge % step != 0 || r.end_micros % step != 0 {
+            fail .Invalid("tick increment")
+        }
+        if step == last_step { fail .Invalid("equal adjacent increments") }
+        let mirror = ranges[n - 1 - i]
+        if mirror.start_micros != TICK_ONE - r.end_micros || mirror.end_micros != TICK_ONE - edge ||
+            mirror.increment_micros != step {
+            fail .Invalid("asymmetric tick table")
+        }
+        // Pairwise divisibility for at most eight ranges avoids allocating
+        // and sorting a second list. Each earlier step is already positive.
+        for j in 0..i {
+            let other = ranges[j].increment_micros
+            if step % other != 0 && other % step != 0 { fail .Invalid("non-nested tick increments") }
+        }
+        edge = r.end_micros
+        last_step = step
+    }
+    TickTable { bands: ranges }
+}
+
+pub fn TickTable.ranges(t: TickTable) -> view Vec<TickRange> { t.bands }
+
+/// A flat market has a single range. All supported scalar ticks divide one.
+pub fn Tick.table(t: Tick) -> TickTable {
+    TickTable { bands: [TickRange { start_micros: 0, end_micros: TICK_ONE, increment_micros: t.micros() }] }
+}
+
+priv fn tick_field(n: std.json.DocNode, key: str) -> u64 fails { Error } {
+    let p = Price.parse(wire_string(n, key)?) catch { _ => fail .Schema(key.clone()) }
+    if p.amount.scale() > 6 { fail .Schema(key.clone()) }
+    p.atoms(6) catch { _ => fail .Schema(key.clone()) }
+}
+
+priv fn wire_tick_table(n: std.json.DocNode) -> TickTable fails { Error } {
+    let rows = field(n, "ranges")?
+    let it = array(rows)?
+    let ranges: Vec<TickRange> = []
+    while it.next(rows) is .Some(row) {
+        if ranges.len() == 8 { fail .Schema("tick range count") }
+        ranges.push(TickRange {
+            start_micros: tick_field(row, "start")?, end_micros: tick_field(row, "end")?,
+            increment_micros: tick_field(row, "increment")?,
+        })
+    }
+    TickTable.new(move ranges) catch { _ => fail .Schema("tick table") }
+}
+
+priv fn optional_ticks(n: std.json.DocNode, key: str = "tick_table") -> Option<TickTable> fails { Error } {
+    child(n, key, { v => try wire_tick_table(v) })?
+}
+
+/// Parse a saved tick_table object. Decimal strings are mandatory on the wire.
+pub fn TickTable.parse(raw: str) -> TickTable fails { Error } {
+    let doc = document(raw)?
+    wire_tick_table(doc.root())?
+}
+
+// All callers bound the lookup to [0, 1). The final range covers the remainder.
+priv fn tick_step(t: TickTable, micros: u64) -> u64 {
+    for r in t.bands {
+        if micros < r.end_micros { return r.increment_micros }
+    }
+    return t.bands[t.bands.len() - 1].increment_micros
+}
+
+/// A user-supplied limit must already be exact. Rounding is always explicit.
+pub fn TickTable.validate(t: TickTable, p: Price) -> u64 fails { Error } {
+    let micros = p.atoms(6)?
+    if micros == 0 || micros >= TICK_ONE || micros % tick_step(t, micros) != 0 {
+        fail .Invalid("off tick table")
+    }
+    micros
+}
+pub fn TickTable.is_valid_price(t: TickTable, p: Price) -> bool { (try t.validate(p)).is_ok() }
+
+// When the input lies between micro-units, keep both bounding integers.
+// Dropping the residual would round a sell down or skip the previous tick.
+priv fn tick_bounds(d: Decimal) -> (u64, u64) {
+    let low = coefficient64(d, 6) ?? TICK_ONE
+    if low >= TICK_ONE { return (TICK_ONE, TICK_ONE) }
+    (low, if has_remainder(d, 6) { low + 1 } else { low })
+}
+priv fn tick_at_most(t: TickTable, micros: u64) -> Option<Price> fails { Error } {
+    let n = std.num.min(micros, TICK_ONE - 1)
+    let rounded = n - n % tick_step(t, n)
+    if rounded == 0 { return .None }
+    .Some(Price { amount: compact_quote(rounded, 6)? })
+}
+priv fn tick_at_least(t: TickTable, micros: u64) -> Option<Price> fails { Error } {
+    if micros >= TICK_ONE { return .None }
+    let n = std.num.max(micros, 1)
+    let step = tick_step(t, n)
+    let rounded = ((n + step - 1) / step) * step
+    if rounded >= TICK_ONE { return .None }
+    .Some(Price { amount: compact_quote(rounded, 6)? })
+}
+
+/// Strictly higher, even if the supplied price is already on the grid.
+pub fn TickTable.next_tick(t: TickTable, p: Price) -> Option<Price> fails { Error } {
+    let (low, _) = tick_bounds(p.amount)
+    tick_at_least(t, low + 1)?
+}
+/// Strictly lower. At a boundary this uses the preceding range's increment.
+pub fn TickTable.prev_tick(t: TickTable, p: Price) -> Option<Price> fails { Error } {
+    let (_, high) = tick_bounds(p.amount)
+    if high == 0 { return .None }
+    tick_at_most(t, high - 1)?
+}
+/// Round toward a less aggressive price. No orderable price on that side gives None.
+pub fn TickTable.round_to_valid_price(t: TickTable, p: Price, side: Side) -> Option<Price> fails { Error } {
+    let (low, high) = tick_bounds(p.amount)
+    if side == .Buy { return tick_at_most(t, low)? }
+    tick_at_least(t, high)?
+}
+
+/// A model estimate can be outside [0, 1]. Only the resulting prices can be quoted.
+pub struct TickPrices {
+    pub valid: bool, pub previous: Option<Price>, pub next: Option<Price>,
+    pub buy: Option<Price>, pub sell: Option<Price>,
+}
+pub fn TickTable.around(t: TickTable, estimate: SignedAmount) -> TickPrices fails { Error } {
+    let (low, high) = if estimate.negative { (0u64, 0u64) } else { tick_bounds(estimate.magnitude) }
+    let valid = low == high && low > 0 && low < TICK_ONE && low % tick_step(t, low) == 0
+    let buy = tick_at_most(t, low)?
+    let sell = tick_at_least(t, high)?
+    TickPrices {
+        valid, previous: if valid { tick_at_most(t, low - 1)? } else { buy.clone() },
+        next: if valid { tick_at_least(t, high + 1)? } else { sell.clone() },
+        buy, sell,
+    }
+}

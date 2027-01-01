@@ -1,0 +1,59 @@
+namespace polymarket
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn consume_warm_bytes(mut stream: BookStream, raw: [u8], mut decoder: MarketDecoder)
+    -> MarketFrameStats needs { std.sys.Clock } fails { Error } {
+    stream.receive_bytes(raw, mut decoder)?
+}
+
+test "a borrowed text payload may be reused immediately after a checked stream update" {
+    provide { std.sys.Clock.Test } {
+        let stream = two_books()?
+        let decoder = MarketDecoder.new()
+        let payload = std.bytes.Bytes.new()
+        payload.push_str(skipped_change(8)?)
+        assert (try stream.receive_bytes(payload.view_of(), mut decoder)) is .Err(.Invalid(_))
+        open_books(mut stream)?
+        assert stream.receive_bytes(payload.view_of(), mut decoder)?.decoded == 1
+        payload.clear()
+        payload.push_str(skipped_change(9)?)
+        let stats = consume_warm_bytes(mut stream, payload.view_of(), mut decoder)?
+        assert stats.decoded == 1 && stats.dropped == 0
+        payload.clear()
+        payload.push_str("PONG")
+        assert stream.receive_bytes(payload.view_of(), mut decoder)?.decoded == 0
+        let id = AssetId.parse("1")?
+        assert stream.books().get_view(id) is .Some(book) && book.sequence() is .Some(seq) &&
+            seq.value == 9 && book.best_bid() is .Some(bid) && bid.size.text() == "7"
+        stream.disconnected()
+    }
+}
+
+test "invalid UTF-8 in a borrowed text payload invalidates the group and closes a dedicated reader" {
+    let decoder = MarketDecoder.new()
+    let id = AssetId.parse("1")?
+    let books = LiveBooks.new(book_pairs()?)?
+    let change = skipped_change(8)?
+    let payload = std.bytes.Bytes.new()
+    let cut = change.find("\"a\"") ?? 0
+    assert cut > 0
+    payload.push_str_range(change, 0, cut + 1)
+    payload.push_byte(255)
+    payload.push_str(change[cut + 2..change.len()])
+    let _ = books.ingest_bytes(OPEN_DEPTH, mut decoder)?
+    assert (try books.ingest_bytes(payload.view_of(), mut decoder)) is .Err(.Schema("JSON"))
+    assert books.get_view(id) is .Some(book) && book.state() == .Gap
+    provide { std.sys.Clock.Test } {
+        let stream = two_books()?
+        open_books(mut stream)?
+        assert (try stream.receive_bytes(payload.view_of(), mut decoder)) is .Err(.Schema("JSON"))
+        assert stream.books().get_view(id) is .Some(book) && book.state() == .Missing
+        assert stream.initial()?.is_some()
+        stream.disconnected()
+    }
+    // One-shot documents above the reusable tape cap must check UTF-8 too.
+    while payload.len() <= MARKET_TAPE_LIMIT { payload.push_byte(32) }
+    assert (try books.ingest_bytes(payload.view_of(), mut decoder)) is .Err(.Schema("JSON"))
+    assert books.ingest_bytes(OPEN_DEPTH, mut decoder)?.decoded == 1
+    assert books.get_view(id) is .Some(book) && book.fresh(100, 0)
+}

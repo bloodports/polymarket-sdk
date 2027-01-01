@@ -109,10 +109,13 @@ def main():
     parser.add_argument("--frames", action="store_true", help="include optional analytics and standalone frame tests")
     parser.add_argument("--aws-lc", action="store_true",
                         help="opt in to the first-party tls.awslc native FFI provider in the test consumer")
-    parser.add_argument("--print-manifest", action="store_true", help="print the README manifest and exit without building or fetching")
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument("--print-manifest", action="store_true", help="print the README manifest without building or fetching")
+    output.add_argument("--print-local-manifest", action="store_true",
+                        help="print the manifest for this checkout's committed HEAD using local file URLs")
     args = parser.parse_args()
-    if args.print_manifest and (args.public or args.remote or args.pair):
-        parser.error("--print-manifest does not run remote or public checks")
+    if (args.print_manifest or args.print_local_manifest) and (args.public or args.remote or args.pair):
+        parser.error("manifest output cannot be combined with remote or public checks")
     if args.offline and (args.public or args.pair):
         parser.error("--public and --pair require network access")
     if args.aws_lc and args.pair == "system-proxy":
@@ -131,6 +134,9 @@ def main():
         manifest = manifest.replace(UPSTREAM, ROOT.as_uri())
         commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     manifest = PIN.sub(f'rev: "{commit}"', manifest)
+    if args.print_local_manifest:
+        print(manifest, end="")
+        return
     with tempfile.TemporaryDirectory(prefix="blood-consumer-") as name:
         root = Path(name)
         populate(root, docs, manifest, args.frames)

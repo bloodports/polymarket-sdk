@@ -95,7 +95,7 @@ priv fn plan_feeds(client: Client, topics: Vec<Topic>, price_limit: u64 = 64) ->
             feeds.push(Feed { route: .Prices(group.clone(), keys.clone()), endpoint: client.env.socket(.Realtime), defaults: client.env.headers(Channel.Realtime.endpoint()) })
         }
     }
-    // Blood 0.0.29 all_n dispatches at most 64 workers. A connection is a
+    // Blood 0.0.30 all_n dispatches at most 64 workers. A connection is a
     // long-lived worker, so queuing additional feeds would starve them.
     if feeds.len() > 64 { fail .Invalid("more than 64 simultaneous sockets per subscription set") }
     feeds

@@ -1,0 +1,51 @@
+#!/usr/bin/env python3
+"""Offline check of the tick-table proposals. Keep draft data out of the stable inventory."""
+import argparse
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+FIXTURE = ROOT / "fixtures/tick_grid.json"
+TS = "b216af1b15851f153135e3e0573a5bb3abab5856"
+PY = "778fd27a2f74f45de39765855ef3a761f9095c8a"
+
+
+def pinned(path, revision):
+    path = path.resolve()
+    actual = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=path, text=True).strip()
+    if actual != revision or subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=no"], cwd=path):
+        raise SystemExit(f"Use a clean checkout of {revision} at {path}")
+    return path
+
+
+def verify(label, expected, result):
+    if result != expected:
+        for i, (left, right) in enumerate(zip(expected, result), 1):
+            if left != right:
+                raise SystemExit(f"{label} row {i} returned {right!r}, expected {left!r}")
+        raise SystemExit(f"{label} returned {len(result)} rows, expected {len(expected)}")
+
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("typescript", type=Path)
+parser.add_argument("python", type=Path)
+parser.add_argument("--interpreter", type=Path, help="Python with dependencies from the draft's uv.lock")
+args = parser.parse_args()
+ts, py = pinned(args.typescript, TS), pinned(args.python, PY)
+python = args.interpreter.absolute() if args.interpreter else py / ".venv/bin/python"
+with tempfile.TemporaryDirectory() as work:
+    exe = Path(work) / "tick-grid"
+    subprocess.run(["blood", "--frozen", "build", "--dev", "discover.tick_grid.main", "-o", exe],
+                   check=True, cwd=ROOT)
+    rows = subprocess.check_output([exe], cwd=ROOT).splitlines()
+    if len(rows) != 54:
+        raise SystemExit("Missing Blood tick grid rows")
+    loader = ts / "node_modules/.pnpm/node_modules/tsx/dist/loader.mjs"
+    check = ["node", "--import", loader, ROOT / "scripts/tick_grid.mjs", FIXTURE]
+    verify("TypeScript", rows, subprocess.check_output(check, cwd=ts).splitlines())
+    check = [python, "-B", ROOT / "scripts/tick_grid.py", FIXTURE]
+    env = dict(os.environ, PYTHONPATH=str(py / "src"), PYTHONNOUSERSITE="1")
+    verify("Python", rows, subprocess.check_output(check, cwd=py, env=env).splitlines())
+print("Tick drafts matched Blood on 38 prices and 16 invalid tables")

@@ -3,10 +3,12 @@
 
 import argparse
 from collections import Counter
+from hashlib import sha256
 from itertools import zip_longest
 import json
 from pathlib import Path
 from random import Random
+import re
 import shutil
 import subprocess
 import sys
@@ -176,14 +178,56 @@ def scenario(root, seed, n):
     return dict(counts)
 
 
+def core_workspace(root):
+    """SDK-only readers need uint, with no transport dependencies or grants."""
+    pins = re.findall(r'toolchain: "(\d+\.\d+\.\d+)"', (HERE.parent / "workspace.blood").read_text())
+    if len(pins) != 1:
+        raise ValueError("Missing workspace toolchain")
+    (root / "workspace.blood").write_text(
+        f'Workspace {{\n    toolchain: "{pins[0]}"\n    members: ["sdk", "measure"]\n}}\n')
+    shutil.copyfile(HERE / "core.lock", root / "package.lock")
+
+
+def workspace(root):
+    """Compile both readers with the checkout's toolchain and locked first-party packages."""
+    source = HERE.parent
+    manifest, hits = re.subn(r'members: \[[^\]]+\]', 'members: ["sdk", "measure"]',
+                             (source / "workspace.blood").read_text())
+    if hits != 1:
+        raise ValueError("Missing workspace members")
+    (root / "workspace.blood").write_text(manifest)
+    shutil.copyfile(source / "package.lock", root / "package.lock")
+
+
+# These inputs changed after v0.1.3. Keep verifying the original measurements
+# without requiring a full Git history or refreshing the archived timings.
+V013_COMPILER = "blood 0.0.29 (#60aab0c7, store vintage #0a10e4f8)"
+V013 = {
+    "package.lock": "6cef381302a8be5460890e6f007c6a33ca882a699df69ea1264d328cca68d8d2",
+    "workspace.blood": "f340321cdd8a8727ad616c14e61a10eca9e7932d447c64293a9fe0ac390d3551",
+    "benchmarks/compare-quotes.py": "f0116b29c894067566db760b000a583d44de9974c8b6db93e966eca56b8e1957",
+    "benchmarks/compare-dedicated.py": "f128be9e34fc01a3bfd13a6db0181b44137a18aed4aaebd88ec0a8f0e7d03451",
+    "benchmarks/compare-replay.py": "5939cb4fd5208c0ff7cf5276e6e9e82e2bf9c2dedf2d0281e2bbb1b213f4cce0",
+    "benchmarks/verify-books.py": "a943d74fe9dc06c2b17fb4798d058e614c0e5a2cd2996c9bb68de1123d74ac94",
+}
+
+
+def workload(compiler, files):
+    """Paths are relative to the repository root. Reject mixed compiler/input sets."""
+    old = compiler == V013_COMPILER
+    if not old and not compiler.startswith("blood 0.0.30 "):
+        raise ValueError("Wrong toolchain")
+    return {name: V013[name] if old and name in V013 else sha256((HERE.parent / name).read_bytes()).hexdigest()
+            for name in files}
+
+
 def compile_reader(root):
     # Use the current working tree, including local edits to SDK sources.
     (root / "sdk").mkdir()
     for path in (HERE.parent / "sdk").glob("*.blood"):
         shutil.copyfile(path, root / "sdk" / path.name)
     (root / "measure").mkdir()
-    shutil.copyfile(HERE / "workspace.blood.in", root / "workspace.blood")
-    shutil.copyfile(HERE / "package.lock", root / "package.lock")
+    core_workspace(root)
     shutil.copyfile(HERE / "package.blood.in", root / "measure/package.blood")
     shutil.copyfile(HERE / "books.blood.in", root / "measure/main.blood")
     for args in (["check"], ["lint"], ["build", "--dev", "measure.main", "-o", "replay"]):

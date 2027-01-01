@@ -19,12 +19,31 @@ priv fn current_metadata(fetched: u64) -> bool needs { std.sys.Clock } {
     let now = std.sys.Clock.now()
     now >= fetched && now - fetched < 600000000000
 }
-pub struct OrderMetadata { pub tick: Tick, pub neg_risk: bool, pub rate: Decimal, pub exponent: Decimal }
+pub struct OrderMetadata {
+    pub tick: Tick, pub neg_risk: bool, pub rate: Decimal, pub exponent: Decimal,
+    pub tick_table: Option<TickTable> = .None,
+}
+/// Limit prices follow bands when available. Market order sizing still uses tick.
+pub fn OrderMetadata.validate_limit(m: OrderMetadata, p: Price) -> u64 fails { Error } {
+    if m.tick_table is .Some(table) { return table.validate(p)? }
+    m.tick.validate(p)?
+}
+// The CLOB and the market socket may use different hex case. Keep the
+// original ID for requests, and key only the local cache by its bytes.
+priv fn market_cache_key(id: ConditionId) -> str { std.text.lower(id.value) }
+
+/// Invalidate both outcomes together. Never install fee or risk terms from
+/// WebSocket data. The next lookup fetches a fresh CLOB metadata record.
+pub fn OrderCache.invalidate_ticks(mut cache: OrderCache, event: MarketEvent) -> bool {
+    if !(event.update is .Tick { .. }) { return false }
+    let .Some(condition) = event.condition_id() else { return false }
+    cache.markets.remove(market_cache_key(condition)).is_some()
+}
 priv fn order_metadata(info: MarketInfo, id: AssetId) -> OrderMetadata fails { Error } {
     for token in info.tokens {
         if token.id == id {
             return OrderMetadata {
-                tick: Tick.from_price(info.tick_size)?, neg_risk: info.neg_risk,
+                tick: Tick.from_price(info.tick_size)?, tick_table: info.tick_table.clone(), neg_risk: info.neg_risk,
                 rate: info.fee_rate.clone(), exponent: info.fee_exponent.clone(),
             }
         }
@@ -41,7 +60,7 @@ pub fn OrderCache.market(mut cache: OrderCache, id: AssetId, refresh: bool = fal
             c
         },
     }
-    let market = condition.text()
+    let market = market_cache_key(condition)
     if !refresh && cache.markets.get_view(market) is .Some(entry) && current_metadata(entry.fetched) {
         let result = try order_metadata(entry.info, id)
         if result is .Ok(ok) { return ok.clone() }
@@ -49,6 +68,8 @@ pub fn OrderCache.market(mut cache: OrderCache, id: AssetId, refresh: bool = fal
         let _ = cache.markets.remove(market)
         fail .Schema("asset missing from cached market")
     }
+    // A failed refresh must not leave the old grid available for a later limit.
+    let _ = cache.markets.remove(market)
     let info = fetch_market_info(condition)?
     for token in info.tokens { cache.conditions.insert(token.id.text(), condition.clone()) }
     let result = order_metadata(info, id) catch {

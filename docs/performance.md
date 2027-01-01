@@ -1,5 +1,7 @@
 # Local performance
 
+See the [v0.1.4 WebSocket results](../benchmarks/README.md#websocket-measurements) for the current measurements on Blood 0.0.30. The indexed parser speeds up a single reader. The [shared queue](../benchmarks/README.md#rotate-both-readers-across-five-cpu-pairs) delivers owned events. Across five CPU pairs, p99 rose 6.9% for single frames and fell 8.2% for bursts of 64. Measure your workload with the same queue capacity and acknowledgement pattern you plan to use.
+
 For v0.1.3 start with [time to a checked quote](../benchmarks/README.md#from-a-websocket-frame-to-a-checked-quote) and [allocations per replay](../benchmarks/README.md#compare-two-releases-on-64-markets). Use [a dedicated reader](streams.md#run-a-dedicated-book-reader) if you can perform the entire callback promptly. Use [separate bounded watches](streams.md#share-connections-between-readers) if one consumer could delay another.
 
 For the stream changes in v0.1.1, see [market stream performance](market-performance.md). It compares two revisions on the same inputs, including individual update latencies across 64 markets. The figures below describe earlier builds.

@@ -29,9 +29,20 @@ priv fn market_tick(n: std.json.DocNode, key: str) -> Price fails { Error } {
     let _ = Tick.from_price(value) catch { _ => fail .Schema("unsupported market tick") }
     value
 }
-pub fn fetch_tick_size(id: AssetId) -> Price needs { Http } fails { Error } {
+priv fn fetch_ticks(id: AssetId) -> (Price, Option<TickTable>) needs { Http } fails { Error } {
     let doc = document(fetch(.Clob, "/tick-size?token_id=${id.text()}")?)?
-    market_tick(doc.root(), "minimum_tick_size")?
+    (market_tick(doc.root(), "minimum_tick_size")?, optional_ticks(doc.root())?)
+}
+/// Finest step only. Use fetch_tick_table for limit pricing.
+pub fn fetch_tick_size(id: AssetId) -> Price needs { Http } fails { Error } {
+    let (minimum, _) = fetch_ticks(id)?
+    minimum
+}
+/// Experimental. Missing and null tick tables use the existing scalar step.
+pub fn fetch_tick_table(id: AssetId) -> TickTable needs { Http } fails { Error } {
+    let (minimum, table) = fetch_ticks(id)?
+    if move table is .Some(t) { return t }
+    Tick.from_price(minimum)?.table()
 }
 pub fn fetch_neg_risk(id: AssetId) -> bool needs { Http } fails { Error } {
     let doc = document(fetch(.Clob, "/neg-risk?token_id=${id.text()}")?)?
@@ -55,6 +66,7 @@ pub struct Token { pub id: AssetId, pub label: str }
 pub struct MarketInfo {
     pub tokens: Vec<Token>,
     pub tick_size: Price,
+    pub tick_table: Option<TickTable> = .None,
     pub neg_risk: bool,
     pub fee_rate: Decimal,
     pub fee_exponent: Decimal,
@@ -77,7 +89,7 @@ pub fn fetch_market_info(id: ConditionId) -> MarketInfo needs { Http } fails { E
     }
     let neg_risk = if n.get("nr").is_some() { boolean(n, "nr")? } else { false }
     MarketInfo {
-        tokens, tick_size: market_tick(n, "mts")?, neg_risk,
+        tokens, tick_size: market_tick(n, "mts")?, tick_table: optional_ticks(n)?, neg_risk,
         fee_rate: amount(rate)?, fee_exponent: amount(exponent)?,
     }
 }

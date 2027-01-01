@@ -94,7 +94,9 @@ priv fn fill_units(input: uint.U256, p: u64, tick: Tick, divide: bool) -> uint.U
     mul(mul_div(input, big(factor), big(denominator * q))?, big(q))?
 }
 pub fn limit_amounts(tick: Tick, side: Side, price: Price, shares: Decimal) -> OrderAmounts fails { Error } {
-    let p = tick.validate(price)?
+    limit_units(tick, side, tick.validate(price)?, shares)?
+}
+priv fn limit_units(tick: Tick, side: Side, p: u64, shares: Decimal) -> OrderAmounts fails { Error } {
     let size = floor_lots(scaled(shares, 6, true)?)?
     let cost = fill_units(size, p, tick, false)?
     if side == .Buy { return order_amounts(cost, size)? }

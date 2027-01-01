@@ -30,7 +30,7 @@ priv fn project(event: polymarket.MarketEvent) -> str fails { polymarket.Error }
             let qty = if size is .Some(s) { s.text() } else { "-" }
             "last_trade_price ${asset_id.text()} ${side_name(side)} ${price.text()} $qty ${need(fee_bps)?.text()} ${need(transaction_hash)?}"
         },
-        .Tick { asset_id, old, current } => "tick_size_change ${asset_id.text()} ${need(old)?.text()} ${current.text()}",
+        .Tick { asset_id, old, current, .. } => "tick_size_change ${asset_id.text()} ${need(old)?.text()} ${current.text()}",
         .Best { asset_id, bid, ask, spread } => "best_bid_ask ${asset_id.text()} ${need(bid)?.text()} ${need(ask)?.text()} ${need(spread)?.text()}",
         .Listed { id, details, .. } => {
             let a = details.announcement
