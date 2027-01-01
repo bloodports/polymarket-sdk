@@ -1,0 +1,29 @@
+namespace measure
+
+// Start at receipt of a complete frame. Include idle health polling,
+// full BookStream.receive, and the same synchronized-quote validation.
+// There are no socket calls in this test.
+pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
+    provide { std.sys.Host } {
+        let tape = load()?
+        let stream = polymarket.BookStream.new(tape.inputs)?
+        let decoder = polymarket.MarketDecoder.new()
+        let .Some(_) = stream.initial()? else { fail .Schema("no markets") }
+        for i in 0..tape.opening.len() { let _ = stream.receive(tape.opening[i], mut decoder)? }
+        let times = Vec.with_capacity<u64>(COUNT)
+        for i in 0..tape.frames.len() {
+            let start = std.perf.now_ns()
+            if !(stream.poll()? is .Some(msg) && msg.is_empty()) { fail .Schema("unexpected control message") }
+            let raw = message(tape.frames[i])?
+            let stats = stream.receive(raw, mut decoder)?
+            if stats.dropped != 0 || stats.decoded != 1 { fail .Schema("dedicated delivery") }
+            let end = quote_time(stream.books(), tape.pairs[i % MARKETS], i)?
+            if i >= WARM { times.push(end - start) }
+        }
+        stream.disconnected()
+        if times.len() != COUNT { fail .Schema("unexpected count") }
+        let report = "dedicated"
+        for ns in times { report.push(" $ns") }
+        std.sys.Stdio.write_out("$report\n")?
+    }
+}
