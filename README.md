@@ -23,6 +23,8 @@ Find a prediction market, follow both outcomes and compute an exact midpoint in 
 >
 > Built by [bloodports](https://bloodports.org). Unaffiliated with Polymarket and the Blood language project. Blood's TLS and cryptography are unaudited. Keep keys in the host, use synthetic account fixtures and never use this build with funds. [Security policy](SECURITY.md)
 
+This checkout adds [price-dependent ticks](docs/market-data.md#price-dependent-ticks), [scheduled Perps openings](docs/perpetuals.md#scheduled-openings) and [a borrowed WebSocket payload API](docs/streams.md#read-a-borrowed-text-payload). The tick-table format follows two upstream drafts. The published v0.1.3 package uses scalar ticks.
+
 ## Run an offline replay
 
 Use Linux x86-64, Linux arm64 or macOS on Apple silicon. Check the [build prerequisites](CONTRIBUTING.md#set-up-the-compiler-once) first. Setup downloads the compiler and locked dependencies. The replay runs offline without an account.
@@ -83,7 +85,7 @@ Provide `std.sys.Host`, [a TLS layer](docs/clients.md#choose-a-tls-provider), `h
 
 ## Add the package
 
-Pin all SDK packages, including [optional Arrow support](docs/frames.md), to the same v0.1.3 source revision. When upgrading from v0.1.2, change the toolchain and Git revisions together, then run `blood pkg update` and review the new lockfile. Keep your existing [TLS provider](docs/clients.md#choose-a-tls-provider). The [example](examples/discover/main.blood) uses `tls.Unaudited` for direct public reads.
+The manifest below installs the published v0.1.3 source with Blood 0.0.30. Keep all packages, including [optional Arrow support](docs/frames.md), on the same Git revision. For the development APIs, [generate a manifest from a local checkout](CONTRIBUTING.md#install-a-local-revision). After an upgrade run `blood pkg update` and review the new lockfile. Keep your existing [TLS provider](docs/clients.md#choose-a-tls-provider). The [example](examples/discover/main.blood) uses `tls.Unaudited` for direct public reads.
 
 ```blood
 Package {
@@ -113,6 +115,8 @@ Run `scripts/check-consumer --frames` from a checkout to test the local commit i
 | Find markets and events | [Discovery](docs/discovery.md) · [Cursors](docs/checkpoints.md) | Keep the last successful checkpoint. Preserve filters when resuming. |
 | Calculate quotes | [Books and price history](docs/market-data.md) · [Two outcomes](examples/discover/pair.blood) | Check age, condition and sequence before comparing two prices. Inspect depth before using a marginal price. |
 | Keep a socket open | [Feed selection](docs/streams.md#choose-a-delivery-model) · [Loss and recovery](docs/streams.md#track-readiness-and-loss) | Close handles with `defer`. Wait for a new snapshot after a gap or disconnect. Handle [sports scores without a slug](docs/streams.md#read-sports-updates) separately from full results. |
+| Check a limit price | [Price-dependent ticks](docs/market-data.md#price-dependent-ticks) | Reuse a validated grid. Evict cached market rules after a tick change. |
+| Check when a Perps market opens | [Scheduled openings](docs/perpetuals.md#scheduled-openings) | Compare exchange milliseconds with `opens_at_ms`. Check post-only and close-only separately. |
 | Check a reference price's age | [PolyBolt timestamps](docs/streams.md#read-a-polybolt-price-timestamp) | Use `measurement_ms` for vendor time when present. New observations can carry older measurements. |
 | Export data | [Arrow and IPC](docs/frames.md) | Inspect scale, nullable values and the collection stop reason. |
 | Test account flows | [Account](docs/account.md) · [Wallet](docs/wallet.md) · [RFQ](docs/rfq.md) · [Experimental perpetuals](docs/perpetuals.md) | Inject external signing. Reconcile an uncertain command before deciding what to do next. |

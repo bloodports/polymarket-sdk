@@ -76,6 +76,16 @@ Provide `std.sys.Host`, `http.DnsLookup`, `std.tasks.PoolTasks`, your TLS provid
 
 For a custom transport implement `BookConnection.listen`. On each new socket send `initial()?` once, create a new `MarketDecoder`, then call `poll()?` before every read, including while idle. Write **every** returned text frame in order. `.None` stops the socket. Pass complete UTF-8 messages, including `PONG`, to `receive(raw, mut decoder)?`. Forward data or loss to the observer and close the socket on every exit. `run` clears the stream and notifies the observer. If you drive these methods yourself without `run`, call `disconnected()` after a failed write, disconnect or cancellation.
 
+### Read a borrowed text payload
+
+For a transport that already supplies a complete WebSocket **text** message as a byte slice, use `stream.receive_bytes(payload, mut decoder)?`. If your host manages all deadlines and subscriptions, call `books.ingest_bytes(payload, mut decoder)?` on `LiveBooks`. Both accept the UTF-8 payload after WebSocket framing, reassembly and any negotiated decompression. Keep handling ping, pong, close and binary opcodes in the transport. Only a text message containing `PONG` acknowledges the CLOB heartbeat.
+
+The slice may be recycled as soon as the method returns. Check `stats.dropped`, then read the book's current state, age and sequence. End the quote borrow before the next receive. The [payload tests](../sdk/book_payload_tests.blood) cover reuse and invalid UTF-8. A bad JSON envelope or invalid UTF-8 invalidates the group. A dedicated reader also disconnects. A valid JSON batch can still contain individual bad events. Their positions determine which later snapshots can restore depth.
+
+The ordinary `receive` and `ingest` methods use the same reader. A single familiar `price_change` is staged with `std.json.Pull`. The SDK checks the complete message and all market and asset IDs before applying the edits. Aliases, extensions, unfamiliar encodings, arrays and large frames use the document decoder. The reader discards optional best-price hints only after validating them. Actual best prices come from the maintained depth.
+
+The warmed allocation budget covers the tested edit path after setup. An opening snapshot, a new level, a different message shape, retained hashes, larger fields, socket framing and TLS can each allocate. The native transport still uses the first-party WebSocket client's owned text messages.
+
 ## Share connections between readers
 
 Use `client.stream_pool()?` with `polymarket_native.SharedFeeds`, `std.sys.Host`, `http.DnsLookup` and `std.tasks.PoolTasks`. The [two-reader example](../examples/discover/pool.blood) compiles and its [test](../examples/discover/pool_tests.blood) uses an offline peer. Run that test with `blood --frozen test -k "shared socket example"`.

@@ -8,6 +8,7 @@
 - [Agent workflow](AGENTS.md) explains offline operation, type, effect and fixture lookup.
 - [Native TLS](docs/clients.md#choose-a-tls-provider) explains the `tls.Tls` effect required by Blood 0.0.30. Provide it at the host entry point and keep it through shutdown.
 - [Dedicated book reader](docs/streams.md#run-a-dedicated-book-reader) uses `BookStream`, `BookConnection` and `BookObserver`. Run `blood --frozen run discover.books.main` offline. Only use a pair after `checked_pair_view` succeeds. Drop retained quotes on disconnect and use a fresh decoder per socket.
+- [Borrowed text payloads](docs/streams.md#read-a-borrowed-text-payload) let a host call `BookStream.receive_bytes` or `LiveBooks.ingest_bytes` with one complete WebSocket text message. Discard stale views after a gap or disconnect.
 - [Reader measurements](benchmarks/README.md#time-the-dedicated-reader) compare the dedicated path and direct book updates on the same input. Verify reports offline with `python3 -B benchmarks/test_reports.py`. These timings exclude network and exchange latency.
 - [Price timestamps](docs/streams.md#read-a-polybolt-price-timestamp) separates vendor measurement time from observation and delivery times. Preserve a missing `PricePoint.measurement_ms` as `.None`.
 - [Development](CONTRIBUTING.md) covers the pinned compiler, package cache and local CI.

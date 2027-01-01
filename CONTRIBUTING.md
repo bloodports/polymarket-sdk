@@ -45,6 +45,24 @@ The consumer check also compiles the pooled and dedicated readers and exercises 
 
 The optional `--aws-lc` flag explicitly enables [native FFI in the disposable consumer](docs/clients.md#opt-in-to-aws-lc-in-a-consumer). Inspect `scripts/check-consumer --frames --aws-lc --print-manifest` before running it. With a trusted HTTP CONNECT proxy, `--aws-lc --pair proxy` exercises the AWS-LC WebSocket. The `system-proxy` example uses a different TLS channel.
 
+### Install a local revision
+
+To try an unreleased SDK from another project, generate its manifest from a trusted checkout. This uses the exact commit at `HEAD`. Commit any SDK edits you intend to test first. The example creates an empty project in a fresh directory.
+
+```bash
+project="$(mktemp -d)"
+scripts/check-consumer --print-local-manifest > "$project/package.blood"
+mkdir "$project/src"
+cd "$project"
+printf '%s\n' 'namespace quotes' 'test "one cent" { assert polymarket.Tick.table(.Cent).is_valid_price(polymarket.Price.parse("0.51")?) }' > src/grid_tests.blood
+BLOOD_PKG_ALLOW_LOCAL=1 blood pkg lock
+BLOOD_PKG_ALLOW_LOCAL=1 blood pkg fetch
+blood --frozen check
+blood --frozen test
+```
+
+Use `--frames` for Arrow or `--aws-lc` for the optional native TLS provider when generating the manifest. Local manifests and locks contain machine-specific file URLs. Keep them out of published projects. Use `--print-manifest` for the shared GitHub pin.
+
 Batch small local commits before pushing. The hosted matrix checks the main branch and pull requests. Please include the compiler version, the commands you ran and any checks you skipped with the reason. Keep the Git history free of local compiler installations, dependency checkouts, captures with private headers and build products.
 
 ### Hosted runners
