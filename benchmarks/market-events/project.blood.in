@@ -96,22 +96,76 @@ priv fn project(i: u64, e: polymarket.MarketEvent) -> str fails { polymarket.Err
     }
     std.json.encode(row)
 }
+
+// Projection parity alone does not exercise the indexed reader. Replay
+// every complete message through both public paths, including PONGs and
+// changes preceding the first snapshot. Keep this outside all timed code.
+priv fn same_book(left: polymarket.LiveBook, right: polymarket.LiveBook) -> bool {
+    if left.state() != right.state() || left.sequence() != right.sequence() ||
+        left.timestamp_ms() != right.timestamp_ms() || left.info() != right.info() { return false }
+    for side in [polymarket.Side.Buy, .Sell] {
+        let n = left.level_count(side)
+        if n != right.level_count(side) { return false }
+        for i in 0..n {
+            let .Some(a) = left.level_view(side, i) else { return false }
+            let .Some(b) = right.level_view(side, i) else { return false }
+            if a != b { return false }
+        }
+    }
+    true
+}
+
+priv fn check_books(lines: Vec<str>, pairs: Vec<(polymarket.ConditionId, polymarket.AssetId)>) fails { polymarket.Error } {
+    if pairs.is_empty() { return }
+    let indexed = polymarket.LiveBooks.new(pairs)?
+    let owned = polymarket.LiveBooks.new(pairs)?
+    let decoder = polymarket.MarketDecoder.new()
+    for i in 0..lines.len() {
+        let stats = indexed.ingest(lines[i], mut decoder)?
+        if lines[i] == "PONG" {
+            if stats.decoded != 0 || stats.dropped != 0 { fail .Schema("heartbeat at frame $i") }
+        } else {
+            let batch = polymarket.parse_market_batch(lines[i])?
+            if stats.decoded != batch.events.len() || stats.dropped != batch.dropped { fail .Schema("counts at frame $i") }
+            owned.apply_batch(batch)?
+        }
+        for pair in pairs {
+            let .Some(a) = indexed.get_view(pair.1) else { fail .Schema("missing indexed book") }
+            let .Some(b) = owned.get_view(pair.1) else { fail .Schema("missing owned book") }
+            if !same_book(a, b) { fail .Schema("depth at frame $i for asset ${pair.1.text()}") }
+        }
+    }
+}
+
 pub fn main() fails { std.sys.IoError, std.Malformed, polymarket.Error } {
     provide { std.sys.Host } {
         let lines = std.text.split(std.sys.Fs.read_text("frames.ndjson")?, "\n")
         let decoder = polymarket.MarketDecoder.new()
         let batch = polymarket.MarketBatch {}
         let strict: Vec<polymarket.MarketEvent> = []
+        let seen = std.Set.new<str>()
+        let pairs: Vec<(polymarket.ConditionId, polymarket.AssetId)> = []
         for i in 0..lines.len() {
             if lines[i] == "PONG" { continue }
             decoder.decode_into(lines[i], mut batch)?
             decoder.parse_frame_into(lines[i], mut strict)?
             if batch.dropped != 0 || batch.events.len() != strict.len() { fail .Schema("missing event") }
             for j in 0..strict.len() {
+                if strict[j].update is .Snapshot { asset_id, .. } && seen.insert_str_view(asset_id.text()) {
+                    let .Some(market) = strict[j].condition_id() else { fail .Schema("snapshot condition") }
+                    pairs.push((market, asset_id.clone()))
+                }
                 let live = project(i, batch.events[j])?
                 if live != project(i, strict[j])? { fail .Schema("live and inspection diverged") }
                 std.sys.Stdio.write_out("$live\n")?
             }
+        }
+        check_books(lines, pairs) catch {
+            polymarket.Error.Schema(reason) => {
+                std.sys.Stdio.eprintln("Book verification failed at $reason")
+                fail polymarket.Error.Schema(reason)
+            },
+            e => fail e,
         }
     }
 }
