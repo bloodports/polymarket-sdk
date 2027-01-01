@@ -120,3 +120,18 @@ test "tick table update invalidates both outcomes and a failed refresh cannot re
         assert GridRequests.total() == 3
     }
 }
+
+test "a differently capitalized condition invalidates the same cached grid" {
+    let other = std.text.replace(BUILDER_A, "a", "A")
+    let events = parse_frame("{\"event_type\":\"tick_size_change\",\"market\":\"$other\",\"asset_id\":\"2\",\"new_tick_size\":\"0.001\"}")?
+    assert events[0].market == .Some(other.clone())
+    provide { GridVenue("null", TAPERED_TICKS), std.sys.Clock.Test } {
+        let cache = OrderCache.new()
+        let one = AssetId.parse("1")?
+        let two = AssetId.parse("2")?
+        assert cache.market(one)?.tick_table.is_none()
+        assert cache.invalidate_ticks(events[0])
+        assert cache.market(two)?.tick_table.is_some()
+        assert cache.market(one)?.tick_table.is_some() && GridRequests.total() == 2
+    }
+}
